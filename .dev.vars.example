@@ -1,0 +1,3 @@
+# Copy to .dev.vars for local `npm run dev` testing (never commit .dev.vars).
+# For production on Cloudflare, run: npx wrangler secret put GEMINI_API_KEY
+GEMINI_API_KEY=AIza_your_key_here

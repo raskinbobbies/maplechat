@@ -1,0 +1,456 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>MC Chat Translator — MapleStory Classic</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400..800;1,9..40,400..700&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <div class="app-shell">
+      <header class="topbar">
+        <div class="brand">
+          <span class="brand-mark" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor">
+              <path d="M12 2.4 14 6.8l3.2-1.3-.9 3.5 3.9.8-2.8 2.6 1.2 2-4-.4.6 3.4-2.4-1.3V21h-1.6v-4.9L8.8 17.4l.6-3.4-4 .4 1.2-2-2.8-2.6 3.9-.8-.9-3.5 3.2 1.3L12 2.4Z" />
+            </svg>
+          </span>
+          <h1>MC Chat Translator</h1>
+          <button
+            class="key-pill hidden"
+            id="keyStatusBadge"
+            type="button"
+            title="API Key & Setup Guide"
+          ></button>
+        </div>
+
+        <div class="controls">
+          <button id="captureBtn" class="btn btn-primary" type="button">
+            <svg class="ico" viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="2.5" y="3.5" width="15" height="10.5" rx="2.2" />
+              <path d="M7 17h6M10 14v3" />
+            </svg>
+            <span id="captureBtnLabel">Watch Window</span>
+          </button>
+
+          <button id="toggleLiveBtn" class="btn btn-toggle hidden" type="button" disabled>
+            <span class="toggle-dot" aria-hidden="true"></span>
+            <span id="toggleLiveLabel">Start Live</span>
+          </button>
+
+          <button
+            id="scanOnceBtn"
+            class="btn btn-secondary hidden"
+            type="button"
+            disabled
+            title="Translate the current chat box once"
+          >
+            <svg class="ico" viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M10 3v2.5M10 14.5V17M3 10h2.5M14.5 10H17" />
+              <circle cx="10" cy="10" r="2.6" />
+            </svg>
+            <span>Scan Once</span>
+          </button>
+
+          <button
+            id="stopCaptureBtn"
+            class="btn btn-danger-ghost hidden"
+            type="button"
+            title="Stop sharing window (use Pause Live instead to avoid re-picking)"
+          >
+            <svg class="ico" viewBox="0 0 16 16" width="12" height="12" fill="currentColor" aria-hidden="true">
+              <rect x="3" y="3" width="10" height="10" rx="2" />
+            </svg>
+            <span>Stop Sharing</span>
+          </button>
+
+          <button
+            id="pipBtn"
+            class="btn btn-secondary"
+            type="button"
+            title="Float translator always on top (Chrome / Edge / Brave)"
+          >
+            <svg class="ico" viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="2.5" y="3.5" width="15" height="13" rx="2.4" />
+              <rect x="10.2" y="9.2" width="5.2" height="4.6" rx="1" fill="currentColor" fill-opacity="0.22" />
+            </svg>
+            <span id="pipBtnLabel">Pop Out</span>
+          </button>
+
+          <button
+            id="drawerBtn"
+            class="btn btn-ghost"
+            type="button"
+            aria-expanded="false"
+            title="Settings, Crop & API Key"
+          >
+            <svg class="ico" viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M4 6h12M4 10h12M4 14h12" />
+              <circle cx="7.5" cy="6" r="1.6" fill="var(--bg)" />
+              <circle cx="13" cy="10" r="1.6" fill="var(--bg)" />
+              <circle cx="9" cy="14" r="1.6" fill="var(--bg)" />
+            </svg>
+            <span>Settings</span>
+          </button>
+        </div>
+      </header>
+
+      <!-- Main MapleStory Chat Surface (mirrored into floating PiP overlay while main UI stays intact) -->
+      <main class="stage">
+        <!-- First-visit visual "Why" banner (dismissible, remembered in localStorage) -->
+        <section class="intro-banner hidden" id="introBanner" aria-label="About MC Chat Translator">
+          <div class="intro-copy">
+            <div class="intro-head">
+              <h2>Read and reply in any language</h2>
+              <button id="dismissIntroBtn" class="mini-dismiss" type="button" title="Dismiss intro">
+                Got it
+              </button>
+            </div>
+            <p>
+              Players from all over the world share the same servers, while game chat only accepts English letters and Korean. When someone types in Pinyin, Korean, Spanish, Hebrew, or any other language, this reads your chat box and translates both ways without switching apps.
+            </p>
+          </div>
+
+          <div class="intro-visual" aria-hidden="true">
+            <div class="demo-line ch-purple">
+              <span class="demo-orig">[18:10] XiaoLong : q1 nai ma you hua ma</span>
+              <span class="demo-tr"><span class="ms-lang-pill">ZH-Pinyin</span>LF1M Priest, do you have HS?</span>
+            </div>
+            <div class="demo-line ch-white">
+              <span class="demo-orig">[18:11] HaruKR : 안녕하세요 파티 자리 있나요?</span>
+              <span class="demo-tr"><span class="ms-lang-pill">KO</span>Hello, is there a party spot?</span>
+            </div>
+            <div class="demo-line ch-orange">
+              <span class="demo-orig">[18:12] MateoES : tienen espacio para pq?</span>
+              <span class="demo-tr"><span class="ms-lang-pill">ES</span>Do you have room for PQ?</span>
+            </div>
+            <div class="demo-reply">
+              <span class="demo-reply-in">"wait 1 min, coming"</span>
+              <span class="demo-reply-arrow">→</span>
+              <span class="demo-reply-out">deng yi xia, lai le</span>
+            </div>
+          </div>
+        </section>
+
+        <section class="ms-chat-shell" id="chatShell">
+          <div class="ms-tabs-row">
+            <div class="ms-left-group">
+              <span class="live-state-pill off" id="liveStatePill" title="Current translator state">
+                <span class="pill-dot"></span>
+                <span class="pill-label">OFF</span>
+              </span>
+              <span class="ms-metrics" id="metricsText">0 scans</span>
+              <span class="ms-inline-status hidden" id="statusText"></span>
+            </div>
+
+            <div class="ms-tab-actions">
+              <select id="myLangSelect" class="mini-select" aria-label="My language" title="Translate incoming chat into your language">
+                <option value="EN">My lang: EN</option>
+                <option value="ZH">My lang: 中文</option>
+                <option value="VI">My lang: VI</option>
+                <option value="KO">My lang: 한국어</option>
+                <option value="ID">My lang: ID</option>
+                <option value="MS">My lang: MS</option>
+                <option value="TL">My lang: TL</option>
+                <option value="JA">My lang: 日本語</option>
+                <option value="TH">My lang: ไทย</option>
+                <option value="HE">My lang: עברית</option>
+                <option value="AR">My lang: العربية</option>
+                <option value="TR">My lang: TR</option>
+                <option value="FA">My lang: فارسی</option>
+                <option value="ES">My lang: ES</option>
+                <option value="PT">My lang: PT</option>
+                <option value="FR">My lang: FR</option>
+                <option value="IT">My lang: IT</option>
+                <option value="DE">My lang: DE</option>
+                <option value="NL">My lang: NL</option>
+                <option value="PL">My lang: PL</option>
+                <option value="RU">My lang: RU</option>
+              </select>
+              <!-- Overlay-only capture controls (hidden on desktop) -->
+              <button id="pipCaptureBtn" class="mini-btn mini-btn-accent pip-only" type="button" title="Pick MapleStory window">
+                Watch
+              </button>
+              <button id="pipToggleLiveBtn" class="mini-btn mini-btn-accent pip-only hidden" type="button" disabled title="Start or pause live translation (keeps window connected)">
+                Start
+              </button>
+              <button id="pipScanOnceBtn" class="mini-btn pip-only hidden" type="button" disabled title="Scan once">
+                Scan
+              </button>
+              <button id="pipStopBtn" class="mini-btn mini-btn-danger pip-only hidden" type="button" title="Stop sharing window">
+                <svg class="ico" viewBox="0 0 16 16" width="10" height="10" fill="currentColor" aria-hidden="true">
+                  <rect x="3" y="3" width="10" height="10" rx="2" />
+                </svg>
+                <span>Stop Sharing</span>
+              </button>
+
+              <button id="clearChatBtn" class="mini-btn" type="button">Clear</button>
+            </div>
+          </div>
+
+          <div class="ms-chat-box" id="chatLog" aria-live="polite">
+            <div class="ms-empty" id="emptyState">
+              <p class="empty-msg" id="emptyMsg">Click <strong>Watch Window</strong> to pick MapleStory Classic (Windowed or Borderless).</p>
+            </div>
+          </div>
+
+          <!-- Two-way Reply Translator -->
+          <div class="ms-reply-bar">
+            <select id="replyLangSelect" class="ms-reply-lang" title="Reply language (Auto follows incoming chat)">
+              <option value="AUTO">Auto</option>
+              <option value="EN">EN (English)</option>
+              <option value="ZH-Pinyin">ZH (Pinyin)</option>
+              <option value="VI">VI (ASCII)</option>
+              <option value="KO">KO (Hangul)</option>
+              <option value="ID">ID (Indo)</option>
+              <option value="MS">MS (Malay)</option>
+              <option value="TL">TL (Tagalog)</option>
+              <option value="JA">JA (Romaji)</option>
+              <option value="TH">TH (Roman)</option>
+              <option value="HE">HE (Hebrew)</option>
+              <option value="AR">AR (Arabic)</option>
+              <option value="TR">TR (Turkish)</option>
+              <option value="FA">FA (Persian)</option>
+              <option value="ES">ES (ASCII)</option>
+              <option value="PT">PT (ASCII)</option>
+              <option value="FR">FR (ASCII)</option>
+              <option value="IT">IT (ASCII)</option>
+              <option value="DE">DE (ASCII)</option>
+              <option value="NL">NL (ASCII)</option>
+              <option value="PL">PL (ASCII)</option>
+              <option value="RU">RU (Roman)</option>
+            </select>
+            <input
+              id="replyInput"
+              class="ms-reply-input"
+              type="text"
+              placeholder="Type your reply… (Enter to translate)"
+              autocomplete="off"
+            />
+            <button id="replyBtn" class="mini-btn mini-btn-accent" type="button">Translate</button>
+          </div>
+
+          <div class="ms-reply-output hidden" id="replyOutputRow">
+            <div class="ms-reply-list" id="replyHistoryList"></div>
+          </div>
+        </section>
+
+        <!-- Settings Popup Modal (does not shift page content) -->
+        <dialog class="settings-modal" id="settingsDrawer" aria-label="Settings">
+          <div class="modal-head">
+            <div class="drawer-tabs" role="tablist">
+              <button class="drawer-tab active" data-dtab="general" role="tab" aria-selected="true" type="button">
+                General
+              </button>
+              <button class="drawer-tab" data-dtab="crop" role="tab" aria-selected="false" type="button">
+                Chat Box Crop
+              </button>
+              <button class="drawer-tab" data-dtab="apikey" role="tab" aria-selected="false" type="button">
+                API Key &amp; Guide
+              </button>
+            </div>
+            <button id="closeSettingsBtn" class="modal-close" type="button" aria-label="Close settings">
+              <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+                <path d="M4 4l8 8M12 4l-8 8" />
+              </svg>
+            </button>
+          </div>
+
+          <!-- Tab 1: General Settings -->
+          <div class="drawer-pane" id="pane-general">
+            <div class="drawer-two-col">
+              <div class="field">
+                <label for="pollIntervalSelect">Live check speed (unchanged frames are $0)</label>
+                <select id="pollIntervalSelect">
+                  <option value="400">Turbo (0.4s check)</option>
+                  <option value="700" selected>Fast (0.7s check — Recommended)</option>
+                  <option value="1500">Balanced (1.5s check)</option>
+                  <option value="3000">Eco (3.0s check)</option>
+                </select>
+              </div>
+
+              <div class="field">
+                <label>Chat filters</label>
+                <label class="inline-check">
+                  <input type="checkbox" id="showNoticesChk" />
+                  <span>Show yellow [Notice] lines in chat</span>
+                </label>
+                <label class="inline-check">
+                  <input type="checkbox" id="alsoEnglishChk" />
+                  <span>Also show English when translating into a non-English language</span>
+                </label>
+              </div>
+            </div>
+          </div>
+
+          <!-- Tab 2: Chat Box Crop -->
+          <div class="drawer-pane hidden" id="pane-crop">
+            <div class="crop-toolbar">
+              <span class="hint">Pre-calibrated to MapleStory Classic 16:9. Drag to adjust if needed.</span>
+              <div class="preset-row">
+                <button id="presetDefaultBtn" class="btn btn-sm" type="button">16:9 Default</button>
+                <button id="presetTallBtn" class="btn btn-sm" type="button">16:9 Tall</button>
+                <label class="btn btn-sm file-btn">
+                  Test Screenshot
+                  <input type="file" id="testImageInput" accept="image/*" hidden />
+                </label>
+              </div>
+            </div>
+
+            <div class="drawer-two-col">
+              <div class="preview-wrap" id="previewWrap">
+                <canvas id="previewCanvas" width="640" height="360"></canvas>
+                <div class="crop-rect" id="cropRect"></div>
+              </div>
+              <div class="crop-strip-wrap">
+                <span class="hint">Exact image sent to Gemini:</span>
+                <canvas id="cropPreviewCanvas" width="420" height="120"></canvas>
+              </div>
+            </div>
+          </div>
+
+          <!-- Tab 3: Bring Your Own Gemini API Key & 30-Second Guide -->
+          <div class="drawer-pane hidden" id="pane-apikey">
+            <div class="drawer-two-col">
+              <div>
+                <h2 class="subhead">Free Gemini API key setup</h2>
+                <ol class="step-list">
+                  <li>
+                    Open Google AI Studio and sign in with any Google account:
+                    <div class="step-action">
+                      <a class="btn btn-primary btn-sm" href="https://aistudio.google.com/apikey" target="_blank" rel="noreferrer">
+                        Open aistudio.google.com/apikey
+                      </a>
+                    </div>
+                  </li>
+                  <li>Click <strong>Create API key</strong> (pick a new project or the default project if prompted).</li>
+                  <li>Copy the key (starts with <code>AIza...</code>) and paste it on the right.</li>
+                </ol>
+              </div>
+              <div>
+                <div class="field">
+                  <label for="apiKeyInput">Your Gemini API key (saved only in this browser)</label>
+                  <div class="input-row">
+                    <input id="apiKeyInput" type="password" placeholder="AIza... (leave blank to use server key)" autocomplete="off" />
+                    <button id="saveKeyBtn" class="btn btn-primary btn-sm" type="button">Save &amp; Verify</button>
+                    <button id="clearKeyBtn" class="btn btn-ghost btn-sm hidden" type="button">Remove</button>
+                  </div>
+                  <p class="key-feedback" id="keyFeedback" aria-live="polite"></p>
+                </div>
+                <p class="hint">
+                  Google's free tier requires no credit card and allows roughly 1,000 to 1,500 scans a day (around 15 per minute).
+                </p>
+              </div>
+            </div>
+          </div>
+        </dialog>
+
+        <!-- Visual Quick Guide below the chat box -->
+        <section class="guide-below" aria-label="How to use">
+          <div class="visual-steps">
+            <div class="vstep">
+              <div class="vstep-art" aria-hidden="true">
+                <svg viewBox="0 0 48 32" width="48" height="32" fill="none">
+                  <rect x="2" y="3" width="44" height="26" rx="3" stroke="currentColor" stroke-width="1.6" />
+                  <path d="M2 9h44" stroke="currentColor" stroke-width="1.4" />
+                  <rect x="6" y="18" width="22" height="8" rx="1.5" fill="var(--accent)" fill-opacity="0.22" stroke="var(--accent)" stroke-width="1.4" />
+                </svg>
+              </div>
+              <span class="vstep-title">1. Game display</span>
+              <span class="vstep-sub">Windowed or Borderless</span>
+            </div>
+
+            <div class="vstep">
+              <div class="vstep-art" aria-hidden="true">
+                <svg viewBox="0 0 48 32" width="48" height="32" fill="none">
+                  <rect x="4" y="4" width="40" height="20" rx="3" stroke="currentColor" stroke-width="1.6" />
+                  <path d="M18 28h12M24 24v4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
+                  <path d="M19 14l3.5 3.5L29 11" stroke="var(--accent)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+                </svg>
+              </div>
+              <span class="vstep-title">2. Watch Window</span>
+              <span class="vstep-sub">Pick MapleStory</span>
+            </div>
+
+            <div class="vstep">
+              <div class="vstep-art" aria-hidden="true">
+                <svg viewBox="0 0 48 32" width="48" height="32" fill="none">
+                  <rect x="6" y="7" width="36" height="18" rx="9" fill="#e7f6ec" stroke="#15803d" stroke-width="1.6" />
+                  <circle cx="33" cy="16" r="5.5" fill="#15803d" />
+                  <path d="M14 13v6M18 13v6" stroke="#15803d" stroke-width="1.8" stroke-linecap="round" />
+                </svg>
+              </div>
+              <span class="vstep-title">3. Live or Pause</span>
+              <span class="vstep-sub">Pause keeps window</span>
+            </div>
+
+            <div class="vstep">
+              <div class="vstep-art" aria-hidden="true">
+                <svg viewBox="0 0 48 32" width="48" height="32" fill="none">
+                  <rect x="3" y="4" width="42" height="24" rx="3" stroke="currentColor" stroke-width="1.6" />
+                  <rect x="23" y="13" width="19" height="12" rx="2" fill="var(--accent)" fill-opacity="0.2" stroke="var(--accent)" stroke-width="1.6" />
+                </svg>
+              </div>
+              <span class="vstep-title">4. Pop Out</span>
+              <span class="vstep-sub">Float over game</span>
+            </div>
+          </div>
+
+          <div class="guide-footnotes">
+            <span><strong>Reply:</strong> Type English in the reply bar and press Enter for ASCII Pinyin, unaccented Vietnamese, or Hangul. Click any line to reply in that language.</span>
+            <span><strong>Free quota:</strong> ~1,000–1,500 scans/day (0.7s check; idle chat, scenery, yellow notices, and system lines cost 0 scans). Add your own key in <strong>Settings</strong>.</span>
+          </div>
+        </section>
+
+        <footer class="site-footer">
+          <span>Independent fan tool, not affiliated with Nexon.</span>
+          <div class="footer-links">
+            <button id="reopenIntroBtn" class="footer-link" type="button">About</button>
+            <span aria-hidden="true">·</span>
+            <button id="openPrivacyBtn" class="footer-link" type="button">Safety &amp; Privacy</button>
+            <span aria-hidden="true">·</span>
+            <a class="footer-link" href="https://github.com/raskinbobbies/maplechat" target="_blank" rel="noopener noreferrer">GitHub</a>
+            <span aria-hidden="true">·</span>
+            <a class="footer-link" href="https://raskinbobbies.github.io" target="_blank" rel="noopener noreferrer">More apps by raskinbobbies</a>
+          </div>
+        </footer>
+
+        <!-- Safety & Privacy Popup Modal -->
+        <dialog class="settings-modal" id="privacyModal" aria-label="Safety and Privacy">
+          <div class="modal-head">
+            <span class="modal-title">Safety &amp; Privacy</span>
+            <button id="closePrivacyBtn" class="modal-close" type="button" aria-label="Close safety and privacy">
+              <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+                <path d="M4 4l8 8M12 4l-8 8" />
+              </svg>
+            </button>
+          </div>
+          <div class="drawer-pane privacy-body">
+            <h2>Game safety</h2>
+            <p>This site uses your browser's built-in screen capture API (<code>getDisplayMedia</code>), the same mechanism used by Discord screen share and OBS. It never reads game memory, modifies files, injects code into MapleStory, or sends keyboard or mouse input.</p>
+            <p>This is an independent fan-made utility and is not affiliated with or endorsed by Nexon. As with any third-party tool, use it at your own discretion.</p>
+
+            <h2>Privacy and data handling</h2>
+            <ul>
+              <li><strong>Local processing:</strong> Screen capture, cropping, and change detection run locally in your browser. Raw video is never recorded or streamed to a server.</li>
+              <li><strong>What leaves your browser:</strong> Only the cropped chat-box image and the last few chat lines (for context) are sent over HTTPS through our Cloudflare proxy to Google's Gemini API when new player chat appears or when you click Scan Once, plus any reply text you type.</li>
+              <li><strong>No storage or tracking:</strong> We run no database, no chat logs, no analytics, and no tracking cookies. Your IP address is checked briefly in memory only for rate limiting.</li>
+              <li><strong>API keys and settings:</strong> Your crop box, preferences, and optional personal Gemini API key stay in your browser's <code>localStorage</code> and are sent only in the <code>x-goog-api-key</code> request header to Google Gemini.</li>
+            </ul>
+          </div>
+        </dialog>
+      </main>
+    </div>
+
+    <video id="captureVideo" autoplay playsinline muted hidden></video>
+    <canvas id="workCanvas" hidden></canvas>
+
+    <script type="module" src="/app.js"></script>
+  </body>
+</html>

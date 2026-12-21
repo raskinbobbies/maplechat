@@ -1,0 +1,15 @@
+{
+  "name": "mc-chat-translator",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Real-time MapleStory Classic chat translator powered by browser screen capture and Gemini.",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "check": "node --check src/index.js && node --check public/app.js && node --check tests/languages.test.mjs",
+    "test": "node --test tests/languages.test.mjs"
+  },
+  "devDependencies": {
+    "wrangler": "^4.0.0"
+  }
+}
