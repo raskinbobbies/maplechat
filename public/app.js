@@ -56,6 +56,7 @@ const state = {
   inFlight: false,
   timerId: null,
   backoffTimerId: null,
+  hiddenAutoTimerId: null,
   previewLoopGen: 0,
   crop: loadCrop(),
   draftCrop: null,
@@ -116,6 +117,8 @@ const el = {
   pipModeSwitch: document.getElementById("pipModeSwitch"),
   pipScanOnceBtn: document.getElementById("pipScanOnceBtn"),
   pipStopBtn: document.getElementById("pipStopBtn"),
+  autoBanner: document.getElementById("autoBanner"),
+  pauseAutoBannerBtn: document.getElementById("pauseAutoBannerBtn"),
   livePreviewWrap: document.getElementById("livePreviewWrap"),
   livePreviewBtn: document.getElementById("livePreviewBtn"),
   livePreviewCanvas: document.getElementById("livePreviewCanvas"),
@@ -331,6 +334,9 @@ function updateControlsUI() {
       btn.setAttribute("aria-pressed", String(active));
     });
 
+    if (s.autoBanner) {
+      s.autoBanner.classList.toggle("hidden", !(watching && state.captureMode === "auto"));
+    }
     if (s.livePreviewWrap) {
       s.livePreviewWrap.classList.toggle("hidden", !ready);
     }
@@ -527,6 +533,10 @@ function stopCapture() {
     clearTimeout(state.backoffTimerId);
     state.backoffTimerId = null;
   }
+  if (state.hiddenAutoTimerId) {
+    clearTimeout(state.hiddenAutoTimerId);
+    state.hiddenAutoTimerId = null;
+  }
   if (state.stream) {
     state.stream.getTracks().forEach((t) => t.stop());
     state.stream = null;
@@ -555,6 +565,10 @@ function setCaptureMode(mode) {
   if (state.backoffTimerId) {
     clearTimeout(state.backoffTimerId);
     state.backoffTimerId = null;
+  }
+  if (state.hiddenAutoTimerId) {
+    clearTimeout(state.hiddenAutoTimerId);
+    state.hiddenAutoTimerId = null;
   }
 
   if (next === "paused") {
@@ -1371,6 +1385,7 @@ function wireChatShellEvents(refs) {
   refs.pipScanOnceBtn.addEventListener("click", () => scanFrame({ force: true, allowUpdate: true }));
   refs.livePreviewBtn?.addEventListener("click", () => scanFrame({ force: true, allowUpdate: true }));
   refs.adjustCropInlineBtn?.addEventListener("click", () => openSettingsTab("crop"));
+  refs.pauseAutoBannerBtn?.addEventListener("click", () => setCaptureMode("paused"));
 
   refs.chatShell.querySelectorAll(".ms-tab").forEach((btn) => {
     btn.addEventListener("click", () => {
@@ -1447,6 +1462,8 @@ async function togglePopOutOverlay() {
       pipModeSwitch: clone.querySelector("#pipModeSwitch"),
       pipScanOnceBtn: clone.querySelector("#pipScanOnceBtn"),
       pipStopBtn: clone.querySelector("#pipStopBtn"),
+      autoBanner: clone.querySelector("#autoBanner"),
+      pauseAutoBannerBtn: clone.querySelector("#pauseAutoBannerBtn"),
       livePreviewWrap: clone.querySelector("#livePreviewWrap"),
       livePreviewBtn: clone.querySelector("#livePreviewBtn"),
       livePreviewCanvas: clone.querySelector("#livePreviewCanvas"),
@@ -1490,7 +1507,9 @@ async function togglePopOutOverlay() {
     if (state.stream) startPreviewLoop();
 
     pipWin.addEventListener("resize", () => pinToBottomIfSticky(pipRefs));
+    pipWin.document.addEventListener("visibilitychange", checkAutoVisibility);
     pipWin.requestAnimationFrame(() => pinToBottomIfSticky(pipRefs));
+    checkAutoVisibility();
 
     el.pipBtnLabel.textContent = "Close Overlay";
 
@@ -1504,6 +1523,7 @@ async function togglePopOutOverlay() {
         setStatus("Stopped sharing (overlay closed)");
       } else if (state.stream) {
         startPreviewLoop();
+        checkAutoVisibility();
       }
     });
   } catch (err) {
@@ -1898,14 +1918,38 @@ async function copyReplyText(btnEl, text) {
   }, 1600);
 }
 
+// Auto-pause Auto mode if neither the main tab nor the PiP overlay is visible for 5s
+function isTranslatorVisible() {
+  const pipVisible = Boolean(
+    state.pipWindow && !state.pipWindow.closed && !state.pipWindow.document?.hidden
+  );
+  return !document.hidden || pipVisible;
+}
+
+function checkAutoVisibility() {
+  if (state.hiddenAutoTimerId) {
+    clearTimeout(state.hiddenAutoTimerId);
+    state.hiddenAutoTimerId = null;
+  }
+  if (!state.stream || state.captureMode !== "auto" || isTranslatorVisible()) return;
+  state.hiddenAutoTimerId = setTimeout(() => {
+    state.hiddenAutoTimerId = null;
+    if (state.stream && state.captureMode === "auto" && !isTranslatorVisible()) {
+      setCaptureMode("paused");
+      setStatus("Auto paused — tab hidden (0 API calls)");
+    }
+  }, 5000);
+}
+
 // Resume live preview immediately if video metadata arrives late or tab becomes visible
 el.video.addEventListener("resize", () => {
   if (!state.stream) return;
   updateControlsUI();
-  renderLivePreview();
+  if (state.captureMode !== "paused") renderLivePreview();
 });
 document.addEventListener("visibilitychange", () => {
-  if (!document.hidden && state.stream) {
+  checkAutoVisibility();
+  if (!document.hidden && state.stream && state.captureMode !== "paused") {
     renderLivePreview();
     startPreviewLoop();
   }
