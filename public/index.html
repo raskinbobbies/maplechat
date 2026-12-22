@@ -221,6 +221,15 @@
             </div>
           </div>
 
+          <!-- Unmistakable active Auto warning banner (shown in both desktop & PiP only while Auto is ON) -->
+          <div class="ms-auto-banner hidden" id="autoBanner" role="status">
+            <span class="ms-auto-banner-text">
+              <span class="auto-banner-dot" aria-hidden="true"></span>
+              <span>Auto ON — scanning new chat (uses API quota)</span>
+            </span>
+            <button id="pauseAutoBannerBtn" class="mini-btn ms-auto-pause-btn" type="button">Pause</button>
+          </div>
+
           <!-- Real-time local cropped preview (0 API calls until user clicks Scan or enables Auto) -->
           <div class="ms-live-preview hidden" id="livePreviewWrap">
             <button
