@@ -174,7 +174,8 @@ a:focus-visible {
   transform: translateY(0.5px);
 }
 
-.btn:disabled {
+.btn:disabled,
+.btn[aria-disabled="true"] {
   opacity: 0.45;
   cursor: not-allowed;
 }
@@ -668,14 +669,15 @@ body:not(.pip-mode) .pip-only {
   transition: border-color 0.14s ease, opacity 0.14s ease;
 }
 
-.ms-live-preview-btn:hover:not(:disabled),
+.ms-live-preview-btn:hover:not(:disabled):not([aria-disabled="true"]),
 .ms-live-preview-btn:focus-visible {
   border-color: var(--accent);
 }
 
-.ms-live-preview-btn:disabled {
+.ms-live-preview-btn:disabled,
+.ms-live-preview-btn[aria-disabled="true"] {
   cursor: wait;
-  opacity: 0.78;
+  opacity: 0.84;
 }
 
 .ms-live-preview-canvas {
@@ -703,7 +705,7 @@ body:not(.pip-mode) .pip-only {
   transition: opacity 0.14s ease, background 0.14s ease, border-color 0.14s ease;
 }
 
-.ms-live-preview-btn:hover:not(:disabled) .ms-live-preview-overlay,
+.ms-live-preview-btn:hover:not(:disabled):not([aria-disabled="true"]) .ms-live-preview-overlay,
 .ms-live-preview-btn:focus-visible .ms-live-preview-overlay {
   opacity: 1;
   background: var(--accent);
@@ -712,8 +714,8 @@ body:not(.pip-mode) .pip-only {
 
 .ms-live-preview-btn.scanning .ms-live-preview-overlay {
   opacity: 1;
-  background: rgba(22, 163, 74, 0.9);
-  border-color: rgba(74, 222, 128, 0.6);
+  background: rgba(21, 128, 61, 0.94);
+  border-color: rgba(74, 222, 128, 0.65);
 }
 
 .ms-live-preview-meta {
@@ -757,7 +759,9 @@ body.pip-mode .desktop-only {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .live-state-pill .pill-dot,
   .live-state-pill.live .pill-dot,
+  .live-state-pill.live.busy .pill-dot,
   .live-state-pill.retrying .pill-dot {
     animation: none;
   }

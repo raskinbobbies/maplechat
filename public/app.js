@@ -118,6 +118,7 @@ const el = {
   livePreviewBtn: document.getElementById("livePreviewBtn"),
   livePreviewCanvas: document.getElementById("livePreviewCanvas"),
   livePreviewBadge: document.getElementById("livePreviewBadge"),
+  livePreviewMetaText: document.getElementById("livePreviewMetaText"),
   adjustCropInlineBtn: document.getElementById("adjustCropInlineBtn"),
   showNoticesChk: document.getElementById("showNoticesChk"),
   alsoEnglishChk: document.getElementById("alsoEnglishChk"),
@@ -244,7 +245,9 @@ function updateEmptyMessage(shellRefs) {
       ? "Preview active (0 API calls) — click the preview or Scan to translate."
       : "Preview active (0 API calls) — click the preview or Scan Chat to translate.";
   } else if (state.staticImage) {
-    shellRefs.emptyMsg.textContent = "Test screenshot loaded — click the preview or Scan Chat.";
+    shellRefs.emptyMsg.textContent = shellRefs.isPip
+      ? "Test screenshot loaded — click the preview or Scan."
+      : "Test screenshot loaded — click the preview or Scan Chat.";
   } else {
     shellRefs.emptyMsg.textContent = shellRefs.isPip
       ? "Click Watch to pick MapleStory Classic (Windowed or Borderless)."
@@ -262,7 +265,9 @@ function updateControlsUI() {
   el.toggleLiveBtn.classList.toggle("hidden", !watching);
   el.stopCaptureBtn.classList.toggle("hidden", !watching);
 
-  el.scanOnceBtn.disabled = !ready || state.inFlight;
+  el.scanOnceBtn.disabled = !ready;
+  el.scanOnceBtn.setAttribute("aria-disabled", String(!ready || state.inFlight));
+  el.scanOnceBtn.setAttribute("aria-busy", String(state.inFlight));
   if (el.scanOnceLabel) {
     el.scanOnceLabel.textContent = state.inFlight ? "Scanning…" : "Scan Chat";
   }
@@ -305,22 +310,35 @@ function updateControlsUI() {
     s.pipToggleLiveBtn.classList.toggle("hidden", !watching);
     s.pipStopBtn.classList.toggle("hidden", !watching);
 
-    s.pipScanOnceBtn.disabled = !ready || state.inFlight;
+    s.pipScanOnceBtn.disabled = !ready;
+    s.pipScanOnceBtn.setAttribute("aria-disabled", String(!ready || state.inFlight));
+    s.pipScanOnceBtn.setAttribute("aria-busy", String(state.inFlight));
     s.pipScanOnceBtn.textContent = state.inFlight ? "…" : "Scan";
     s.pipToggleLiveBtn.disabled = !watching;
     s.pipToggleLiveBtn.classList.toggle("live", state.live);
     s.pipToggleLiveBtn.setAttribute("aria-pressed", String(state.live));
-    s.pipToggleLiveBtn.textContent = state.live ? "Auto ✓" : "Auto";
+    s.pipToggleLiveBtn.textContent = "Auto";
 
     if (s.livePreviewWrap) {
       s.livePreviewWrap.classList.toggle("hidden", !ready);
     }
     if (s.livePreviewBtn) {
-      s.livePreviewBtn.disabled = !ready || state.inFlight;
+      s.livePreviewBtn.disabled = !ready;
+      s.livePreviewBtn.setAttribute("aria-disabled", String(!ready || state.inFlight));
+      s.livePreviewBtn.setAttribute("aria-busy", String(state.inFlight));
+      s.livePreviewBtn.setAttribute(
+        "aria-label",
+        state.inFlight ? "Scanning chat box…" : "Click to scan chat box"
+      );
       s.livePreviewBtn.classList.toggle("scanning", state.inFlight);
     }
     if (s.livePreviewBadge) {
       s.livePreviewBadge.textContent = state.inFlight ? "Scanning…" : "Click to scan";
+    }
+    if (s.livePreviewMetaText) {
+      s.livePreviewMetaText.textContent = state.live
+        ? "Live preview · Auto-translating new player chat"
+        : "Live preview · 0 API calls until you scan";
     }
 
     s.metricsText.textContent = metricsStr;
@@ -553,13 +571,16 @@ function drawCroppedToCanvas(targetCanvas, maxWidth = 760, { readback = true, cr
     ? targetCanvas.getContext("2d", { willReadFrequently: true })
     : targetCanvas.getContext("2d");
   if (!ctx) return false;
+  ctx.clearRect(0, 0, targetCanvas.width, targetCanvas.height);
   ctx.drawImage(src.source, sx, sy, sw, sh, 0, 0, targetCanvas.width, targetCanvas.height);
   return true;
 }
 
 function renderLivePreview({ useDraft = false } = {}) {
   if (!hasSource()) return;
-  const cropOverride = useDraft && state.draftCrop ? state.draftCrop : null;
+  const d = state.draftCrop;
+  const validDraft = d && d.x1 - d.x0 >= 0.05 && d.y1 - d.y0 >= 0.03 ? d : null;
+  const cropOverride = useDraft && validDraft ? validDraft : null;
   const drewMain = drawCroppedToCanvas(el.livePreviewCanvas, 760, {
     readback: false,
     cropOverride,
@@ -573,6 +594,7 @@ function renderLivePreview({ useDraft = false } = {}) {
     }
     const pctx = pipCanvas.getContext("2d");
     if (pctx) {
+      pctx.clearRect(0, 0, pipCanvas.width, pipCanvas.height);
       pctx.drawImage(el.livePreviewCanvas, 0, 0);
     }
   }
@@ -888,7 +910,7 @@ async function scanFrame({ force = false, allowUpdate = false } = {}) {
     state.parseErrorCount = 0;
     state.lastDiffSnap = currSnap;
     state.scanCount++;
-    // If a manual Scan Once succeeded during a live backoff, clear backoff and resume polling
+    // If a manual scan succeeded during an Auto backoff, clear backoff and resume polling
     if (state.live) {
       if (state.backoffTimerId) {
         clearTimeout(state.backoffTimerId);
@@ -902,7 +924,7 @@ async function scanFrame({ force = false, allowUpdate = false } = {}) {
     state.pendingRelabel = false;
     ingestMessages(data.messages || [], { allowUpdate: shouldUpdate });
     const nowLabel = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
-    setStatus(state.live ? `Live ON • ${nowLabel}` : `Scanned at ${nowLabel}`);
+    setStatus(state.live ? `Auto ON • ${nowLabel}` : `Scanned at ${nowLabel}`);
     updateControlsUI();
   } catch (err) {
     if (gen !== state.captureGen) return;
@@ -1256,6 +1278,7 @@ function initCropDragging() {
     state.draftCrop = null;
     if (!finished || finished.x1 - finished.x0 < 0.05 || finished.y1 - finished.y0 < 0.03) {
       updateCropOverlay();
+      renderLivePreview();
     } else {
       state.tempCrop = null;
       state.crop = finished;
@@ -1400,6 +1423,7 @@ async function togglePopOutOverlay() {
       livePreviewBtn: clone.querySelector("#livePreviewBtn"),
       livePreviewCanvas: clone.querySelector("#livePreviewCanvas"),
       livePreviewBadge: clone.querySelector("#livePreviewBadge"),
+      livePreviewMetaText: clone.querySelector("#livePreviewMetaText"),
       adjustCropInlineBtn: clone.querySelector("#adjustCropInlineBtn"),
       clearChatBtn: clone.querySelector("#clearChatBtn"),
       replyLangSelect: clone.querySelector("#replyLangSelect"),

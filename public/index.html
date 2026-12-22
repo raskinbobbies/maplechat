@@ -202,7 +202,7 @@
               <button id="pipCaptureBtn" class="mini-btn mini-btn-accent pip-only" type="button" title="Pick MapleStory window">
                 Watch
               </button>
-              <button id="pipScanOnceBtn" class="mini-btn mini-btn-accent pip-only hidden" type="button" disabled title="Scan current chat box (1 API call)">
+              <button id="pipScanOnceBtn" class="mini-btn mini-btn-accent pip-only hidden" type="button" aria-label="Scan chat" disabled title="Scan current chat box (1 API call)">
                 Scan
               </button>
               <button id="pipToggleLiveBtn" class="mini-btn pip-only hidden" type="button" aria-pressed="false" disabled title="Auto-translate new player chat">
@@ -226,14 +226,15 @@
               class="ms-live-preview-btn"
               type="button"
               disabled
-              aria-label="Scan chat box now"
+              aria-label="Click to scan chat box"
+              aria-busy="false"
               title="Click to scan and translate the current chat box"
             >
               <canvas id="livePreviewCanvas" class="ms-live-preview-canvas" aria-hidden="true"></canvas>
-              <span class="ms-live-preview-overlay" id="livePreviewBadge">Click to scan</span>
+              <span class="ms-live-preview-overlay" id="livePreviewBadge" aria-hidden="true">Click to scan</span>
             </button>
             <div class="ms-live-preview-meta">
-              <span>Live preview · 0 API calls until you scan</span>
+              <span id="livePreviewMetaText">Live preview · 0 API calls until you scan</span>
               <button id="adjustCropInlineBtn" class="ms-preview-crop-link desktop-only" type="button">Adjust crop</button>
             </div>
           </div>
@@ -310,7 +311,7 @@
           <div class="drawer-pane" id="pane-general">
             <div class="drawer-two-col">
               <div class="field">
-                <label for="pollIntervalSelect">Live check speed (unchanged frames are $0)</label>
+                <label for="pollIntervalSelect">Auto check speed (unchanged frames are $0)</label>
                 <select id="pollIntervalSelect">
                   <option value="400">Turbo (0.4s check)</option>
                   <option value="700" selected>Fast (0.7s check — Recommended)</option>
@@ -483,7 +484,7 @@
             <h2>Privacy and data handling</h2>
             <ul>
               <li><strong>Local processing:</strong> Screen capture, cropping, and change detection run locally in your browser. Raw video is never recorded or streamed to a server.</li>
-              <li><strong>What leaves your browser:</strong> Previewing your chat box is 100% local (0 translation requests). Only when you click Scan Chat (or enable Auto and new player chat appears), the cropped chat-box image (WebP/JPEG) and recent chat lines are sent over HTTPS through our Cloudflare proxy to Google's Gemini API, along with any reply text you translate.</li>
+              <li><strong>What leaves your browser:</strong> Previewing your chat box is 100% local (0 translation requests). Only when you click the preview or Scan Chat (or turn Auto on, which scans once and then watches for new player chat), the cropped chat-box image (WebP/JPEG) and recent chat lines are sent over HTTPS through our Cloudflare proxy to Google's Gemini API, along with any reply text you translate.</li>
               <li><strong>No storage or tracking by us:</strong> MapleChat runs no database, no chat logs, no analytics, and no tracking cookies. Your IP address is checked briefly in memory only for rate limiting.</li>
               <li><strong>API keys and local storage:</strong> Your crop box, language preferences, last 8 translated replies, and optional personal Gemini API key stay in your browser's <code>localStorage</code>. When set, your personal key is sent over HTTPS through our Cloudflare proxy solely to forward in the <code>x-goog-api-key</code> header to Google Gemini and is never logged or stored by us.</li>
               <li><strong>Google Gemini terms:</strong> Google's free-tier Gemini API may use submitted prompts and images to improve Google products and allow human reviewers to inspect them (paid API tiers do not train on your data). Avoid scanning private or sensitive chat, and check <a href="https://ai.google.dev/gemini-api/terms" target="_blank" rel="noopener noreferrer">Google's Gemini API Terms</a> for age and regional rules.</li>
