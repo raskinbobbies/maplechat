@@ -145,6 +145,7 @@ const el = {
   replyBtn: document.getElementById("replyBtn"),
   replyOutputRow: document.getElementById("replyOutputRow"),
   replyHistoryList: document.getElementById("replyHistoryList"),
+  clearRepliesBtn: document.getElementById("clearRepliesBtn"),
   video: document.getElementById("captureVideo"),
   workCanvas: document.getElementById("workCanvas"),
   stickToBottom: true,
@@ -1420,6 +1421,7 @@ function wireChatShellEvents(refs) {
   });
 
   refs.replyBtn.addEventListener("click", translateReply);
+  refs.clearRepliesBtn?.addEventListener("click", clearAllReplies);
   refs.replyInput.addEventListener("keydown", (evt) => {
     if (evt.key === "Enter" && !evt.isComposing && evt.keyCode !== 229) {
       evt.preventDefault();
@@ -1476,6 +1478,7 @@ async function togglePopOutOverlay() {
       replyBtn: clone.querySelector("#replyBtn"),
       replyOutputRow: clone.querySelector("#replyOutputRow"),
       replyHistoryList: clone.querySelector("#replyHistoryList"),
+      clearRepliesBtn: clone.querySelector("#clearRepliesBtn"),
       stickToBottom: true,
       isPip: true,
     };
@@ -1743,6 +1746,12 @@ function cancelReplyInFlight() {
     s.replyBtn.disabled = false;
     s.replyBtn.textContent = "Translate";
   }
+}
+
+function clearAllReplies() {
+  state.replyHistory = [];
+  saveReplyHistory();
+  renderReplyHistory();
 }
 
 function renderReplyHistory() {
