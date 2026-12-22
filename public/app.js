@@ -53,7 +53,7 @@ const state = {
   inFlight: false,
   timerId: null,
   backoffTimerId: null,
-  previewRafId: null,
+  previewLoopGen: 0,
   crop: loadCrop(),
   draftCrop: null,
   pollMs: Number(safeStorageGet(STORAGE_KEYS.pollMs, "700")) || 700,
@@ -89,6 +89,7 @@ const el = {
   toggleLiveBtn: document.getElementById("toggleLiveBtn"),
   toggleLiveLabel: document.getElementById("toggleLiveLabel"),
   scanOnceBtn: document.getElementById("scanOnceBtn"),
+  scanOnceLabel: document.getElementById("scanOnceLabel"),
   stopCaptureBtn: document.getElementById("stopCaptureBtn"),
   pipBtn: document.getElementById("pipBtn"),
   pipBtnLabel: document.getElementById("pipBtnLabel"),
@@ -113,6 +114,12 @@ const el = {
   pipToggleLiveBtn: document.getElementById("pipToggleLiveBtn"),
   pipScanOnceBtn: document.getElementById("pipScanOnceBtn"),
   pipStopBtn: document.getElementById("pipStopBtn"),
+  livePreviewWrap: document.getElementById("livePreviewWrap"),
+  livePreviewBtn: document.getElementById("livePreviewBtn"),
+  livePreviewCanvas: document.getElementById("livePreviewCanvas"),
+  livePreviewBadge: document.getElementById("livePreviewBadge"),
+  livePreviewMetaText: document.getElementById("livePreviewMetaText"),
+  adjustCropInlineBtn: document.getElementById("adjustCropInlineBtn"),
   showNoticesChk: document.getElementById("showNoticesChk"),
   alsoEnglishChk: document.getElementById("alsoEnglishChk"),
   clearChatBtn: document.getElementById("clearChatBtn"),
@@ -189,6 +196,7 @@ function saveCrop() {
   safeStorageSet(STORAGE_KEYS.crop, JSON.stringify(state.crop));
   updateCropOverlay();
   renderCroppedPreview();
+  renderLivePreview();
 }
 
 function hasSource() {
@@ -231,13 +239,15 @@ function updateEmptyMessage(shellRefs) {
   if (state.activeTab === "translated" && state.messages.length > 0) {
     shellRefs.emptyMsg.textContent = "No translated messages yet.";
   } else if (state.live) {
-    shellRefs.emptyMsg.textContent = "Live — waiting for new chat…";
+    shellRefs.emptyMsg.textContent = "Auto ON — waiting for new player chat…";
   } else if (state.stream) {
     shellRefs.emptyMsg.textContent = shellRefs.isPip
-      ? "Paused — click Start or Scan."
-      : "Paused — click Start Live or Scan Once.";
+      ? "Preview active (0 API calls) — click the preview or Scan to translate."
+      : "Preview active (0 API calls) — click the preview or Scan Chat to translate.";
   } else if (state.staticImage) {
-    shellRefs.emptyMsg.textContent = "Test image loaded — click Scan Once.";
+    shellRefs.emptyMsg.textContent = shellRefs.isPip
+      ? "Test screenshot loaded — click the preview or Scan."
+      : "Test screenshot loaded — click the preview or Scan Chat.";
   } else {
     shellRefs.emptyMsg.textContent = shellRefs.isPip
       ? "Click Watch to pick MapleStory Classic (Windowed or Borderless)."
@@ -249,23 +259,29 @@ function updateControlsUI() {
   const ready = hasSource();
   const watching = Boolean(state.stream);
 
-  // Topbar: Watch Window when disconnected; Start/Pause Live + Scan Once + ■ Stop Sharing when connected
+  // Topbar: Watch Window when disconnected; Scan Chat (primary) + Auto toggle + Stop Sharing when connected
   el.captureBtn.classList.toggle("hidden", watching);
-  el.toggleLiveBtn.classList.toggle("hidden", !watching);
   el.scanOnceBtn.classList.toggle("hidden", !ready);
+  el.toggleLiveBtn.classList.toggle("hidden", !watching);
   el.stopCaptureBtn.classList.toggle("hidden", !watching);
 
+  el.scanOnceBtn.disabled = !ready;
+  el.scanOnceBtn.setAttribute("aria-disabled", String(!ready || state.inFlight));
+  el.scanOnceBtn.setAttribute("aria-busy", String(state.inFlight));
+  if (el.scanOnceLabel) {
+    el.scanOnceLabel.textContent = state.inFlight ? "Scanning…" : "Scan Chat";
+  }
   el.toggleLiveBtn.disabled = !watching;
-  el.scanOnceBtn.disabled = !ready || state.inFlight;
   el.toggleLiveBtn.classList.toggle("live", state.live);
-  el.toggleLiveLabel.textContent = state.live ? "Pause Live" : "Start Live";
+  el.toggleLiveBtn.setAttribute("aria-pressed", String(state.live));
+  el.toggleLiveLabel.textContent = state.live ? "Auto: On" : "Auto: Off";
 
   const visualState = state.retrying
     ? "retrying"
     : state.live
       ? "live"
       : watching
-        ? "paused"
+        ? "ready"
         : state.staticImage
           ? "test"
           : "off";
@@ -273,16 +289,16 @@ function updateControlsUI() {
     visualState === "retrying"
       ? "RETRYING"
       : visualState === "live"
-        ? "LIVE"
-        : visualState === "paused"
-          ? "PAUSED"
+        ? "AUTO"
+        : visualState === "ready"
+          ? "READY"
           : visualState === "test"
             ? "TEST"
             : "OFF";
   const metricsStr = `${state.scanCount} scan${state.scanCount === 1 ? "" : "s"}`;
 
   for (const s of getAllShells()) {
-    s.chatShell.classList.remove("state-off", "state-paused", "state-live", "state-retrying", "state-test");
+    s.chatShell.classList.remove("state-off", "state-ready", "state-paused", "state-live", "state-retrying", "state-test");
     s.chatShell.classList.add(`state-${visualState}`);
     if (s.liveStatePill) {
       s.liveStatePill.className = `live-state-pill ${visualState}${state.inFlight ? " busy" : ""}`;
@@ -290,15 +306,41 @@ function updateControlsUI() {
       if (lbl) lbl.textContent = pillText;
     }
     s.pipCaptureBtn.classList.toggle("hidden", watching);
-    s.pipToggleLiveBtn.classList.toggle("hidden", !watching);
     s.pipScanOnceBtn.classList.toggle("hidden", !ready);
+    s.pipToggleLiveBtn.classList.toggle("hidden", !watching);
     s.pipStopBtn.classList.toggle("hidden", !watching);
 
+    s.pipScanOnceBtn.disabled = !ready;
+    s.pipScanOnceBtn.setAttribute("aria-disabled", String(!ready || state.inFlight));
+    s.pipScanOnceBtn.setAttribute("aria-busy", String(state.inFlight));
+    s.pipScanOnceBtn.textContent = state.inFlight ? "…" : "Scan";
     s.pipToggleLiveBtn.disabled = !watching;
-    s.pipScanOnceBtn.disabled = !ready || state.inFlight;
     s.pipToggleLiveBtn.classList.toggle("live", state.live);
-    s.pipToggleLiveBtn.classList.toggle("mini-btn-accent", !state.live);
-    s.pipToggleLiveBtn.textContent = state.live ? "Pause" : "Start";
+    s.pipToggleLiveBtn.setAttribute("aria-pressed", String(state.live));
+    s.pipToggleLiveBtn.textContent = "Auto";
+
+    if (s.livePreviewWrap) {
+      s.livePreviewWrap.classList.toggle("hidden", !ready);
+    }
+    if (s.livePreviewBtn) {
+      s.livePreviewBtn.disabled = !ready;
+      s.livePreviewBtn.setAttribute("aria-disabled", String(!ready || state.inFlight));
+      s.livePreviewBtn.setAttribute("aria-busy", String(state.inFlight));
+      s.livePreviewBtn.setAttribute(
+        "aria-label",
+        state.inFlight ? "Scanning chat box…" : "Click to scan chat box"
+      );
+      s.livePreviewBtn.classList.toggle("scanning", state.inFlight);
+    }
+    if (s.livePreviewBadge) {
+      s.livePreviewBadge.textContent = state.inFlight ? "Scanning…" : "Click to scan";
+    }
+    if (s.livePreviewMetaText) {
+      s.livePreviewMetaText.textContent = state.live
+        ? "Live preview · Auto-translating new player chat"
+        : "Live preview · 0 API calls until you scan";
+    }
+
     s.metricsText.textContent = metricsStr;
     updateEmptyMessage(s);
   }
@@ -456,13 +498,15 @@ async function startCapture(evt) {
   }
 
   if (state.stream !== stream) return;
-  setStatus("Connected — click Start Live or Scan Once");
+  setStatus("Preview ready — click Scan Chat or toggle Auto");
   updateControlsUI();
+  renderLivePreview();
   startPreviewLoop();
 }
 
 function stopCapture() {
   state.captureGen++;
+  state.previewLoopGen++;
   if (state.abortController) {
     state.abortController.abort();
     state.abortController = null;
@@ -476,10 +520,7 @@ function stopCapture() {
   }
   state.streamOwnerWin = null;
   el.video.srcObject = null;
-  if (state.previewRafId) {
-    cancelAnimationFrame(state.previewRafId);
-    state.previewRafId = null;
-  }
+  clearLivePreview();
   updateControlsUI();
 }
 
@@ -496,22 +537,22 @@ function setLive(on) {
   }
 
   if (state.live) {
-    setStatus("Live ON — watching player chat");
+    setStatus("Auto ON — watching player chat");
     scanFrame({ force: true, allowUpdate: state.pendingRelabel });
     if (state.live) {
       state.timerId = setInterval(() => scanFrame({ force: false }), state.pollMs);
     }
   } else if (state.stream) {
-    setStatus(state.inFlight ? "Paused (finishing current scan…)" : "Paused — window stays connected, 0 API calls");
+    setStatus(state.inFlight ? "Auto OFF (finishing current scan…)" : "Preview active — 0 API calls until you scan");
   }
   updateControlsUI();
 }
 
 // --- Full-resolution color-aware pixel diff (max-pooled to 96x32 so 1-2px text never washes out) ---
-function drawCroppedToCanvas(targetCanvas, maxWidth = 760) {
+function drawCroppedToCanvas(targetCanvas, maxWidth = 760, { readback = true, cropOverride = null } = {}) {
   const src = getSourceDimensions();
-  if (!src) return false;
-  const crop = getActiveCrop();
+  if (!src || !targetCanvas) return false;
+  const crop = cropOverride || getActiveCrop();
 
   const sx = Math.round(crop.x0 * src.width);
   const sy = Math.round(crop.y0 * src.height);
@@ -519,12 +560,53 @@ function drawCroppedToCanvas(targetCanvas, maxWidth = 760) {
   const sh = Math.max(16, Math.round((crop.y1 - crop.y0) * src.height));
 
   const scale = sw > maxWidth ? maxWidth / sw : 1;
-  targetCanvas.width = Math.round(sw * scale);
-  targetCanvas.height = Math.round(sh * scale);
+  const nextW = Math.max(16, Math.round(sw * scale));
+  const nextH = Math.max(16, Math.round(sh * scale));
+  if (targetCanvas.width !== nextW || targetCanvas.height !== nextH) {
+    targetCanvas.width = nextW;
+    targetCanvas.height = nextH;
+  }
 
-  const ctx = targetCanvas.getContext("2d", { willReadFrequently: true });
+  const ctx = readback
+    ? targetCanvas.getContext("2d", { willReadFrequently: true })
+    : targetCanvas.getContext("2d");
+  if (!ctx) return false;
+  ctx.clearRect(0, 0, targetCanvas.width, targetCanvas.height);
   ctx.drawImage(src.source, sx, sy, sw, sh, 0, 0, targetCanvas.width, targetCanvas.height);
   return true;
+}
+
+function renderLivePreview({ useDraft = false } = {}) {
+  if (!hasSource()) return;
+  const d = state.draftCrop;
+  const validDraft = d && d.x1 - d.x0 >= 0.05 && d.y1 - d.y0 >= 0.03 ? d : null;
+  const cropOverride = useDraft && validDraft ? validDraft : null;
+  const drewMain = drawCroppedToCanvas(el.livePreviewCanvas, 760, {
+    readback: false,
+    cropOverride,
+  });
+  if (!drewMain) return;
+  const pipCanvas = state.pipEls?.livePreviewCanvas;
+  if (pipCanvas && state.pipWindow && !state.pipWindow.closed) {
+    if (pipCanvas.width !== el.livePreviewCanvas.width || pipCanvas.height !== el.livePreviewCanvas.height) {
+      pipCanvas.width = el.livePreviewCanvas.width;
+      pipCanvas.height = el.livePreviewCanvas.height;
+    }
+    const pctx = pipCanvas.getContext("2d");
+    if (pctx) {
+      pctx.clearRect(0, 0, pipCanvas.width, pipCanvas.height);
+      pctx.drawImage(el.livePreviewCanvas, 0, 0);
+    }
+  }
+}
+
+function clearLivePreview() {
+  for (const s of getAllShells()) {
+    const c = s.livePreviewCanvas;
+    if (!c) continue;
+    const ctx = c.getContext("2d");
+    if (ctx) ctx.clearRect(0, 0, c.width, c.height);
+  }
 }
 
 /**
@@ -828,7 +910,7 @@ async function scanFrame({ force = false, allowUpdate = false } = {}) {
     state.parseErrorCount = 0;
     state.lastDiffSnap = currSnap;
     state.scanCount++;
-    // If a manual Scan Once succeeded during a live backoff, clear backoff and resume polling
+    // If a manual scan succeeded during an Auto backoff, clear backoff and resume polling
     if (state.live) {
       if (state.backoffTimerId) {
         clearTimeout(state.backoffTimerId);
@@ -842,7 +924,7 @@ async function scanFrame({ force = false, allowUpdate = false } = {}) {
     state.pendingRelabel = false;
     ingestMessages(data.messages || [], { allowUpdate: shouldUpdate });
     const nowLabel = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
-    setStatus(state.live ? `Live ON • ${nowLabel}` : `Scanned at ${nowLabel}`);
+    setStatus(state.live ? `Auto ON • ${nowLabel}` : `Scanned at ${nowLabel}`);
     updateControlsUI();
   } catch (err) {
     if (gen !== state.captureGen) return;
@@ -1125,17 +1207,30 @@ function drawPreviewFrame() {
 }
 
 function startPreviewLoop() {
-  if (state.previewRafId) cancelAnimationFrame(state.previewRafId);
+  const loopGen = ++state.previewLoopGen;
   let lastDraw = 0;
+
+  const scheduleNext = () => {
+    if (loopGen !== state.previewLoopGen || !state.stream) return;
+    const activeWin = state.pipWindow && !state.pipWindow.closed ? state.pipWindow : window;
+    activeWin.requestAnimationFrame(tick);
+  };
+
   const tick = (now) => {
-    if (!state.stream) return;
-    if (isSettingsOpen() && now - lastDraw > 250) {
-      drawPreviewFrame();
+    if (loopGen !== state.previewLoopGen || !state.stream) return;
+    const pipActive = Boolean(state.pipWindow && !state.pipWindow.closed);
+    const visible = pipActive || !document.hidden;
+    if (visible && now - lastDraw >= 200) {
+      renderLivePreview({ useDraft: Boolean(state.draftCrop) });
+      if (isSettingsOpen()) {
+        drawPreviewFrame();
+      }
       lastDraw = now;
     }
-    state.previewRafId = requestAnimationFrame(tick);
+    scheduleNext();
   };
-  state.previewRafId = requestAnimationFrame(tick);
+
+  scheduleNext();
 }
 
 function initCropDragging() {
@@ -1164,12 +1259,14 @@ function initCropDragging() {
       y1: Math.max(dragStart.y, curr.y),
     };
     updateCropOverlay();
+    renderLivePreview({ useDraft: true });
   });
 
   function cancelDrag() {
     dragStart = null;
     state.draftCrop = null;
     updateCropOverlay();
+    renderLivePreview();
   }
 
   el.previewWrap.addEventListener("pointercancel", cancelDrag);
@@ -1181,6 +1278,7 @@ function initCropDragging() {
     state.draftCrop = null;
     if (!finished || finished.x1 - finished.x0 < 0.05 || finished.y1 - finished.y0 < 0.03) {
       updateCropOverlay();
+      renderLivePreview();
     } else {
       state.tempCrop = null;
       state.crop = finished;
@@ -1243,6 +1341,8 @@ function wireChatShellEvents(refs) {
   refs.pipStopBtn.addEventListener("click", handleDisconnect);
   refs.pipToggleLiveBtn.addEventListener("click", () => setLive(!state.live));
   refs.pipScanOnceBtn.addEventListener("click", () => scanFrame({ force: true, allowUpdate: true }));
+  refs.livePreviewBtn?.addEventListener("click", () => scanFrame({ force: true, allowUpdate: true }));
+  refs.adjustCropInlineBtn?.addEventListener("click", () => openSettingsTab("crop"));
 
   refs.chatShell.querySelectorAll(".ms-tab").forEach((btn) => {
     btn.addEventListener("click", () => {
@@ -1319,6 +1419,12 @@ async function togglePopOutOverlay() {
       pipToggleLiveBtn: clone.querySelector("#pipToggleLiveBtn"),
       pipScanOnceBtn: clone.querySelector("#pipScanOnceBtn"),
       pipStopBtn: clone.querySelector("#pipStopBtn"),
+      livePreviewWrap: clone.querySelector("#livePreviewWrap"),
+      livePreviewBtn: clone.querySelector("#livePreviewBtn"),
+      livePreviewCanvas: clone.querySelector("#livePreviewCanvas"),
+      livePreviewBadge: clone.querySelector("#livePreviewBadge"),
+      livePreviewMetaText: clone.querySelector("#livePreviewMetaText"),
+      adjustCropInlineBtn: clone.querySelector("#adjustCropInlineBtn"),
       clearChatBtn: clone.querySelector("#clearChatBtn"),
       replyLangSelect: clone.querySelector("#replyLangSelect"),
       replyInput: clone.querySelector("#replyInput"),
@@ -1352,6 +1458,8 @@ async function togglePopOutOverlay() {
     updateControlsUI();
     renderChat();
     renderReplyHistory();
+    renderLivePreview();
+    if (state.stream) startPreviewLoop();
 
     pipWin.addEventListener("resize", () => pinToBottomIfSticky(pipRefs));
     pipWin.requestAnimationFrame(() => pinToBottomIfSticky(pipRefs));
@@ -1366,6 +1474,8 @@ async function togglePopOutOverlay() {
       if (state.stream && state.streamOwnerWin === pipWin) {
         stopCapture();
         setStatus("Stopped sharing (overlay closed)");
+      } else if (state.stream) {
+        startPreviewLoop();
       }
     });
   } catch (err) {
@@ -1493,7 +1603,8 @@ el.testImageInput.addEventListener("change", () => {
     state.lastDiffSnap = null;
     updateControlsUI();
     drawPreviewFrame();
-    setStatus(`Loaded screenshot (${img.naturalWidth}x${img.naturalHeight}) — click Scan Once`);
+    renderLivePreview();
+    setStatus(`Loaded screenshot (${img.naturalWidth}x${img.naturalHeight}) — click Scan Chat`);
   };
   img.onerror = () => {
     URL.revokeObjectURL(objUrl);
@@ -1769,6 +1880,19 @@ async function copyReplyText(btnEl, text) {
     btnEl.textContent = "Copy";
   }, 1600);
 }
+
+// Resume live preview immediately if video metadata arrives late or tab becomes visible
+el.video.addEventListener("resize", () => {
+  if (!state.stream) return;
+  updateControlsUI();
+  renderLivePreview();
+});
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden && state.stream) {
+    renderLivePreview();
+    startPreviewLoop();
+  }
+});
 
 // Init
 initIntroBanner();
