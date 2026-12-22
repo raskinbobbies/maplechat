@@ -1050,6 +1050,29 @@ body.pip-mode .desktop-only {
   border-top: 1px solid #352d44;
   max-height: 156px;
   overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: #6b7485 transparent;
+}
+
+.ms-chat-box::-webkit-scrollbar,
+.ms-reply-output::-webkit-scrollbar {
+  width: 6px;
+}
+
+.ms-chat-box::-webkit-scrollbar-track,
+.ms-reply-output::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.ms-chat-box::-webkit-scrollbar-thumb,
+.ms-reply-output::-webkit-scrollbar-thumb {
+  background: #6b7485;
+  border-radius: 999px;
+}
+
+.ms-chat-box::-webkit-scrollbar-thumb:hover,
+.ms-reply-output::-webkit-scrollbar-thumb:hover {
+  background: #8c96a8;
 }
 
 body.pip-mode .ms-reply-output {
