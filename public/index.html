@@ -70,23 +70,23 @@
             <span id="scanOnceLabel">Scan Chat</span>
           </button>
 
-          <button
-            id="toggleLiveBtn"
-            class="btn btn-toggle hidden"
-            type="button"
-            aria-pressed="false"
-            disabled
-            title="Auto-translate whenever new player chat appears"
-          >
-            <span class="toggle-dot" aria-hidden="true"></span>
-            <span id="toggleLiveLabel">Auto: Off</span>
-          </button>
+          <div class="mode-switch hidden" id="modeSwitch" role="group" aria-label="Capture mode">
+            <button class="mode-btn" type="button" data-mode="paused" aria-pressed="false" title="Keep window connected without preview or scanning (0 API calls)">
+              Paused
+            </button>
+            <button class="mode-btn" type="button" data-mode="live" aria-pressed="false" title="Real-time preview, scan only when you click (0 API calls)">
+              Live
+            </button>
+            <button class="mode-btn" type="button" data-mode="auto" aria-pressed="false" title="Real-time preview + automatic translation on new player chat">
+              Auto
+            </button>
+          </div>
 
           <button
             id="stopCaptureBtn"
             class="btn btn-danger-ghost hidden"
             type="button"
-            title="Stop sharing window (turn Auto off instead to keep the window connected)"
+            title="Stop sharing window (switch to Paused instead to keep the window connected)"
           >
             <svg class="ico" viewBox="0 0 16 16" width="12" height="12" fill="currentColor" aria-hidden="true">
               <rect x="3" y="3" width="10" height="10" rx="2" />
@@ -205,9 +205,11 @@
               <button id="pipScanOnceBtn" class="mini-btn mini-btn-accent pip-only hidden" type="button" aria-label="Scan chat" disabled title="Scan current chat box (1 API call)">
                 Scan
               </button>
-              <button id="pipToggleLiveBtn" class="mini-btn pip-only hidden" type="button" aria-pressed="false" disabled title="Auto-translate new player chat">
-                Auto
-              </button>
+              <div class="pip-mode-switch pip-only hidden" id="pipModeSwitch" role="group" aria-label="Capture mode">
+                <button class="pip-mode-btn" type="button" data-mode="paused" aria-pressed="false" title="Paused (no scan)">Pause</button>
+                <button class="pip-mode-btn" type="button" data-mode="live" aria-pressed="false" title="Live preview (manual scan)">Live</button>
+                <button class="pip-mode-btn" type="button" data-mode="auto" aria-pressed="false" title="Auto-translate new chat">Auto</button>
+              </div>
               <button id="pipStopBtn" class="mini-btn mini-btn-danger pip-only hidden" type="button" title="Stop sharing window">
                 <svg class="ico" viewBox="0 0 16 16" width="10" height="10" fill="currentColor" aria-hidden="true">
                   <rect x="3" y="3" width="10" height="10" rx="2" />

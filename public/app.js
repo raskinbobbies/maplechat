@@ -48,7 +48,8 @@ const state = {
   tempCrop: null,
   captureGen: 0,
   abortController: null,
-  live: false,
+  captureMode: "paused", // "paused" | "live" | "auto"
+  live: false, // true when captureMode === "auto"
   retrying: false,
   inFlight: false,
   timerId: null,
@@ -86,8 +87,7 @@ const el = {
   keyStatusBadge: document.getElementById("keyStatusBadge"),
   captureBtn: document.getElementById("captureBtn"),
   captureBtnLabel: document.getElementById("captureBtnLabel"),
-  toggleLiveBtn: document.getElementById("toggleLiveBtn"),
-  toggleLiveLabel: document.getElementById("toggleLiveLabel"),
+  modeSwitch: document.getElementById("modeSwitch"),
   scanOnceBtn: document.getElementById("scanOnceBtn"),
   scanOnceLabel: document.getElementById("scanOnceLabel"),
   stopCaptureBtn: document.getElementById("stopCaptureBtn"),
@@ -111,7 +111,7 @@ const el = {
   metricsText: document.getElementById("metricsText"),
   myLangSelect: document.getElementById("myLangSelect"),
   pipCaptureBtn: document.getElementById("pipCaptureBtn"),
-  pipToggleLiveBtn: document.getElementById("pipToggleLiveBtn"),
+  pipModeSwitch: document.getElementById("pipModeSwitch"),
   pipScanOnceBtn: document.getElementById("pipScanOnceBtn"),
   pipStopBtn: document.getElementById("pipStopBtn"),
   livePreviewWrap: document.getElementById("livePreviewWrap"),
@@ -238,12 +238,14 @@ function updateEmptyMessage(shellRefs) {
   if (!shellRefs.emptyMsg) return;
   if (state.activeTab === "translated" && state.messages.length > 0) {
     shellRefs.emptyMsg.textContent = "No translated messages yet.";
-  } else if (state.live) {
+  } else if (state.stream && state.captureMode === "auto") {
     shellRefs.emptyMsg.textContent = "Auto ON — waiting for new player chat…";
+  } else if (state.stream && state.captureMode === "paused") {
+    shellRefs.emptyMsg.textContent = "Paused — window connected, no scanning. Switch to Live or Auto.";
   } else if (state.stream) {
     shellRefs.emptyMsg.textContent = shellRefs.isPip
-      ? "Preview active (0 API calls) — click the preview or Scan to translate."
-      : "Preview active (0 API calls) — click the preview or Scan Chat to translate.";
+      ? "Live preview (0 API calls) — click the preview or Scan to translate."
+      : "Live preview (0 API calls) — click the preview or Scan Chat to translate.";
   } else if (state.staticImage) {
     shellRefs.emptyMsg.textContent = shellRefs.isPip
       ? "Test screenshot loaded — click the preview or Scan."
@@ -258,43 +260,50 @@ function updateEmptyMessage(shellRefs) {
 function updateControlsUI() {
   const ready = hasSource();
   const watching = Boolean(state.stream);
+  const isPaused = watching && state.captureMode === "paused";
+  const canScan = ready && !isPaused;
 
-  // Topbar: Watch Window when disconnected; Scan Chat (primary) + Auto toggle + Stop Sharing when connected
+  // Topbar: Watch Window when disconnected; Scan Chat + [Paused|Live|Auto] + Stop Sharing when connected
   el.captureBtn.classList.toggle("hidden", watching);
   el.scanOnceBtn.classList.toggle("hidden", !ready);
-  el.toggleLiveBtn.classList.toggle("hidden", !watching);
+  el.modeSwitch?.classList.toggle("hidden", !watching);
   el.stopCaptureBtn.classList.toggle("hidden", !watching);
 
-  el.scanOnceBtn.disabled = !ready;
-  el.scanOnceBtn.setAttribute("aria-disabled", String(!ready || state.inFlight));
+  el.scanOnceBtn.disabled = !canScan;
+  el.scanOnceBtn.setAttribute("aria-disabled", String(!canScan || state.inFlight));
   el.scanOnceBtn.setAttribute("aria-busy", String(state.inFlight));
   if (el.scanOnceLabel) {
     el.scanOnceLabel.textContent = state.inFlight ? "Scanning…" : "Scan Chat";
   }
-  el.toggleLiveBtn.disabled = !watching;
-  el.toggleLiveBtn.classList.toggle("live", state.live);
-  el.toggleLiveBtn.setAttribute("aria-pressed", String(state.live));
-  el.toggleLiveLabel.textContent = state.live ? "Auto: On" : "Auto: Off";
+  el.modeSwitch?.querySelectorAll("[data-mode]").forEach((btn) => {
+    const active = watching && btn.dataset.mode === state.captureMode;
+    btn.classList.toggle("active", active);
+    btn.setAttribute("aria-pressed", String(active));
+  });
 
   const visualState = state.retrying
     ? "retrying"
-    : state.live
-      ? "live"
-      : watching
-        ? "ready"
-        : state.staticImage
-          ? "test"
-          : "off";
+    : watching
+      ? state.captureMode === "auto"
+        ? "live"
+        : state.captureMode === "paused"
+          ? "paused"
+          : "ready"
+      : state.staticImage
+        ? "test"
+        : "off";
   const pillText =
     visualState === "retrying"
       ? "RETRYING"
       : visualState === "live"
         ? "AUTO"
-        : visualState === "ready"
-          ? "READY"
-          : visualState === "test"
-            ? "TEST"
-            : "OFF";
+        : visualState === "paused"
+          ? "PAUSED"
+          : visualState === "ready"
+            ? "LIVE"
+            : visualState === "test"
+              ? "TEST"
+              : "OFF";
   const metricsStr = `${state.scanCount} scan${state.scanCount === 1 ? "" : "s"}`;
 
   for (const s of getAllShells()) {
@@ -307,38 +316,49 @@ function updateControlsUI() {
     }
     s.pipCaptureBtn.classList.toggle("hidden", watching);
     s.pipScanOnceBtn.classList.toggle("hidden", !ready);
-    s.pipToggleLiveBtn.classList.toggle("hidden", !watching);
+    s.pipModeSwitch?.classList.toggle("hidden", !watching);
     s.pipStopBtn.classList.toggle("hidden", !watching);
 
-    s.pipScanOnceBtn.disabled = !ready;
-    s.pipScanOnceBtn.setAttribute("aria-disabled", String(!ready || state.inFlight));
+    s.pipScanOnceBtn.disabled = !canScan;
+    s.pipScanOnceBtn.setAttribute("aria-disabled", String(!canScan || state.inFlight));
     s.pipScanOnceBtn.setAttribute("aria-busy", String(state.inFlight));
     s.pipScanOnceBtn.textContent = state.inFlight ? "…" : "Scan";
-    s.pipToggleLiveBtn.disabled = !watching;
-    s.pipToggleLiveBtn.classList.toggle("live", state.live);
-    s.pipToggleLiveBtn.setAttribute("aria-pressed", String(state.live));
-    s.pipToggleLiveBtn.textContent = "Auto";
+    s.pipModeSwitch?.querySelectorAll("[data-mode]").forEach((btn) => {
+      const active = watching && btn.dataset.mode === state.captureMode;
+      btn.classList.toggle("active", active);
+      btn.setAttribute("aria-pressed", String(active));
+    });
 
     if (s.livePreviewWrap) {
       s.livePreviewWrap.classList.toggle("hidden", !ready);
     }
     if (s.livePreviewBtn) {
-      s.livePreviewBtn.disabled = !ready;
-      s.livePreviewBtn.setAttribute("aria-disabled", String(!ready || state.inFlight));
+      s.livePreviewBtn.disabled = !canScan;
+      s.livePreviewBtn.setAttribute("aria-disabled", String(!canScan || state.inFlight));
       s.livePreviewBtn.setAttribute("aria-busy", String(state.inFlight));
       s.livePreviewBtn.setAttribute(
         "aria-label",
-        state.inFlight ? "Scanning chat box…" : "Click to scan chat box"
+        isPaused
+          ? "Preview paused"
+          : state.inFlight
+            ? "Scanning chat box…"
+            : "Click to scan chat box"
       );
       s.livePreviewBtn.classList.toggle("scanning", state.inFlight);
     }
     if (s.livePreviewBadge) {
-      s.livePreviewBadge.textContent = state.inFlight ? "Scanning…" : "Click to scan";
+      s.livePreviewBadge.textContent = isPaused
+        ? "Paused"
+        : state.inFlight
+          ? "Scanning…"
+          : "Click to scan";
     }
     if (s.livePreviewMetaText) {
-      s.livePreviewMetaText.textContent = state.live
-        ? "Live preview · Auto-translating new player chat"
-        : "Live preview · 0 API calls until you scan";
+      s.livePreviewMetaText.textContent = isPaused
+        ? "Paused · window connected, 0 API calls"
+        : state.captureMode === "auto"
+          ? "Live preview · Auto-translating new player chat"
+          : "Live preview · 0 API calls until you scan";
     }
 
     s.metricsText.textContent = metricsStr;
@@ -434,7 +454,7 @@ async function startCapture(evt) {
     stream = await mediaDevices.getDisplayMedia({
       video: {
         displaySurface: "window",
-        frameRate: { ideal: 5, max: 15 },
+        frameRate: { ideal: 30, max: 60 },
         cursor: "never",
       },
       audio: false,
@@ -498,10 +518,7 @@ async function startCapture(evt) {
   }
 
   if (state.stream !== stream) return;
-  setStatus("Preview ready — click Scan Chat or toggle Auto");
-  updateControlsUI();
-  renderLivePreview();
-  startPreviewLoop();
+  setCaptureMode("live");
 }
 
 function stopCapture() {
@@ -513,7 +530,16 @@ function stopCapture() {
   }
   state.inFlight = false;
   state.retrying = false;
-  setLive(false);
+  state.captureMode = "paused";
+  state.live = false;
+  if (state.timerId) {
+    clearInterval(state.timerId);
+    state.timerId = null;
+  }
+  if (state.backoffTimerId) {
+    clearTimeout(state.backoffTimerId);
+    state.backoffTimerId = null;
+  }
   if (state.stream) {
     state.stream.getTracks().forEach((t) => t.stop());
     state.stream = null;
@@ -524,8 +550,16 @@ function stopCapture() {
   updateControlsUI();
 }
 
-function setLive(on) {
-  state.live = Boolean(on && state.stream);
+function setCaptureMode(mode) {
+  if (!state.stream) {
+    state.captureMode = "paused";
+    state.live = false;
+    updateControlsUI();
+    return;
+  }
+  const next = mode === "paused" || mode === "auto" ? mode : "live";
+  state.captureMode = next;
+  state.live = next === "auto";
   state.retrying = false;
   if (state.timerId) {
     clearInterval(state.timerId);
@@ -536,16 +570,27 @@ function setLive(on) {
     state.backoffTimerId = null;
   }
 
-  if (state.live) {
+  if (next === "paused") {
+    state.previewLoopGen++;
+    setStatus("Paused — window connected, 0 API calls");
+  } else if (next === "live") {
+    setStatus("Live preview — click Scan Chat to translate");
+    renderLivePreview();
+    startPreviewLoop();
+  } else if (next === "auto") {
     setStatus("Auto ON — watching player chat");
+    renderLivePreview();
+    startPreviewLoop();
     scanFrame({ force: true, allowUpdate: state.pendingRelabel });
     if (state.live) {
       state.timerId = setInterval(() => scanFrame({ force: false }), state.pollMs);
     }
-  } else if (state.stream) {
-    setStatus(state.inFlight ? "Auto OFF (finishing current scan…)" : "Preview active — 0 API calls until you scan");
   }
   updateControlsUI();
+}
+
+function setLive(on) {
+  setCaptureMode(on ? "auto" : "live");
 }
 
 // --- Full-resolution color-aware pixel diff (max-pooled to 96x32 so 1-2px text never washes out) ---
@@ -822,6 +867,7 @@ async function scanFrame({ force = false, allowUpdate = false } = {}) {
     }
   }
   if (!hasSource() || state.inFlight) return;
+  if (state.stream && state.captureMode === "paused") return;
   if (!force && !state.live) return;
   if (!force && Date.now() - state.lastScanAt < MIN_LIVE_SCAN_GAP_MS) return;
   if (!state.customApiKey && !state.hasServerKey) {
@@ -1208,24 +1254,24 @@ function drawPreviewFrame() {
 
 function startPreviewLoop() {
   const loopGen = ++state.previewLoopGen;
-  let lastDraw = 0;
+  let lastSettingsDraw = 0;
 
   const scheduleNext = () => {
-    if (loopGen !== state.previewLoopGen || !state.stream) return;
+    if (loopGen !== state.previewLoopGen || !state.stream || state.captureMode === "paused") return;
     const activeWin = state.pipWindow && !state.pipWindow.closed ? state.pipWindow : window;
     activeWin.requestAnimationFrame(tick);
   };
 
   const tick = (now) => {
-    if (loopGen !== state.previewLoopGen || !state.stream) return;
+    if (loopGen !== state.previewLoopGen || !state.stream || state.captureMode === "paused") return;
     const pipActive = Boolean(state.pipWindow && !state.pipWindow.closed);
     const visible = pipActive || !document.hidden;
-    if (visible && now - lastDraw >= 200) {
+    if (visible) {
       renderLivePreview({ useDraft: Boolean(state.draftCrop) });
-      if (isSettingsOpen()) {
+      if (isSettingsOpen() && now - lastSettingsDraw >= 250) {
         drawPreviewFrame();
+        lastSettingsDraw = now;
       }
-      lastDraw = now;
     }
     scheduleNext();
   };
@@ -1339,7 +1385,9 @@ function wireChatShellEvents(refs) {
 
   refs.pipCaptureBtn.addEventListener("click", startCapture);
   refs.pipStopBtn.addEventListener("click", handleDisconnect);
-  refs.pipToggleLiveBtn.addEventListener("click", () => setLive(!state.live));
+  refs.pipModeSwitch?.querySelectorAll("[data-mode]").forEach((btn) => {
+    btn.addEventListener("click", () => setCaptureMode(btn.dataset.mode));
+  });
   refs.pipScanOnceBtn.addEventListener("click", () => scanFrame({ force: true, allowUpdate: true }));
   refs.livePreviewBtn?.addEventListener("click", () => scanFrame({ force: true, allowUpdate: true }));
   refs.adjustCropInlineBtn?.addEventListener("click", () => openSettingsTab("crop"));
@@ -1416,7 +1464,7 @@ async function togglePopOutOverlay() {
       metricsText: clone.querySelector("#metricsText"),
       myLangSelect: clone.querySelector("#myLangSelect"),
       pipCaptureBtn: clone.querySelector("#pipCaptureBtn"),
-      pipToggleLiveBtn: clone.querySelector("#pipToggleLiveBtn"),
+      pipModeSwitch: clone.querySelector("#pipModeSwitch"),
       pipScanOnceBtn: clone.querySelector("#pipScanOnceBtn"),
       pipStopBtn: clone.querySelector("#pipStopBtn"),
       livePreviewWrap: clone.querySelector("#livePreviewWrap"),
@@ -1500,7 +1548,9 @@ function handleClearChat() {
 
 el.captureBtn.addEventListener("click", startCapture);
 el.stopCaptureBtn.addEventListener("click", handleDisconnect);
-el.toggleLiveBtn.addEventListener("click", () => setLive(!state.live));
+el.modeSwitch?.querySelectorAll("[data-mode]").forEach((btn) => {
+  btn.addEventListener("click", () => setCaptureMode(btn.dataset.mode));
+});
 el.scanOnceBtn.addEventListener("click", () => scanFrame({ force: true, allowUpdate: true }));
 el.pipBtn.addEventListener("click", togglePopOutOverlay);
 

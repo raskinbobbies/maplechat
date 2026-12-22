@@ -223,6 +223,92 @@ a:focus-visible {
   border-color: #e89e95;
 }
 
+/* 3-way segmented capture mode control (Paused | Live | Auto) */
+.mode-switch {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  border-radius: 9px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface-subtle);
+  gap: 2px;
+}
+
+.mode-btn {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  padding: 5px 10px;
+  border-radius: 7px;
+  cursor: pointer;
+  transition: background 0.14s ease, color 0.14s ease;
+}
+
+.mode-btn:hover:not(:disabled) {
+  color: var(--text);
+}
+
+.mode-btn.active[data-mode="paused"] {
+  background: #fef3c7;
+  color: #92400e;
+}
+
+.mode-btn.active[data-mode="live"] {
+  background: #e0f2fe;
+  color: #0369a1;
+}
+
+.mode-btn.active[data-mode="auto"] {
+  background: #dcfce7;
+  color: #15803d;
+}
+
+.pip-mode-switch {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px;
+  border-radius: 3px;
+  border: 1px solid #4a5263;
+  background: #1a1e28;
+  gap: 1px;
+}
+
+.pip-mode-btn {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: #a6b0c3;
+  font: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 6px;
+  border-radius: 2px;
+  cursor: pointer;
+}
+
+.pip-mode-btn:hover {
+  color: #ffffff;
+}
+
+.pip-mode-btn.active[data-mode="paused"] {
+  background: rgba(245, 158, 11, 0.25);
+  color: #fcd34d;
+}
+
+.pip-mode-btn.active[data-mode="live"] {
+  background: rgba(56, 189, 248, 0.25);
+  color: #7dd3fc;
+}
+
+.pip-mode-btn.active[data-mode="auto"] {
+  background: rgba(22, 163, 74, 0.35);
+  color: #86efac;
+}
+
 /* Secondary neutral toggle while Auto OFF -> turns fresh sage-green when Auto ON */
 .btn-toggle {
   background: var(--surface);
