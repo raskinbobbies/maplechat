@@ -54,6 +54,9 @@ const state = {
   live: false, // true when captureMode === "auto"
   retrying: false,
   inFlight: false,
+  ocrInFlight: false,
+  ocrWorker: null,
+  ocrLoadPromise: null,
   timerId: null,
   backoffTimerId: null,
   hiddenAutoTimerId: null,
@@ -93,6 +96,8 @@ const el = {
   modeSwitch: document.getElementById("modeSwitch"),
   scanOnceBtn: document.getElementById("scanOnceBtn"),
   scanOnceLabel: document.getElementById("scanOnceLabel"),
+  ocrReadBtn: document.getElementById("ocrReadBtn"),
+  ocrReadLabel: document.getElementById("ocrReadLabel"),
   stopCaptureBtn: document.getElementById("stopCaptureBtn"),
   pipBtn: document.getElementById("pipBtn"),
   pipBtnLabel: document.getElementById("pipBtnLabel"),
@@ -116,6 +121,7 @@ const el = {
   pipCaptureBtn: document.getElementById("pipCaptureBtn"),
   pipModeSwitch: document.getElementById("pipModeSwitch"),
   pipScanOnceBtn: document.getElementById("pipScanOnceBtn"),
+  pipOcrReadBtn: document.getElementById("pipOcrReadBtn"),
   pipStopBtn: document.getElementById("pipStopBtn"),
   autoBanner: document.getElementById("autoBanner"),
   pauseAutoBannerBtn: document.getElementById("pauseAutoBannerBtn"),
@@ -271,6 +277,7 @@ function updateControlsUI() {
   // Topbar: Watch Window when disconnected; Scan Chat + [Paused|Live|Auto] + Stop Sharing when connected
   el.captureBtn.classList.toggle("hidden", watching);
   el.scanOnceBtn.classList.toggle("hidden", !ready);
+  el.ocrReadBtn?.classList.toggle("hidden", !ready);
   el.modeSwitch?.classList.toggle("hidden", !watching);
   el.stopCaptureBtn.classList.toggle("hidden", !watching);
 
@@ -279,6 +286,14 @@ function updateControlsUI() {
   el.scanOnceBtn.setAttribute("aria-busy", String(state.inFlight));
   if (el.scanOnceLabel) {
     el.scanOnceLabel.textContent = state.inFlight ? "Scanning…" : "Scan Chat";
+  }
+  if (el.ocrReadBtn) {
+    el.ocrReadBtn.disabled = !canScan;
+    el.ocrReadBtn.setAttribute("aria-disabled", String(!canScan || state.ocrInFlight));
+    el.ocrReadBtn.setAttribute("aria-busy", String(state.ocrInFlight));
+  }
+  if (el.ocrReadLabel) {
+    el.ocrReadLabel.textContent = state.ocrInFlight ? "Reading…" : "Read Text";
   }
   el.modeSwitch?.querySelectorAll("[data-mode]").forEach((btn) => {
     const active = watching && btn.dataset.mode === state.captureMode;
@@ -321,6 +336,7 @@ function updateControlsUI() {
     }
     s.pipCaptureBtn.classList.toggle("hidden", watching);
     s.pipScanOnceBtn.classList.toggle("hidden", !ready);
+    s.pipOcrReadBtn?.classList.toggle("hidden", !ready);
     s.pipModeSwitch?.classList.toggle("hidden", !watching);
     s.pipStopBtn.classList.toggle("hidden", !watching);
 
@@ -328,6 +344,12 @@ function updateControlsUI() {
     s.pipScanOnceBtn.setAttribute("aria-disabled", String(!canScan || state.inFlight));
     s.pipScanOnceBtn.setAttribute("aria-busy", String(state.inFlight));
     s.pipScanOnceBtn.textContent = state.inFlight ? "…" : "Scan";
+    if (s.pipOcrReadBtn) {
+      s.pipOcrReadBtn.disabled = !canScan;
+      s.pipOcrReadBtn.setAttribute("aria-disabled", String(!canScan || state.ocrInFlight));
+      s.pipOcrReadBtn.setAttribute("aria-busy", String(state.ocrInFlight));
+      s.pipOcrReadBtn.textContent = state.ocrInFlight ? "…" : "Text";
+    }
     s.pipModeSwitch?.querySelectorAll("[data-mode]").forEach((btn) => {
       const active = watching && btn.dataset.mode === state.captureMode;
       btn.classList.toggle("active", active);
@@ -907,6 +929,7 @@ async function scanFrame({ force = false, allowUpdate = false } = {}) {
   try {
     const image = encodeCrispImage(el.workCanvas);
     const recentLines = state.messages
+      .filter((m) => !m.isOcr)
       .slice(-5)
       .map((m) => `${m.sender ? m.sender + ": " : ""}${m.original}${m.translation ? " => " + m.translation : ""}`);
 
@@ -1172,6 +1195,20 @@ function renderChatInto(shellRefs, visible) {
       compactLine.appendChild(compactPill);
       compactLine.appendChild(doc.createTextNode(`${ts}${sender}${m.translation}`));
       row.appendChild(compactLine);
+    } else if (m.isOcr) {
+      row.classList.add("ms-line-ocr");
+      const textSpan = doc.createElement("span");
+      textSpan.className = "ms-line-ocr-text";
+      textSpan.textContent = `${ts}${sender}${m.original}`;
+      row.appendChild(textSpan);
+
+      const copyBtn = doc.createElement("button");
+      copyBtn.type = "button";
+      copyBtn.className = "mini-btn ms-line-copy-btn";
+      copyBtn.textContent = "Copy";
+      copyBtn.title = "Copy text";
+      copyBtn.addEventListener("click", () => copyReplyText(copyBtn, m.original));
+      row.appendChild(copyBtn);
     } else {
       row.textContent = `${ts}${sender}${m.original}`;
     }
@@ -1383,6 +1420,7 @@ function wireChatShellEvents(refs) {
     btn.addEventListener("click", () => setCaptureMode(btn.dataset.mode));
   });
   refs.pipScanOnceBtn.addEventListener("click", () => scanFrame({ force: true, allowUpdate: true }));
+  refs.pipOcrReadBtn?.addEventListener("click", readTextLocally);
   refs.livePreviewBtn?.addEventListener("click", () => scanFrame({ force: true, allowUpdate: true }));
   refs.adjustCropInlineBtn?.addEventListener("click", () => openSettingsTab("crop"));
   refs.pauseAutoBannerBtn?.addEventListener("click", () => setCaptureMode("paused"));
@@ -1461,6 +1499,7 @@ async function togglePopOutOverlay() {
       pipCaptureBtn: clone.querySelector("#pipCaptureBtn"),
       pipModeSwitch: clone.querySelector("#pipModeSwitch"),
       pipScanOnceBtn: clone.querySelector("#pipScanOnceBtn"),
+      pipOcrReadBtn: clone.querySelector("#pipOcrReadBtn"),
       pipStopBtn: clone.querySelector("#pipStopBtn"),
       autoBanner: clone.querySelector("#autoBanner"),
       pauseAutoBannerBtn: clone.querySelector("#pauseAutoBannerBtn"),
@@ -1552,6 +1591,7 @@ el.modeSwitch?.querySelectorAll("[data-mode]").forEach((btn) => {
   btn.addEventListener("click", () => setCaptureMode(btn.dataset.mode));
 });
 el.scanOnceBtn.addEventListener("click", () => scanFrame({ force: true, allowUpdate: true }));
+el.ocrReadBtn?.addEventListener("click", readTextLocally);
 el.pipBtn.addEventListener("click", togglePopOutOverlay);
 
 wireChatShellEvents(el);
@@ -1916,6 +1956,132 @@ async function copyReplyText(btnEl, text) {
   setTimeout(() => {
     btnEl.textContent = "Copy";
   }, 1600);
+}
+
+// --- 100% Free Local Browser OCR (Tesseract.js — 0 Gemini API calls) ---
+function loadTesseractScript() {
+  if (window.Tesseract) return Promise.resolve(window.Tesseract);
+  if (state.ocrLoadPromise) return state.ocrLoadPromise;
+  state.ocrLoadPromise = new Promise((resolve, reject) => {
+    const script = document.createElement("script");
+    script.src = "https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js";
+    script.async = true;
+    script.onload = () => {
+      if (window.Tesseract) resolve(window.Tesseract);
+      else reject(new Error("OCR library loaded without Tesseract global"));
+    };
+    script.onerror = () => {
+      state.ocrLoadPromise = null;
+      reject(new Error("Could not load local OCR library"));
+    };
+    document.head.appendChild(script);
+  });
+  return state.ocrLoadPromise;
+}
+
+async function getOcrWorker() {
+  if (state.ocrWorker) return state.ocrWorker;
+  const Tesseract = await loadTesseractScript();
+  const worker = await Tesseract.createWorker("eng");
+  state.ocrWorker = worker;
+  return worker;
+}
+
+function buildOcrCanvas() {
+  const src = getSourceDimensions();
+  if (!src) return null;
+  const crop = getActiveCrop();
+  const sx = Math.round(crop.x0 * src.width);
+  const sy = Math.round(crop.y0 * src.height);
+  const sw = Math.max(16, Math.round((crop.x1 - crop.x0) * src.width));
+  const sh = Math.max(16, Math.round((crop.y1 - crop.y0) * src.height));
+
+  // Upscale 2.5x with crisp nearest-neighbor edges, then threshold bright MapleStory text to black-on-white
+  const scale = Math.min(2.5, 1800 / sw);
+  const w = Math.max(32, Math.round(sw * scale));
+  const h = Math.max(32, Math.round(sh * scale));
+
+  const c = document.createElement("canvas");
+  c.width = w;
+  c.height = h;
+  const ctx = c.getContext("2d", { willReadFrequently: true });
+  if (!ctx) return null;
+  ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(src.source, sx, sy, sw, sh, 0, 0, w, h);
+
+  const imgData = ctx.getImageData(0, 0, w, h);
+  const d = imgData.data;
+  for (let i = 0; i < d.length; i += 4) {
+    const mx = Math.max(d[i], d[i + 1], d[i + 2]);
+    const v = mx >= 155 ? 0 : 255;
+    d[i] = v;
+    d[i + 1] = v;
+    d[i + 2] = v;
+    d[i + 3] = 255;
+  }
+  ctx.putImageData(imgData, 0, 0);
+  return c;
+}
+
+async function readTextLocally() {
+  if (!hasSource() || state.ocrInFlight) return;
+  if (state.stream && state.captureMode === "paused") return;
+
+  state.ocrInFlight = true;
+  updateControlsUI();
+  setStatus(state.ocrWorker ? "Reading text locally…" : "Loading local OCR (first time only)…");
+
+  try {
+    const ocrCanvas = buildOcrCanvas();
+    if (!ocrCanvas) return;
+    const worker = await getOcrWorker();
+    const { data } = await worker.recognize(ocrCanvas);
+    const rawLines = (data?.text || "")
+      .split(/\r?\n/)
+      .map((l) => l.replace(/\s+/g, " ").trim())
+      .filter((l) => l.length >= 2);
+
+    if (!rawLines.length) {
+      setStatus("No readable text found in preview", true);
+      return;
+    }
+
+    const parsed = rawLines.map((line) => {
+      const m = line.match(/^\[?(\d{1,2}:\d{2})\]?\s+([^:>]{1,20})\s*(?::|>>)\s*(.+)$/);
+      if (m) {
+        return {
+          timestamp: m[1],
+          sender: m[2].trim(),
+          channel: "white",
+          original: m[3].trim(),
+          lang: "OCR",
+          isEnglish: true,
+          isNotice: false,
+          isOcr: true,
+          translation: "",
+        };
+      }
+      return {
+        timestamp: "",
+        sender: "",
+        channel: "white",
+        original: line,
+        lang: "OCR",
+        isEnglish: true,
+        isNotice: false,
+        isOcr: true,
+        translation: "",
+      };
+    });
+
+    ingestMessages(parsed, { allowUpdate: true });
+    setStatus(`Read ${parsed.length} line${parsed.length === 1 ? "" : "s"} locally (0 API calls)`);
+  } catch (err) {
+    setStatus(`Local OCR error: ${err.message}`, true);
+  } finally {
+    state.ocrInFlight = false;
+    updateControlsUI();
+  }
 }
 
 // Auto-pause Auto mode if neither the main tab nor the PiP overlay is visible for 5s
