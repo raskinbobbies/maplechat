@@ -985,29 +985,6 @@ body.pip-mode .desktop-only {
   color: #cbd5e1;
 }
 
-.ms-line-ocr {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.ms-line-ocr-text {
-  min-width: 0;
-  word-break: break-word;
-}
-
-.ms-line-copy-btn {
-  flex-shrink: 0;
-  padding: 1px 6px;
-  font-size: 10.5px;
-  opacity: 0.78;
-}
-
-.ms-line-copy-btn:hover {
-  opacity: 1;
-}
-
 .ms-translation-compact {
   display: none;
 }

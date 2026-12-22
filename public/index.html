@@ -70,16 +70,6 @@
             <span id="scanOnceLabel">Scan Chat</span>
           </button>
 
-          <button
-            id="ocrReadBtn"
-            class="btn btn-secondary hidden"
-            type="button"
-            disabled
-            title="Read chat text locally in browser without translating (0 API calls)"
-          >
-            <span id="ocrReadLabel">Read Text</span>
-          </button>
-
           <div class="mode-switch hidden" id="modeSwitch" role="group" aria-label="Capture mode">
             <button class="mode-btn" type="button" data-mode="paused" aria-pressed="false" title="Keep window connected without preview or scanning (0 API calls)">
               Paused
@@ -214,9 +204,6 @@
               </button>
               <button id="pipScanOnceBtn" class="mini-btn mini-btn-accent pip-only hidden" type="button" aria-label="Scan chat" disabled title="Scan current chat box (1 API call)">
                 Scan
-              </button>
-              <button id="pipOcrReadBtn" class="mini-btn pip-only hidden" type="button" aria-label="Read chat text locally" disabled title="Read chat text locally without translating (0 API calls)">
-                Text
               </button>
               <div class="pip-mode-switch pip-only hidden" id="pipModeSwitch" role="group" aria-label="Capture mode">
                 <button class="pip-mode-btn" type="button" data-mode="paused" aria-pressed="false" title="Paused (no scan)">Pause</button>
@@ -507,7 +494,7 @@
 
             <h2>Privacy and data handling</h2>
             <ul>
-              <li><strong>100% browser-only, no backend server:</strong> Screen capture, cropping, change detection, live preview, and optional <strong>Read Text</strong> local OCR (powered by Tesseract.js, which caches public English OCR data from jsDelivr CDN on first use) all run locally in your browser with 0 Gemini API calls. Raw video is never recorded or streamed to any server.</li>
+              <li><strong>100% browser-only, no backend server:</strong> Screen capture, cropping, change detection, and live preview all run locally in your browser. Raw video is never recorded or streamed to any server.</li>
               <li><strong>Direct to Google Gemini:</strong> Previewing your chat box is 100% local (0 requests). Chat scans run only when you click the preview or Scan Chat, or when Auto is on (which scans once and then watches for new player chat), sending the cropped chat-box image (WebP/JPEG) and recent chat lines directly from your browser over HTTPS to Google's Gemini API. Independently, clicking Translate in the reply bar sends your reply text and recent chat context directly to Google's Gemini API.</li>
               <li><strong>No server, storage, or tracking:</strong> MapleChat is a static website with no backend proxy, no database, no chat logs, no analytics, and no tracking cookies. Your API key and chat screenshots never touch any server of ours.</li>
               <li><strong>API keys and local storage:</strong> Your crop box, language preferences, last 8 translated replies, and personal Gemini API key stay strictly in your browser's <code>localStorage</code> and are sent only in the <code>x-goog-api-key</code> header directly to <code>generativelanguage.googleapis.com</code>.</li>
