@@ -13,21 +13,20 @@ MapleStory Classic only renders basic ASCII and Korean Hangul, so players type C
 - **Reply translator + history:** type in your language, get pasteable ASCII or Hangul, and keep your last 8 translated replies with one-click **Copy** buttons.
 - **Floating overlay:** pop out the chat box into an always-on-top Document Picture-in-Picture window (Chrome, Edge, Brave).
 - **Color-aware diffing:** skips yellow `[Notice]` and salmon system lines so API calls only fire when player chat changes.
-- **Bring your own key (optional):** works with a shared Gemini key or your own free Google AI Studio key (`gemini-3.5-flash-lite`) stored only in your browser's `localStorage`.
+- **Bring your own free key:** runs 100% client-side with your own free Google AI Studio key (`gemini-3.5-flash-lite`) stored only in your browser's `localStorage` and sent directly to Google Gemini.
 
 ## Safety & privacy
 
-- Runs entirely in the browser with no download or executable.
+- Runs 100% in the browser as a static site — no download, no executable, and no backend proxy server.
 - Uses standard browser screen capture (the same API as Discord screen share). It does not hook into, inject into, or read memory from the game client.
-- Previewing your chat box is 100% local (0 translation requests). Chat scans run only when you click the preview or Scan Chat, or when Auto is on (which scans once and then watches for new player chat), sending the cropped chat-box image (WebP/JPEG) and recent chat lines over HTTPS through our Cloudflare proxy to Google's Gemini API. Independently, translating a reply sends your reply text and recent chat context to Google's Gemini API.
-- MapleChat stores no screenshots, chat logs, or API keys on any server. Your preferences, last 8 translated replies, and optional personal Gemini API key stay in your browser's `localStorage` (personal keys are forwarded over HTTPS in the `x-goog-api-key` header to Google Gemini and never logged).
+- Previewing your chat box is 100% local (0 requests). Chat scans run only when you click the preview or Scan Chat, or when Auto is on (which scans once and then watches for new player chat), sending the cropped chat-box image (WebP/JPEG) and recent chat lines directly from your browser over HTTPS to Google's Gemini API. Independently, translating a reply sends your reply text and recent chat context directly to Google's Gemini API.
+- Your API key, screenshots, and chat logs never touch any server of ours. Preferences, your last 8 translated replies, and your personal Gemini API key stay in your browser's `localStorage` and are sent only in the `x-goog-api-key` header to `generativelanguage.googleapis.com`.
 - Note: Google's free-tier Gemini API may use submitted prompts/images to improve Google products and allow human review — avoid scanning private or sensitive chat, and check [Google's Gemini API Terms](https://ai.google.dev/gemini-api/terms) for age and regional eligibility.
 
 ## Local development
 
 ```bash
 npm install
-cp .dev.vars.example .dev.vars   # add your GEMINI_API_KEY
 npm run dev
 ```
 
@@ -38,13 +37,11 @@ npm run check
 npm test
 ```
 
-## Deploy (Cloudflare Pages)
+## Deploy (Cloudflare Pages — static site)
 
 ```bash
-npx wrangler pages deploy public --project-name maplechat --branch main
+npm run deploy
 ```
-
-Set `GEMINI_API_KEY` as a secret on your Cloudflare Pages project if you want a shared default key.
 
 ## Disclaimer
 

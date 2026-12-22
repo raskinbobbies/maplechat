@@ -384,7 +384,7 @@
                 <div class="field">
                   <label for="apiKeyInput">Your Gemini API key (saved only in this browser)</label>
                   <div class="input-row">
-                    <input id="apiKeyInput" type="password" placeholder="AIza... (leave blank to use server key)" autocomplete="off" />
+                    <input id="apiKeyInput" type="password" placeholder="AIza... (paste your free Gemini key)" autocomplete="off" />
                     <button id="saveKeyBtn" class="btn btn-primary btn-sm" type="button">Save &amp; Verify</button>
                     <button id="clearKeyBtn" class="btn btn-ghost btn-sm hidden" type="button">Remove</button>
                   </div>
@@ -485,10 +485,10 @@
 
             <h2>Privacy and data handling</h2>
             <ul>
-              <li><strong>Local processing:</strong> Screen capture, cropping, and change detection run locally in your browser. Raw video is never recorded or streamed to a server.</li>
-              <li><strong>What leaves your browser:</strong> Previewing your chat box is 100% local (0 translation requests). Chat scans run only when you click the preview or Scan Chat, or when Auto is on (which scans once and then watches for new player chat), sending the cropped chat-box image (WebP/JPEG) and recent chat lines over HTTPS through our Cloudflare proxy to Google's Gemini API. Independently, clicking Translate in the reply bar sends your reply text and recent chat context to Google's Gemini API.</li>
-              <li><strong>No storage or tracking by us:</strong> MapleChat runs no database, no chat logs, no analytics, and no tracking cookies. Your IP address is checked briefly in memory only for rate limiting.</li>
-              <li><strong>API keys and local storage:</strong> Your crop box, language preferences, last 8 translated replies, and optional personal Gemini API key stay in your browser's <code>localStorage</code>. When set, your personal key is sent over HTTPS through our Cloudflare proxy solely to forward in the <code>x-goog-api-key</code> header to Google Gemini and is never logged or stored by us.</li>
+              <li><strong>100% browser-only, no backend server:</strong> Screen capture, cropping, change detection, and live preview all run locally in your browser. Raw video is never recorded or streamed to any server.</li>
+              <li><strong>Direct to Google Gemini:</strong> Previewing your chat box is 100% local (0 requests). Chat scans run only when you click the preview or Scan Chat, or when Auto is on (which scans once and then watches for new player chat), sending the cropped chat-box image (WebP/JPEG) and recent chat lines directly from your browser over HTTPS to Google's Gemini API. Independently, clicking Translate in the reply bar sends your reply text and recent chat context directly to Google's Gemini API.</li>
+              <li><strong>No server, storage, or tracking:</strong> MapleChat is a static website with no backend proxy, no database, no chat logs, no analytics, and no tracking cookies. Your API key and chat screenshots never touch any server of ours.</li>
+              <li><strong>API keys and local storage:</strong> Your crop box, language preferences, last 8 translated replies, and personal Gemini API key stay strictly in your browser's <code>localStorage</code> and are sent only in the <code>x-goog-api-key</code> header directly to <code>generativelanguage.googleapis.com</code>.</li>
               <li><strong>Google Gemini terms:</strong> Google's free-tier Gemini API may use submitted prompts and images to improve Google products and allow human reviewers to inspect them (paid API tiers do not train on your data). Avoid scanning private or sensitive chat, and check <a href="https://ai.google.dev/gemini-api/terms" target="_blank" rel="noopener noreferrer">Google's Gemini API Terms</a> for age and regional rules.</li>
             </ul>
           </div>

@@ -1,4 +1,7 @@
-const USER_LANG_NAMES = {
+export const GEMINI_MODEL = "gemini-3.5-flash-lite";
+const GEMINI_BASE = "https://generativelanguage.googleapis.com/v1beta/models";
+
+export const USER_LANG_NAMES = {
   EN: "English",
   ZH: "Simplified Chinese (简体中文)",
   VI: "Vietnamese (Tiếng Việt with proper accents)",
@@ -22,7 +25,7 @@ const USER_LANG_NAMES = {
   RU: "Russian (Русский)",
 };
 
-const ALLOWED_REPLY_LANGS = new Set([
+export const ALLOWED_REPLY_LANGS = new Set([
   "EN",
   "ZH-Pinyin",
   "VI",
@@ -46,7 +49,7 @@ const ALLOWED_REPLY_LANGS = new Set([
   "RU",
 ]);
 
-function buildSystemPrompt(targetLang = "EN", alsoEnglish = false) {
+export function buildSystemPrompt(targetLang = "EN", alsoEnglish = false) {
   const isTargetEn = targetLang === "EN";
   const targetLangName = USER_LANG_NAMES[targetLang] || "English";
   const step3Rule = isTargetEn
@@ -60,10 +63,7 @@ function buildSystemPrompt(targetLang = "EN", alsoEnglish = false) {
     ? `* Standalone English MapleStory chat (e.g. "ty", "brb", "cc pls", "r> kpq", "s> ilbi") MUST have isEnglish=true and translation="".`
     : `* Standalone English MapleStory chat (e.g. "ty", "brb", "cc pls", "r> kpq", "s> ilbi") has lang="EN" and MUST be translated into ${targetLangName} with isEnglish=false.`;
 
-  const extraField =
-    !isTargetEn && alsoEnglish
-      ? `,\n      "englishTranslation": ""`
-      : "";
+  const extraField = !isTargetEn && alsoEnglish ? `,\n      "englishTranslation": ""` : "";
 
   return `You are a real-time chat reader and translator for MapleStory Classic.
 You will receive a cropped screenshot of the MapleStory Classic in-game chat box.
@@ -124,7 +124,7 @@ Return ONLY valid JSON matching this exact schema:
 If no readable chat lines are visible, return {"messages": []}.`;
 }
 
-const REPLY_SYSTEM_PROMPT = `You translate a player's reply (written in ANY language) into the requested target language so they can paste it directly into MapleStory Classic in-game chat.
+export const REPLY_SYSTEM_PROMPT = `You translate a player's reply (written in ANY language) into the requested target language so they can paste it directly into MapleStory Classic in-game chat.
 
 CRITICAL CHARACTER-SET & LENGTH RULES FOR MAPLESTORY CLASSIC:
 MapleStory Classic ONLY renders basic printable ASCII (0x20-0x7E) and Korean Hangul. It drops or garbles diacritics, Chinese Hanzi, Japanese Kana/Kanji, Thai, Hebrew, Arabic, and newlines.
@@ -149,46 +149,10 @@ Return ONLY valid JSON:
   "nativeText": "optional native script with accents/Simplified Chinese for reference, or empty string if identical"
 }`;
 
-// Simple best-effort per-isolate rate limiter (resets on isolate recycle)
-const ipWindows = new Map();
-
-function checkRateLimit(ip, maxRpm) {
-  const now = Date.now();
-  const windowMs = 60_000;
-  let stamps = ipWindows.get(ip) || [];
-  stamps = stamps.filter((t) => now - t < windowMs);
-  if (stamps.length >= maxRpm) {
-    ipWindows.set(ip, stamps);
-    return false;
-  }
-  stamps.push(now);
-  ipWindows.set(ip, stamps);
-  if (ipWindows.size > 2000) {
-    for (const [key, arr] of ipWindows) {
-      if (arr.length === 0 || now - arr[arr.length - 1] >= windowMs) {
-        ipWindows.delete(key);
-      }
-    }
-  }
-  return true;
-}
-
-function jsonResponse(data, status = 200) {
-  return new Response(JSON.stringify(data), {
-    status,
-    headers: {
-      "Content-Type": "application/json; charset=utf-8",
-      "Cache-Control": "no-store",
-      "X-Content-Type-Options": "nosniff",
-      "Referrer-Policy": "no-referrer",
-    },
-  });
-}
-
 const ALLOWED_IMAGE_MIMES = new Set(["image/jpeg", "image/webp", "image/png"]);
 
 function cleanBase64(dataUrlOrBase64) {
-  if (typeof dataUrlOrBase64 !== "string") return { base64: "", mimeType: "image/jpeg" };
+  if (typeof dataUrlOrBase64 !== "string") return { base64: "", mimeType: "" };
   const match = dataUrlOrBase64.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,([A-Za-z0-9+/=\s]+)$/);
   if (match) {
     const mimeType = match[1].toLowerCase();
@@ -200,48 +164,13 @@ function cleanBase64(dataUrlOrBase64) {
   return { mimeType: "image/jpeg", base64: stripped };
 }
 
-async function parseJsonObject(request, maxBytes) {
-  const lenHeader = Number(request.headers.get("Content-Length") || 0);
-  if (lenHeader > maxBytes) {
-    return { ok: false, response: jsonResponse({ error: "Request body too large." }, 413) };
-  }
-  let raw;
-  try {
-    raw = await request.text();
-  } catch {
-    return { ok: false, response: jsonResponse({ error: "Failed to read request body." }, 400) };
-  }
-  if (raw.length > maxBytes) {
-    return { ok: false, response: jsonResponse({ error: "Request body too large." }, 413) };
-  }
-  let body;
-  try {
-    body = JSON.parse(raw);
-  } catch {
-    return { ok: false, response: jsonResponse({ error: "Invalid JSON body." }, 400) };
-  }
-  if (!body || typeof body !== "object" || Array.isArray(body)) {
-    return { ok: false, response: jsonResponse({ error: "JSON body must be an object." }, 400) };
-  }
-  return { ok: true, body };
-}
-
-/**
- * Deterministically validates and normalizes MapleStory Classic's pasteable character set:
- * - Single-line (no CR/LF/tabs), NFKC full-width digits/letters/punctuation normalized
- * - Dashes mapped to "-", Chinese 万/萬 mapped to "w" (for non-Korean)
- * - For Korean ("KO"): printable ASCII + Hangul syllables/jamo (NFC)
- * - For ZH: ü -> v before stripping diacritics; for other Latin languages: strip diacritics only
- * - Returns { ok, text, error } so corrupted/unsupported-character or over-length output is rejected
- *   instead of silently mangling prices or item names.
- */
 function normalizeFullWidthAscii(str) {
   return str
     .replace(/\u3000/g, " ")
     .replace(/[\uFF01-\uFF5E]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xfee0));
 }
 
-function sanitizeMaplePasteText(raw, targetLang) {
+export function sanitizeMaplePasteText(raw, targetLang) {
   if (typeof raw !== "string") return { ok: false, text: "", error: "Empty reply" };
   const langUpper = String(targetLang).toUpperCase();
   const isKo = langUpper.startsWith("KO");
@@ -305,93 +234,72 @@ function sanitizeMaplePasteText(raw, targetLang) {
   return { ok: true, text: s };
 }
 
-async function handleVerifyKey(request, env) {
-  const ip = request.headers.get("CF-Connecting-IP") || "local";
-  if (!checkRateLimit(`verify:${ip}`, 10)) {
-    return jsonResponse({ ok: false, error: "Too many key checks. Wait a minute and try again." }, 429);
-  }
+function isBadApiKeyResponse(status, json) {
+  return (
+    status === 401 ||
+    status === 403 ||
+    Boolean(json?.error?.details?.some((d) => d?.reason === "API_KEY_INVALID"))
+  );
+}
 
-  const parsedBody = await parseJsonObject(request, 16_384);
-  if (!parsedBody.ok) return parsedBody.response;
-  const body = parsedBody.body;
-
-  const apiKey = typeof body.customApiKey === "string" ? body.customApiKey.trim() : "";
+export async function verifyGeminiKey(rawKey, { signal } = {}) {
+  const apiKey = typeof rawKey === "string" ? rawKey.trim() : "";
   if (!apiKey || apiKey.length > 200 || !/^[\x21-\x7E]+$/.test(apiKey)) {
-    return jsonResponse({ ok: false, error: "Please paste a valid Gemini API key." }, 400);
+    return { ok: false, status: 400, error: "Please paste a valid Gemini API key." };
   }
 
-  const model = env.GEMINI_MODEL || "gemini-3.5-flash-lite";
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}`;
-
+  const url = `${GEMINI_BASE}/${encodeURIComponent(GEMINI_MODEL)}`;
   try {
     const res = await fetch(url, {
       method: "GET",
       headers: { "x-goog-api-key": apiKey },
-      signal: AbortSignal.timeout(15_000),
+      signal: signal || AbortSignal.timeout(15_000),
     });
     if (res.ok) {
-      return jsonResponse({ ok: true, model });
+      return { ok: true, status: 200, model: GEMINI_MODEL };
     }
     const errJson = await res.json().catch(() => null);
     const msg = errJson?.error?.message || `Key check failed (HTTP ${res.status})`;
-    return jsonResponse({ ok: false, error: msg }, 401);
+    return { ok: false, status: 401, error: msg };
   } catch (err) {
-    return jsonResponse({ ok: false, error: `Could not reach Google AI API: ${err.message}` }, 502);
+    return { ok: false, status: 502, error: `Could not reach Google AI API: ${err.message}` };
   }
 }
 
-async function handleTranslate(request, env) {
-  const parsedBody = await parseJsonObject(request, 1_400_000);
-  if (!parsedBody.ok) return parsedBody.response;
-  const body = parsedBody.body;
-
-  const customKey = typeof body.customApiKey === "string" ? body.customApiKey.trim() : "";
-  if (customKey && (customKey.length > 200 || !/^[\x21-\x7E]+$/.test(customKey))) {
-    return jsonResponse({ error: "Invalid API key format." }, 400);
-  }
-  const apiKey = customKey || env.GEMINI_API_KEY || "";
+export async function translateChatImage({
+  apiKey: rawKey,
+  image,
+  targetLang: rawTarget = "EN",
+  alsoEnglish: rawAlsoEn = false,
+  recentLines = [],
+  signal,
+}) {
+  const apiKey = typeof rawKey === "string" ? rawKey.trim() : "";
   if (!apiKey) {
-    return jsonResponse(
-      {
-        error: "Please add your own free Gemini API key in Settings → API Key & Guide.",
-        code: "NO_API_KEY",
-      },
-      401
-    );
+    return {
+      ok: false,
+      status: 401,
+      code: "NO_API_KEY",
+      error: "Please add your free Gemini API key in Settings → API Key & Guide.",
+    };
   }
 
-  const ip = request.headers.get("CF-Connecting-IP") || "local";
-  const maxRpm = customKey ? 60 : Math.max(10, Number(env.MAX_RPM_PER_IP || 15));
-  if (!checkRateLimit(`scan:${ip}`, maxRpm)) {
-    return jsonResponse(
-      {
-        error: customKey
-          ? "Too many requests per minute. Backing off briefly…"
-          : "Shared key rate limit reached. Backing off—or add your own free Gemini key in Settings → API Key & Guide.",
-        code: "RATE_LIMITED",
-      },
-      429
-    );
-  }
-
-  const { base64, mimeType } = cleanBase64(body.image);
+  const { base64, mimeType } = cleanBase64(image);
   if (!base64 || !mimeType || base64.length > 900_000) {
-    return jsonResponse({ error: "Image missing, unsupported type, or too large (max ~650 KB)." }, 400);
+    return { ok: false, status: 400, error: "Image missing, unsupported type, or too large." };
   }
 
-  const rawTarget = typeof body.targetLang === "string" ? body.targetLang.trim().toUpperCase() : "EN";
-  const targetLang = USER_LANG_NAMES[rawTarget] ? rawTarget : "EN";
-  const alsoEnglish = Boolean(body.alsoEnglish) && targetLang !== "EN";
+  const targetUpper = typeof rawTarget === "string" ? rawTarget.trim().toUpperCase() : "EN";
+  const targetLang = USER_LANG_NAMES[targetUpper] ? targetUpper : "EN";
+  const alsoEnglish = Boolean(rawAlsoEn) && targetLang !== "EN";
 
-  const recentLines = Array.isArray(body.recentLines) ? body.recentLines.slice(-6) : [];
+  const lines = Array.isArray(recentLines) ? recentLines.slice(-6) : [];
   const contextText =
-    (recentLines.length > 0
-      ? `Recent chat context:\n${recentLines.map((l) => `- ${String(l).slice(0, 180)}`).join("\n")}\n\n`
+    (lines.length > 0
+      ? `Recent chat context:\n${lines.map((l) => `- ${String(l).slice(0, 180)}`).join("\n")}\n\n`
       : "") + "Read and translate all visible lines in this MapleStory Classic chat box image:";
 
-  const model = env.GEMINI_MODEL || "gemini-3.5-flash-lite";
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
-
+  const url = `${GEMINI_BASE}/${encodeURIComponent(GEMINI_MODEL)}:generateContent`;
   const payload = {
     system_instruction: {
       parts: [{ text: buildSystemPrompt(targetLang, alsoEnglish) }],
@@ -414,57 +322,46 @@ async function handleTranslate(request, env) {
       temperature: 0,
       responseMimeType: "application/json",
       maxOutputTokens: 4096,
+      thinkingConfig: { thinkingLevel: "minimal" },
     },
   };
 
-  let geminiRes;
-  try {
-    geminiRes = await fetch(url, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "x-goog-api-key": apiKey,
-      },
-      body: JSON.stringify(payload),
-      signal: AbortSignal.timeout(15_000),
-    });
-  } catch (err) {
-    return jsonResponse({ error: `Failed to reach Gemini API: ${err.message}` }, 502);
-  }
+  const geminiRes = await fetch(url, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "x-goog-api-key": apiKey,
+    },
+    body: JSON.stringify(payload),
+    signal: signal || AbortSignal.timeout(20_000),
+  });
 
   const geminiJson = await geminiRes.json().catch(() => null);
   if (!geminiRes.ok) {
-    const isBadKey =
-      geminiRes.status === 401 ||
-      geminiRes.status === 403 ||
-      Boolean(geminiJson?.error?.details?.some((d) => d?.reason === "API_KEY_INVALID"));
-    if (isBadKey) {
-      return jsonResponse(
-        {
-          error: customKey
-            ? "Your Gemini API key is invalid or was revoked. Update it in Settings → API Key & Guide."
-            : "Shared Gemini key unavailable. Add your own free key in Settings → API Key & Guide.",
-          code: customKey ? "INVALID_KEY" : "NO_API_KEY",
-        },
-        401
-      );
-    }
-    if (!customKey && geminiRes.status === 429) {
-      return jsonResponse(
-        { error: "Shared Gemini key is busy. Add your own free key in Settings → API Key & Guide.", code: "GEMINI_RATE_LIMITED" },
-        429
-      );
+    if (isBadApiKeyResponse(geminiRes.status, geminiJson)) {
+      return {
+        ok: false,
+        status: 401,
+        code: "INVALID_KEY",
+        error: "Your Gemini API key is invalid or was revoked. Update it in Settings → API Key & Guide.",
+      };
     }
     const msg = geminiJson?.error?.message || `Gemini API returned HTTP ${geminiRes.status}`;
     const code = geminiRes.status === 429 ? "GEMINI_RATE_LIMITED" : "GEMINI_ERROR";
-    return jsonResponse({ error: msg, code }, geminiRes.status === 429 ? 429 : 502);
+    return { ok: false, status: geminiRes.status === 429 ? 429 : 502, code, error: msg };
   }
 
   const candidate = geminiJson?.candidates?.[0];
   const blockReason = geminiJson?.promptFeedback?.blockReason;
   if (blockReason) {
-    return jsonResponse({ error: `Request blocked by Gemini safety filter (${blockReason})`, code: "BLOCKED" }, 502);
+    return {
+      ok: false,
+      status: 502,
+      code: "BLOCKED",
+      error: `Request blocked by Gemini safety filter (${blockReason})`,
+    };
   }
+
   const rawText = candidate?.content?.parts?.[0]?.text || "";
   let parsed;
   try {
@@ -475,19 +372,25 @@ async function handleTranslate(request, env) {
       parsed = JSON.parse(stripped);
     } catch {
       const reason = candidate?.finishReason === "MAX_TOKENS" ? " (truncated)" : "";
-      return jsonResponse({ error: `Model returned unreadable JSON${reason}`, code: "PARSE_ERROR" }, 502);
+      return {
+        ok: false,
+        status: 502,
+        code: "PARSE_ERROR",
+        error: `Model returned unreadable JSON${reason}`,
+      };
     }
   }
 
   const messages = Array.isArray(parsed?.messages) ? parsed.messages : [];
-  return jsonResponse({
-    model,
+  return {
+    ok: true,
+    status: 200,
+    model: GEMINI_MODEL,
     messages: messages
       .filter((m) => m && typeof m.original === "string" && m.original.trim().length > 0)
       .map((m) => {
         const translation = typeof m.translation === "string" ? m.translation.trim() : "";
         const isNotice = Boolean(m.isNotice);
-        // When user reads in a non-English language and a translation was produced, never hide it behind isEnglish=true
         const isEnglish = targetLang !== "EN" && translation && !isNotice ? false : Boolean(m.isEnglish);
         return {
           timestamp: typeof m.timestamp === "string" ? m.timestamp.trim() : "",
@@ -501,104 +404,80 @@ async function handleTranslate(request, env) {
           englishTranslation: typeof m.englishTranslation === "string" ? m.englishTranslation.trim() : "",
         };
       }),
-  });
+  };
 }
 
-async function handleReply(request, env) {
-  const parsedBody = await parseJsonObject(request, 16_384);
-  if (!parsedBody.ok) return parsedBody.response;
-  const body = parsedBody.body;
-
-  const customKey = typeof body.customApiKey === "string" ? body.customApiKey.trim() : "";
-  if (customKey && (customKey.length > 200 || !/^[\x21-\x7E]+$/.test(customKey))) {
-    return jsonResponse({ error: "Invalid API key format." }, 400);
-  }
-  const apiKey = customKey || env.GEMINI_API_KEY || "";
+export async function translateReplyText({
+  apiKey: rawKey,
+  text: rawTextInput,
+  targetLang: rawTarget,
+  recentLines = [],
+  signal,
+}) {
+  const apiKey = typeof rawKey === "string" ? rawKey.trim() : "";
   if (!apiKey) {
-    return jsonResponse(
-      {
-        error: "Please add your own free Gemini API key in Settings → API Key & Guide.",
-        code: "NO_API_KEY",
-      },
-      401
-    );
+    return {
+      ok: false,
+      status: 401,
+      code: "NO_API_KEY",
+      error: "Please add your free Gemini API key in Settings → API Key & Guide.",
+    };
   }
 
-  const text = typeof body.text === "string" ? body.text.trim() : "";
-  const targetLang = typeof body.targetLang === "string" ? body.targetLang.trim() : "";
+  const text = typeof rawTextInput === "string" ? rawTextInput.trim() : "";
+  const targetLang = typeof rawTarget === "string" ? rawTarget.trim() : "";
   if (!text || text.length > 400) {
-    return jsonResponse({ error: "Reply text is required (max 400 characters)." }, 400);
+    return { ok: false, status: 400, error: "Reply text is required (max 400 characters)." };
   }
   if (!ALLOWED_REPLY_LANGS.has(targetLang)) {
-    return jsonResponse({ error: "Unsupported target language." }, 400);
+    return { ok: false, status: 400, error: "Unsupported target language." };
   }
 
-  const ip = request.headers.get("CF-Connecting-IP") || "local";
-  const maxRpm = customKey ? 60 : 20;
-  if (!checkRateLimit(`reply:${ip}`, maxRpm)) {
-    return jsonResponse({ error: "Too many reply translations per minute. Please pause briefly.", code: "RATE_LIMITED" }, 429);
-  }
-
-  const recentLines = Array.isArray(body.recentLines) ? body.recentLines.slice(-4) : [];
+  const lines = Array.isArray(recentLines) ? recentLines.slice(-4) : [];
   const prompt =
-    (recentLines.length > 0
-      ? `Recent chat context:\n${recentLines.map((l) => `- ${String(l).slice(0, 160)}`).join("\n")}\n\n`
+    (lines.length > 0
+      ? `Recent chat context:\n${lines.map((l) => `- ${String(l).slice(0, 160)}`).join("\n")}\n\n`
       : "") + `Target language: ${targetLang}\nPlayer's reply to translate: ${text}`;
 
-  const model = env.GEMINI_MODEL || "gemini-3.5-flash-lite";
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
-
-  let geminiRes;
-  try {
-    geminiRes = await fetch(url, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "x-goog-api-key": apiKey,
+  const url = `${GEMINI_BASE}/${encodeURIComponent(GEMINI_MODEL)}:generateContent`;
+  const geminiRes = await fetch(url, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "x-goog-api-key": apiKey,
+    },
+    body: JSON.stringify({
+      system_instruction: { parts: [{ text: REPLY_SYSTEM_PROMPT }] },
+      contents: [{ role: "user", parts: [{ text: prompt }] }],
+      generationConfig: {
+        temperature: 0.2,
+        responseMimeType: "application/json",
+        maxOutputTokens: 1024,
+        thinkingConfig: { thinkingLevel: "minimal" },
       },
-      body: JSON.stringify({
-        system_instruction: { parts: [{ text: REPLY_SYSTEM_PROMPT }] },
-        contents: [{ role: "user", parts: [{ text: prompt }] }],
-        generationConfig: {
-          temperature: 0.2,
-          responseMimeType: "application/json",
-          maxOutputTokens: 1024,
-        },
-      }),
-      signal: AbortSignal.timeout(15_000),
-    });
-  } catch (err) {
-    return jsonResponse({ error: `Failed to reach Gemini API: ${err.message}` }, 502);
-  }
+    }),
+    signal: signal || AbortSignal.timeout(20_000),
+  });
 
   const geminiJson = await geminiRes.json().catch(() => null);
   if (!geminiRes.ok) {
-    const isBadKey =
-      geminiRes.status === 401 ||
-      geminiRes.status === 403 ||
-      Boolean(geminiJson?.error?.details?.some((d) => d?.reason === "API_KEY_INVALID"));
-    if (isBadKey) {
-      return jsonResponse(
-        {
-          error: customKey
-            ? "Your Gemini API key is invalid or was revoked. Update it in Settings → API Key & Guide."
-            : "Shared Gemini key unavailable. Add your own free key in Settings → API Key & Guide.",
-          code: customKey ? "INVALID_KEY" : "NO_API_KEY",
-        },
-        401
-      );
-    }
-    if (!customKey && geminiRes.status === 429) {
-      return jsonResponse({ error: "Shared Gemini key is busy. Add your own free key in Settings." }, 429);
+    if (isBadApiKeyResponse(geminiRes.status, geminiJson)) {
+      return {
+        ok: false,
+        status: 401,
+        code: "INVALID_KEY",
+        error: "Your Gemini API key is invalid or was revoked. Update it in Settings → API Key & Guide.",
+      };
     }
     const msg = geminiJson?.error?.message || `Gemini API returned HTTP ${geminiRes.status}`;
-    return jsonResponse({ error: msg }, geminiRes.status === 429 ? 429 : 502);
+    return { ok: false, status: geminiRes.status === 429 ? 429 : 502, error: msg };
   }
 
   const blockReason = geminiJson?.promptFeedback?.blockReason;
   if (blockReason) {
-    return jsonResponse({ error: `Reply blocked by Gemini safety filter (${blockReason})` }, 502);
+    return { ok: false, status: 502, error: `Reply blocked by Gemini safety filter (${blockReason})` };
   }
+
   const rawText = geminiJson?.candidates?.[0]?.content?.parts?.[0]?.text || "";
   let parsed;
   try {
@@ -608,7 +487,7 @@ async function handleReply(request, env) {
     try {
       parsed = JSON.parse(stripped);
     } catch {
-      return jsonResponse({ error: "Model returned unreadable JSON" }, 502);
+      return { ok: false, status: 502, error: "Model returned unreadable JSON" };
     }
   }
 
@@ -616,39 +495,8 @@ async function handleReply(request, env) {
   const sanitized = sanitizeMaplePasteText(rawPaste, targetLang);
   const nativeText = typeof parsed?.nativeText === "string" ? parsed.nativeText.trim().slice(0, 200) : "";
   if (!sanitized.ok) {
-    return jsonResponse({ error: sanitized.error }, 502);
+    return { ok: false, status: 502, error: sanitized.error };
   }
 
-  return jsonResponse({ pasteText: sanitized.text, nativeText, targetLang });
+  return { ok: true, status: 200, pasteText: sanitized.text, nativeText, targetLang };
 }
-
-export default {
-  async fetch(request, env) {
-    const url = new URL(request.url);
-
-    if (url.pathname === "/api/health" && request.method === "GET") {
-      return jsonResponse({
-        ok: true,
-        hasServerKey: Boolean(env.GEMINI_API_KEY),
-        model: env.GEMINI_MODEL || "gemini-3.5-flash-lite",
-      });
-    }
-
-    if (url.pathname === "/api/verify-key" && request.method === "POST") {
-      return handleVerifyKey(request, env);
-    }
-
-    if (url.pathname === "/api/translate" && request.method === "POST") {
-      return handleTranslate(request, env);
-    }
-
-    if (url.pathname === "/api/reply" && request.method === "POST") {
-      return handleReply(request, env);
-    }
-
-    if (env.ASSETS) {
-      return env.ASSETS.fetch(request);
-    }
-    return new Response("Not Found", { status: 404 });
-  },
-};

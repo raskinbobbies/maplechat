@@ -1,3 +1,5 @@
+import { verifyGeminiKey, translateChatImage, translateReplyText } from "./gemini.js";
+
 // Calibrated for MapleStory Classic 16:9 UI Size = Ideal Ratio.
 const PRESETS = {
   default16x9: { x0: 0.188, y0: 0.773, x1: 0.618, y1: 0.906 },
@@ -399,9 +401,6 @@ function updateKeyBadge() {
   if (state.customApiKey) {
     el.keyStatusBadge.className = "key-pill hidden";
     el.clearKeyBtn.classList.remove("hidden");
-  } else if (state.hasServerKey) {
-    el.keyStatusBadge.className = "key-pill hidden";
-    el.clearKeyBtn.classList.add("hidden");
   } else {
     el.keyStatusBadge.textContent = "Add API Key";
     el.keyStatusBadge.className = "key-pill warn";
@@ -412,18 +411,6 @@ function updateKeyBadge() {
 function setKeyFeedback(text, kind = "") {
   el.keyFeedback.textContent = text;
   el.keyFeedback.className = kind ? `key-feedback ${kind}` : "key-feedback";
-}
-
-async function checkServerHealth() {
-  try {
-    const res = await fetch("/api/health", { signal: AbortSignal.timeout(10_000) });
-    const data = await res.json();
-    state.hasServerKey = Boolean(data.hasServerKey);
-    updateKeyBadge();
-  } catch {
-    el.keyStatusBadge.textContent = "Offline";
-    el.keyStatusBadge.className = "key-pill warn";
-  }
 }
 
 // --- Screen capture (Window/Screen only; rejects browser tabs) ---
@@ -870,14 +857,14 @@ async function scanFrame({ force = false, allowUpdate = false } = {}) {
   if (state.stream && state.captureMode === "paused") return;
   if (!force && !state.live) return;
   if (!force && Date.now() - state.lastScanAt < MIN_LIVE_SCAN_GAP_MS) return;
-  if (!state.customApiKey && !state.hasServerKey) {
+  if (!state.customApiKey) {
     setLive(false);
     openSettingsTab("apikey");
     setStatus("Add your Gemini API key in Settings → API Key & Guide", true);
     return;
   }
 
-  if (!drawCroppedToCanvas(el.workCanvas, 760)) return;
+  if (!drawCroppedToCanvas(el.workCanvas, 680)) return;
   const currSnap = captureDiffSnapshot();
   if (!force) {
     if (!hasPixelsChanged(currSnap)) return;
@@ -909,26 +896,19 @@ async function scanFrame({ force = false, allowUpdate = false } = {}) {
       .slice(-5)
       .map((m) => `${m.sender ? m.sender + ": " : ""}${m.original}${m.translation ? " => " + m.translation : ""}`);
 
-    const res = await fetch("/api/translate", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
+    const data = await translateChatImage({
+      apiKey: state.customApiKey,
+      image,
+      targetLang: state.myLang,
+      alsoEnglish: state.alsoEnglish,
+      recentLines,
       signal: controller.signal,
-      body: JSON.stringify({
-        image,
-        targetLang: state.myLang,
-        alsoEnglish: state.alsoEnglish,
-        recentLines,
-        customApiKey: state.customApiKey || undefined,
-      }),
     });
 
     if (gen !== state.captureGen) return;
 
-    const data = await res.json().catch(() => ({}));
-    if (gen !== state.captureGen) return;
-
-    if (!res.ok) {
-      if (data.code === "NO_API_KEY" || data.code === "INVALID_KEY" || res.status === 401) {
+    if (!data.ok) {
+      if (data.code === "NO_API_KEY" || data.code === "INVALID_KEY" || data.status === 401) {
         setLive(false);
         openSettingsTab("apikey");
         setStatus(data.error || "API key invalid or missing.", true);
@@ -943,12 +923,12 @@ async function scanFrame({ force = false, allowUpdate = false } = {}) {
         }
       }
       if (state.live) {
-        const isRl = res.status === 429 || data.code === "RATE_LIMITED" || data.code === "GEMINI_RATE_LIMITED";
-        const label = isRl ? "Gemini limit reached" : data.error || `Error HTTP ${res.status}`;
+        const isRl = data.status === 429 || data.code === "RATE_LIMITED" || data.code === "GEMINI_RATE_LIMITED";
+        const label = isRl ? "Gemini limit reached" : data.error || `Error HTTP ${data.status}`;
         scheduleLiveBackoff(gen, label, isRl);
         return;
       }
-      setStatus(data.error || `Error HTTP ${res.status}`, true);
+      setStatus(data.error || `Error HTTP ${data.status}`, true);
       return;
     }
 
@@ -1690,15 +1670,9 @@ async function saveAndVerifyKey() {
   setKeyFeedback("Checking key with Google Gemini…");
 
   try {
-    const res = await fetch("/api/verify-key", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ customApiKey: candidate }),
-      signal: AbortSignal.timeout(15_000),
-    });
-    const data = await res.json().catch(() => ({}));
+    const data = await verifyGeminiKey(candidate);
     if (verifyGen !== state.keyVerifyGen) return;
-    if (!res.ok || !data.ok) {
+    if (!data.ok) {
       setKeyFeedback(data.error || "Key check failed. Double-check you copied the full AIza... key.", "error");
       return;
     }
@@ -1821,7 +1795,7 @@ async function translateReply() {
   if (state.replyInFlight) return;
   const text = el.replyInput.value.trim();
   if (!text) return;
-  if (!state.customApiKey && !state.hasServerKey) {
+  if (!state.customApiKey) {
     openSettingsTab("apikey");
     setStatus("Add your Gemini API key first", true);
     return;
@@ -1842,23 +1816,16 @@ async function translateReply() {
       .slice(-4)
       .map((m) => `${m.sender ? m.sender + ": " : ""}${m.original}${m.translation ? " => " + m.translation : ""}`);
 
-    const res = await fetch("/api/reply", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      signal: AbortSignal.timeout(20_000),
-      body: JSON.stringify({
-        text,
-        targetLang,
-        recentLines,
-        customApiKey: state.customApiKey || undefined,
-      }),
+    const data = await translateReplyText({
+      apiKey: state.customApiKey,
+      text,
+      targetLang,
+      recentLines,
     });
-
-    const data = await res.json().catch(() => ({}));
     if (reqGen !== state.replyGen) return;
 
-    if (!res.ok || !data.pasteText) {
-      setStatus(data.error || `Reply translation failed (HTTP ${res.status})`, true);
+    if (!data.ok || !data.pasteText) {
+      setStatus(data.error || `Reply translation failed (HTTP ${data.status})`, true);
       return;
     }
 
@@ -1955,5 +1922,5 @@ if (state.myLang !== "EN") {
 updateAutoOptionLabel();
 initCropDragging();
 updateCropOverlay();
+updateKeyBadge();
 updateControlsUI();
-checkServerHealth();
