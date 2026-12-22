@@ -922,6 +922,12 @@ body.pip-mode .desktop-only {
   text-shadow: 0 1px 2px rgba(0, 0, 0, 0.6);
 }
 
+.ms-empty-cta {
+  margin-top: 10px;
+  padding: 5px 12px;
+  font-size: 12px;
+}
+
 .ms-empty p {
   margin: 0;
 }

@@ -110,6 +110,7 @@ const el = {
   chatLog: document.getElementById("chatLog"),
   emptyState: document.getElementById("emptyState"),
   emptyMsg: document.getElementById("emptyMsg"),
+  emptyAddKeyBtn: document.getElementById("emptyAddKeyBtn"),
   statusText: document.getElementById("statusText"),
   metricsText: document.getElementById("metricsText"),
   myLangSelect: document.getElementById("myLangSelect"),
@@ -242,6 +243,13 @@ function setStatus(text, isError = false) {
 
 function updateEmptyMessage(shellRefs) {
   if (!shellRefs.emptyMsg) return;
+  const needsKey = !state.customApiKey;
+  if (shellRefs.emptyAddKeyBtn) {
+    shellRefs.emptyAddKeyBtn.classList.toggle(
+      "hidden",
+      !needsKey || Boolean(state.stream || state.staticImage || shellRefs.isPip)
+    );
+  }
   if (state.activeTab === "translated" && state.messages.length > 0) {
     shellRefs.emptyMsg.textContent = "No translated messages yet.";
   } else if (state.stream && state.captureMode === "auto") {
@@ -256,6 +264,9 @@ function updateEmptyMessage(shellRefs) {
     shellRefs.emptyMsg.textContent = shellRefs.isPip
       ? "Test screenshot loaded — click the preview or Scan."
       : "Test screenshot loaded — click the preview or Scan Chat.";
+  } else if (needsKey && !shellRefs.isPip) {
+    shellRefs.emptyMsg.textContent =
+      "Step 1: Add your free Gemini API key (30s) · Step 2: Click Watch Window to pick MapleStory Classic.";
   } else {
     shellRefs.emptyMsg.textContent = shellRefs.isPip
       ? "Click Watch to pick MapleStory Classic (Windowed or Borderless)."
@@ -412,6 +423,9 @@ function updateKeyBadge() {
     el.keyStatusBadge.textContent = "Add API Key";
     el.keyStatusBadge.className = "key-pill warn";
     el.clearKeyBtn.classList.add("hidden");
+  }
+  for (const s of getAllShells()) {
+    updateEmptyMessage(s);
   }
 }
 
@@ -1387,6 +1401,10 @@ function wireChatShellEvents(refs) {
   refs.livePreviewBtn?.addEventListener("click", () => scanFrame({ force: true, allowUpdate: true }));
   refs.adjustCropInlineBtn?.addEventListener("click", () => openSettingsTab("crop"));
   refs.pauseAutoBannerBtn?.addEventListener("click", () => setCaptureMode("paused"));
+  refs.emptyAddKeyBtn?.addEventListener("click", () => {
+    openSettingsTab("apikey");
+    el.apiKeyInput.focus();
+  });
 
   refs.chatShell.querySelectorAll(".ms-tab").forEach((btn) => {
     btn.addEventListener("click", () => {
