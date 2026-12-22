@@ -626,7 +626,7 @@ function renderLivePreview({ useDraft = false } = {}) {
   const d = state.draftCrop;
   const validDraft = d && d.x1 - d.x0 >= 0.05 && d.y1 - d.y0 >= 0.03 ? d : null;
   const cropOverride = useDraft && validDraft ? validDraft : null;
-  const drewMain = drawCroppedToCanvas(el.livePreviewCanvas, 760, {
+  const drewMain = drawCroppedToCanvas(el.livePreviewCanvas, 1024, {
     readback: false,
     cropOverride,
   });

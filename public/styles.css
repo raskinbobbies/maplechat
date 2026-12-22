@@ -733,22 +733,21 @@ body:not(.pip-mode) .pip-only {
 .ms-live-preview {
   background: #10141c;
   border-bottom: 1px solid var(--chat-inner-border);
-  padding: 6px 10px 5px;
+  padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 0;
   flex-shrink: 0;
 }
 
 .ms-live-preview-btn {
   position: relative;
-  display: flex;
-  align-items: center;
-  justify-content: center;
+  display: block;
   width: 100%;
   padding: 0;
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  border-radius: 3px;
+  border: none;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 0;
   background: #0b0e14;
   overflow: hidden;
   cursor: pointer;
@@ -773,9 +772,9 @@ body:not(.pip-mode) .pip-only {
 .ms-live-preview-canvas {
   display: block;
   width: 100%;
-  max-height: 92px;
+  max-height: 260px;
   height: auto;
-  object-fit: contain;
+  object-fit: cover;
   background: #0b0e14;
 }
 
@@ -813,6 +812,7 @@ body:not(.pip-mode) .pip-only {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+  padding: 4px 10px;
   font-size: 11px;
   color: #9ca3af;
 }
@@ -835,12 +835,12 @@ body:not(.pip-mode) .pip-only {
 }
 
 body.pip-mode .ms-live-preview {
-  padding: 4px 8px;
+  padding: 0;
   gap: 0;
 }
 
 body.pip-mode .ms-live-preview-canvas {
-  max-height: 62px;
+  max-height: 135px;
 }
 
 body.pip-mode .ms-live-preview-meta,
