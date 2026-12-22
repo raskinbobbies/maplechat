@@ -22,7 +22,50 @@ const USER_LANG_NAMES = {
   RU: "Russian (Русский)",
 };
 
-const SYSTEM_PROMPT = `You are a real-time chat reader and translator for MapleStory Classic.
+const ALLOWED_REPLY_LANGS = new Set([
+  "EN",
+  "ZH-Pinyin",
+  "VI",
+  "KO",
+  "ID",
+  "MS",
+  "TL",
+  "JA",
+  "TH",
+  "HE",
+  "AR",
+  "TR",
+  "FA",
+  "ES",
+  "PT",
+  "FR",
+  "IT",
+  "DE",
+  "NL",
+  "PL",
+  "RU",
+]);
+
+function buildSystemPrompt(targetLang = "EN", alsoEnglish = false) {
+  const isTargetEn = targetLang === "EN";
+  const targetLangName = USER_LANG_NAMES[targetLang] || "English";
+  const step3Rule = isTargetEn
+    ? `3. Detect the language of each message and translate EVERY non-English message into concise, natural English in the "translation" field (leave "translation": "" ONLY when isEnglish=true).`
+    : `3. Detect the language of each message. The user reads in ${targetLangName}. Translate EVERY message that is NOT already in ${targetLangName} — INCLUDING English MapleStory chat (like "r> kpq", "cc pls", "lf hs", "s> ilbi", "ty", "brb") — into concise, natural ${targetLangName} in its normal readable native script in the "translation" field, and set isEnglish=false for every message you translate. Set isEnglish=true and "translation": "" ONLY if the message is already in ${targetLangName} or is a system notice.` +
+      (alsoEnglish
+        ? ` Also, for messages that are NEITHER English NOR ${targetLangName}, put the concise English translation in the "englishTranslation" field (otherwise "").`
+        : "");
+
+  const englishRule = isTargetEn
+    ? `* Standalone English MapleStory chat (e.g. "ty", "brb", "cc pls", "r> kpq", "s> ilbi") MUST have isEnglish=true and translation="".`
+    : `* Standalone English MapleStory chat (e.g. "ty", "brb", "cc pls", "r> kpq", "s> ilbi") has lang="EN" and MUST be translated into ${targetLangName} with isEnglish=false.`;
+
+  const extraField =
+    !isTargetEn && alsoEnglish
+      ? `,\n      "englishTranslation": ""`
+      : "";
+
+  return `You are a real-time chat reader and translator for MapleStory Classic.
 You will receive a cropped screenshot of the MapleStory Classic in-game chat box.
 
 Your job:
@@ -38,11 +81,11 @@ Your job:
    - "green": whispers
    - "salmon": system messages / party events (reddish-salmon)
    - "yellow": system notices ([Notice] ...)
-3. Detect the language of each message and translate EVERY non-English message into concise, natural English in the "translation" field (leave "translation": "" ONLY when isEnglish=true). IMPORTANT:
+${step3Rule} IMPORTANT:
    - MapleStory Classic only supports English/Latin letters and Korean Hangul, so players of other languages type in ASCII/romanized form.
    - **ENGLISH VS. PINYIN TIE-BREAK RULE (CRITICAL):**
      * Short ambiguous tokens like "gj" ("good job" vs gua ji AFK), "nb" ("noob" vs niubi OP), "ms" ("MapleStory/ping" vs mei shi), "dd" ("DPS" vs deng deng wait), "mm" ("Marksman" vs mei mei), "gg" ("GG" vs ge ge), "hs", "xx", "666" (literal number vs awesome), "555" (Thai haha vs CN crying), or "mai" (Vietnamese "tomorrow" vs CN buy/sell) MUST be treated as English (or their non-Chinese language) UNLESS surrounding words in the same line or recent chat from the same sender are Chinese Pinyin.
-     * Standalone English MapleStory chat (e.g. "ty", "brb", "cc pls", "r> kpq", "s> ilbi") MUST have isEnglish=true and translation="".
+     ${englishRule}
    - **Mainland China Chinese in Hanyu Pinyin (HIGH PRIORITY):**
      * Expect tone-less Pinyin, glued words without spaces, typos, "v" for "ü" (e.g. "nv", "lv"), and letter-initial abbreviations.
      * **Possible Mainland meanings — ALWAYS decide from context, NEVER blindly override grammar or numbers:**
@@ -74,11 +117,12 @@ Return ONLY valid JSON matching this exact schema:
       "lang": "EN",
       "isEnglish": true,
       "isNotice": false,
-      "translation": ""
+      "translation": ""${extraField}
     }
   ]
 }
 If no readable chat lines are visible, return {"messages": []}.`;
+}
 
 const REPLY_SYSTEM_PROMPT = `You translate a player's reply (written in ANY language) into the requested target language so they can paste it directly into MapleStory Classic in-game chat.
 
@@ -141,13 +185,45 @@ function jsonResponse(data, status = 200) {
   });
 }
 
+const ALLOWED_IMAGE_MIMES = new Set(["image/jpeg", "image/webp", "image/png"]);
+
 function cleanBase64(dataUrlOrBase64) {
   if (typeof dataUrlOrBase64 !== "string") return { base64: "", mimeType: "image/jpeg" };
-  const match = dataUrlOrBase64.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/);
+  const match = dataUrlOrBase64.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,([A-Za-z0-9+/=\s]+)$/);
   if (match) {
-    return { mimeType: match[1], base64: match[2] };
+    const mimeType = match[1].toLowerCase();
+    if (!ALLOWED_IMAGE_MIMES.has(mimeType)) return { base64: "", mimeType: "" };
+    return { mimeType, base64: match[2].replace(/\s+/g, "") };
   }
-  return { mimeType: "image/jpeg", base64: dataUrlOrBase64 };
+  const stripped = dataUrlOrBase64.replace(/\s+/g, "");
+  if (!/^[A-Za-z0-9+/=]+$/.test(stripped)) return { base64: "", mimeType: "" };
+  return { mimeType: "image/jpeg", base64: stripped };
+}
+
+async function parseJsonObject(request, maxBytes) {
+  const lenHeader = Number(request.headers.get("Content-Length") || 0);
+  if (lenHeader > maxBytes) {
+    return { ok: false, response: jsonResponse({ error: "Request body too large." }, 413) };
+  }
+  let raw;
+  try {
+    raw = await request.text();
+  } catch {
+    return { ok: false, response: jsonResponse({ error: "Failed to read request body." }, 400) };
+  }
+  if (raw.length > maxBytes) {
+    return { ok: false, response: jsonResponse({ error: "Request body too large." }, 413) };
+  }
+  let body;
+  try {
+    body = JSON.parse(raw);
+  } catch {
+    return { ok: false, response: jsonResponse({ error: "Invalid JSON body." }, 400) };
+  }
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    return { ok: false, response: jsonResponse({ error: "JSON body must be an object." }, 400) };
+  }
+  return { ok: true, body };
 }
 
 /**
@@ -172,16 +248,18 @@ function sanitizeMaplePasteText(raw, targetLang) {
   const isZh = langUpper.startsWith("ZH");
 
   let s = raw
-    .replace(/[\r\n\t]+/g, " ")
-    .replace(/[–—−]/g, "-")
+    .replace(/[\r\n\t\u00A0]+/g, " ")
+    .replace(/[–—−\u2010-\u2012]/g, "-")
+    .replace(/…/g, "...")
+    .replace(/〜/g, "~")
     .replace(/[，、]/g, ", ")
     .replace(/[。]/g, ". ")
     .replace(/[！]/g, "!")
     .replace(/[？]/g, "?")
     .replace(/[：]/g, ":")
     .replace(/[；]/g, ";")
-    .replace(/[“”「」『』]/g, '"')
-    .replace(/[‘’]/g, "'");
+    .replace(/[“”„「」『』«»‹›]/g, '"')
+    .replace(/[‘’‚]/g, "'");
 
   if (isKo) {
     // Keep Hangul syllables & Compatibility Jamo (ㅋㅋ, ㅠㅠ, ㄱㄱ) intact — never NFKC!
@@ -228,16 +306,18 @@ function sanitizeMaplePasteText(raw, targetLang) {
 }
 
 async function handleVerifyKey(request, env) {
-  let body;
-  try {
-    body = await request.json();
-  } catch {
-    return jsonResponse({ error: "Invalid JSON body" }, 400);
+  const ip = request.headers.get("CF-Connecting-IP") || "local";
+  if (!checkRateLimit(`verify:${ip}`, 10)) {
+    return jsonResponse({ ok: false, error: "Too many key checks. Wait a minute and try again." }, 429);
   }
 
+  const parsedBody = await parseJsonObject(request, 16_384);
+  if (!parsedBody.ok) return parsedBody.response;
+  const body = parsedBody.body;
+
   const apiKey = typeof body.customApiKey === "string" ? body.customApiKey.trim() : "";
-  if (!apiKey) {
-    return jsonResponse({ ok: false, error: "Please paste a Gemini API key." }, 400);
+  if (!apiKey || apiKey.length > 200 || !/^[\x21-\x7E]+$/.test(apiKey)) {
+    return jsonResponse({ ok: false, error: "Please paste a valid Gemini API key." }, 400);
   }
 
   const model = env.GEMINI_MODEL || "gemini-3.5-flash-lite";
@@ -247,6 +327,7 @@ async function handleVerifyKey(request, env) {
     const res = await fetch(url, {
       method: "GET",
       headers: { "x-goog-api-key": apiKey },
+      signal: AbortSignal.timeout(15_000),
     });
     if (res.ok) {
       return jsonResponse({ ok: true, model });
@@ -260,14 +341,14 @@ async function handleVerifyKey(request, env) {
 }
 
 async function handleTranslate(request, env) {
-  let body;
-  try {
-    body = await request.json();
-  } catch {
-    return jsonResponse({ error: "Invalid JSON body" }, 400);
-  }
+  const parsedBody = await parseJsonObject(request, 1_400_000);
+  if (!parsedBody.ok) return parsedBody.response;
+  const body = parsedBody.body;
 
   const customKey = typeof body.customApiKey === "string" ? body.customApiKey.trim() : "";
+  if (customKey && (customKey.length > 200 || !/^[\x21-\x7E]+$/.test(customKey))) {
+    return jsonResponse({ error: "Invalid API key format." }, 400);
+  }
   const apiKey = customKey || env.GEMINI_API_KEY || "";
   if (!apiKey) {
     return jsonResponse(
@@ -280,7 +361,7 @@ async function handleTranslate(request, env) {
   }
 
   const ip = request.headers.get("CF-Connecting-IP") || "local";
-  const maxRpm = customKey ? 60 : Math.max(10, Number(env.MAX_RPM_PER_IP || 25));
+  const maxRpm = customKey ? 60 : Math.max(10, Number(env.MAX_RPM_PER_IP || 15));
   if (!checkRateLimit(`scan:${ip}`, maxRpm)) {
     return jsonResponse(
       {
@@ -294,35 +375,26 @@ async function handleTranslate(request, env) {
   }
 
   const { base64, mimeType } = cleanBase64(body.image);
-  if (!base64 || base64.length > 900_000) {
-    return jsonResponse({ error: "Image missing or too large (max ~650 KB)." }, 400);
+  if (!base64 || !mimeType || base64.length > 900_000) {
+    return jsonResponse({ error: "Image missing, unsupported type, or too large (max ~650 KB)." }, 400);
   }
 
   const rawTarget = typeof body.targetLang === "string" ? body.targetLang.trim().toUpperCase() : "EN";
   const targetLang = USER_LANG_NAMES[rawTarget] ? rawTarget : "EN";
-  const targetLangName = USER_LANG_NAMES[targetLang];
   const alsoEnglish = Boolean(body.alsoEnglish) && targetLang !== "EN";
-
-  const directionInstruction =
-    targetLang === "EN"
-      ? "The user reads in English. Leave translation=\"\" and isEnglish=true ONLY for messages already in English; translate all non-English messages into concise, natural English."
-      : `The user reads in ${targetLangName}. Translate EVERY message that is NOT already in ${targetLangName} — INCLUDING English MapleStory chat (like "r> kpq", "cc pls", "lf hs", "s> ilbi", "ty", "brb") — into concise, natural ${targetLangName} in its normal readable native script, and set isEnglish=false for every message you translate (set isEnglish=true and translation="" ONLY if the message is already in ${targetLangName} or is a system notice).` +
-        (alsoEnglish
-          ? ` Also, for messages that are NEITHER English NOR ${targetLangName}, include an "englishTranslation" field with the English translation.`
-          : "");
 
   const recentLines = Array.isArray(body.recentLines) ? body.recentLines.slice(-6) : [];
   const contextText =
     (recentLines.length > 0
       ? `Recent chat context:\n${recentLines.map((l) => `- ${String(l).slice(0, 180)}`).join("\n")}\n\n`
-      : "") + `${directionInstruction}\n\nRead and translate all visible lines in this MapleStory Classic chat box image:`;
+      : "") + "Read and translate all visible lines in this MapleStory Classic chat box image:";
 
   const model = env.GEMINI_MODEL || "gemini-3.5-flash-lite";
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
 
   const payload = {
     system_instruction: {
-      parts: [{ text: SYSTEM_PROMPT }],
+      parts: [{ text: buildSystemPrompt(targetLang, alsoEnglish) }],
     },
     contents: [
       {
@@ -341,7 +413,7 @@ async function handleTranslate(request, env) {
     generationConfig: {
       temperature: 0,
       responseMimeType: "application/json",
-      maxOutputTokens: 2048,
+      maxOutputTokens: 4096,
     },
   };
 
@@ -354,6 +426,7 @@ async function handleTranslate(request, env) {
         "x-goog-api-key": apiKey,
       },
       body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(15_000),
     });
   } catch (err) {
     return jsonResponse({ error: `Failed to reach Gemini API: ${err.message}` }, 502);
@@ -361,12 +434,38 @@ async function handleTranslate(request, env) {
 
   const geminiJson = await geminiRes.json().catch(() => null);
   if (!geminiRes.ok) {
+    const isBadKey =
+      geminiRes.status === 401 ||
+      geminiRes.status === 403 ||
+      Boolean(geminiJson?.error?.details?.some((d) => d?.reason === "API_KEY_INVALID"));
+    if (isBadKey) {
+      return jsonResponse(
+        {
+          error: customKey
+            ? "Your Gemini API key is invalid or was revoked. Update it in Settings → API Key & Guide."
+            : "Shared Gemini key unavailable. Add your own free key in Settings → API Key & Guide.",
+          code: customKey ? "INVALID_KEY" : "NO_API_KEY",
+        },
+        401
+      );
+    }
+    if (!customKey && geminiRes.status === 429) {
+      return jsonResponse(
+        { error: "Shared Gemini key is busy. Add your own free key in Settings → API Key & Guide.", code: "GEMINI_RATE_LIMITED" },
+        429
+      );
+    }
     const msg = geminiJson?.error?.message || `Gemini API returned HTTP ${geminiRes.status}`;
     const code = geminiRes.status === 429 ? "GEMINI_RATE_LIMITED" : "GEMINI_ERROR";
     return jsonResponse({ error: msg, code }, geminiRes.status === 429 ? 429 : 502);
   }
 
-  const rawText = geminiJson?.candidates?.[0]?.content?.parts?.[0]?.text || "";
+  const candidate = geminiJson?.candidates?.[0];
+  const blockReason = geminiJson?.promptFeedback?.blockReason;
+  if (blockReason) {
+    return jsonResponse({ error: `Request blocked by Gemini safety filter (${blockReason})`, code: "BLOCKED" }, 502);
+  }
+  const rawText = candidate?.content?.parts?.[0]?.text || "";
   let parsed;
   try {
     parsed = JSON.parse(rawText);
@@ -375,7 +474,8 @@ async function handleTranslate(request, env) {
     try {
       parsed = JSON.parse(stripped);
     } catch {
-      return jsonResponse({ error: "Model returned unreadable JSON", raw: rawText.slice(0, 300) }, 502);
+      const reason = candidate?.finishReason === "MAX_TOKENS" ? " (truncated)" : "";
+      return jsonResponse({ error: `Model returned unreadable JSON${reason}`, code: "PARSE_ERROR" }, 502);
     }
   }
 
@@ -384,29 +484,35 @@ async function handleTranslate(request, env) {
     model,
     messages: messages
       .filter((m) => m && typeof m.original === "string" && m.original.trim().length > 0)
-      .map((m) => ({
-        timestamp: typeof m.timestamp === "string" ? m.timestamp.trim() : "",
-        sender: typeof m.sender === "string" ? m.sender.trim() : "",
-        channel: typeof m.channel === "string" ? m.channel.toLowerCase() : "white",
-        original: m.original.trim(),
-        lang: typeof m.lang === "string" ? m.lang.trim() : "EN",
-        isEnglish: Boolean(m.isEnglish),
-        isNotice: Boolean(m.isNotice),
-        translation: typeof m.translation === "string" ? m.translation.trim() : "",
-        englishTranslation: typeof m.englishTranslation === "string" ? m.englishTranslation.trim() : "",
-      })),
+      .map((m) => {
+        const translation = typeof m.translation === "string" ? m.translation.trim() : "";
+        const isNotice = Boolean(m.isNotice);
+        // When user reads in a non-English language and a translation was produced, never hide it behind isEnglish=true
+        const isEnglish = targetLang !== "EN" && translation && !isNotice ? false : Boolean(m.isEnglish);
+        return {
+          timestamp: typeof m.timestamp === "string" ? m.timestamp.trim() : "",
+          sender: typeof m.sender === "string" ? m.sender.trim() : "",
+          channel: typeof m.channel === "string" ? m.channel.toLowerCase() : "white",
+          original: m.original.trim(),
+          lang: typeof m.lang === "string" ? m.lang.trim() : "EN",
+          isEnglish,
+          isNotice,
+          translation,
+          englishTranslation: typeof m.englishTranslation === "string" ? m.englishTranslation.trim() : "",
+        };
+      }),
   });
 }
 
 async function handleReply(request, env) {
-  let body;
-  try {
-    body = await request.json();
-  } catch {
-    return jsonResponse({ error: "Invalid JSON body" }, 400);
-  }
+  const parsedBody = await parseJsonObject(request, 16_384);
+  if (!parsedBody.ok) return parsedBody.response;
+  const body = parsedBody.body;
 
   const customKey = typeof body.customApiKey === "string" ? body.customApiKey.trim() : "";
+  if (customKey && (customKey.length > 200 || !/^[\x21-\x7E]+$/.test(customKey))) {
+    return jsonResponse({ error: "Invalid API key format." }, 400);
+  }
   const apiKey = customKey || env.GEMINI_API_KEY || "";
   if (!apiKey) {
     return jsonResponse(
@@ -423,8 +529,8 @@ async function handleReply(request, env) {
   if (!text || text.length > 400) {
     return jsonResponse({ error: "Reply text is required (max 400 characters)." }, 400);
   }
-  if (!targetLang) {
-    return jsonResponse({ error: "Target language is required." }, 400);
+  if (!ALLOWED_REPLY_LANGS.has(targetLang)) {
+    return jsonResponse({ error: "Unsupported target language." }, 400);
   }
 
   const ip = request.headers.get("CF-Connecting-IP") || "local";
@@ -456,9 +562,10 @@ async function handleReply(request, env) {
         generationConfig: {
           temperature: 0.2,
           responseMimeType: "application/json",
-          maxOutputTokens: 256,
+          maxOutputTokens: 1024,
         },
       }),
+      signal: AbortSignal.timeout(15_000),
     });
   } catch (err) {
     return jsonResponse({ error: `Failed to reach Gemini API: ${err.message}` }, 502);
@@ -466,10 +573,32 @@ async function handleReply(request, env) {
 
   const geminiJson = await geminiRes.json().catch(() => null);
   if (!geminiRes.ok) {
+    const isBadKey =
+      geminiRes.status === 401 ||
+      geminiRes.status === 403 ||
+      Boolean(geminiJson?.error?.details?.some((d) => d?.reason === "API_KEY_INVALID"));
+    if (isBadKey) {
+      return jsonResponse(
+        {
+          error: customKey
+            ? "Your Gemini API key is invalid or was revoked. Update it in Settings → API Key & Guide."
+            : "Shared Gemini key unavailable. Add your own free key in Settings → API Key & Guide.",
+          code: customKey ? "INVALID_KEY" : "NO_API_KEY",
+        },
+        401
+      );
+    }
+    if (!customKey && geminiRes.status === 429) {
+      return jsonResponse({ error: "Shared Gemini key is busy. Add your own free key in Settings." }, 429);
+    }
     const msg = geminiJson?.error?.message || `Gemini API returned HTTP ${geminiRes.status}`;
     return jsonResponse({ error: msg }, geminiRes.status === 429 ? 429 : 502);
   }
 
+  const blockReason = geminiJson?.promptFeedback?.blockReason;
+  if (blockReason) {
+    return jsonResponse({ error: `Reply blocked by Gemini safety filter (${blockReason})` }, 502);
+  }
   const rawText = geminiJson?.candidates?.[0]?.content?.parts?.[0]?.text || "";
   let parsed;
   try {
@@ -485,7 +614,7 @@ async function handleReply(request, env) {
 
   const rawPaste = typeof parsed?.pasteText === "string" ? parsed.pasteText.trim() : "";
   const sanitized = sanitizeMaplePasteText(rawPaste, targetLang);
-  const nativeText = typeof parsed?.nativeText === "string" ? parsed.nativeText.trim() : "";
+  const nativeText = typeof parsed?.nativeText === "string" ? parsed.nativeText.trim().slice(0, 200) : "";
   if (!sanitized.ok) {
     return jsonResponse({ error: sanitized.error }, 502);
   }

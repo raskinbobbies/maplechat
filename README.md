@@ -19,7 +19,9 @@ MapleStory Classic only renders basic ASCII and Korean Hangul, so players type C
 
 - Runs entirely in the browser with no download or executable.
 - Uses standard browser screen capture (the same API as Discord screen share). It does not hook into, inject into, or read memory from the game client.
-- Only the cropped chat-box JPEG is sent to Gemini for OCR and translation; no screenshots, chat logs, or API keys are stored on any server.
+- When new player chat appears or you click Scan Once, the cropped chat-box image (WebP/JPEG), recent chat lines for context, and any reply text you translate are sent over HTTPS through our Cloudflare proxy to Google's Gemini API.
+- MapleChat stores no screenshots, chat logs, or API keys on any server. Your preferences, last 8 translated replies, and optional personal Gemini API key stay in your browser's `localStorage` (personal keys are forwarded over HTTPS in the `x-goog-api-key` header to Google Gemini and never logged).
+- Note: Google's free-tier Gemini API may use submitted prompts/images to improve Google products and allow human review — avoid scanning private or sensitive chat, and check [Google's Gemini API Terms](https://ai.google.dev/gemini-api/terms) for age and regional eligibility.
 
 ## Local development
 

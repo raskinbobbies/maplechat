@@ -3,6 +3,23 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta
+      name="description"
+      content="Browser-only real-time chat translator for MapleStory Classic. Reads Pinyin, Hangul, unaccented Vietnamese, and 21 languages with a floating overlay and reply translator."
+    />
+    <meta name="theme-color" content="#bf4317" />
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content="https://maplechat.pages.dev" />
+    <meta property="og:title" content="MC Chat Translator — MapleStory Classic" />
+    <meta
+      property="og:description"
+      content="Browser-only real-time chat translator for MapleStory Classic. Supports 21 languages, toneless Pinyin, Hangul, unaccented chat, and a floating overlay."
+    />
+    <link
+      rel="icon"
+      type="image/svg+xml"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' rx='6' fill='%23bf4317'/%3E%3Cpath fill='%23fff' d='M12 3.2 13.8 7l2.9-1.1-.8 3.1 3.5.7-2.5 2.3 1.1 1.8-3.6-.4.5 3-2.1-1.1V20h-1.6v-4.7l-2.1 1.1.5-3-3.6.4 1.1-1.8-2.5-2.3 3.5-.7-.8-3.1L10.2 7 12 3.2Z'/%3E%3C/svg%3E"
+    />
     <title>MC Chat Translator — MapleStory Classic</title>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -404,8 +421,8 @@
           </div>
 
           <div class="guide-footnotes">
-            <span><strong>Reply:</strong> Type English in the reply bar and press Enter for ASCII Pinyin, unaccented Vietnamese, or Hangul. Click any line to reply in that language.</span>
-            <span><strong>Free quota:</strong> ~1,000–1,500 scans/day (0.7s check; idle chat, scenery, yellow notices, and system lines cost 0 scans). Add your own key in <strong>Settings</strong>.</span>
+            <span><strong>Reply:</strong> Type in your language in the reply bar and press Enter for ASCII Pinyin, unaccented Vietnamese, Hangul, or other languages. Click any line to reply in that language.</span>
+            <span><strong>Quota:</strong> Live checks pause when chat is idle; yellow notices and system lines cost 0 scans. Add your own Gemini API key in <strong>Settings</strong>.</span>
           </div>
         </section>
 
@@ -440,9 +457,10 @@
             <h2>Privacy and data handling</h2>
             <ul>
               <li><strong>Local processing:</strong> Screen capture, cropping, and change detection run locally in your browser. Raw video is never recorded or streamed to a server.</li>
-              <li><strong>What leaves your browser:</strong> Only the cropped chat-box image and the last few chat lines (for context) are sent over HTTPS through our Cloudflare proxy to Google's Gemini API when new player chat appears or when you click Scan Once, plus any reply text you type.</li>
-              <li><strong>No storage or tracking:</strong> We run no database, no chat logs, no analytics, and no tracking cookies. Your IP address is checked briefly in memory only for rate limiting.</li>
-              <li><strong>API keys and settings:</strong> Your crop box, preferences, and optional personal Gemini API key stay in your browser's <code>localStorage</code> and are sent only in the <code>x-goog-api-key</code> request header to Google Gemini.</li>
+              <li><strong>What leaves your browser:</strong> When new player chat appears or you click Scan Once, the cropped chat-box image (WebP/JPEG) and recent chat lines are sent over HTTPS through our Cloudflare proxy to Google's Gemini API, along with any reply text you translate.</li>
+              <li><strong>No storage or tracking by us:</strong> MapleChat runs no database, no chat logs, no analytics, and no tracking cookies. Your IP address is checked briefly in memory only for rate limiting.</li>
+              <li><strong>API keys and local storage:</strong> Your crop box, language preferences, last 8 translated replies, and optional personal Gemini API key stay in your browser's <code>localStorage</code>. When set, your personal key is sent over HTTPS through our Cloudflare proxy solely to forward in the <code>x-goog-api-key</code> header to Google Gemini and is never logged or stored by us.</li>
+              <li><strong>Google Gemini terms:</strong> Google's free-tier Gemini API may use submitted prompts and images to improve Google products and allow human reviewers to inspect them (paid API tiers do not train on your data). Avoid scanning private or sensitive chat, and check <a href="https://ai.google.dev/gemini-api/terms" target="_blank" rel="noopener noreferrer">Google's Gemini API Terms</a> for age and regional rules.</li>
             </ul>
           </div>
         </dialog>

@@ -1,8 +1,29 @@
-// Calibrated from D:\Maple (mc-tracker) on MapleStory Classic 16:9 UI Size = Ideal Ratio.
+// Calibrated for MapleStory Classic 16:9 UI Size = Ideal Ratio.
 const PRESETS = {
   default16x9: { x0: 0.188, y0: 0.773, x1: 0.618, y1: 0.906 },
   tall16x9: { x0: 0.188, y0: 0.655, x1: 0.618, y1: 0.906 },
 };
+
+function safeStorageGet(key, fallback = "") {
+  try {
+    const val = localStorage.getItem(key);
+    return val === null ? fallback : val;
+  } catch {
+    return fallback;
+  }
+}
+
+function safeStorageSet(key, val) {
+  try {
+    localStorage.setItem(key, val);
+  } catch {}
+}
+
+function safeStorageRemove(key) {
+  try {
+    localStorage.removeItem(key);
+  } catch {}
+}
 
 const STORAGE_KEYS = {
   crop: "mc_translator_crop_v1",
@@ -34,10 +55,11 @@ const state = {
   backoffTimerId: null,
   previewRafId: null,
   crop: loadCrop(),
-  pollMs: Number(localStorage.getItem(STORAGE_KEYS.pollMs) || 700),
-  myLang: localStorage.getItem(STORAGE_KEYS.myLang) || "EN",
-  alsoEnglish: localStorage.getItem(STORAGE_KEYS.alsoEnglish) === "1",
-  customApiKey: localStorage.getItem(STORAGE_KEYS.apiKey) || "",
+  draftCrop: null,
+  pollMs: Number(safeStorageGet(STORAGE_KEYS.pollMs, "700")) || 700,
+  myLang: safeStorageGet(STORAGE_KEYS.myLang, "EN") || "EN",
+  alsoEnglish: safeStorageGet(STORAGE_KEYS.alsoEnglish, "0") === "1",
+  customApiKey: safeStorageGet(STORAGE_KEYS.apiKey, ""),
   hasServerKey: false,
   activeTab: "all",
   showOriginal: true,
@@ -48,6 +70,10 @@ const state = {
   lastDiffSnap: null, // { grid: Uint8Array, totalPlayerPx: number }
   lastScanAt: 0,
   scanCount: 0,
+  backoffCount: 0,
+  parseErrorCount: 0,
+  pendingRelabel: false,
+  keyVerifyGen: 0,
   pipWindow: null,
   pipEls: null,
   lastDetectedLang: "ZH-Pinyin",
@@ -160,7 +186,7 @@ function getActiveCrop() {
 
 function saveCrop() {
   state.tempCrop = null;
-  localStorage.setItem(STORAGE_KEYS.crop, JSON.stringify(state.crop));
+  safeStorageSet(STORAGE_KEYS.crop, JSON.stringify(state.crop));
   updateCropOverlay();
   renderCroppedPreview();
 }
@@ -328,13 +354,10 @@ function setKeyFeedback(text, kind = "") {
 
 async function checkServerHealth() {
   try {
-    const res = await fetch("/api/health");
+    const res = await fetch("/api/health", { signal: AbortSignal.timeout(10_000) });
     const data = await res.json();
     state.hasServerKey = Boolean(data.hasServerKey);
     updateKeyBadge();
-    if (!state.customApiKey && !state.hasServerKey) {
-      openSettingsTab("apikey");
-    }
   } catch {
     el.keyStatusBadge.textContent = "Offline";
     el.keyStatusBadge.className = "key-pill warn";
@@ -395,16 +418,16 @@ async function startCapture(evt) {
     return;
   }
 
-  const wasTestSet = Boolean(state.activeTestSet);
+  const hadPriorSource = Boolean(state.activeTestSet || state.staticImage);
   stopCapture();
   state.staticImage = null;
   state.activeTestSet = null;
   state.tempCrop = null;
-  if (wasTestSet) {
+  if (hadPriorSource) {
     state.messages = [];
     state.seenIndex.clear();
     state.dismissedKeys.clear();
-    state.lastDetectedLang = "ZH-Pinyin";
+    state.lastDetectedLang = state.myLang !== "EN" ? "EN" : "ZH-Pinyin";
     updateAutoOptionLabel();
     renderChat();
   }
@@ -474,8 +497,10 @@ function setLive(on) {
 
   if (state.live) {
     setStatus("Live ON — watching player chat");
-    scanFrame({ force: true, allowUpdate: false });
-    state.timerId = setInterval(() => scanFrame({ force: false }), state.pollMs);
+    scanFrame({ force: true, allowUpdate: state.pendingRelabel });
+    if (state.live) {
+      state.timerId = setInterval(() => scanFrame({ force: false }), state.pollMs);
+    }
   } else if (state.stream) {
     setStatus(state.inFlight ? "Paused (finishing current scan…)" : "Paused — window stays connected, 0 API calls");
   }
@@ -675,6 +700,36 @@ function encodeCrispImage(canvas) {
   return canvas.toDataURL("image/jpeg", 0.85);
 }
 
+function scheduleLiveBackoff(gen, statusPrefix, isRateLimit = false) {
+  if (state.timerId) {
+    clearInterval(state.timerId);
+    state.timerId = null;
+  }
+  if (state.backoffTimerId) {
+    clearTimeout(state.backoffTimerId);
+    state.backoffTimerId = null;
+  }
+  state.retrying = true;
+  const baseMs = isRateLimit ? 8000 : 6000;
+  const expMs = Math.min(60_000, baseMs * Math.pow(2, Math.min(state.backoffCount, 3)));
+  const waitMs = Math.round(expMs + Math.random() * 1500);
+  state.backoffCount++;
+  setStatus(`${statusPrefix} — retrying in ${Math.round(waitMs / 1000)}s…`, true);
+  updateControlsUI();
+  state.backoffTimerId = setTimeout(() => {
+    state.backoffTimerId = null;
+    state.retrying = false;
+    if (state.live && gen === state.captureGen) {
+      if (state.timerId) clearInterval(state.timerId);
+      state.timerId = setInterval(() => scanFrame({ force: false }), state.pollMs);
+      scanFrame({ force: false });
+    }
+    updateControlsUI();
+  }, waitMs);
+}
+
+const MIN_LIVE_SCAN_GAP_MS = 4000;
+
 async function scanFrame({ force = false, allowUpdate = false } = {}) {
   if (state.stream) {
     const track = state.stream.getVideoTracks()[0];
@@ -686,6 +741,7 @@ async function scanFrame({ force = false, allowUpdate = false } = {}) {
   }
   if (!hasSource() || state.inFlight) return;
   if (!force && !state.live) return;
+  if (!force && Date.now() - state.lastScanAt < MIN_LIVE_SCAN_GAP_MS) return;
   if (!state.customApiKey && !state.hasServerKey) {
     setLive(false);
     openSettingsTab("apikey");
@@ -710,6 +766,7 @@ async function scanFrame({ force = false, allowUpdate = false } = {}) {
 
   const gen = state.captureGen;
   const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort("timeout"), 20_000);
   state.abortController = controller;
   state.inFlight = true;
   state.retrying = false;
@@ -743,48 +800,62 @@ async function scanFrame({ force = false, allowUpdate = false } = {}) {
     if (gen !== state.captureGen) return;
 
     if (!res.ok) {
-      if (data.code === "NO_API_KEY") {
+      if (data.code === "NO_API_KEY" || data.code === "INVALID_KEY" || res.status === 401) {
         setLive(false);
         openSettingsTab("apikey");
-      } else if (state.live) {
-        if (state.timerId) {
-          clearInterval(state.timerId);
-          state.timerId = null;
+        setStatus(data.error || "API key invalid or missing.", true);
+        return;
+      }
+      if (data.code === "PARSE_ERROR" || data.code === "BLOCKED") {
+        state.parseErrorCount++;
+        if (state.parseErrorCount >= 2) {
+          // Avoid looping forever on an unparseable/blocked frame
+          state.lastDiffSnap = currSnap;
+          state.parseErrorCount = 0;
         }
-        if (state.backoffTimerId) {
-          clearTimeout(state.backoffTimerId);
-          state.backoffTimerId = null;
-        }
-        state.retrying = true;
-        const waitMs = data.code === "RATE_LIMITED" || data.code === "GEMINI_RATE_LIMITED" ? 8000 : 6000;
-        setStatus(`${data.error || `Error HTTP ${res.status}`} — retrying in ${waitMs / 1000}s…`, true);
-        updateControlsUI();
-        state.backoffTimerId = setTimeout(() => {
-          state.backoffTimerId = null;
-          state.retrying = false;
-          if (state.live && gen === state.captureGen) {
-            if (state.timerId) clearInterval(state.timerId);
-            state.timerId = setInterval(() => scanFrame({ force: false }), state.pollMs);
-            scanFrame({ force: false });
-          }
-          updateControlsUI();
-        }, waitMs);
+      }
+      if (state.live) {
+        const isRl = res.status === 429 || data.code === "RATE_LIMITED" || data.code === "GEMINI_RATE_LIMITED";
+        const label = isRl ? "Gemini limit reached" : data.error || `Error HTTP ${res.status}`;
+        scheduleLiveBackoff(gen, label, isRl);
         return;
       }
       setStatus(data.error || `Error HTTP ${res.status}`, true);
       return;
     }
 
+    state.backoffCount = 0;
+    state.parseErrorCount = 0;
     state.lastDiffSnap = currSnap;
     state.scanCount++;
-    ingestMessages(data.messages || [], { allowUpdate });
+    // If a manual Scan Once succeeded during a live backoff, clear backoff and resume polling
+    if (state.live) {
+      if (state.backoffTimerId) {
+        clearTimeout(state.backoffTimerId);
+        state.backoffTimerId = null;
+      }
+      if (!state.timerId) {
+        state.timerId = setInterval(() => scanFrame({ force: false }), state.pollMs);
+      }
+    }
+    const shouldUpdate = allowUpdate || state.pendingRelabel;
+    state.pendingRelabel = false;
+    ingestMessages(data.messages || [], { allowUpdate: shouldUpdate });
     const nowLabel = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
     setStatus(state.live ? `Live ON • ${nowLabel}` : `Scanned at ${nowLabel}`);
     updateControlsUI();
   } catch (err) {
-    if (err.name === "AbortError") return;
-    setStatus(`Network error: ${err.message}`, true);
+    if (gen !== state.captureGen) return;
+    const isTimeout = controller.signal.reason === "timeout";
+    if (err.name === "AbortError" && !isTimeout) return;
+    const msg = isTimeout ? "Request timed out" : `Network error: ${err.message}`;
+    if (state.live) {
+      scheduleLiveBackoff(gen, msg, false);
+      return;
+    }
+    setStatus(msg, true);
   } finally {
+    clearTimeout(timeoutId);
     if (state.abortController === controller) {
       state.abortController = null;
       state.inFlight = false;
@@ -799,7 +870,7 @@ function messageKey(m) {
     .replace(/(?<=\d)\.(?=\d)/g, "DECIMALDOT")
     .replace(/[^\p{L}\p{N}]+/gu, "")
     .replace(/DECIMALDOT/g, ".");
-  const normSender = m.sender.toLowerCase().replace(/[^a-z0-9_]+/g, "");
+  const normSender = m.sender.toLowerCase().replace(/[^\p{L}\p{N}_]+/gu, "");
   return `${m.timestamp}|${normSender}|${normOrig}`;
 }
 
@@ -807,13 +878,22 @@ function normalizeDetectedLang(lang) {
   if (!lang) return null;
   const upper = lang.toUpperCase();
   if (upper === "EN") return state.myLang === "EN" ? null : "EN";
-  if (upper.startsWith("ZH") || upper.includes("PINYIN") || upper === "YUE") return "ZH-Pinyin";
-  if (upper.startsWith("VI")) return "VI";
-  if (upper.startsWith("KO")) return "KO";
+  if (
+    upper.startsWith("ZH") ||
+    upper.includes("PINYIN") ||
+    upper === "YUE" ||
+    upper === "CN" ||
+    upper.includes("MANDARIN") ||
+    upper.includes("CANTONESE")
+  ) {
+    return "ZH-Pinyin";
+  }
+  if (upper.startsWith("VI") || upper === "VN") return "VI";
+  if (upper.startsWith("KO") || upper === "KR") return "KO";
   if (upper.startsWith("ID")) return "ID";
   if (upper.startsWith("MS")) return "MS";
   if (upper.startsWith("TL") || upper.startsWith("FIL")) return "TL";
-  if (upper.startsWith("JA")) return "JA";
+  if (upper.startsWith("JA") || upper === "JP") return "JA";
   if (upper.startsWith("TH")) return "TH";
   if (upper.startsWith("HE") || upper.startsWith("IW")) return "HE";
   if (upper.startsWith("AR")) return "AR";
@@ -827,7 +907,7 @@ function normalizeDetectedLang(lang) {
   if (upper.startsWith("NL")) return "NL";
   if (upper.startsWith("PL")) return "PL";
   if (upper.startsWith("RU")) return "RU";
-  return lang;
+  return null;
 }
 
 function updateAutoOptionLabel() {
@@ -938,6 +1018,7 @@ function renderChatInto(shellRefs, visible) {
       // Default view: Original line first (matches in-game chat), translation clearly underneath
       const origLine = doc.createElement("span");
       origLine.className = "ms-original-line";
+      origLine.dir = "auto";
       origLine.textContent = `${ts}${sender}${m.original}`;
       row.appendChild(origLine);
 
@@ -947,10 +1028,13 @@ function renderChatInto(shellRefs, visible) {
       pill.className = "ms-lang-pill";
       pill.textContent = m.lang || "TR";
       transLine.appendChild(pill);
-      transLine.appendChild(doc.createTextNode(m.translation));
+      const transText = doc.createElement("span");
+      transText.dir = "auto";
+      transText.textContent = m.translation;
+      transLine.appendChild(transText);
       row.appendChild(transLine);
 
-      if (m.englishTranslation && state.alsoEnglish && state.myLang !== "EN") {
+      if (m.englishTranslation && m.englishTranslation !== m.original && state.alsoEnglish && state.myLang !== "EN") {
         const enLine = doc.createElement("span");
         enLine.className = "ms-en-secondary";
         enLine.textContent = `EN: ${m.englishTranslation}`;
@@ -996,16 +1080,11 @@ function renderChat() {
 }
 
 function selectReplyLanguage(lang) {
+  if (!lang) return;
+  const hasOption = Array.from(el.replyLangSelect.options).some((o) => o.value === lang);
+  if (!hasOption) return;
   const changed = el.replyLangSelect.value !== lang;
   for (const s of getAllShells()) {
-    const doc = s.replyLangSelect.ownerDocument;
-    let opt = Array.from(s.replyLangSelect.options).find((o) => o.value === lang);
-    if (!opt) {
-      opt = doc.createElement("option");
-      opt.value = lang;
-      opt.textContent = lang;
-      s.replyLangSelect.appendChild(opt);
-    }
     s.replyLangSelect.value = lang;
   }
   if (changed) cancelReplyInFlight();
@@ -1013,7 +1092,7 @@ function selectReplyLanguage(lang) {
 
 // --- Preview & Interactive Crop Calibrator ---
 function updateCropOverlay() {
-  const { x0, y0, x1, y1 } = getActiveCrop();
+  const { x0, y0, x1, y1 } = state.draftCrop || getActiveCrop();
   el.cropRect.style.left = `${x0 * 100}%`;
   el.cropRect.style.top = `${y0 * 100}%`;
   el.cropRect.style.width = `${(x1 - x0) * 100}%`;
@@ -1072,13 +1151,13 @@ function initCropDragging() {
   el.previewWrap.addEventListener("pointerdown", (evt) => {
     el.previewWrap.setPointerCapture(evt.pointerId);
     dragStart = pointToFrac(evt);
+    state.draftCrop = { ...state.crop };
   });
 
   el.previewWrap.addEventListener("pointermove", (evt) => {
     if (!dragStart) return;
     const curr = pointToFrac(evt);
-    state.tempCrop = null;
-    state.crop = {
+    state.draftCrop = {
       x0: Math.min(dragStart.x, curr.x),
       y0: Math.min(dragStart.y, curr.y),
       x1: Math.max(dragStart.x, curr.x),
@@ -1087,23 +1166,56 @@ function initCropDragging() {
     updateCropOverlay();
   });
 
+  function cancelDrag() {
+    dragStart = null;
+    state.draftCrop = null;
+    updateCropOverlay();
+  }
+
+  el.previewWrap.addEventListener("pointercancel", cancelDrag);
+
   el.previewWrap.addEventListener("pointerup", () => {
     if (!dragStart) return;
+    const finished = state.draftCrop;
     dragStart = null;
-    if (state.crop.x1 - state.crop.x0 < 0.05 || state.crop.y1 - state.crop.y0 < 0.03) {
-      state.crop = loadCrop();
+    state.draftCrop = null;
+    if (!finished || finished.x1 - finished.x0 < 0.05 || finished.y1 - finished.y0 < 0.03) {
       updateCropOverlay();
     } else {
+      state.tempCrop = null;
+      state.crop = finished;
       state.lastDiffSnap = null;
       saveCrop();
     }
   });
 }
 
+function triggerLiveLanguageRescan() {
+  state.lastDiffSnap = null;
+  state.pendingRelabel = true;
+  if (!state.live || !hasSource()) return;
+  // Abort any in-flight scan for the previous language and rescan immediately
+  state.captureGen++;
+  if (state.abortController) {
+    state.abortController.abort();
+    state.abortController = null;
+  }
+  state.inFlight = false;
+  if (state.backoffTimerId) {
+    clearTimeout(state.backoffTimerId);
+    state.backoffTimerId = null;
+    state.retrying = false;
+  }
+  if (!state.timerId) {
+    state.timerId = setInterval(() => scanFrame({ force: false }), state.pollMs);
+  }
+  scanFrame({ force: true, allowUpdate: true });
+}
+
 // --- Floating Overlay (Document Picture-in-Picture — mirrors UI so main website stays intact) ---
 function setMyLang(lang) {
   state.myLang = lang || "EN";
-  localStorage.setItem(STORAGE_KEYS.myLang, state.myLang);
+  safeStorageSet(STORAGE_KEYS.myLang, state.myLang);
   for (const s of getAllShells()) {
     if (s.myLangSelect) s.myLangSelect.value = state.myLang;
   }
@@ -1116,11 +1228,7 @@ function setMyLang(lang) {
     selectReplyLanguage("AUTO");
   }
   updateAutoOptionLabel();
-
-  if (hasSource()) {
-    state.lastDiffSnap = null;
-    scanFrame({ force: true, allowUpdate: true });
-  }
+  triggerLiveLanguageRescan();
 }
 
 function wireChatShellEvents(refs) {
@@ -1170,7 +1278,7 @@ function wireChatShellEvents(refs) {
 
   refs.replyBtn.addEventListener("click", translateReply);
   refs.replyInput.addEventListener("keydown", (evt) => {
-    if (evt.key === "Enter") {
+    if (evt.key === "Enter" && !evt.isComposing && evt.keyCode !== 229) {
       evt.preventDefault();
       translateReply();
     }
@@ -1316,12 +1424,12 @@ el.privacyModal.addEventListener("click", (evt) => {
 
 // First-visit intro banner (dismissible, remembered in localStorage)
 function initIntroBanner() {
-  const seen = localStorage.getItem(STORAGE_KEYS.introSeen) === "1";
+  const seen = safeStorageGet(STORAGE_KEYS.introSeen, "0") === "1";
   el.introBanner.classList.toggle("hidden", seen);
 }
 
 el.dismissIntroBtn.addEventListener("click", () => {
-  localStorage.setItem(STORAGE_KEYS.introSeen, "1");
+  safeStorageSet(STORAGE_KEYS.introSeen, "1");
   el.introBanner.classList.add("hidden");
 });
 
@@ -1347,13 +1455,11 @@ el.showNoticesChk.addEventListener("change", () => {
 el.alsoEnglishChk.checked = state.alsoEnglish;
 el.alsoEnglishChk.addEventListener("change", () => {
   state.alsoEnglish = el.alsoEnglishChk.checked;
-  localStorage.setItem(STORAGE_KEYS.alsoEnglish, state.alsoEnglish ? "1" : "0");
-  if (hasSource() && state.myLang !== "EN") {
-    state.lastDiffSnap = null;
-    scanFrame({ force: true, allowUpdate: true });
-  } else {
-    renderChat();
+  safeStorageSet(STORAGE_KEYS.alsoEnglish, state.alsoEnglish ? "1" : "0");
+  if (state.myLang !== "EN") {
+    triggerLiveLanguageRescan();
   }
+  renderChat();
 });
 
 el.presetDefaultBtn.addEventListener("click", () => {
@@ -1370,26 +1476,30 @@ el.presetTallBtn.addEventListener("click", () => {
 
 el.testImageInput.addEventListener("change", () => {
   const file = el.testImageInput.files?.[0];
+  el.testImageInput.value = "";
   if (!file) return;
+  const objUrl = URL.createObjectURL(file);
   const img = new Image();
   img.onload = () => {
-    const wasTestSet = Boolean(state.activeTestSet);
+    URL.revokeObjectURL(objUrl);
     stopCapture();
     state.activeTestSet = null;
     state.tempCrop = null;
-    if (wasTestSet) {
-      state.messages = [];
-      state.seenIndex.clear();
-      state.dismissedKeys.clear();
-      renderChat();
-    }
+    state.messages = [];
+    state.seenIndex.clear();
+    state.dismissedKeys.clear();
+    renderChat();
     state.staticImage = img;
     state.lastDiffSnap = null;
     updateControlsUI();
     drawPreviewFrame();
     setStatus(`Loaded screenshot (${img.naturalWidth}x${img.naturalHeight}) — click Scan Once`);
   };
-  img.src = URL.createObjectURL(file);
+  img.onerror = () => {
+    URL.revokeObjectURL(objUrl);
+    setStatus("Could not load that image file.", true);
+  };
+  img.src = objUrl;
 });
 
 el.pollIntervalSelect.value = String(state.pollMs);
@@ -1399,19 +1509,21 @@ if (!el.pollIntervalSelect.value) {
 }
 el.pollIntervalSelect.addEventListener("change", () => {
   state.pollMs = Number(el.pollIntervalSelect.value) || 700;
-  localStorage.setItem(STORAGE_KEYS.pollMs, String(state.pollMs));
+  safeStorageSet(STORAGE_KEYS.pollMs, String(state.pollMs));
   if (state.live) setLive(true);
 });
 
 el.apiKeyInput.value = state.customApiKey;
 
 async function saveAndVerifyKey() {
+  if (el.saveKeyBtn.disabled) return;
   const candidate = el.apiKeyInput.value.trim();
   if (!candidate) {
     setKeyFeedback("Paste your Gemini API key (starts with AIza...).", "error");
     return;
   }
 
+  const verifyGen = ++state.keyVerifyGen;
   el.saveKeyBtn.disabled = true;
   el.saveKeyBtn.textContent = "Verifying…";
   setKeyFeedback("Checking key with Google Gemini…");
@@ -1421,35 +1533,48 @@ async function saveAndVerifyKey() {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ customApiKey: candidate }),
+      signal: AbortSignal.timeout(15_000),
     });
     const data = await res.json().catch(() => ({}));
+    if (verifyGen !== state.keyVerifyGen) return;
     if (!res.ok || !data.ok) {
       setKeyFeedback(data.error || "Key check failed. Double-check you copied the full AIza... key.", "error");
       return;
     }
 
     state.customApiKey = candidate;
-    localStorage.setItem(STORAGE_KEYS.apiKey, candidate);
+    safeStorageSet(STORAGE_KEYS.apiKey, candidate);
     updateKeyBadge();
     setKeyFeedback("Verified & saved in your browser!", "ok");
     setStatus("Your Gemini key is active");
   } catch (err) {
+    if (verifyGen !== state.keyVerifyGen) return;
     setKeyFeedback(`Network error: ${err.message}`, "error");
   } finally {
-    el.saveKeyBtn.disabled = false;
-    el.saveKeyBtn.textContent = "Save & Verify";
+    if (verifyGen === state.keyVerifyGen) {
+      el.saveKeyBtn.disabled = false;
+      el.saveKeyBtn.textContent = "Save & Verify";
+    }
   }
 }
 
 el.saveKeyBtn.addEventListener("click", saveAndVerifyKey);
+el.apiKeyInput.addEventListener("input", () => {
+  state.keyVerifyGen++;
+  el.saveKeyBtn.disabled = false;
+  el.saveKeyBtn.textContent = "Save & Verify";
+});
 el.apiKeyInput.addEventListener("keydown", (evt) => {
   if (evt.key === "Enter") saveAndVerifyKey();
 });
 
 el.clearKeyBtn.addEventListener("click", () => {
+  state.keyVerifyGen++;
+  el.saveKeyBtn.disabled = false;
+  el.saveKeyBtn.textContent = "Save & Verify";
   state.customApiKey = "";
   el.apiKeyInput.value = "";
-  localStorage.removeItem(STORAGE_KEYS.apiKey);
+  safeStorageRemove(STORAGE_KEYS.apiKey);
   updateKeyBadge();
   setKeyFeedback(state.hasServerKey ? "Removed — using server key." : "Key removed.");
 });
@@ -1494,6 +1619,7 @@ function renderReplyHistory() {
 
       const nativeEl = doc.createElement("span");
       nativeEl.className = "ms-reply-native";
+      nativeEl.dir = "auto";
       nativeEl.textContent = item.nativeLabel;
       textWrap.appendChild(nativeEl);
 
@@ -1558,6 +1684,7 @@ async function translateReply() {
     const res = await fetch("/api/reply", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
+      signal: AbortSignal.timeout(20_000),
       body: JSON.stringify({
         text,
         targetLang,
@@ -1588,6 +1715,10 @@ async function translateReply() {
     ].slice(0, MAX_REPLY_HISTORY);
     saveReplyHistory();
     renderReplyHistory();
+    for (const s of getAllShells()) {
+      if (s.replyOutputRow) s.replyOutputRow.scrollTop = 0;
+    }
+    setStatus("");
   } catch (err) {
     if (reqGen !== state.replyGen) return;
     setStatus(`Network error: ${err.message}`, true);
