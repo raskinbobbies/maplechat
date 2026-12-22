@@ -56,30 +56,37 @@
             <span id="captureBtnLabel">Watch Window</span>
           </button>
 
-          <button id="toggleLiveBtn" class="btn btn-toggle hidden" type="button" disabled>
-            <span class="toggle-dot" aria-hidden="true"></span>
-            <span id="toggleLiveLabel">Start Live</span>
-          </button>
-
           <button
             id="scanOnceBtn"
-            class="btn btn-secondary hidden"
+            class="btn btn-primary hidden"
             type="button"
             disabled
-            title="Translate the current chat box once"
+            title="Translate the current chat box (1 API call)"
           >
             <svg class="ico" viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="M10 3v2.5M10 14.5V17M3 10h2.5M14.5 10H17" />
               <circle cx="10" cy="10" r="2.6" />
             </svg>
-            <span>Scan Once</span>
+            <span id="scanOnceLabel">Scan Chat</span>
+          </button>
+
+          <button
+            id="toggleLiveBtn"
+            class="btn btn-toggle hidden"
+            type="button"
+            aria-pressed="false"
+            disabled
+            title="Auto-translate whenever new player chat appears"
+          >
+            <span class="toggle-dot" aria-hidden="true"></span>
+            <span id="toggleLiveLabel">Auto: Off</span>
           </button>
 
           <button
             id="stopCaptureBtn"
             class="btn btn-danger-ghost hidden"
             type="button"
-            title="Stop sharing window (use Pause Live instead to avoid re-picking)"
+            title="Stop sharing window (turn Auto off instead to keep the window connected)"
           >
             <svg class="ico" viewBox="0 0 16 16" width="12" height="12" fill="currentColor" aria-hidden="true">
               <rect x="3" y="3" width="10" height="10" rx="2" />
@@ -195,20 +202,39 @@
               <button id="pipCaptureBtn" class="mini-btn mini-btn-accent pip-only" type="button" title="Pick MapleStory window">
                 Watch
               </button>
-              <button id="pipToggleLiveBtn" class="mini-btn mini-btn-accent pip-only hidden" type="button" disabled title="Start or pause live translation (keeps window connected)">
-                Start
-              </button>
-              <button id="pipScanOnceBtn" class="mini-btn pip-only hidden" type="button" disabled title="Scan once">
+              <button id="pipScanOnceBtn" class="mini-btn mini-btn-accent pip-only hidden" type="button" disabled title="Scan current chat box (1 API call)">
                 Scan
+              </button>
+              <button id="pipToggleLiveBtn" class="mini-btn pip-only hidden" type="button" aria-pressed="false" disabled title="Auto-translate new player chat">
+                Auto
               </button>
               <button id="pipStopBtn" class="mini-btn mini-btn-danger pip-only hidden" type="button" title="Stop sharing window">
                 <svg class="ico" viewBox="0 0 16 16" width="10" height="10" fill="currentColor" aria-hidden="true">
                   <rect x="3" y="3" width="10" height="10" rx="2" />
                 </svg>
-                <span>Stop Sharing</span>
+                <span>Stop</span>
               </button>
 
               <button id="clearChatBtn" class="mini-btn" type="button">Clear</button>
+            </div>
+          </div>
+
+          <!-- Real-time local cropped preview (0 API calls until user clicks Scan or enables Auto) -->
+          <div class="ms-live-preview hidden" id="livePreviewWrap">
+            <button
+              id="livePreviewBtn"
+              class="ms-live-preview-btn"
+              type="button"
+              disabled
+              aria-label="Scan chat box now"
+              title="Click to scan and translate the current chat box"
+            >
+              <canvas id="livePreviewCanvas" class="ms-live-preview-canvas" aria-hidden="true"></canvas>
+              <span class="ms-live-preview-overlay" id="livePreviewBadge">Click to scan</span>
+            </button>
+            <div class="ms-live-preview-meta">
+              <span>Live preview · 0 API calls until you scan</span>
+              <button id="adjustCropInlineBtn" class="ms-preview-crop-link desktop-only" type="button">Adjust crop</button>
             </div>
           </div>
 
@@ -404,8 +430,8 @@
                   <path d="M14 13v6M18 13v6" stroke="#15803d" stroke-width="1.8" stroke-linecap="round" />
                 </svg>
               </div>
-              <span class="vstep-title">3. Live or Pause</span>
-              <span class="vstep-sub">Pause keeps window</span>
+              <span class="vstep-title">3. Click to Scan</span>
+              <span class="vstep-sub">Or toggle Auto</span>
             </div>
 
             <div class="vstep">
@@ -422,7 +448,7 @@
 
           <div class="guide-footnotes">
             <span><strong>Reply:</strong> Type in your language in the reply bar and press Enter for ASCII Pinyin, unaccented Vietnamese, Hangul, or other languages. Click any line to reply in that language.</span>
-            <span><strong>Quota:</strong> Live checks pause when chat is idle; yellow notices and system lines cost 0 scans. Add your own Gemini API key in <strong>Settings</strong>.</span>
+            <span><strong>Quota:</strong> Previewing your chat box uses 0 API calls. Translate only when you click Scan Chat (or toggle Auto on for hands-free PQ chat). Add your own Gemini API key in <strong>Settings</strong>.</span>
           </div>
         </section>
 
@@ -457,7 +483,7 @@
             <h2>Privacy and data handling</h2>
             <ul>
               <li><strong>Local processing:</strong> Screen capture, cropping, and change detection run locally in your browser. Raw video is never recorded or streamed to a server.</li>
-              <li><strong>What leaves your browser:</strong> When new player chat appears or you click Scan Once, the cropped chat-box image (WebP/JPEG) and recent chat lines are sent over HTTPS through our Cloudflare proxy to Google's Gemini API, along with any reply text you translate.</li>
+              <li><strong>What leaves your browser:</strong> Previewing your chat box is 100% local (0 translation requests). Only when you click Scan Chat (or enable Auto and new player chat appears), the cropped chat-box image (WebP/JPEG) and recent chat lines are sent over HTTPS through our Cloudflare proxy to Google's Gemini API, along with any reply text you translate.</li>
               <li><strong>No storage or tracking by us:</strong> MapleChat runs no database, no chat logs, no analytics, and no tracking cookies. Your IP address is checked briefly in memory only for rate limiting.</li>
               <li><strong>API keys and local storage:</strong> Your crop box, language preferences, last 8 translated replies, and optional personal Gemini API key stay in your browser's <code>localStorage</code>. When set, your personal key is sent over HTTPS through our Cloudflare proxy solely to forward in the <code>x-goog-api-key</code> header to Google Gemini and is never logged or stored by us.</li>
               <li><strong>Google Gemini terms:</strong> Google's free-tier Gemini API may use submitted prompts and images to improve Google products and allow human reviewers to inspect them (paid API tiers do not train on your data). Avoid scanning private or sensitive chat, and check <a href="https://ai.google.dev/gemini-api/terms" target="_blank" rel="noopener noreferrer">Google's Gemini API Terms</a> for age and regional rules.</li>
