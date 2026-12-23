@@ -1,9 +1,10 @@
 import { verifyGeminiKey, translateChatImage, translateReplyText } from "./gemini.js";
 
-// Calibrated for MapleStory Classic 16:9 UI Size = Ideal Ratio.
+// Calibrated for MapleStory Classic 16:9 & 4:3 UI Size = Ideal Ratio.
 const PRESETS = {
   default16x9: { x0: 0.188, y0: 0.773, x1: 0.618, y1: 0.906 },
   tall16x9: { x0: 0.188, y0: 0.655, x1: 0.618, y1: 0.906 },
+  default4x3: { x0: 0.015, y0: 0.773, x1: 0.61, y1: 0.906 },
 };
 
 function safeStorageGet(key, fallback = "") {
@@ -31,6 +32,8 @@ const STORAGE_KEYS = {
   crop: "mc_translator_crop_v1",
   apiKey: "mc_translator_api_key_v1",
   pollMs: "mc_translator_poll_ms_v1",
+  soundAlert: "mc_translator_sound_alert_v1",
+  dailyUsage: "mc_translator_daily_usage_v1",
   introSeen: "mc_translator_intro_seen_v1",
   myLang: "mc_translator_my_lang_v1",
   alsoEnglish: "mc_translator_also_en_v1",
@@ -41,6 +44,8 @@ const STORAGE_KEYS = {
 };
 
 const MAX_REPLY_HISTORY = 8;
+const MAX_PINNED_REPLIES = 6;
+const DAILY_QUOTA_SOFT = 500;
 const MAX_DISMISSED_KEYS = 500;
 const AUTO_SETTLE_MS = 250;
 
@@ -66,6 +71,8 @@ const state = {
   crop: loadCrop(),
   draftCrop: null,
   pollMs: Number(safeStorageGet(STORAGE_KEYS.pollMs, "700")) || 700,
+  soundAlert: safeStorageGet(STORAGE_KEYS.soundAlert, "off") || "off",
+  audioCtx: null,
   myLang: safeStorageGet(STORAGE_KEYS.myLang, "EN") || "EN",
   alsoEnglish: safeStorageGet(STORAGE_KEYS.alsoEnglish, "0") === "1",
   customApiKey: safeStorageGet(STORAGE_KEYS.apiKey, ""),
@@ -85,6 +92,7 @@ const state = {
   pipWindow: null,
   pipEls: null,
   lastDetectedLang: "ZH-Pinyin",
+  lastReplyDraft: "",
   replyGen: 0,
   replyInFlight: false,
   replyAbortController: null,
@@ -142,8 +150,10 @@ const el = {
   cropPreviewCanvas: document.getElementById("cropPreviewCanvas"),
   presetDefaultBtn: document.getElementById("presetDefaultBtn"),
   presetTallBtn: document.getElementById("presetTallBtn"),
+  preset4x3Btn: document.getElementById("preset4x3Btn"),
   testImageInput: document.getElementById("testImageInput"),
   pollIntervalSelect: document.getElementById("pollIntervalSelect"),
+  soundAlertSelect: document.getElementById("soundAlertSelect"),
   apiKeyInput: document.getElementById("apiKeyInput"),
   saveKeyBtn: document.getElementById("saveKeyBtn"),
   clearKeyBtn: document.getElementById("clearKeyBtn"),
@@ -160,23 +170,107 @@ const el = {
   isPip: false,
 };
 
+function normalizeReplyHistory(items) {
+  const pinned = [];
+  const unpinned = [];
+  for (const x of items) {
+    if (!x || typeof x.pasteText !== "string" || !x.pasteText.trim()) continue;
+    const item = {
+      pasteText: x.pasteText,
+      nativeLabel: typeof x.nativeLabel === "string" ? x.nativeLabel : "",
+      targetLang: typeof x.targetLang === "string" ? x.targetLang : "",
+      sourceText: typeof x.sourceText === "string" ? x.sourceText : "",
+      pinned: Boolean(x.pinned),
+    };
+    if (item.pinned) {
+      if (pinned.length < MAX_PINNED_REPLIES) pinned.push(item);
+    } else if (unpinned.length < MAX_REPLY_HISTORY) {
+      unpinned.push(item);
+    }
+  }
+  return [...pinned, ...unpinned];
+}
+
 function loadReplyHistory() {
   try {
     const raw = localStorage.getItem(STORAGE_KEYS.replyHistory);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
-    return parsed
-      .filter((x) => x && typeof x.pasteText === "string" && x.pasteText.trim())
-      .slice(0, MAX_REPLY_HISTORY);
+    return normalizeReplyHistory(parsed);
   } catch {
     return [];
   }
 }
 
 function saveReplyHistory() {
+  state.replyHistory = normalizeReplyHistory(state.replyHistory);
+  safeStorageSet(STORAGE_KEYS.replyHistory, JSON.stringify(state.replyHistory));
+}
+
+function getPacificDateKey() {
   try {
-    localStorage.setItem(STORAGE_KEYS.replyHistory, JSON.stringify(state.replyHistory.slice(0, MAX_REPLY_HISTORY)));
+    return new Intl.DateTimeFormat("en-CA", { timeZone: "America/Los_Angeles" }).format(new Date());
+  } catch {
+    return new Date().toISOString().slice(0, 10);
+  }
+}
+
+function getDailyUsage() {
+  const today = getPacificDateKey();
+  try {
+    const raw = safeStorageGet(STORAGE_KEYS.dailyUsage, "");
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && parsed.date === today) {
+        return {
+          date: today,
+          scans: Number(parsed.scans) || 0,
+          replies: Number(parsed.replies) || 0,
+        };
+      }
+    }
+  } catch {}
+  return { date: today, scans: 0, replies: 0 };
+}
+
+function recordDailyUsage(kind) {
+  const usage = getDailyUsage();
+  if (kind === "reply") usage.replies++;
+  else usage.scans++;
+  safeStorageSet(STORAGE_KEYS.dailyUsage, JSON.stringify(usage));
+  return usage;
+}
+
+function playAlertChime(isWhisper) {
+  try {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return;
+    if (!state.audioCtx) state.audioCtx = new AudioCtx();
+    const ctx = state.audioCtx;
+    if (ctx.state === "suspended") ctx.resume().catch(() => {});
+
+    const now = ctx.currentTime;
+    const playTone = (freq, start, dur, peak) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(freq, start);
+      gain.gain.setValueAtTime(0.0001, start);
+      gain.gain.exponentialRampToValueAtTime(peak, start + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.0001, start + dur);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(start);
+      osc.stop(start + dur + 0.02);
+    };
+
+    if (isWhisper) {
+      playTone(880, now, 0.09, 0.07);
+      playTone(1174.66, now + 0.085, 0.12, 0.075);
+    } else {
+      playTone(659.25, now, 0.11, 0.055);
+    }
   } catch {}
 }
 
@@ -365,7 +459,15 @@ function updateControlsUI() {
             : visualState === "test"
               ? "TEST"
               : "OFF";
-  const metricsStr = `${state.scanCount} scan${state.scanCount === 1 ? "" : "s"}`;
+  const usage = getDailyUsage();
+  const dailyTotal = usage.scans + usage.replies;
+  const quotaClass =
+    dailyTotal >= Math.round(DAILY_QUOTA_SOFT * 0.95)
+      ? "danger"
+      : dailyTotal >= Math.round(DAILY_QUOTA_SOFT * 0.75)
+        ? "warn"
+        : "";
+  const metricsTooltip = `Today (resets midnight PT): ${usage.scans} scan${usage.scans === 1 ? "" : "s"}, ${usage.replies} repl${usage.replies === 1 ? "y" : "ies"} · This session: ${state.scanCount} scan${state.scanCount === 1 ? "" : "s"}`;
 
   for (const s of getAllShells()) {
     s.chatShell.classList.remove("state-off", "state-ready", "state-paused", "state-live", "state-retrying", "state-test");
@@ -436,7 +538,12 @@ function updateControlsUI() {
           : "Live preview · 0 API calls until you scan";
     }
 
-    s.metricsText.textContent = metricsStr;
+    s.metricsText.textContent = s.isPip
+      ? `${dailyTotal}/${DAILY_QUOTA_SOFT}`
+      : `${dailyTotal} / ~${DAILY_QUOTA_SOFT} today`;
+    s.metricsText.title = metricsTooltip;
+    s.metricsText.classList.toggle("warn", quotaClass === "warn");
+    s.metricsText.classList.toggle("danger", quotaClass === "danger");
     updateEmptyMessage(s);
   }
 }
@@ -580,6 +687,16 @@ async function startCapture(evt) {
   }
 
   if (state.stream !== stream) return;
+  // Auto-select 4:3 preset on first capture if user hasn't saved a custom crop yet
+  if (
+    !safeStorageGet(STORAGE_KEYS.crop, "") &&
+    el.video.videoWidth > 0 &&
+    el.video.videoHeight > 0 &&
+    el.video.videoWidth / el.video.videoHeight < 1.5
+  ) {
+    state.crop = { ...PRESETS.default4x3 };
+    updateCropOverlay();
+  }
   setCaptureMode("live");
 }
 
@@ -1088,6 +1205,7 @@ async function scanFrame({ force = false, allowUpdate = false, settled = false }
     state.parseErrorCount = 0;
     state.lastDiffSnap = currSnap;
     state.scanCount++;
+    recordDailyUsage("scan");
     // If a manual scan succeeded during an Auto backoff, clear backoff and resume polling
     if (state.live) {
       if (state.backoffTimerId) {
@@ -1182,6 +1300,9 @@ function updateAutoOptionLabel() {
 function ingestMessages(incoming, { allowUpdate = false } = {}) {
   let changed = false;
   let newestLang = null;
+  let hasNewWhisper = false;
+  let hasNewParty = false;
+  const now = Date.now();
 
   for (const m of incoming) {
     const key = messageKey(m);
@@ -1196,13 +1317,26 @@ function ingestMessages(incoming, { allowUpdate = false } = {}) {
       }
       continue;
     }
+    const tagged = !allowUpdate && !m.isEnglish && m.translation ? { ...m, _highlightUntil: now + 1600 } : m;
     state.seenIndex.set(key, state.messages.length);
-    state.messages.push(m);
+    state.messages.push(tagged);
     if (!m.isEnglish && m.lang) {
       const norm = normalizeDetectedLang(m.lang);
       if (norm) newestLang = norm;
     }
+    if (!allowUpdate && !m.isNotice) {
+      if (m.channel === "green") hasNewWhisper = true;
+      else if (m.channel === "purple") hasNewParty = true;
+    }
     changed = true;
+  }
+
+  if (!allowUpdate && state.soundAlert !== "off") {
+    if (hasNewWhisper) {
+      playAlertChime(true);
+    } else if (hasNewParty && state.soundAlert === "whisper_party") {
+      playAlertChime(false);
+    }
   }
 
   // Update Auto target for the NEXT reply without wiping an already-finished reply!
@@ -1227,11 +1361,62 @@ function pinToBottomIfSticky(shellRefs) {
   }
 }
 
+async function copyPlainText(doc, text) {
+  if (!text) return false;
+  const win = doc.defaultView || window;
+  try {
+    if (win.navigator?.clipboard?.writeText) {
+      await win.navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {}
+  try {
+    const ta = doc.createElement("textarea");
+    ta.value = text;
+    ta.style.position = "fixed";
+    ta.style.opacity = "0";
+    doc.body.appendChild(ta);
+    ta.focus();
+    ta.select();
+    const ok = Boolean(doc.execCommand("copy"));
+    ta.remove();
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
+function appendSenderPrefix(parent, doc, ts, senderName, ch) {
+  if (ts) parent.appendChild(doc.createTextNode(ts));
+  if (!senderName) return;
+  const btn = doc.createElement("button");
+  btn.type = "button";
+  btn.className = "ms-sender";
+  btn.textContent = senderName;
+  btn.title = "Click to copy IGN · Shift+Click to copy /w IGN";
+  btn.addEventListener("click", async (evt) => {
+    evt.stopPropagation();
+    const payload = evt.shiftKey ? `/w ${senderName} ` : senderName;
+    const ok = await copyPlainText(doc, payload);
+    if (!ok) return;
+    btn.textContent = evt.shiftKey ? "Copied /w!" : "Copied!";
+    btn.classList.add("copied");
+    clearTimeout(btn._copyTimer);
+    btn._copyTimer = setTimeout(() => {
+      btn.textContent = senderName;
+      btn.classList.remove("copied");
+    }, 1100);
+  });
+  parent.appendChild(btn);
+  parent.appendChild(doc.createTextNode(ch === "green" ? ">> " : " : "));
+}
+
 function renderChatInto(shellRefs, visible) {
   const logEl = shellRefs.chatLog;
   const doc = logEl.ownerDocument;
   const win = doc.defaultView || window;
   const prevScrollTop = logEl.scrollTop;
+  const now = Date.now();
 
   if (visible.length === 0) {
     updateEmptyMessage(shellRefs);
@@ -1247,10 +1432,9 @@ function renderChatInto(shellRefs, visible) {
       : "white";
 
     const row = doc.createElement("div");
-    row.className = `ms-line ch-${ch}`;
+    row.className = `ms-line ch-${ch}${m._highlightUntil && m._highlightUntil > now ? " ms-line-new" : ""}`;
 
     const ts = m.timestamp ? `[${m.timestamp}] ` : "";
-    const sender = m.sender ? (ch === "green" ? `${m.sender}>> ` : `${m.sender} : `) : "";
 
     if (!m.isEnglish && m.translation) {
       const normLang = normalizeDetectedLang(m.lang);
@@ -1268,7 +1452,8 @@ function renderChatInto(shellRefs, visible) {
       const origLine = doc.createElement("span");
       origLine.className = "ms-original-line";
       origLine.dir = "auto";
-      origLine.textContent = `${ts}${sender}${m.original}`;
+      appendSenderPrefix(origLine, doc, ts, m.sender, ch);
+      origLine.appendChild(doc.createTextNode(m.original));
       row.appendChild(origLine);
 
       const transLine = doc.createElement("span");
@@ -1290,17 +1475,19 @@ function renderChatInto(shellRefs, visible) {
         row.appendChild(enLine);
       }
 
-      // Compact view (when Original is unchecked): translated line only with sender/timestamp
+      // Compact view (when Original is hidden): translated line only with sender/timestamp
       const compactLine = doc.createElement("span");
       compactLine.className = "ms-translation-compact";
       const compactPill = doc.createElement("span");
       compactPill.className = "ms-lang-pill";
       compactPill.textContent = m.lang || "TR";
       compactLine.appendChild(compactPill);
-      compactLine.appendChild(doc.createTextNode(`${ts}${sender}${m.translation}`));
+      appendSenderPrefix(compactLine, doc, ts, m.sender, ch);
+      compactLine.appendChild(doc.createTextNode(m.translation));
       row.appendChild(compactLine);
     } else {
-      row.textContent = `${ts}${sender}${m.original}`;
+      appendSenderPrefix(row, doc, ts, m.sender, ch);
+      row.appendChild(doc.createTextNode(m.original));
     }
 
     frag.appendChild(row);
@@ -1406,7 +1593,9 @@ function startPreviewLoop() {
 }
 
 function initCropDragging() {
-  let dragStart = null;
+  const MIN_W = 0.05;
+  const MIN_H = 0.03;
+  let drag = null; // { mode: "draw" | "move" | "resize", handle, start, origin }
 
   function pointToFrac(evt) {
     const rect = el.previewWrap.getBoundingClientRect();
@@ -1417,25 +1606,48 @@ function initCropDragging() {
 
   el.previewWrap.addEventListener("pointerdown", (evt) => {
     el.previewWrap.setPointerCapture(evt.pointerId);
-    dragStart = pointToFrac(evt);
-    state.draftCrop = { ...state.crop };
+    const start = pointToFrac(evt);
+    const origin = { ...getActiveCrop() };
+    const handle = evt.target?.closest?.(".crop-handle")?.dataset?.handle || "";
+    const mode = handle ? "resize" : evt.target === el.cropRect ? "move" : "draw";
+    drag = { mode, handle, start, origin };
+    state.draftCrop = { ...origin };
   });
 
   el.previewWrap.addEventListener("pointermove", (evt) => {
-    if (!dragStart) return;
+    if (!drag) return;
     const curr = pointToFrac(evt);
-    state.draftCrop = {
-      x0: Math.min(dragStart.x, curr.x),
-      y0: Math.min(dragStart.y, curr.y),
-      x1: Math.max(dragStart.x, curr.x),
-      y1: Math.max(dragStart.y, curr.y),
-    };
+    const dx = curr.x - drag.start.x;
+    const dy = curr.y - drag.start.y;
+    const o = drag.origin;
+
+    if (drag.mode === "move") {
+      const w = o.x1 - o.x0;
+      const h = o.y1 - o.y0;
+      const x0 = Math.min(1 - w, Math.max(0, o.x0 + dx));
+      const y0 = Math.min(1 - h, Math.max(0, o.y0 + dy));
+      state.draftCrop = { x0, y0, x1: x0 + w, y1: y0 + h };
+    } else if (drag.mode === "resize") {
+      let { x0, y0, x1, y1 } = o;
+      if (drag.handle.includes("w")) x0 = Math.min(x1 - MIN_W, Math.max(0, o.x0 + dx));
+      if (drag.handle.includes("e")) x1 = Math.max(x0 + MIN_W, Math.min(1, o.x1 + dx));
+      if (drag.handle.includes("n")) y0 = Math.min(y1 - MIN_H, Math.max(0, o.y0 + dy));
+      if (drag.handle.includes("s")) y1 = Math.max(y0 + MIN_H, Math.min(1, o.y1 + dy));
+      state.draftCrop = { x0, y0, x1, y1 };
+    } else {
+      state.draftCrop = {
+        x0: Math.min(drag.start.x, curr.x),
+        y0: Math.min(drag.start.y, curr.y),
+        x1: Math.max(drag.start.x, curr.x),
+        y1: Math.max(drag.start.y, curr.y),
+      };
+    }
     updateCropOverlay();
     renderLivePreview({ useDraft: true });
   });
 
   function cancelDrag() {
-    dragStart = null;
+    drag = null;
     state.draftCrop = null;
     updateCropOverlay();
     renderLivePreview();
@@ -1444,11 +1656,11 @@ function initCropDragging() {
   el.previewWrap.addEventListener("pointercancel", cancelDrag);
 
   el.previewWrap.addEventListener("pointerup", () => {
-    if (!dragStart) return;
+    if (!drag) return;
     const finished = state.draftCrop;
-    dragStart = null;
+    drag = null;
     state.draftCrop = null;
-    if (!finished || finished.x1 - finished.x0 < 0.05 || finished.y1 - finished.y0 < 0.03) {
+    if (!finished || finished.x1 - finished.x0 < MIN_W || finished.y1 - finished.y0 < MIN_H) {
       updateCropOverlay();
       renderLivePreview();
     } else {
@@ -1553,12 +1765,18 @@ function wireChatShellEvents(refs) {
     cancelReplyInFlight();
   });
 
-  refs.replyBtn.addEventListener("click", translateReply);
+  refs.replyBtn.addEventListener("click", (evt) => translateReply(evt));
   refs.clearRepliesBtn?.addEventListener("click", clearAllReplies);
   refs.replyInput.addEventListener("keydown", (evt) => {
     if (evt.key === "Enter" && !evt.isComposing && evt.keyCode !== 229) {
       evt.preventDefault();
-      translateReply();
+      translateReply(evt);
+    } else if (evt.key === "ArrowUp" && !refs.replyInput.value && state.lastReplyDraft) {
+      evt.preventDefault();
+      for (const s of getAllShells()) {
+        s.replyInput.value = state.lastReplyDraft;
+      }
+      refs.replyInput.setSelectionRange(state.lastReplyDraft.length, state.lastReplyDraft.length);
     }
   });
 }
@@ -1794,6 +2012,12 @@ el.presetTallBtn.addEventListener("click", () => {
   saveCrop();
 });
 
+el.preset4x3Btn?.addEventListener("click", () => {
+  state.crop = { ...PRESETS.default4x3 };
+  state.lastDiffSnap = null;
+  saveCrop();
+});
+
 el.testImageInput.addEventListener("change", () => {
   const file = el.testImageInput.files?.[0];
   el.testImageInput.value = "";
@@ -1832,6 +2056,19 @@ el.pollIntervalSelect.addEventListener("change", () => {
   safeStorageSet(STORAGE_KEYS.pollMs, String(state.pollMs));
   if (state.live) setLive(true);
 });
+
+if (el.soundAlertSelect) {
+  el.soundAlertSelect.value = state.soundAlert;
+  if (!el.soundAlertSelect.value) {
+    state.soundAlert = "off";
+    el.soundAlertSelect.value = "off";
+  }
+  el.soundAlertSelect.addEventListener("change", () => {
+    state.soundAlert = el.soundAlertSelect.value || "off";
+    safeStorageSet(STORAGE_KEYS.soundAlert, state.soundAlert);
+    if (state.soundAlert !== "off") playAlertChime(true);
+  });
+}
 
 el.apiKeyInput.value = state.customApiKey;
 
@@ -1911,16 +2148,27 @@ function cancelReplyInFlight() {
 
 function clearAllReplies() {
   cancelReplyInFlight();
-  state.replyHistory = [];
+  const hasUnpinned = state.replyHistory.some((item) => !item.pinned);
+  state.replyHistory = hasUnpinned ? state.replyHistory.filter((item) => item.pinned) : [];
   saveReplyHistory();
   renderReplyHistory();
 }
 
 function renderReplyHistory() {
+  const hasUnpinned = state.replyHistory.some((item) => !item.pinned);
+  const hasPinned = state.replyHistory.some((item) => item.pinned);
+
   for (const s of getAllShells()) {
     if (!s.replyOutputRow || !s.replyHistoryList) continue;
     const doc = s.replyHistoryList.ownerDocument;
+    const win = doc.defaultView || window;
     s.replyHistoryList.innerHTML = "";
+
+    if (s.clearRepliesBtn) {
+      s.clearRepliesBtn.textContent = hasPinned && hasUnpinned ? "Clear unpinned" : "Clear all";
+      s.clearRepliesBtn.title =
+        hasPinned && hasUnpinned ? "Clear unpinned replies (keeps pinned)" : "Clear all saved replies";
+    }
 
     if (!state.replyHistory.length) {
       s.replyOutputRow.classList.add("hidden");
@@ -1937,6 +2185,7 @@ function renderReplyHistory() {
 
       const textWrap = doc.createElement("div");
       textWrap.className = "ms-reply-text-wrap";
+      textWrap.title = "Click to copy";
 
       const pasteEl = doc.createElement("span");
       pasteEl.className = "ms-reply-paste";
@@ -1946,18 +2195,48 @@ function renderReplyHistory() {
       const nativeEl = doc.createElement("span");
       nativeEl.className = "ms-reply-native";
       nativeEl.dir = "auto";
-      nativeEl.textContent = item.nativeLabel;
+      nativeEl.textContent = item.sourceText
+        ? `${item.nativeLabel} · "${item.sourceText}"`
+        : item.nativeLabel;
       textWrap.appendChild(nativeEl);
 
       const actions = doc.createElement("div");
       actions.className = "ms-reply-actions";
 
+      const pinBtn = doc.createElement("button");
+      pinBtn.type = "button";
+      pinBtn.className = `mini-btn ms-pin-btn${item.pinned ? " pinned" : ""}`;
+      pinBtn.title = item.pinned ? "Unpin reply" : "Pin reply (keeps at top)";
+      pinBtn.setAttribute("aria-label", item.pinned ? "Unpin reply" : "Pin reply");
+      pinBtn.setAttribute("aria-pressed", String(Boolean(item.pinned)));
+      pinBtn.innerHTML =
+        '<svg viewBox="0 0 16 16" width="11" height="11" fill="currentColor" aria-hidden="true"><path d="M9.8 2.2 13.8 6.2 12.6 7.4 11.4 6.6 8.8 9.2 9.2 11.2 8.1 12.3 5.7 9.9 2.7 12.9 2.1 12.3 5.1 9.3 2.7 6.9 3.8 5.8 5.8 6.2 8.4 3.6 7.6 2.4 8.8 1.2Z"/></svg>';
+      pinBtn.addEventListener("click", () => {
+        if (!item.pinned) {
+          const pinnedCount = state.replyHistory.filter((x) => x.pinned).length;
+          if (pinnedCount >= MAX_PINNED_REPLIES) {
+            setStatus(`Up to ${MAX_PINNED_REPLIES} pinned replies allowed`, false, true);
+            return;
+          }
+        }
+        item.pinned = !item.pinned;
+        saveReplyHistory();
+        renderReplyHistory();
+      });
+      actions.appendChild(pinBtn);
+
       const copyBtn = doc.createElement("button");
       copyBtn.type = "button";
       copyBtn.className = "mini-btn ms-copy-btn";
+      copyBtn.dataset.pasteText = item.pasteText;
       copyBtn.textContent = "Copy";
       copyBtn.addEventListener("click", () => copyReplyText(copyBtn, item.pasteText));
       actions.appendChild(copyBtn);
+
+      textWrap.addEventListener("click", () => {
+        if (win.getSelection?.()?.toString()) return;
+        copyReplyText(copyBtn, item.pasteText);
+      });
 
       const delBtn = doc.createElement("button");
       delBtn.type = "button";
@@ -1982,7 +2261,7 @@ function renderReplyHistory() {
   }
 }
 
-async function translateReply() {
+async function translateReply(evt) {
   if (state.replyInFlight) return;
   const text = el.replyInput.value.trim();
   if (!text) return;
@@ -1992,6 +2271,7 @@ async function translateReply() {
     return;
   }
 
+  const sourceWin = evt?.view || window;
   const selected = el.replyLangSelect.value;
   const targetLang = selected === "AUTO" ? state.lastDetectedLang : selected;
   const reqGen = ++state.replyGen;
@@ -2028,24 +2308,49 @@ async function translateReply() {
       return;
     }
 
+    recordDailyUsage("reply");
+    updateControlsUI();
+
     const nativeLabel =
       data.nativeText && data.nativeText !== data.pasteText
         ? `→ ${targetLang} · ${data.nativeText}`
         : `→ ${targetLang}`;
 
-    // Move duplicate to top or prepend new item, capping at MAX_REPLY_HISTORY
+    const existing = state.replyHistory.find(
+      (item) => item.pasteText === data.pasteText && item.targetLang === targetLang
+    );
+    const newItem = {
+      pasteText: data.pasteText,
+      nativeLabel,
+      targetLang,
+      sourceText: text,
+      pinned: Boolean(existing?.pinned),
+    };
     state.replyHistory = [
-      { pasteText: data.pasteText, nativeLabel, targetLang },
+      newItem,
       ...state.replyHistory.filter(
         (item) => !(item.pasteText === data.pasteText && item.targetLang === targetLang)
       ),
-    ].slice(0, MAX_REPLY_HISTORY);
+    ];
     saveReplyHistory();
     renderReplyHistory();
+
+    // Save draft for ArrowUp recall and clear input across both shells
+    state.lastReplyDraft = text;
     for (const s of getAllShells()) {
+      s.replyInput.value = "";
       if (s.replyOutputRow) s.replyOutputRow.scrollTop = 0;
     }
     setStatus("");
+
+    // Auto-copy pasteText if the triggering window still has focus
+    if (sourceWin?.document?.hasFocus?.()) {
+      const targetShell = sourceWin === state.pipWindow && state.pipEls ? state.pipEls : el;
+      const copyBtn = Array.from(targetShell.replyHistoryList?.querySelectorAll(".ms-copy-btn") || []).find(
+        (b) => b.dataset.pasteText === data.pasteText
+      );
+      if (copyBtn) copyReplyText(copyBtn, data.pasteText);
+    }
   } catch (err) {
     if (reqGen !== state.replyGen) return;
     const isTimeout = controller.signal.reason === "timeout";
@@ -2066,35 +2371,7 @@ async function translateReply() {
 
 async function copyReplyText(btnEl, text) {
   if (!text) return;
-  const doc = btnEl.ownerDocument;
-  const win = doc.defaultView || window;
-
-  let copied = false;
-  try {
-    if (win.navigator?.clipboard?.writeText) {
-      await win.navigator.clipboard.writeText(text);
-      copied = true;
-    }
-  } catch {
-    copied = false;
-  }
-
-  if (!copied) {
-    try {
-      const ta = doc.createElement("textarea");
-      ta.value = text;
-      ta.style.position = "fixed";
-      ta.style.opacity = "0";
-      doc.body.appendChild(ta);
-      ta.focus();
-      ta.select();
-      copied = Boolean(doc.execCommand("copy"));
-      ta.remove();
-    } catch {
-      copied = false;
-    }
-  }
-
+  const copied = await copyPlainText(btnEl.ownerDocument, text);
   btnEl.textContent = copied ? "Copied!" : "Copy failed";
   clearTimeout(btnEl._copyTimer);
   btnEl._copyTimer = setTimeout(() => {

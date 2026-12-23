@@ -347,6 +347,12 @@
                   <option value="1500">Balanced (1.5s check)</option>
                   <option value="3000">Eco (3.0s check)</option>
                 </select>
+                <label for="soundAlertSelect" class="field-sub-label">Sound alert</label>
+                <select id="soundAlertSelect">
+                  <option value="off" selected>Off</option>
+                  <option value="whisper">Whispers only</option>
+                  <option value="whisper_party">Whispers + Party</option>
+                </select>
               </div>
 
               <div class="field">
@@ -370,10 +376,11 @@
           <!-- Tab 2: Chat Box Crop -->
           <div class="drawer-pane hidden" id="pane-crop">
             <div class="crop-toolbar">
-              <span class="hint">Pre-calibrated to MapleStory Classic 16:9. Drag to adjust if needed.</span>
+              <span class="hint">Drag box to move, handles to resize, or drag outside to redraw.</span>
               <div class="preset-row">
                 <button id="presetDefaultBtn" class="btn btn-sm" type="button">16:9 Default</button>
                 <button id="presetTallBtn" class="btn btn-sm" type="button">16:9 Tall</button>
+                <button id="preset4x3Btn" class="btn btn-sm" type="button">4:3 Default</button>
                 <label class="btn btn-sm file-btn">
                   Test Screenshot
                   <input type="file" id="testImageInput" accept="image/*" hidden />
@@ -384,7 +391,16 @@
             <div class="drawer-two-col">
               <div class="preview-wrap" id="previewWrap">
                 <canvas id="previewCanvas" width="640" height="360"></canvas>
-                <div class="crop-rect" id="cropRect"></div>
+                <div class="crop-rect" id="cropRect">
+                  <span class="crop-handle ch-nw" data-handle="nw"></span>
+                  <span class="crop-handle ch-n" data-handle="n"></span>
+                  <span class="crop-handle ch-ne" data-handle="ne"></span>
+                  <span class="crop-handle ch-e" data-handle="e"></span>
+                  <span class="crop-handle ch-se" data-handle="se"></span>
+                  <span class="crop-handle ch-s" data-handle="s"></span>
+                  <span class="crop-handle ch-sw" data-handle="sw"></span>
+                  <span class="crop-handle ch-w" data-handle="w"></span>
+                </div>
               </div>
               <div class="crop-strip-wrap">
                 <span class="hint">Exact image sent to Gemini:</span>
