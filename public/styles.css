@@ -842,7 +842,7 @@ body.pip-mode .ms-live-preview {
 }
 
 body.pip-mode .ms-live-preview-canvas {
-  max-height: 80px;
+  max-height: 70px;
 }
 
 body.pip-mode .ms-live-preview-meta,
@@ -1117,7 +1117,8 @@ body.pip-mode .desktop-only {
 }
 
 body.pip-mode .ms-reply-output {
-  max-height: 76px;
+  max-height: 68px;
+  padding: 1px 6px 2px;
 }
 
 .ms-reply-output-head {
@@ -1657,55 +1658,102 @@ body.pip-mode .ms-chat-shell {
   box-shadow: none;
 }
 
+body.pip-mode .ms-chat-shell::before {
+  height: 2px;
+}
+
 body.pip-mode .ms-tabs-row {
-  padding: 4px 6px;
-  gap: 4px 6px;
+  padding: 3px 5px;
+  gap: 2px 4px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+body.pip-mode .ms-left-group {
+  display: contents;
+}
+
+body.pip-mode .ms-metrics {
+  font-size: 10.5px;
+  margin-right: auto;
+}
+
+body.pip-mode .ms-inline-status {
+  order: 10;
+  flex: 1 0 100%;
+  font-size: 10.5px;
+  line-height: 1.25;
 }
 
 body.pip-mode .ms-tab-actions {
-  gap: 4px;
+  flex-wrap: nowrap;
+  gap: 3px;
 }
 
 body.pip-mode .mini-select {
-  padding: 2px 4px;
-  font-size: 11px;
-  max-width: 96px;
+  padding: 1px 3px;
+  font-size: 10.5px;
+  max-width: 60px;
 }
 
 body.pip-mode .mini-btn {
-  padding: 2px 6px;
-  font-size: 11px;
+  padding: 2px 5px;
+  font-size: 10.5px;
+  gap: 3px;
+}
+
+body.pip-mode .pip-mode-btn {
+  padding: 1px 5px;
+  font-size: 10.5px;
+}
+
+body.pip-mode #pipStopBtn {
+  padding: 4px 6px;
+}
+
+body.pip-mode #pipStopBtn span {
+  display: none;
 }
 
 body.pip-mode .ms-auto-banner {
-  padding: 3px 8px;
-  font-size: 11px;
+  padding: 2px 6px;
+  font-size: 10.5px;
 }
 
 body.pip-mode .ms-chat-box {
   flex: 1;
   min-height: 0;
   max-height: none;
-  padding: 6px 8px;
+  padding: 4px 7px;
+  font-size: 12.5px;
+  line-height: 1.38;
+}
+
+body.pip-mode .ms-line {
+  padding: 2px 4px;
+}
+
+body.pip-mode .ms-line + .ms-line {
+  margin-top: 3px;
 }
 
 body.pip-mode .ms-empty {
   min-height: 0;
-  padding: 14px 8px;
+  padding: 10px 6px;
 }
 
 body.pip-mode .ms-reply-bar {
-  padding: 4px 6px;
+  padding: 3px 5px;
   gap: 4px;
 }
 
 body.pip-mode .ms-reply-lang {
-  padding: 3px 5px;
-  font-size: 11px;
-  max-width: 108px;
+  padding: 2px 4px;
+  font-size: 10.5px;
+  max-width: 82px;
 }
 
 body.pip-mode .ms-reply-input {
-  padding: 4px 6px;
-  font-size: 12px;
+  padding: 3px 6px;
+  font-size: 11.5px;
 }
