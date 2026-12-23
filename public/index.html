@@ -445,6 +445,31 @@
           </div>
         </dialog>
 
+        <!-- World Clock strip below the chat box -->
+        <section class="world-clock-bar" id="worldClockBar" aria-label="World Clock">
+          <div class="world-clock-head">
+            <div class="world-clock-title">
+              <svg class="ico" viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="10" cy="10" r="7.5" />
+                <path d="M10 5.5v4.5l3 1.8" />
+              </svg>
+              <span>World Clock</span>
+            </div>
+            <div class="world-clock-actions">
+              <button id="clockFormatBtn" class="clock-action-btn" type="button" aria-pressed="false" title="Switch between 12-hour and 24-hour time">24h</button>
+              <button id="clockCustomizeBtn" class="clock-action-btn" type="button" aria-expanded="false" aria-controls="clockPicker">Customize</button>
+            </div>
+          </div>
+          <div class="clock-grid" id="clockGrid"></div>
+          <div class="clock-picker hidden" id="clockPicker">
+            <div class="clock-picker-head">
+              <span class="hint">Pick countries to display (1–10 regions, covering all 21 supported languages):</span>
+              <button id="clockResetBtn" class="footer-link" type="button">Reset defaults</button>
+            </div>
+            <div class="clock-picker-list" id="clockPickerList"></div>
+          </div>
+        </section>
+
         <!-- Visual Quick Guide below the chat box -->
         <section class="guide-below" aria-label="How to use">
           <div class="visual-steps">

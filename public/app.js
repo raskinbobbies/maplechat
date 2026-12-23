@@ -40,8 +40,42 @@ const STORAGE_KEYS = {
   showNotices: "mc_translator_show_notices_v1",
   compactMode: "mc_translator_compact_v1",
   pipShowPreview: "mc_translator_pip_preview_v1",
+  clocks: "mc_translator_clocks_v1",
+  clock24h: "mc_translator_clock_24h_v1",
   replyHistory: "mc_translator_reply_history_v1",
 };
+
+const WORLD_CLOCK_ZONES = [
+  { id: "us-west", label: "US West", tz: "America/Los_Angeles", tag: "PT", langs: ["EN"] },
+  { id: "us-east", label: "US East", tz: "America/New_York", tag: "ET", langs: ["EN"] },
+  { id: "mx", label: "Mexico", tz: "America/Mexico_City", tag: "MX", langs: ["ES"] },
+  { id: "br", label: "Brazil", tz: "America/Sao_Paulo", tag: "BRT", langs: ["PT"] },
+  { id: "uk", label: "UK", tz: "Europe/London", tag: "UK", langs: ["EN"] },
+  { id: "fr", label: "France", tz: "Europe/Paris", tag: "FR", langs: ["FR"] },
+  { id: "es", label: "Spain", tz: "Europe/Madrid", tag: "ES", langs: ["ES"] },
+  { id: "it", label: "Italy", tz: "Europe/Rome", tag: "IT", langs: ["IT"] },
+  { id: "de", label: "Germany", tz: "Europe/Berlin", tag: "CET", langs: ["DE"] },
+  { id: "nl", label: "Netherlands", tz: "Europe/Amsterdam", tag: "NL", langs: ["NL"] },
+  { id: "pl", label: "Poland", tz: "Europe/Warsaw", tag: "PL", langs: ["PL"] },
+  { id: "tr", label: "Turkey", tz: "Europe/Istanbul", tag: "TR", langs: ["TR"] },
+  { id: "ru", label: "Russia (MSK)", tz: "Europe/Moscow", tag: "MSK", langs: ["RU"] },
+  { id: "il", label: "Israel", tz: "Asia/Jerusalem", tag: "IL", langs: ["HE"] },
+  { id: "sa", label: "Saudi Arabia", tz: "Asia/Riyadh", tag: "AST", langs: ["AR"] },
+  { id: "ir", label: "Iran", tz: "Asia/Tehran", tag: "IR", langs: ["FA"] },
+  { id: "th", label: "Thailand", tz: "Asia/Bangkok", tag: "TH", langs: ["TH"] },
+  { id: "vn", label: "Vietnam", tz: "Asia/Ho_Chi_Minh", tag: "VN", langs: ["VI"] },
+  { id: "id", label: "Indonesia (WIB)", tz: "Asia/Jakarta", tag: "WIB", langs: ["ID"] },
+  { id: "my", label: "Malaysia", tz: "Asia/Kuala_Lumpur", tag: "MYT", langs: ["MS"] },
+  { id: "sg", label: "Singapore", tz: "Asia/Singapore", tag: "SGT", langs: ["EN", "ZH", "MS"] },
+  { id: "cn", label: "China", tz: "Asia/Shanghai", tag: "CST", langs: ["ZH"] },
+  { id: "ph", label: "Philippines", tz: "Asia/Manila", tag: "PHT", langs: ["TL"] },
+  { id: "kr", label: "South Korea", tz: "Asia/Seoul", tag: "KST", langs: ["KO"] },
+  { id: "jp", label: "Japan", tz: "Asia/Tokyo", tag: "JST", langs: ["JA"] },
+  { id: "au", label: "Australia (SYD)", tz: "Australia/Sydney", tag: "AET", langs: ["EN"] },
+];
+
+const DEFAULT_CLOCK_IDS = ["us-west", "us-east", "de", "sg", "kr"];
+const MAX_CLOCK_ZONES = 10;
 
 const MAX_REPLY_HISTORY = 8;
 const MAX_PINNED_REPLIES = 6;
@@ -97,6 +131,9 @@ const state = {
   replyInFlight: false,
   replyAbortController: null,
   replyHistory: loadReplyHistory(),
+  clockIds: loadClockIds(),
+  clock24h: safeStorageGet(STORAGE_KEYS.clock24h, "0") === "1",
+  clockTimerId: null,
 };
 
 const el = {
@@ -164,6 +201,12 @@ const el = {
   replyOutputRow: document.getElementById("replyOutputRow"),
   replyHistoryList: document.getElementById("replyHistoryList"),
   clearRepliesBtn: document.getElementById("clearRepliesBtn"),
+  clockGrid: document.getElementById("clockGrid"),
+  clockFormatBtn: document.getElementById("clockFormatBtn"),
+  clockCustomizeBtn: document.getElementById("clockCustomizeBtn"),
+  clockPicker: document.getElementById("clockPicker"),
+  clockPickerList: document.getElementById("clockPickerList"),
+  clockResetBtn: document.getElementById("clockResetBtn"),
   video: document.getElementById("captureVideo"),
   workCanvas: document.getElementById("workCanvas"),
   stickToBottom: true,
@@ -206,6 +249,25 @@ function loadReplyHistory() {
 function saveReplyHistory() {
   state.replyHistory = normalizeReplyHistory(state.replyHistory);
   safeStorageSet(STORAGE_KEYS.replyHistory, JSON.stringify(state.replyHistory));
+}
+
+function loadClockIds() {
+  const valid = new Set(WORLD_CLOCK_ZONES.map((z) => z.id));
+  try {
+    const raw = safeStorageGet(STORAGE_KEYS.clocks, "");
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        const cleaned = parsed.filter((id, i) => valid.has(id) && parsed.indexOf(id) === i).slice(0, MAX_CLOCK_ZONES);
+        if (cleaned.length > 0) return cleaned;
+      }
+    }
+  } catch {}
+  return [...DEFAULT_CLOCK_IDS];
+}
+
+function saveClockIds() {
+  safeStorageSet(STORAGE_KEYS.clocks, JSON.stringify(state.clockIds));
 }
 
 function getPacificDateKey() {
@@ -2409,6 +2471,153 @@ function checkAutoVisibility() {
   }, 5000);
 }
 
+// --- World Clock (pure Intl.DateTimeFormat, minute-aligned timer) ---
+function getZoneClockParts(now, tz) {
+  const timeOpts = state.clock24h
+    ? { timeZone: tz, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }
+    : { timeZone: tz, hour: "numeric", minute: "2-digit", hour12: true };
+  const timeStr = new Intl.DateTimeFormat("en-US", timeOpts).format(now);
+  const hour24 = Number(
+    new Intl.DateTimeFormat("en-US", { timeZone: tz, hour: "2-digit", hourCycle: "h23" }).format(now)
+  );
+  const zoneDay = new Intl.DateTimeFormat("en-CA", { timeZone: tz }).format(now);
+  const localDay = new Intl.DateTimeFormat("en-CA").format(now);
+  const dayDiff = zoneDay === localDay ? "" : zoneDay > localDay ? "+1d" : "-1d";
+  return { timeStr, isDay: hour24 >= 6 && hour24 < 19, dayDiff };
+}
+
+function renderWorldClocks() {
+  if (!el.clockGrid) return;
+  const now = new Date();
+  const zoneById = new Map(WORLD_CLOCK_ZONES.map((z) => [z.id, z]));
+  const frag = document.createDocumentFragment();
+
+  for (const id of state.clockIds) {
+    const z = zoneById.get(id);
+    if (!z) continue;
+    let parts;
+    try {
+      parts = getZoneClockParts(now, z.tz);
+    } catch {
+      continue;
+    }
+
+    const chip = document.createElement("div");
+    chip.className = "clock-chip";
+    chip.title = `${z.label} (${z.tz}) · ${parts.isDay ? "Daytime" : "Nighttime"}`;
+
+    const top = document.createElement("div");
+    top.className = "clock-chip-top";
+
+    const labelWrap = document.createElement("span");
+    labelWrap.className = "clock-chip-label";
+    const dot = document.createElement("span");
+    dot.className = `clock-phase-dot ${parts.isDay ? "day" : "night"}`;
+    dot.setAttribute("aria-hidden", "true");
+    labelWrap.appendChild(dot);
+    labelWrap.appendChild(document.createTextNode(z.label));
+    top.appendChild(labelWrap);
+
+    if (parts.dayDiff) {
+      const diffEl = document.createElement("span");
+      diffEl.className = "clock-day-diff";
+      diffEl.textContent = parts.dayDiff;
+      top.appendChild(diffEl);
+    }
+
+    const bottom = document.createElement("div");
+    bottom.className = "clock-chip-bottom";
+    const timeEl = document.createElement("span");
+    timeEl.className = "clock-chip-time";
+    timeEl.textContent = parts.timeStr;
+    const tagEl = document.createElement("span");
+    tagEl.className = "clock-chip-tag";
+    tagEl.textContent = z.tag;
+    bottom.appendChild(timeEl);
+    bottom.appendChild(tagEl);
+
+    chip.appendChild(top);
+    chip.appendChild(bottom);
+    frag.appendChild(chip);
+  }
+
+  el.clockGrid.innerHTML = "";
+  el.clockGrid.appendChild(frag);
+}
+
+function renderClockPicker() {
+  if (!el.clockPickerList) return;
+  const selected = new Set(state.clockIds);
+  const frag = document.createDocumentFragment();
+
+  for (const z of WORLD_CLOCK_ZONES) {
+    const active = selected.has(z.id);
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = `clock-opt-btn${active ? " active" : ""}`;
+    btn.setAttribute("aria-pressed", String(active));
+    btn.textContent = `${z.label} (${z.tag})`;
+    btn.addEventListener("click", () => {
+      if (selected.has(z.id)) {
+        if (state.clockIds.length <= 1) return;
+        state.clockIds = state.clockIds.filter((x) => x !== z.id);
+      } else {
+        if (state.clockIds.length >= MAX_CLOCK_ZONES) return;
+        state.clockIds = [...state.clockIds, z.id];
+      }
+      saveClockIds();
+      renderWorldClocks();
+      renderClockPicker();
+    });
+    frag.appendChild(btn);
+  }
+
+  el.clockPickerList.innerHTML = "";
+  el.clockPickerList.appendChild(frag);
+}
+
+function scheduleWorldClockTick() {
+  if (state.clockTimerId) {
+    clearTimeout(state.clockTimerId);
+    state.clockTimerId = null;
+  }
+  const now = new Date();
+  const msToNextMin = (60 - now.getSeconds()) * 1000 - now.getMilliseconds() + 60;
+  state.clockTimerId = setTimeout(() => {
+    renderWorldClocks();
+    scheduleWorldClockTick();
+  }, Math.max(1000, msToNextMin));
+}
+
+function initWorldClock() {
+  if (!el.clockGrid) return;
+  if (el.clockFormatBtn) {
+    el.clockFormatBtn.setAttribute("aria-pressed", String(state.clock24h));
+    el.clockFormatBtn.addEventListener("click", () => {
+      state.clock24h = !state.clock24h;
+      safeStorageSet(STORAGE_KEYS.clock24h, state.clock24h ? "1" : "0");
+      el.clockFormatBtn.setAttribute("aria-pressed", String(state.clock24h));
+      renderWorldClocks();
+    });
+  }
+  if (el.clockCustomizeBtn && el.clockPicker) {
+    el.clockCustomizeBtn.addEventListener("click", () => {
+      const opening = el.clockPicker.classList.contains("hidden");
+      el.clockPicker.classList.toggle("hidden", !opening);
+      el.clockCustomizeBtn.setAttribute("aria-expanded", String(opening));
+      if (opening) renderClockPicker();
+    });
+  }
+  el.clockResetBtn?.addEventListener("click", () => {
+    state.clockIds = [...DEFAULT_CLOCK_IDS];
+    saveClockIds();
+    renderWorldClocks();
+    renderClockPicker();
+  });
+  renderWorldClocks();
+  scheduleWorldClockTick();
+}
+
 // Resume live preview immediately if video metadata arrives late or tab becomes visible
 el.video.addEventListener("resize", () => {
   if (!state.stream) return;
@@ -2417,9 +2626,13 @@ el.video.addEventListener("resize", () => {
 });
 document.addEventListener("visibilitychange", () => {
   checkAutoVisibility();
-  if (!document.hidden && state.stream && state.captureMode !== "paused") {
-    renderLivePreview();
-    startPreviewLoop();
+  if (!document.hidden) {
+    renderWorldClocks();
+    scheduleWorldClockTick();
+    if (state.stream && state.captureMode !== "paused") {
+      renderLivePreview();
+      startPreviewLoop();
+    }
   }
 });
 
@@ -2428,6 +2641,7 @@ if (!("documentPictureInPicture" in window)) {
   el.pipBtn.classList.add("hidden");
 }
 initIntroBanner();
+initWorldClock();
 renderReplyHistory();
 if (el.myLangSelect) el.myLangSelect.value = state.myLang;
 if (state.myLang !== "EN") {
