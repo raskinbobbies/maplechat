@@ -1495,6 +1495,7 @@ body.pip-mode .ms-reply-output {
 
 /* --- World Clock Strip below the chat box --- */
 .world-clock-bar {
+  container-type: inline-size;
   margin-top: 14px;
   padding: 10px 14px;
   background: var(--surface);
@@ -1502,8 +1503,13 @@ body.pip-mode .ms-reply-output {
   border-radius: 10px;
 }
 
+@media (max-width: 380px) {
+  .world-clock-bar { padding-inline: 7px; }
+}
+
 .world-clock-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
@@ -1517,6 +1523,30 @@ body.pip-mode .ms-reply-output {
   font-size: 12.5px;
   font-weight: 700;
   color: var(--text);
+}
+
+.world-clock-title strong {
+  white-space: nowrap;
+  font-size: 16px;
+  font-variant-numeric: tabular-nums;
+}
+
+#clockLocalZone {
+  color: var(--muted);
+  font-weight: 500;
+}
+
+.clock-formats {
+  display: flex;
+}
+
+.clock-formats button:first-child {
+  border-radius: 6px 0 0 6px;
+}
+
+.clock-formats button:last-child {
+  border-radius: 0 6px 6px 0;
+  margin-left: -1px;
 }
 
 .world-clock-actions {
@@ -1552,13 +1582,38 @@ body.pip-mode .ms-reply-output {
 }
 
 .clock-grid {
+  --columns: 5;
+  --fit: 5;
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(136px, 1fr));
+  grid-template-columns: repeat(min(var(--columns), var(--fit)), minmax(0, 1fr));
   gap: 7px;
 }
 
+.clock-grid[data-count="1"] { --columns: 1; }
+.clock-grid[data-count="2"] { --columns: 2; }
+.clock-grid:is([data-count="3"], [data-count="6"]) { --columns: 3; }
+.clock-grid:is([data-count="4"], [data-count="7"], [data-count="8"]) { --columns: 4; }
+
+@container (width < 780px) {
+  .clock-grid { --fit: 4; }
+  .clock-grid:is([data-count="5"], [data-count="9"]) { --columns: 3; }
+}
+
+@container (width < 620px) {
+  .clock-grid { --fit: 3; }
+  .clock-grid[data-count="4"] { --columns: 2; }
+}
+
+@container (width < 460px) {
+  .clock-grid { --fit: 2; }
+}
+
+@container (width < 307px) {
+  .clock-grid { --fit: 1; }
+}
+
 .clock-chip {
-  padding: 7px 10px;
+  padding: 7px;
   border-radius: 8px;
   border: 1px solid var(--border);
   background: var(--bg);
@@ -1568,39 +1623,50 @@ body.pip-mode .ms-reply-output {
   min-width: 0;
 }
 
+.clock-chip.same {
+  background: var(--accent-soft);
+  border-color: color-mix(in srgb, var(--accent) 40%, var(--border));
+}
+
 .clock-chip-top {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 6px;
+  gap: 4px;
   font-size: 11.5px;
   font-weight: 600;
   color: var(--muted);
 }
 
-.clock-chip-label {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  min-width: 0;
+.clock-chip-label,
+.clock-cities {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.clock-phase-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  flex-shrink: 0;
+.clock-sun { color: #bd6705; }
+.clock-moon { color: #536691; }
+.night .clock-sun,
+.clock-chip:not(.night) .clock-moon,
+.clock-day-diff:empty { display: none; }
+
+.clock-offset {
+  margin-left: auto;
+  padding: 1px 4px;
+  border-radius: 5px;
+  background: var(--surface-subtle);
+  font-size: 10px;
+  white-space: nowrap;
 }
 
-.clock-phase-dot.day {
-  background: #f59e0b;
+.same .clock-offset {
+  color: var(--accent);
+  background: var(--surface);
 }
 
-.clock-phase-dot.night {
-  background: #64748b;
+.clock-cities {
+  color: var(--muted);
+  font-size: 10.5px;
 }
 
 .clock-day-diff {
@@ -1613,8 +1679,7 @@ body.pip-mode .ms-reply-output {
 .clock-chip-bottom {
   display: flex;
   align-items: baseline;
-  justify-content: space-between;
-  gap: 6px;
+  gap: 3px;
 }
 
 .clock-chip-time {
@@ -1626,6 +1691,7 @@ body.pip-mode .ms-reply-output {
 }
 
 .clock-chip-tag {
+  margin-left: auto;
   font-size: 10.5px;
   font-weight: 600;
   color: var(--muted);
@@ -1671,12 +1737,28 @@ body.pip-mode .ms-reply-output {
   transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease;
 }
 
-.clock-opt-btn:hover {
+.clock-opt-btn:hover:enabled {
   color: var(--text);
   border-color: #c5b69e;
 }
 
-.clock-opt-btn.active {
+.clock-opt-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.clock-opt-btn::before {
+  content: "✓";
+  display: inline-block;
+  width: 14px;
+  visibility: hidden;
+}
+
+.clock-opt-btn[aria-pressed="true"]::before {
+  visibility: visible;
+}
+
+.clock-opt-btn[aria-pressed="true"] {
   background: var(--accent-soft);
   border-color: rgba(191, 67, 23, 0.55);
   color: var(--accent);

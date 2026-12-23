@@ -453,17 +453,43 @@
                 <circle cx="10" cy="10" r="7.5" />
                 <path d="M10 5.5v4.5l3 1.8" />
               </svg>
-              <span>World Clock</span>
+              <span>Your Time ·</span>
+              <strong id="clockLocalTime"></strong>
+              <span id="clockLocalZone"></span>
             </div>
             <div class="world-clock-actions">
-              <button id="clockFormatBtn" class="clock-action-btn" type="button" aria-pressed="false" title="Switch between 12-hour and 24-hour time">24h</button>
+              <div class="clock-formats" role="group" aria-label="Time format">
+                <button data-clock-format="12" class="clock-action-btn" type="button" aria-pressed="true">12h</button>
+                <button data-clock-format="24" class="clock-action-btn" type="button" aria-pressed="false">24h</button>
+              </div>
               <button id="clockCustomizeBtn" class="clock-action-btn" type="button" aria-expanded="false" aria-controls="clockPicker">Customize</button>
             </div>
           </div>
+          <template id="clockCard">
+            <div class="clock-chip">
+              <div class="clock-chip-top">
+                <svg class="ico" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <g class="clock-sun">
+                    <circle cx="12" cy="12" r="5" />
+                    <path d="M12 1v2m0 18v2M1 12h2m18 0h2M4.2 4.2l1.5 1.5m12.6 12.6 1.5 1.5m0-15.6-1.5 1.5M5.7 18.3l-1.5 1.5" />
+                  </g>
+                  <path class="clock-moon" d="M21 13A9 9 0 0 1 11 3a9 9 0 1 0 10 10Z" />
+                </svg>
+                <span class="clock-chip-label"></span>
+                <span class="clock-offset"></span>
+              </div>
+              <div class="clock-chip-bottom">
+                <span class="clock-chip-time"></span>
+                <span class="clock-day-diff"></span>
+                <span class="clock-chip-tag"></span>
+              </div>
+              <div class="clock-cities"></div>
+            </div>
+          </template>
           <div class="clock-grid" id="clockGrid"></div>
           <div class="clock-picker hidden" id="clockPicker">
             <div class="clock-picker-head">
-              <span class="hint">Pick countries to display (1–10 regions, covering all 21 supported languages):</span>
+              <span class="hint">Time zones · <span id="clockCount" role="status"></span></span>
               <button id="clockResetBtn" class="footer-link" type="button">Reset defaults</button>
             </div>
             <div class="clock-picker-list" id="clockPickerList"></div>
