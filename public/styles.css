@@ -954,6 +954,7 @@ body.pip-mode .desktop-only {
 .ms-line.ch-white { color: var(--ms-white); }
 .ms-line.ch-purple { color: var(--ms-purple); }
 .ms-line.ch-guild { color: var(--ms-guild); }
+.ms-line.ch-cyan { color: #5eead4; }
 .ms-line.ch-orange { color: var(--ms-orange); }
 .ms-line.ch-green { color: var(--ms-green); }
 .ms-line.ch-salmon { color: var(--ms-salmon); }

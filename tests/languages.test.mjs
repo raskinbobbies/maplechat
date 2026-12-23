@@ -4,6 +4,8 @@ import fs from "node:fs";
 import path from "node:path";
 import {
   USER_LANG_NAMES,
+  classifyGeminiRateLimit,
+  sanitizeMaplePasteText,
   translateChatImage,
   translateReplyText,
 } from "../public/gemini.js";
@@ -397,7 +399,7 @@ test("Incoming translateChatImage supports My lang != EN with optional alsoEngli
     assert.equal(data.ok, true);
     assert.equal(capturedThinking, "minimal");
     assert.match(capturedSystem, /Simplified Chinese/);
-    assert.match(capturedSystem, /englishTranslation/);
+    assert.match(capturedSystem, /"en"/);
     assert.equal(data.messages[0].isEnglish, false);
     assert.equal(data.messages[0].translation, "你好，还有位置吗？");
     assert.equal(data.messages[0].englishTranslation, "Hi, is there a spot?");
@@ -509,6 +511,122 @@ test("Validation: rejects invalid reply targetLang, maps 400 API_KEY_INVALID, an
     });
     assert.equal(badKeyReply.status, 401);
     assert.equal(badKeyReply.code, "INVALID_KEY");
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});
+
+test("Resilience: compact schema, thought parts, SAFETY finishReason, RPD vs RPM, and extra symbols", async () => {
+  const origFetch = globalThis.fetch;
+  try {
+    // 1. Compact schema + thinking part before JSON text + safetySettings
+    let sentBody = null;
+    globalThis.fetch = async (_url, opts) => {
+      sentBody = JSON.parse(opts.body);
+      return new Response(
+        JSON.stringify({
+          candidates: [
+            {
+              content: {
+                parts: [
+                  { thought: true, text: "thinking about Korean Maple slang" },
+                  {
+                    text: JSON.stringify({
+                      messages: [
+                        {
+                          ts: "19:10",
+                          u: "BisopKR",
+                          ch: "cyan",
+                          o: "심비 10만 파사 구인",
+                          l: "KO",
+                          tr: "LFM party grind, HS fee 100k",
+                          n: false,
+                        },
+                      ],
+                    }),
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    };
+    const compactRes = await translateChatImage({
+      apiKey: "AIzaTestKey",
+      image: "data:image/jpeg;base64,AAAA",
+      targetLang: "EN",
+      includeNotices: false,
+    });
+    assert.equal(compactRes.ok, true);
+    assert.equal(compactRes.messages[0].channel, "cyan");
+    assert.equal(compactRes.messages[0].isEnglish, false);
+    assert.equal(compactRes.messages[0].translation, "LFM party grind, HS fee 100k");
+    assert.ok(sentBody.generationConfig.responseSchema);
+    assert.equal(sentBody.generationConfig.maxOutputTokens, 2048);
+    assert.equal(sentBody.safetySettings.length, 4);
+
+    // 2. Candidate finishReason === SAFETY (empty parts)
+    globalThis.fetch = async () =>
+      new Response(
+        JSON.stringify({ candidates: [{ finishReason: "SAFETY", content: { parts: [] } }] }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    const blockedRes = await translateChatImage({
+      apiKey: "AIzaTestKey",
+      image: "data:image/jpeg;base64,AAAA",
+      targetLang: "EN",
+    });
+    assert.equal(blockedRes.ok, false);
+    assert.equal(blockedRes.code, "BLOCKED");
+
+    // 3. 429 Daily (RPD) vs RPM + RetryInfo.retryDelay
+    const dailyJson = {
+      error: {
+        message: "Quota exceeded for GenerateRequestsPerDayPerProjectPerModel",
+        details: [
+          {
+            "@type": "type.googleapis.com/google.rpc.QuotaFailure",
+            violations: [{ quotaId: "GenerateRequestsPerDayPerProjectPerModel-FreeTier" }],
+          },
+          { "@type": "type.googleapis.com/google.rpc.RetryInfo", retryDelay: "42s" },
+        ],
+      },
+    };
+    const dailyInfo = classifyGeminiRateLimit(dailyJson);
+    assert.equal(dailyInfo.isDaily, true);
+    assert.equal(dailyInfo.code, "GEMINI_QUOTA_DAILY");
+    assert.equal(dailyInfo.retryAfterMs, 42000);
+
+    globalThis.fetch = async () =>
+      new Response(JSON.stringify(dailyJson), {
+        status: 429,
+        headers: { "Content-Type": "application/json" },
+      });
+    const dailyRes = await translateChatImage({
+      apiKey: "AIzaTestKey",
+      image: "data:image/jpeg;base64,AAAA",
+      targetLang: "EN",
+    });
+    assert.equal(dailyRes.status, 429);
+    assert.equal(dailyRes.code, "GEMINI_QUOTA_DAILY");
+
+    const rpmJson = {
+      error: {
+        message: "Resource exhausted: 15 requests per minute",
+        details: [{ "@type": "type.googleapis.com/google.rpc.RetryInfo", retryDelay: "18.2s" }],
+      },
+    };
+    const rpmInfo = classifyGeminiRateLimit(rpmJson);
+    assert.equal(rpmInfo.isDaily, false);
+    assert.equal(rpmInfo.code, "GEMINI_RATE_LIMITED_RPM");
+    assert.equal(rpmInfo.retryAfterMs, 18200);
+
+    // 4. Extra symbol sanitization (×, ø/Ø, ð/Ð, ·/•)
+    const sym = sanitizeMaplePasteText("2× Søren · ðis • Ø", "EN");
+    assert.equal(sym.ok, true);
+    assert.equal(sym.text, "2x Soren - dis - O");
   } finally {
     globalThis.fetch = origFetch;
   }
