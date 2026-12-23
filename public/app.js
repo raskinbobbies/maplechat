@@ -34,10 +34,13 @@ const STORAGE_KEYS = {
   introSeen: "mc_translator_intro_seen_v1",
   myLang: "mc_translator_my_lang_v1",
   alsoEnglish: "mc_translator_also_en_v1",
+  showNotices: "mc_translator_show_notices_v1",
   replyHistory: "mc_translator_reply_history_v1",
 };
 
 const MAX_REPLY_HISTORY = 8;
+const MAX_DISMISSED_KEYS = 500;
+const AUTO_SETTLE_MS = 250;
 
 const DIFF_W = 96;
 const DIFF_H = 32;
@@ -56,6 +59,7 @@ const state = {
   inFlight: false,
   timerId: null,
   backoffTimerId: null,
+  settleTimerId: null,
   hiddenAutoTimerId: null,
   previewLoopGen: 0,
   crop: loadCrop(),
@@ -64,10 +68,9 @@ const state = {
   myLang: safeStorageGet(STORAGE_KEYS.myLang, "EN") || "EN",
   alsoEnglish: safeStorageGet(STORAGE_KEYS.alsoEnglish, "0") === "1",
   customApiKey: safeStorageGet(STORAGE_KEYS.apiKey, ""),
-  hasServerKey: false,
   activeTab: "all",
   showOriginal: true,
-  showNotices: false,
+  showNotices: safeStorageGet(STORAGE_KEYS.showNotices, "0") === "1",
   messages: [],
   seenIndex: new Map(),
   dismissedKeys: new Set(),
@@ -83,6 +86,7 @@ const state = {
   lastDetectedLang: "ZH-Pinyin",
   replyGen: 0,
   replyInFlight: false,
+  replyAbortController: null,
   replyHistory: loadReplyHistory(),
 };
 
@@ -231,8 +235,8 @@ function getAllShells() {
   return state.pipEls ? [el, state.pipEls] : [el];
 }
 
-function setStatus(text, isError = false) {
-  const showInline = Boolean(isError && text);
+function setStatus(text, isError = false, showInfo = false) {
+  const showInline = Boolean((isError || showInfo) && text);
   for (const s of getAllShells()) {
     s.statusText.textContent = showInline ? `· ${text}` : "";
     s.statusText.classList.toggle("hidden", !showInline);
@@ -473,7 +477,7 @@ async function startCapture(evt) {
     });
   } catch (err) {
     if (err.name === "NotAllowedError") {
-      setStatus("Window selection cancelled or blocked by browser.", false);
+      setStatus("Window selection cancelled or blocked by browser.", false, true);
     } else {
       setStatus(`Capture error: ${err.message}`, true);
     }
@@ -548,6 +552,10 @@ function stopCapture() {
     clearTimeout(state.backoffTimerId);
     state.backoffTimerId = null;
   }
+  if (state.settleTimerId) {
+    clearTimeout(state.settleTimerId);
+    state.settleTimerId = null;
+  }
   if (state.hiddenAutoTimerId) {
     clearTimeout(state.hiddenAutoTimerId);
     state.hiddenAutoTimerId = null;
@@ -581,12 +589,22 @@ function setCaptureMode(mode) {
     clearTimeout(state.backoffTimerId);
     state.backoffTimerId = null;
   }
+  if (state.settleTimerId) {
+    clearTimeout(state.settleTimerId);
+    state.settleTimerId = null;
+  }
   if (state.hiddenAutoTimerId) {
     clearTimeout(state.hiddenAutoTimerId);
     state.hiddenAutoTimerId = null;
   }
 
   if (next === "paused") {
+    state.captureGen++;
+    if (state.abortController) {
+      state.abortController.abort();
+      state.abortController = null;
+    }
+    state.inFlight = false;
     state.previewLoopGen++;
     setStatus("Paused — window connected, 0 API calls");
   } else if (next === "live") {
@@ -597,7 +615,11 @@ function setCaptureMode(mode) {
     setStatus("Auto ON — watching player chat");
     renderLivePreview();
     startPreviewLoop();
-    scanFrame({ force: true, allowUpdate: state.pendingRelabel });
+    if (!state.lastDiffSnap || state.pendingRelabel) {
+      scanFrame({ force: true, allowUpdate: state.pendingRelabel });
+    } else {
+      scanFrame({ force: false, settled: true });
+    }
     if (state.live) {
       state.timerId = setInterval(() => scanFrame({ force: false }), state.pollMs);
     }
@@ -691,6 +713,9 @@ function classifyMaplePixel(r, g, b) {
 
   // Green whisper
   if (g >= 180 && r <= 105 && b <= 105) return 1;
+
+  // Cyan / aqua alliance chat
+  if (g >= 180 && b >= 180 && r <= 130) return 1;
 
   // Orange buddy
   if (r >= 180 && g >= 95 && g <= 195 && b <= 90) return 1;
@@ -843,7 +868,7 @@ function encodeCrispImage(canvas) {
   return canvas.toDataURL("image/jpeg", 0.85);
 }
 
-function scheduleLiveBackoff(gen, statusPrefix, isRateLimit = false) {
+function scheduleLiveBackoff(gen, statusPrefix, isRateLimit = false, retryAfterMs = 0) {
   if (state.timerId) {
     clearInterval(state.timerId);
     state.timerId = null;
@@ -852,10 +877,14 @@ function scheduleLiveBackoff(gen, statusPrefix, isRateLimit = false) {
     clearTimeout(state.backoffTimerId);
     state.backoffTimerId = null;
   }
+  if (state.settleTimerId) {
+    clearTimeout(state.settleTimerId);
+    state.settleTimerId = null;
+  }
   state.retrying = true;
   const baseMs = isRateLimit ? 8000 : 6000;
   const expMs = Math.min(60_000, baseMs * Math.pow(2, Math.min(state.backoffCount, 3)));
-  const waitMs = Math.round(expMs + Math.random() * 1500);
+  const waitMs = Math.max(Math.round(expMs + Math.random() * 1500), retryAfterMs || 0);
   state.backoffCount++;
   setStatus(`${statusPrefix} — retrying in ${Math.round(waitMs / 1000)}s…`, true);
   updateControlsUI();
@@ -865,7 +894,7 @@ function scheduleLiveBackoff(gen, statusPrefix, isRateLimit = false) {
     if (state.live && gen === state.captureGen) {
       if (state.timerId) clearInterval(state.timerId);
       state.timerId = setInterval(() => scanFrame({ force: false }), state.pollMs);
-      scanFrame({ force: false });
+      scanFrame({ force: false, settled: true });
     }
     updateControlsUI();
   }, waitMs);
@@ -873,7 +902,7 @@ function scheduleLiveBackoff(gen, statusPrefix, isRateLimit = false) {
 
 const MIN_LIVE_SCAN_GAP_MS = 4000;
 
-async function scanFrame({ force = false, allowUpdate = false } = {}) {
+async function scanFrame({ force = false, allowUpdate = false, settled = false } = {}) {
   if (state.stream) {
     const track = state.stream.getVideoTracks()[0];
     if (!track || track.readyState === "ended") {
@@ -896,7 +925,21 @@ async function scanFrame({ force = false, allowUpdate = false } = {}) {
   if (!drawCroppedToCanvas(el.workCanvas, 680)) return;
   const currSnap = captureDiffSnapshot();
   if (!force) {
-    if (!hasPixelsChanged(currSnap)) return;
+    // Skip blank/loading/Cash Shop frames without clobbering lastDiffSnap (avoids 2 wasted calls)
+    if (currSnap.totalPlayerPx < 25) {
+      if (state.settleTimerId) {
+        clearTimeout(state.settleTimerId);
+        state.settleTimerId = null;
+      }
+      return;
+    }
+    if (!hasPixelsChanged(currSnap)) {
+      if (state.settleTimerId) {
+        clearTimeout(state.settleTimerId);
+        state.settleTimerId = null;
+      }
+      return;
+    }
     // Only skip a system/notice-only update when the newest PLAYER text row is unchanged
     // (works even when the chat box is 100% full and old lines scroll off!)
     if (
@@ -904,8 +947,28 @@ async function scanFrame({ force = false, allowUpdate = false } = {}) {
       sameNewestPlayerRow(state.lastDiffSnap?.newestPlayerRowSig, currSnap.newestPlayerRowSig)
     ) {
       state.lastDiffSnap = currSnap;
+      if (state.settleTimerId) {
+        clearTimeout(state.settleTimerId);
+        state.settleTimerId = null;
+      }
       return;
     }
+    // Brief settle debounce so multi-line bursts coalesce into 1 API call
+    if (!settled) {
+      if (!state.settleTimerId) {
+        const settleGen = state.captureGen;
+        state.settleTimerId = setTimeout(() => {
+          state.settleTimerId = null;
+          if (state.live && settleGen === state.captureGen) {
+            scanFrame({ force: false, settled: true });
+          }
+        }, AUTO_SETTLE_MS);
+      }
+      return;
+    }
+  } else if (state.settleTimerId) {
+    clearTimeout(state.settleTimerId);
+    state.settleTimerId = null;
   }
 
   const gen = state.captureGen;
@@ -930,6 +993,7 @@ async function scanFrame({ force = false, allowUpdate = false } = {}) {
       image,
       targetLang: state.myLang,
       alsoEnglish: state.alsoEnglish,
+      includeNotices: state.showNotices,
       recentLines,
       signal: controller.signal,
     });
@@ -943,6 +1007,11 @@ async function scanFrame({ force = false, allowUpdate = false } = {}) {
         setStatus(data.error || "API key invalid or missing.", true);
         return;
       }
+      if (data.code === "GEMINI_QUOTA_DAILY") {
+        if (state.live) setCaptureMode("live");
+        setStatus(data.error || "Daily Gemini free quota (500/day) reached — resets midnight PT.", true);
+        return;
+      }
       if (data.code === "PARSE_ERROR" || data.code === "BLOCKED") {
         state.parseErrorCount++;
         if (state.parseErrorCount >= 2) {
@@ -952,9 +1021,13 @@ async function scanFrame({ force = false, allowUpdate = false } = {}) {
         }
       }
       if (state.live) {
-        const isRl = data.status === 429 || data.code === "RATE_LIMITED" || data.code === "GEMINI_RATE_LIMITED";
+        const isRl =
+          data.status === 429 ||
+          data.code === "RATE_LIMITED" ||
+          data.code === "GEMINI_RATE_LIMITED" ||
+          data.code === "GEMINI_RATE_LIMITED_RPM";
         const label = isRl ? "Gemini limit reached" : data.error || `Error HTTP ${data.status}`;
-        scheduleLiveBackoff(gen, label, isRl);
+        scheduleLiveBackoff(gen, label, isRl, data.retryAfterMs || 0);
         return;
       }
       setStatus(data.error || `Error HTTP ${data.status}`, true);
@@ -1130,7 +1203,7 @@ function renderChatInto(shellRefs, visible) {
 
   const frag = doc.createDocumentFragment();
   for (const m of visible) {
-    const ch = ["white", "purple", "guild", "orange", "green", "salmon", "yellow"].includes(m.channel)
+    const ch = ["white", "purple", "guild", "cyan", "orange", "green", "salmon", "yellow"].includes(m.channel)
       ? m.channel
       : "white";
 
@@ -1263,23 +1336,32 @@ function drawPreviewFrame() {
 
 function startPreviewLoop() {
   const loopGen = ++state.previewLoopGen;
+  let lastPreviewDraw = 0;
   let lastSettingsDraw = 0;
+  const cropPane = document.getElementById("pane-crop");
 
   const scheduleNext = () => {
     if (loopGen !== state.previewLoopGen || !state.stream || state.captureMode === "paused") return;
-    const activeWin = state.pipWindow && !state.pipWindow.closed ? state.pipWindow : window;
+    const pipVisible = Boolean(
+      state.pipWindow && !state.pipWindow.closed && !state.pipWindow.document?.hidden
+    );
+    const activeWin = pipVisible ? state.pipWindow : window;
     activeWin.requestAnimationFrame(tick);
   };
 
   const tick = (now) => {
     if (loopGen !== state.previewLoopGen || !state.stream || state.captureMode === "paused") return;
-    const pipActive = Boolean(state.pipWindow && !state.pipWindow.closed);
-    const visible = pipActive || !document.hidden;
-    if (visible) {
-      renderLivePreview({ useDraft: Boolean(state.draftCrop) });
-      if (isSettingsOpen() && now - lastSettingsDraw >= 250) {
-        drawPreviewFrame();
-        lastSettingsDraw = now;
+    if (now - lastPreviewDraw >= 33) {
+      lastPreviewDraw = now;
+      const pipVisible = Boolean(
+        state.pipWindow && !state.pipWindow.closed && !state.pipWindow.document?.hidden
+      );
+      if (pipVisible || !document.hidden) {
+        renderLivePreview({ useDraft: Boolean(state.draftCrop) });
+        if (isSettingsOpen() && cropPane && !cropPane.classList.contains("hidden") && now - lastSettingsDraw >= 250) {
+          drawPreviewFrame();
+          lastSettingsDraw = now;
+        }
       }
     }
     scheduleNext();
@@ -1346,14 +1428,19 @@ function initCropDragging() {
 function triggerLiveLanguageRescan() {
   state.lastDiffSnap = null;
   state.pendingRelabel = true;
-  if (!state.live || !hasSource()) return;
-  // Abort any in-flight scan for the previous language and rescan immediately
+  // Always abort any in-flight scan for the previous language (even in Live manual mode)
   state.captureGen++;
   if (state.abortController) {
     state.abortController.abort();
     state.abortController = null;
   }
+  if (state.settleTimerId) {
+    clearTimeout(state.settleTimerId);
+    state.settleTimerId = null;
+  }
   state.inFlight = false;
+  updateControlsUI();
+  if (!state.live || !hasSource()) return;
   if (state.backoffTimerId) {
     clearTimeout(state.backoffTimerId);
     state.backoffTimerId = null;
@@ -1541,7 +1628,7 @@ async function togglePopOutOverlay() {
       el.pipBtnLabel.textContent = "Pop Out";
       if (state.stream && state.streamOwnerWin === pipWin) {
         stopCapture();
-        setStatus("Stopped sharing (overlay closed)");
+        setStatus("Stopped sharing (overlay closed)", false, true);
       } else if (state.stream) {
         startPreviewLoop();
         checkAutoVisibility();
@@ -1561,6 +1648,14 @@ function handleDisconnect() {
 function handleClearChat() {
   for (const key of state.seenIndex.keys()) {
     state.dismissedKeys.add(key);
+  }
+  if (state.dismissedKeys.size > MAX_DISMISSED_KEYS) {
+    const excess = state.dismissedKeys.size - MAX_DISMISSED_KEYS;
+    let removed = 0;
+    for (const k of state.dismissedKeys) {
+      state.dismissedKeys.delete(k);
+      if (++removed >= excess) break;
+    }
   }
   state.messages = [];
   state.seenIndex.clear();
@@ -1628,8 +1723,11 @@ document.querySelectorAll(".drawer-tab").forEach((btn) => {
   btn.addEventListener("click", () => openSettingsTab(btn.dataset.dtab));
 });
 
+el.showNoticesChk.checked = state.showNotices;
 el.showNoticesChk.addEventListener("change", () => {
   state.showNotices = el.showNoticesChk.checked;
+  safeStorageSet(STORAGE_KEYS.showNotices, state.showNotices ? "1" : "0");
+  state.lastDiffSnap = null;
   renderChat();
 });
 
@@ -1675,7 +1773,7 @@ el.testImageInput.addEventListener("change", () => {
     updateControlsUI();
     drawPreviewFrame();
     renderLivePreview();
-    setStatus(`Loaded screenshot (${img.naturalWidth}x${img.naturalHeight}) — click Scan Chat`);
+    setStatus(`Loaded screenshot (${img.naturalWidth}x${img.naturalHeight}) — click Scan Chat`, false, true);
   };
   img.onerror = () => {
     URL.revokeObjectURL(objUrl);
@@ -1751,13 +1849,18 @@ el.clearKeyBtn.addEventListener("click", () => {
   state.customApiKey = "";
   el.apiKeyInput.value = "";
   safeStorageRemove(STORAGE_KEYS.apiKey);
+  if (state.live) setCaptureMode("live");
   updateKeyBadge();
-  setKeyFeedback(state.hasServerKey ? "Removed — using server key." : "Key removed.");
+  setKeyFeedback("Key removed.");
 });
 
 // --- Reply Translator (synced across main page & floating PiP overlay) ---
 function cancelReplyInFlight() {
   state.replyGen++;
+  if (state.replyAbortController) {
+    state.replyAbortController.abort();
+    state.replyAbortController = null;
+  }
   if (!state.replyInFlight) return;
   state.replyInFlight = false;
   for (const s of getAllShells()) {
@@ -1767,6 +1870,7 @@ function cancelReplyInFlight() {
 }
 
 function clearAllReplies() {
+  cancelReplyInFlight();
   state.replyHistory = [];
   saveReplyHistory();
   renderReplyHistory();
@@ -1851,6 +1955,10 @@ async function translateReply() {
   const selected = el.replyLangSelect.value;
   const targetLang = selected === "AUTO" ? state.lastDetectedLang : selected;
   const reqGen = ++state.replyGen;
+  if (state.replyAbortController) state.replyAbortController.abort();
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort("timeout"), 20_000);
+  state.replyAbortController = controller;
   state.replyInFlight = true;
 
   for (const s of getAllShells()) {
@@ -1868,10 +1976,14 @@ async function translateReply() {
       text,
       targetLang,
       recentLines,
+      signal: controller.signal,
     });
     if (reqGen !== state.replyGen) return;
 
     if (!data.ok || !data.pasteText) {
+      if (data.code === "NO_API_KEY" || data.code === "INVALID_KEY" || data.status === 401) {
+        openSettingsTab("apikey");
+      }
       setStatus(data.error || `Reply translation failed (HTTP ${data.status})`, true);
       return;
     }
@@ -1896,8 +2008,12 @@ async function translateReply() {
     setStatus("");
   } catch (err) {
     if (reqGen !== state.replyGen) return;
-    setStatus(`Network error: ${err.message}`, true);
+    const isTimeout = controller.signal.reason === "timeout";
+    if (err.name === "AbortError" && !isTimeout) return;
+    setStatus(isTimeout ? "Reply request timed out" : `Network error: ${err.message}`, true);
   } finally {
+    clearTimeout(timeoutId);
+    if (state.replyAbortController === controller) state.replyAbortController = null;
     if (reqGen === state.replyGen) {
       state.replyInFlight = false;
       for (const s of getAllShells()) {
@@ -1940,7 +2056,8 @@ async function copyReplyText(btnEl, text) {
   }
 
   btnEl.textContent = copied ? "Copied!" : "Copy failed";
-  setTimeout(() => {
+  clearTimeout(btnEl._copyTimer);
+  btnEl._copyTimer = setTimeout(() => {
     btnEl.textContent = "Copy";
   }, 1600);
 }
@@ -1963,7 +2080,7 @@ function checkAutoVisibility() {
     state.hiddenAutoTimerId = null;
     if (state.stream && state.captureMode === "auto" && !isTranslatorVisible()) {
       setCaptureMode("paused");
-      setStatus("Auto paused — tab hidden (0 API calls)");
+      setStatus("Auto paused — tab hidden (0 API calls)", false, true);
     }
   }, 5000);
 }
