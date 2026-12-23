@@ -631,3 +631,27 @@ test("Resilience: compact schema, thought parts, SAFETY finishReason, RPD vs RPM
     globalThis.fetch = origFetch;
   }
 });
+
+test("World Clock covers all 21 supported languages with valid IANA time zones", () => {
+  const match = APP_JS.match(/const WORLD_CLOCK_ZONES = \[([\s\S]*?)\];/);
+  assert.ok(match, "WORLD_CLOCK_ZONES missing in public/app.js");
+
+  const tzList = [...match[1].matchAll(/tz:\s*"([^"]+)"/g)].map((m) => m[1]);
+  assert.ok(tzList.length >= 21, `Expected >= 21 clock regions, got ${tzList.length}`);
+  for (const tz of tzList) {
+    assert.doesNotThrow(
+      () => new Intl.DateTimeFormat("en-US", { timeZone: tz }).format(new Date()),
+      `Invalid IANA time zone: ${tz}`
+    );
+  }
+
+  const coveredLangs = new Set();
+  for (const m of match[1].matchAll(/langs:\s*\[([^\]]+)\]/g)) {
+    for (const code of m[1].matchAll(/"([A-Z]+)"/g)) {
+      coveredLangs.add(code[1]);
+    }
+  }
+  for (const langCode of Object.keys(USER_LANG_NAMES)) {
+    assert.ok(coveredLangs.has(langCode), `World Clock missing time zone for language ${langCode}`);
+  }
+});
