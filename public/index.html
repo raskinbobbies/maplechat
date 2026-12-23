@@ -91,7 +91,7 @@
             <svg class="ico" viewBox="0 0 16 16" width="12" height="12" fill="currentColor" aria-hidden="true">
               <rect x="3" y="3" width="10" height="10" rx="2" />
             </svg>
-            <span>Stop Sharing</span>
+            <span>Stop</span>
           </button>
 
           <button
@@ -210,6 +210,15 @@
                 <button class="pip-mode-btn" type="button" data-mode="live" aria-pressed="false" title="Live preview (manual scan)">Live</button>
                 <button class="pip-mode-btn" type="button" data-mode="auto" aria-pressed="false" title="Auto-translate new chat">Auto</button>
               </div>
+              <button
+                id="pipPreviewToggleBtn"
+                class="mini-btn pip-only hidden"
+                type="button"
+                aria-pressed="false"
+                title="Show or hide live chat preview strip in overlay"
+              >
+                Preview
+              </button>
               <button id="pipStopBtn" class="mini-btn mini-btn-danger pip-only hidden" type="button" title="Stop sharing window">
                 <svg class="ico" viewBox="0 0 16 16" width="10" height="10" fill="currentColor" aria-hidden="true">
                   <rect x="3" y="3" width="10" height="10" rx="2" />
@@ -350,6 +359,10 @@
                   <input type="checkbox" id="alsoEnglishChk" />
                   <span>Also show English when translating into a non-English language</span>
                 </label>
+                <label class="inline-check">
+                  <input type="checkbox" id="compactModeChk" />
+                  <span>Compact chat (hide original text on translated lines)</span>
+                </label>
               </div>
             </div>
           </div>
@@ -409,7 +422,7 @@
                   <p class="key-feedback" id="keyFeedback" aria-live="polite"></p>
                 </div>
                 <p class="hint">
-                  Google's free tier requires no credit card and allows roughly 1,000 to 1,500 scans a day (around 15 per minute).
+                  Google's free tier requires no credit card and allows roughly ~500 scans a day (around 15 per minute).
                 </p>
               </div>
             </div>

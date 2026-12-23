@@ -35,6 +35,8 @@ const STORAGE_KEYS = {
   myLang: "mc_translator_my_lang_v1",
   alsoEnglish: "mc_translator_also_en_v1",
   showNotices: "mc_translator_show_notices_v1",
+  compactMode: "mc_translator_compact_v1",
+  pipShowPreview: "mc_translator_pip_preview_v1",
   replyHistory: "mc_translator_reply_history_v1",
 };
 
@@ -49,7 +51,6 @@ const state = {
   stream: null,
   streamOwnerWin: null, // Tracks whether the stream was requested from opener or PiP
   staticImage: null,
-  activeTestSet: null,
   tempCrop: null,
   captureGen: 0,
   abortController: null,
@@ -68,8 +69,8 @@ const state = {
   myLang: safeStorageGet(STORAGE_KEYS.myLang, "EN") || "EN",
   alsoEnglish: safeStorageGet(STORAGE_KEYS.alsoEnglish, "0") === "1",
   customApiKey: safeStorageGet(STORAGE_KEYS.apiKey, ""),
-  activeTab: "all",
-  showOriginal: true,
+  compactMode: safeStorageGet(STORAGE_KEYS.compactMode, "0") === "1",
+  pipShowPreview: safeStorageGet(STORAGE_KEYS.pipShowPreview, "0") === "1",
   showNotices: safeStorageGet(STORAGE_KEYS.showNotices, "0") === "1",
   messages: [],
   seenIndex: new Map(),
@@ -120,6 +121,7 @@ const el = {
   myLangSelect: document.getElementById("myLangSelect"),
   pipCaptureBtn: document.getElementById("pipCaptureBtn"),
   pipModeSwitch: document.getElementById("pipModeSwitch"),
+  pipPreviewToggleBtn: document.getElementById("pipPreviewToggleBtn"),
   pipScanOnceBtn: document.getElementById("pipScanOnceBtn"),
   pipStopBtn: document.getElementById("pipStopBtn"),
   autoBanner: document.getElementById("autoBanner"),
@@ -132,6 +134,7 @@ const el = {
   adjustCropInlineBtn: document.getElementById("adjustCropInlineBtn"),
   showNoticesChk: document.getElementById("showNoticesChk"),
   alsoEnglishChk: document.getElementById("alsoEnglishChk"),
+  compactModeChk: document.getElementById("compactModeChk"),
   clearChatBtn: document.getElementById("clearChatBtn"),
   previewWrap: document.getElementById("previewWrap"),
   previewCanvas: document.getElementById("previewCanvas"),
@@ -245,6 +248,20 @@ function setStatus(text, isError = false, showInfo = false) {
   }
 }
 
+function setRichEmptyMessage(msgEl, parts) {
+  const doc = msgEl.ownerDocument;
+  msgEl.textContent = "";
+  for (const part of parts) {
+    if (typeof part === "string") {
+      msgEl.appendChild(doc.createTextNode(part));
+    } else if (part && part.strong) {
+      const s = doc.createElement("strong");
+      s.textContent = part.strong;
+      msgEl.appendChild(s);
+    }
+  }
+}
+
 function updateEmptyMessage(shellRefs) {
   if (!shellRefs.emptyMsg) return;
   const needsKey = !state.customApiKey;
@@ -254,27 +271,50 @@ function updateEmptyMessage(shellRefs) {
       !needsKey || Boolean(state.stream || state.staticImage || shellRefs.isPip)
     );
   }
-  if (state.activeTab === "translated" && state.messages.length > 0) {
-    shellRefs.emptyMsg.textContent = "No translated messages yet.";
-  } else if (state.stream && state.captureMode === "auto") {
-    shellRefs.emptyMsg.textContent = "Auto ON — waiting for new player chat…";
+  if (state.stream && state.captureMode === "auto") {
+    setRichEmptyMessage(shellRefs.emptyMsg, [
+      { strong: "Auto ON" },
+      " — waiting for new player chat…",
+    ]);
   } else if (state.stream && state.captureMode === "paused") {
-    shellRefs.emptyMsg.textContent = "Paused — window connected, no scanning. Switch to Live or Auto.";
+    setRichEmptyMessage(shellRefs.emptyMsg, [
+      { strong: "Paused" },
+      " — window connected, 0 API calls. Switch to ",
+      { strong: "Live" },
+      " or ",
+      { strong: "Auto" },
+      ".",
+    ]);
   } else if (state.stream) {
-    shellRefs.emptyMsg.textContent = shellRefs.isPip
-      ? "Live preview (0 API calls) — click the preview or Scan to translate."
-      : "Live preview (0 API calls) — click the preview or Scan Chat to translate.";
+    setRichEmptyMessage(
+      shellRefs.emptyMsg,
+      shellRefs.isPip
+        ? ["Connected (0 API calls) — click ", { strong: "Scan" }, " to translate."]
+        : ["Live preview (0 API calls) — click the preview or ", { strong: "Scan Chat" }, " to translate."]
+    );
   } else if (state.staticImage) {
-    shellRefs.emptyMsg.textContent = shellRefs.isPip
-      ? "Test screenshot loaded — click the preview or Scan."
-      : "Test screenshot loaded — click the preview or Scan Chat.";
+    setRichEmptyMessage(
+      shellRefs.emptyMsg,
+      shellRefs.isPip
+        ? ["Test screenshot loaded — click ", { strong: "Scan" }, "."]
+        : ["Test screenshot loaded — click the preview or ", { strong: "Scan Chat" }, "."]
+    );
   } else if (needsKey && !shellRefs.isPip) {
-    shellRefs.emptyMsg.textContent =
-      "Step 1: Add your free Gemini API key (30s) · Step 2: Click Watch Window to pick MapleStory Classic.";
+    setRichEmptyMessage(shellRefs.emptyMsg, [
+      { strong: "Step 1:" },
+      " Add your free Gemini API key (30s) · ",
+      { strong: "Step 2:" },
+      " Click ",
+      { strong: "Watch Window" },
+      " to pick MapleStory Classic.",
+    ]);
   } else {
-    shellRefs.emptyMsg.textContent = shellRefs.isPip
-      ? "Click Watch to pick MapleStory Classic (Windowed or Borderless)."
-      : "Click Watch Window to pick MapleStory Classic (Windowed or Borderless).";
+    setRichEmptyMessage(
+      shellRefs.emptyMsg,
+      shellRefs.isPip
+        ? ["Click ", { strong: "Watch" }, " to pick MapleStory Classic (Windowed or Borderless)."]
+        : ["Click ", { strong: "Watch Window" }, " to pick MapleStory Classic (Windowed or Borderless)."]
+    );
   }
 }
 
@@ -332,12 +372,19 @@ function updateControlsUI() {
     s.chatShell.classList.add(`state-${visualState}`);
     if (s.liveStatePill) {
       s.liveStatePill.className = `live-state-pill ${visualState}${state.inFlight ? " busy" : ""}`;
+      // Hide redundant state pill in compact PiP header when connected and healthy (mode buttons already show state)
+      s.liveStatePill.classList.toggle("hidden", Boolean(s.isPip && watching && !state.retrying));
       const lbl = s.liveStatePill.querySelector(".pill-label");
       if (lbl) lbl.textContent = pillText;
     }
     s.pipCaptureBtn.classList.toggle("hidden", watching);
     s.pipScanOnceBtn.classList.toggle("hidden", !ready);
     s.pipModeSwitch?.classList.toggle("hidden", !watching);
+    if (s.pipPreviewToggleBtn) {
+      s.pipPreviewToggleBtn.classList.toggle("hidden", !ready || isPaused);
+      s.pipPreviewToggleBtn.classList.toggle("active", state.pipShowPreview);
+      s.pipPreviewToggleBtn.setAttribute("aria-pressed", String(state.pipShowPreview));
+    }
     s.pipStopBtn.classList.toggle("hidden", !watching);
 
     s.pipScanOnceBtn.disabled = !canScan;
@@ -354,7 +401,11 @@ function updateControlsUI() {
       s.autoBanner.classList.toggle("hidden", !(watching && state.captureMode === "auto"));
     }
     if (s.livePreviewWrap) {
-      s.livePreviewWrap.classList.toggle("hidden", !ready);
+      const showPreview = ready && !isPaused && (!s.isPip || state.pipShowPreview);
+      s.livePreviewWrap.classList.toggle("hidden", !showPreview);
+    }
+    if (s.chatLog) {
+      s.chatLog.classList.toggle("hide-original", state.compactMode);
     }
     if (s.livePreviewBtn) {
       s.livePreviewBtn.disabled = !canScan;
@@ -492,10 +543,9 @@ async function startCapture(evt) {
     return;
   }
 
-  const hadPriorSource = Boolean(state.activeTestSet || state.staticImage);
+  const hadPriorSource = Boolean(state.staticImage);
   stopCapture();
   state.staticImage = null;
-  state.activeTestSet = null;
   state.tempCrop = null;
   if (hadPriorSource) {
     state.messages = [];
@@ -670,7 +720,7 @@ function renderLivePreview({ useDraft = false } = {}) {
   });
   if (!drewMain) return;
   const pipCanvas = state.pipEls?.livePreviewCanvas;
-  if (pipCanvas && state.pipWindow && !state.pipWindow.closed) {
+  if (pipCanvas && state.pipWindow && !state.pipWindow.closed && state.pipShowPreview) {
     if (pipCanvas.width !== el.livePreviewCanvas.width || pipCanvas.height !== el.livePreviewCanvas.height) {
       pipCanvas.width = el.livePreviewCanvas.width;
       pipCanvas.height = el.livePreviewCanvas.height;
@@ -1129,17 +1179,6 @@ function updateAutoOptionLabel() {
   }
 }
 
-function findExpectedReference(msg) {
-  if (!state.activeTestSet) return "";
-  const norm = msg.original.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
-  const match = state.activeTestSet.lines.find((l) => {
-    const ln = l.text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
-    const probe = Math.min(10, norm.length, ln.length);
-    return probe >= 4 && (norm.includes(ln.slice(0, probe)) || ln.includes(norm.slice(0, probe)));
-  });
-  return match?.expected || "";
-}
-
 function ingestMessages(incoming, { allowUpdate = false } = {}) {
   let changed = false;
   let newestLang = null;
@@ -1278,11 +1317,7 @@ function renderChatInto(shellRefs, visible) {
 }
 
 function renderChat() {
-  const visible = state.messages.filter((m) => {
-    if (m.isNotice && !state.showNotices) return false;
-    if (state.activeTab === "translated" && (m.isEnglish || !m.translation)) return false;
-    return true;
-  });
+  const visible = state.messages.filter((m) => !(m.isNotice && !state.showNotices));
 
   for (const s of getAllShells()) {
     renderChatInto(s, visible);
@@ -1484,6 +1519,13 @@ function wireChatShellEvents(refs) {
   refs.pipModeSwitch?.querySelectorAll("[data-mode]").forEach((btn) => {
     btn.addEventListener("click", () => setCaptureMode(btn.dataset.mode));
   });
+  refs.pipPreviewToggleBtn?.addEventListener("click", () => {
+    state.pipShowPreview = !state.pipShowPreview;
+    safeStorageSet(STORAGE_KEYS.pipShowPreview, state.pipShowPreview ? "1" : "0");
+    updateControlsUI();
+    if (state.pipShowPreview) renderLivePreview();
+    pinToBottomIfSticky(refs);
+  });
   refs.pipScanOnceBtn.addEventListener("click", () => scanFrame({ force: true, allowUpdate: true }));
   refs.livePreviewBtn?.addEventListener("click", () => scanFrame({ force: true, allowUpdate: true }));
   refs.adjustCropInlineBtn?.addEventListener("click", () => openSettingsTab("crop"));
@@ -1491,20 +1533,6 @@ function wireChatShellEvents(refs) {
   refs.emptyAddKeyBtn?.addEventListener("click", () => {
     openSettingsTab("apikey");
     el.apiKeyInput.focus();
-  });
-
-  refs.chatShell.querySelectorAll(".ms-tab").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      state.activeTab = btn.dataset.tab;
-      for (const s of getAllShells()) {
-        s.chatShell.querySelectorAll(".ms-tab").forEach((b) => {
-          const isAct = b.dataset.tab === state.activeTab;
-          b.classList.toggle("active", isAct);
-          b.setAttribute("aria-selected", String(isAct));
-        });
-      }
-      renderChat();
-    });
   });
 
   refs.clearChatBtn.addEventListener("click", handleClearChat);
@@ -1547,10 +1575,13 @@ async function togglePopOutOverlay() {
 
   try {
     const pipWin = await window.documentPictureInPicture.requestWindow({
-      width: 580,
-      height: 380,
+      width: 420,
+      height: 240,
     });
     state.pipWindow = pipWin;
+    // Prevent white flash before external stylesheets load
+    pipWin.document.documentElement.style.background = "#1a1e26";
+    pipWin.document.body.style.background = "#1a1e26";
 
     const clone = pipWin.document.importNode(el.chatShell, true);
     const clonedEmpty =
@@ -1567,6 +1598,7 @@ async function togglePopOutOverlay() {
       myLangSelect: clone.querySelector("#myLangSelect"),
       pipCaptureBtn: clone.querySelector("#pipCaptureBtn"),
       pipModeSwitch: clone.querySelector("#pipModeSwitch"),
+      pipPreviewToggleBtn: clone.querySelector("#pipPreviewToggleBtn"),
       pipScanOnceBtn: clone.querySelector("#pipScanOnceBtn"),
       pipStopBtn: clone.querySelector("#pipStopBtn"),
       autoBanner: clone.querySelector("#autoBanner"),
@@ -1741,6 +1773,15 @@ el.alsoEnglishChk.addEventListener("change", () => {
   renderChat();
 });
 
+if (el.compactModeChk) {
+  el.compactModeChk.checked = state.compactMode;
+  el.compactModeChk.addEventListener("change", () => {
+    state.compactMode = el.compactModeChk.checked;
+    safeStorageSet(STORAGE_KEYS.compactMode, state.compactMode ? "1" : "0");
+    updateControlsUI();
+  });
+}
+
 el.presetDefaultBtn.addEventListener("click", () => {
   state.crop = { ...PRESETS.default16x9 };
   state.lastDiffSnap = null;
@@ -1762,7 +1803,6 @@ el.testImageInput.addEventListener("change", () => {
   img.onload = () => {
     URL.revokeObjectURL(objUrl);
     stopCapture();
-    state.activeTestSet = null;
     state.tempCrop = null;
     state.messages = [];
     state.seenIndex.clear();
@@ -2100,6 +2140,9 @@ document.addEventListener("visibilitychange", () => {
 });
 
 // Init
+if (!("documentPictureInPicture" in window)) {
+  el.pipBtn.classList.add("hidden");
+}
 initIntroBanner();
 renderReplyHistory();
 if (el.myLangSelect) el.myLangSelect.value = state.myLang;
