@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
+import { runInNewContext } from "node:vm";
 import {
   USER_LANG_NAMES,
   classifyGeminiRateLimit,
@@ -632,26 +633,94 @@ test("Resilience: compact schema, thought parts, SAFETY finishReason, RPD vs RPM
   }
 });
 
-test("World Clock covers all 21 supported languages with valid IANA time zones", () => {
-  const match = APP_JS.match(/const WORLD_CLOCK_ZONES = \[([\s\S]*?)\];/);
-  assert.ok(match, "WORLD_CLOCK_ZONES missing in public/app.js");
+// Exercise the clock code without booting the capture UI or a browser.
+function clockFixture(savedIds = [], clock24h = true) {
+  const source = [
+    APP_JS.match(/const WORLD_CLOCK_ZONES = [\s\S]*?const MAX_CLOCK_ZONES = \d+;/)[0],
+    APP_JS.match(/function loadClockIds\(\) [\s\S]*?\n\}/)[0],
+    APP_JS.match(/const CLOCK_TAGS = [\s\S]*?(?=function renderWorldClocks)/)[0],
+    "({ WORLD_CLOCK_ZONES, DEFAULT_CLOCK_IDS, loadClockIds, getZoneClockParts, clockDayDiff })",
+  ].join("\n");
+  let stored = typeof savedIds === "string" ? savedIds : JSON.stringify(savedIds);
+  const clock = runInNewContext(source, {
+    STORAGE_KEYS: { clocks: "mc_translator_clocks_v1" },
+    safeStorageGet: () => stored,
+    safeStorageSet: (_, value) => { stored = value; },
+    state: { clock24h },
+  });
+  return { ...clock, storedIds: () => JSON.parse(stored) };
+}
 
-  const tzList = [...match[1].matchAll(/tz:\s*"([^"]+)"/g)].map((m) => m[1]);
-  assert.ok(tzList.length >= 21, `Expected >= 21 clock regions, got ${tzList.length}`);
-  for (const tz of tzList) {
-    assert.doesNotThrow(
-      () => new Intl.DateTimeFormat("en-US", { timeZone: tz }).format(new Date()),
-      `Invalid IANA time zone: ${tz}`
-    );
+test("World Clock covers all 21 languages in 14 distinct zones with five defaults", () => {
+  const { WORLD_CLOCK_ZONES: zones, DEFAULT_CLOCK_IDS: defaults } = clockFixture();
+  const ids = new Set(zones.map((z) => z.id));
+  assert.equal(zones.length, 14);
+  assert.equal(ids.size, zones.length);
+  assert.equal(new Set(zones.map((z) => z.tz)).size, zones.length);
+  assert.ok(zones.some((z) => z.id === "utc" && z.tz === "UTC"));
+  for (const zone of zones) {
+    assert.ok(zone.id && zone.tz && zone.cities.trim());
+    assert.doesNotThrow(() => new Intl.DateTimeFormat("en-US", { timeZone: zone.tz }));
   }
+  assert.deepEqual(new Set(zones.flatMap((z) => z.langs)), new Set(Object.keys(USER_LANG_NAMES)));
+  assert.equal(defaults.length, 5);
+  assert.equal(new Set(defaults).size, 5);
+  assert.ok(defaults.every((id) => ids.has(id)));
+});
 
-  const coveredLangs = new Set();
-  for (const m of match[1].matchAll(/langs:\s*\[([^\]]+)\]/g)) {
-    for (const code of m[1].matchAll(/"([A-Z]+)"/g)) {
-      coveredLangs.add(code[1]);
+test("World Clock migrates, deduplicates and caps saved country selections", () => {
+  const groups = {
+    "eu-central": ["fr", "es", "it", "de", "nl", "pl"],
+    "msk-tr": ["tr", "ru", "sa"],
+    "sea-west": ["th", "vn", "id"],
+    "sea-east": ["my", "sg", "cn", "ph"],
+    "kr-jp": ["kr", "jp"],
+  };
+  for (const [target, oldIds] of Object.entries(groups)) {
+    for (const oldId of oldIds) {
+      const clock = clockFixture([oldId, "mx", target, "bad"]);
+      assert.deepEqual([...clock.loadClockIds()], [target, "mx"]);
+      assert.deepEqual(clock.storedIds(), [target, "mx"]);
     }
   }
-  for (const langCode of Object.keys(USER_LANG_NAMES)) {
-    assert.ok(coveredLangs.has(langCode), `World Clock missing time zone for language ${langCode}`);
+  const ids = ["us-west", "us-east", "mx", "br", "uk", "il", "ir", "au", "utc", "kr-jp"];
+  assert.deepEqual([...clockFixture([...ids, "de"]).loadClockIds()], ids);
+});
+
+test("World Clock restores the five defaults for empty, corrupt or invalid storage", () => {
+  const defaults = ["us-west", "us-east", "eu-central", "sea-east", "kr-jp"];
+  for (const saved of ["", [], "{broken", ["unknown", null, 42]]) {
+    assert.deepEqual([...clockFixture(saved).loadClockIds()], defaults);
   }
+});
+
+test("World Clock formats midnight and noon and assigns the correct day phase", () => {
+  const { getZoneClockParts: parts12 } = clockFixture([], false);
+  const midnight = new Date("2026-01-01T00:15:00Z");
+  const night = parts12(midnight, "UTC");
+  const noon = parts12(new Date("2026-01-01T12:15:00Z"), "UTC");
+  assert.equal(night.time, "12:15 AM");
+  assert.equal(night.isDay, false);
+  assert.equal(noon.time, "12:15 PM");
+  assert.equal(noon.isDay, true);
+  assert.equal(clockFixture().getZoneClockParts(midnight, "UTC").time, "00:15");
+});
+
+test("World Clock uses live DST offsets, calendar days and fractional hours", () => {
+  const { getZoneClockParts: parts, clockDayDiff } = clockFixture();
+  const winter = new Date("2026-01-01T00:15:45Z");
+  const summer = new Date("2026-07-01T00:15:45Z");
+  const west = parts(winter, "America/Los_Angeles");
+  assert.equal(west.tag, "PST");
+  assert.equal(west.time, "16:15");
+  assert.equal(west.day, Date.UTC(2025, 11, 31));
+  const utc = parts(winter, "UTC");
+  assert.equal(clockDayDiff(west.day, utc.day), "-1d");
+  assert.equal(clockDayDiff(utc.day, west.day), "+1d");
+  assert.equal(clockDayDiff(parts(winter, "Asia/Seoul").day, utc.day), "");
+  assert.equal(parts(summer, "America/Los_Angeles").offset - west.offset, 60);
+  assert.equal(parts(summer, "Europe/Berlin").tag, "CEST");
+  const iran = parts(winter, "Asia/Tehran");
+  assert.equal(iran.tag, "UTC+3:30");
+  assert.equal((iran.offset - parts(winter, "Asia/Singapore").offset) / 60, -4.5);
 });
