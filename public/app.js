@@ -474,8 +474,8 @@ function updateControlsUI() {
     s.chatShell.classList.add(`state-${visualState}`);
     if (s.liveStatePill) {
       s.liveStatePill.className = `live-state-pill ${visualState}${state.inFlight ? " busy" : ""}`;
-      // Hide redundant state pill in compact PiP header when connected and healthy (mode buttons already show state)
-      s.liveStatePill.classList.toggle("hidden", Boolean(s.isPip && watching && !state.retrying));
+      // Hide redundant state pill in compact PiP header when connected (mode switch + top bar show state)
+      s.liveStatePill.classList.toggle("hidden", Boolean(s.isPip && watching));
       const lbl = s.liveStatePill.querySelector(".pill-label");
       if (lbl) lbl.textContent = pillText;
     }
@@ -1292,7 +1292,8 @@ function updateAutoOptionLabel() {
   for (const s of getAllShells()) {
     const autoOpt = s.replyLangSelect.querySelector('option[value="AUTO"]');
     if (autoOpt) {
-      autoOpt.textContent = `Auto (${state.lastDetectedLang})`;
+      const labelLang = s.isPip && state.lastDetectedLang === "ZH-Pinyin" ? "ZH" : state.lastDetectedLang;
+      autoOpt.textContent = `Auto (${labelLang})`;
     }
   }
 }
@@ -1853,9 +1854,15 @@ async function togglePopOutOverlay() {
     pipWin.document.body.classList.add("pip-mode");
     pipWin.document.body.appendChild(clone);
 
-    if (pipRefs.myLangSelect) pipRefs.myLangSelect.value = state.myLang;
+    if (pipRefs.myLangSelect) {
+      for (const opt of pipRefs.myLangSelect.options) {
+        opt.textContent = opt.textContent.replace(/^My lang:\s*/i, "");
+      }
+      pipRefs.myLangSelect.value = state.myLang;
+    }
     pipRefs.replyLangSelect.value = el.replyLangSelect.value;
     pipRefs.replyInput.value = el.replyInput.value;
+    pipRefs.replyInput.placeholder = "Reply… (Enter)";
     wireChatShellEvents(pipRefs);
     updateAutoOptionLabel();
     updateControlsUI();
