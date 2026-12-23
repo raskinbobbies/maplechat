@@ -73,7 +73,7 @@ a:focus-visible {
 }
 
 .app-shell {
-  max-width: 820px;
+  max-width: 860px;
   margin: 0 auto;
   padding: 20px 18px 32px;
 }
@@ -152,7 +152,7 @@ a:focus-visible {
   font: inherit;
   font-size: 13px;
   font-weight: 600;
-  padding: 7px 13px;
+  padding: 6px 11px;
   border-radius: 10px;
   border: 1px solid var(--border-strong);
   background: var(--surface);
@@ -165,12 +165,12 @@ a:focus-visible {
   transition: background 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease, transform 0.08s ease;
 }
 
-.btn:hover:not(:disabled) {
+.btn:hover:not(:disabled):not([aria-disabled="true"]) {
   background: var(--surface-subtle);
   border-color: #c5b69e;
 }
 
-.btn:active:not(:disabled) {
+.btn:active:not(:disabled):not([aria-disabled="true"]) {
   transform: translateY(0.5px);
 }
 
@@ -193,7 +193,7 @@ a:focus-visible {
   box-shadow: 0 2px 6px rgba(222, 91, 42, 0.22);
 }
 
-.btn-primary:hover:not(:disabled) {
+.btn-primary:hover:not(:disabled):not([aria-disabled="true"]) {
   background: var(--accent-hover);
   border-color: var(--accent-hover);
 }
@@ -252,6 +252,10 @@ a:focus-visible {
   color: var(--text);
 }
 
+.mode-btn.active {
+  box-shadow: 0 1px 2px rgba(38, 30, 24, 0.1);
+}
+
 .mode-btn.active[data-mode="paused"] {
   background: #fef3c7;
   color: #92400e;
@@ -307,42 +311,6 @@ a:focus-visible {
 .pip-mode-btn.active[data-mode="auto"] {
   background: rgba(22, 163, 74, 0.35);
   color: #86efac;
-}
-
-/* Secondary neutral toggle while Auto OFF -> turns fresh sage-green when Auto ON */
-.btn-toggle {
-  background: var(--surface);
-  border-color: var(--border-strong);
-  color: var(--text);
-  box-shadow: 0 1px 2px rgba(38, 30, 24, 0.04);
-}
-
-.btn-toggle:hover:not(:disabled) {
-  background: var(--surface-subtle);
-  border-color: #c5b69e;
-}
-
-.btn-toggle .toggle-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: #9ca3af;
-}
-
-.btn-toggle.live {
-  background: var(--live-bg);
-  border-color: var(--live-border);
-  color: var(--live);
-  box-shadow: none;
-}
-
-.btn-toggle.live:hover:not(:disabled) {
-  background: #d5f0de;
-  border-color: #62c284;
-}
-
-.btn-toggle.live .toggle-dot {
-  background: #16a34a;
 }
 
 /* --- First-Visit Visual Intro Banner (dismissible, remembered in localStorage) --- */
@@ -633,12 +601,6 @@ a:focus-visible {
   gap: 5px;
 }
 
-.lang-switch-group {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-}
-
 .mini-select {
   background: #1b1f29;
   color: #e6ebf5;
@@ -673,13 +635,20 @@ body:not(.pip-mode) .pip-only {
   transition: background 0.12s ease, border-color 0.12s ease;
 }
 
-.mini-btn:hover:not(:disabled) {
+.mini-btn:hover:not(:disabled):not([aria-disabled="true"]) {
   background: #303747;
 }
 
-.mini-btn:disabled {
+.mini-btn:disabled,
+.mini-btn[aria-disabled="true"] {
   opacity: 0.45;
   cursor: not-allowed;
+}
+
+.mini-btn.active {
+  background: rgba(56, 189, 248, 0.2);
+  border-color: rgba(56, 189, 248, 0.5);
+  color: #7dd3fc;
 }
 
 .mini-btn.mini-btn-accent {
@@ -688,19 +657,9 @@ body:not(.pip-mode) .pip-only {
   color: #fffdf9;
 }
 
-.mini-btn.mini-btn-accent:hover:not(:disabled) {
+.mini-btn.mini-btn-accent:hover:not(:disabled):not([aria-disabled="true"]) {
   background: var(--accent-hover);
   border-color: var(--accent-hover);
-}
-
-.mini-btn.live {
-  background: rgba(22, 163, 74, 0.22);
-  border-color: rgba(34, 197, 94, 0.55);
-  color: #86efac;
-}
-
-.mini-btn.live:hover:not(:disabled) {
-  background: rgba(22, 163, 74, 0.34);
 }
 
 .mini-btn.mini-btn-danger {
@@ -709,26 +668,10 @@ body:not(.pip-mode) .pip-only {
   color: #fca5a5;
 }
 
-.mini-btn.mini-btn-danger:hover:not(:disabled) {
+.mini-btn.mini-btn-danger:hover:not(:disabled):not([aria-disabled="true"]) {
   background: rgba(220, 38, 38, 0.3);
 }
 
-.mini-check {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  font-size: 11.5px;
-  color: #a6b0c3;
-  cursor: pointer;
-  user-select: none;
-  white-space: nowrap;
-}
-
-.mini-check input {
-  accent-color: var(--accent);
-}
-
-/* --- Chat Log (Classic MapleStory Tahoma readability) --- */
 /* --- Active Auto warning banner --- */
 .ms-auto-banner {
   display: flex;
@@ -802,8 +745,16 @@ body:not(.pip-mode) .pip-only {
   border-color: var(--accent);
 }
 
-.ms-live-preview-btn:disabled,
-.ms-live-preview-btn[aria-disabled="true"] {
+.ms-live-preview-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.ms-live-preview-btn:disabled {
+  cursor: default;
+}
+
+.ms-live-preview-btn.scanning {
   cursor: wait;
 }
 
@@ -817,7 +768,7 @@ body:not(.pip-mode) .pip-only {
   width: 100%;
   max-height: 260px;
   height: auto;
-  object-fit: cover;
+  object-fit: contain;
   background: #0b0e14;
 }
 
@@ -828,12 +779,12 @@ body:not(.pip-mode) .pip-only {
   font-size: 11px;
   font-weight: 600;
   color: #f8fafc;
-  background: rgba(15, 23, 42, 0.82);
-  border: 1px solid rgba(255, 255, 255, 0.2);
+  background: rgba(15, 23, 42, 0.86);
+  border: 1px solid rgba(255, 255, 255, 0.22);
   border-radius: 999px;
   padding: 2px 8px;
   pointer-events: none;
-  opacity: 0.88;
+  opacity: 0.9;
   transition: opacity 0.14s ease, background 0.14s ease, border-color 0.14s ease;
 }
 
@@ -846,8 +797,8 @@ body:not(.pip-mode) .pip-only {
 
 .ms-live-preview-btn.scanning .ms-live-preview-overlay {
   opacity: 1;
-  background: #15803d;
-  border-color: rgba(74, 222, 128, 0.7);
+  background: var(--accent);
+  border-color: rgba(255, 216, 199, 0.65);
 }
 
 .ms-live-preview-meta {
@@ -883,7 +834,7 @@ body.pip-mode .ms-live-preview {
 }
 
 body.pip-mode .ms-live-preview-canvas {
-  max-height: 135px;
+  max-height: 80px;
 }
 
 body.pip-mode .ms-live-preview-meta,
@@ -902,8 +853,8 @@ body.pip-mode .desktop-only {
 }
 
 .ms-chat-box {
-  min-height: 180px;
-  max-height: 270px;
+  min-height: 200px;
+  max-height: min(360px, 44vh);
   overflow-y: auto;
   padding: 8px 12px;
   font-family: Tahoma, "Segoe UI", sans-serif;
@@ -917,7 +868,13 @@ body.pip-mode .desktop-only {
 
 .ms-empty {
   color: #d6dde8;
-  padding: 16px 4px;
+  min-height: 150px;
+  padding: 20px 12px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
   font-size: 13px;
   text-shadow: 0 1px 2px rgba(0, 0, 0, 0.6);
 }
@@ -930,6 +887,7 @@ body.pip-mode .desktop-only {
 
 .ms-empty p {
   margin: 0;
+  max-width: 480px;
 }
 
 .ms-line {
@@ -940,15 +898,32 @@ body.pip-mode .desktop-only {
 }
 
 .ms-line + .ms-line {
-  margin-top: 2px;
+  margin-top: 5px;
 }
 
 .ms-line.clickable {
   cursor: pointer;
+  position: relative;
 }
 
 .ms-line.clickable:hover {
   background: rgba(255, 255, 255, 0.055);
+}
+
+@media (hover: hover) {
+  .ms-line.clickable:hover::after {
+    content: "Reply ↵";
+    position: absolute;
+    right: 7px;
+    top: 4px;
+    font-size: 10.5px;
+    font-family: "DM Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    color: #94a3b8;
+    background: rgba(26, 30, 38, 0.9);
+    padding: 0 4px;
+    border-radius: 2px;
+    pointer-events: none;
+  }
 }
 
 .ms-line.ch-white { color: var(--ms-white); }
@@ -966,7 +941,7 @@ body.pip-mode .desktop-only {
   font-weight: 700;
   padding: 1px 6px;
   margin-right: 6px;
-  border-radius: 5px;
+  border-radius: 3px;
   background: rgba(191, 67, 23, 0.28);
   border: 1px solid rgba(239, 116, 60, 0.5);
   color: #ffd8c7;
@@ -975,19 +950,24 @@ body.pip-mode .desktop-only {
 
 .ms-original-line {
   display: block;
+  font-size: 12px;
+  opacity: 0.78;
 }
 
 .ms-translation-line {
   display: block;
-  margin-left: 10px;
-  margin-top: 1px;
+  font-size: 13.5px;
+  margin-left: 4px;
+  margin-top: 2px;
+  padding-left: 8px;
+  border-left: 2px solid rgba(239, 116, 60, 0.55);
   color: #f8fafc;
 }
 
 .ms-en-secondary {
   display: block;
-  margin-left: 10px;
-  margin-top: 1px;
+  margin-left: 14px;
+  margin-top: 2px;
   font-size: 12px;
   color: #cbd5e1;
 }
@@ -1032,7 +1012,7 @@ body.pip-mode .desktop-only {
   flex: 1;
   min-width: 0;
   background: var(--chat-input);
-  color: #f8f5fc;
+  color: #f1f5f9;
   border: 1px solid #4c5464;
   border-radius: 3px;
   padding: 5px 8px;
@@ -1041,12 +1021,25 @@ body.pip-mode .desktop-only {
 }
 
 .ms-reply-input::placeholder {
-  color: #938ba3;
+  color: #8d97aa;
 }
 
 .ms-reply-input:focus {
   outline: none;
   border-color: var(--accent);
+}
+
+@media (max-width: 520px) {
+  .ms-reply-bar {
+    flex-wrap: wrap;
+  }
+  .ms-reply-lang {
+    max-width: none;
+    flex: 1 1 100%;
+  }
+  .input-row {
+    flex-wrap: wrap;
+  }
 }
 
 .ms-reply-output {
@@ -1083,7 +1076,7 @@ body.pip-mode .desktop-only {
 }
 
 body.pip-mode .ms-reply-output {
-  max-height: 108px;
+  max-height: 76px;
 }
 
 .ms-reply-output-head {
@@ -1151,7 +1144,7 @@ body.pip-mode .ms-reply-output {
 }
 
 .ms-reply-native {
-  color: #a69fb5;
+  color: #9ca6ba;
   font-size: 11px;
 }
 
@@ -1170,29 +1163,7 @@ body.pip-mode .ms-reply-output {
 
 .ms-reply-del-btn {
   padding: 2px 5px;
-  color: #a69fb5;
-}
-
-.ms-status-bar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 6px 13px;
-  background: var(--chat-input);
-  border-top: 1px solid var(--chat-inner-border);
-  font-size: 11.5px;
-  color: #cfd6e3;
-  font-variant-numeric: tabular-nums;
-}
-
-.ms-status-text.error {
-  color: #fca5a5;
-}
-
-.ms-metrics {
-  white-space: nowrap;
-  flex-shrink: 0;
+  color: #9ca6ba;
 }
 
 /* --- Settings Popup Modal --- */
@@ -1433,38 +1404,6 @@ body.pip-mode .ms-reply-output {
   color: var(--danger);
 }
 
-.quota-box {
-  margin-top: 10px;
-  padding: 11px 13px;
-  background: var(--surface-subtle);
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  font-size: 12px;
-  color: var(--text);
-}
-
-.quota-box ul {
-  margin: 6px 0 0;
-  padding-left: 16px;
-  color: var(--muted);
-}
-
-.quota-box li {
-  margin-bottom: 4px;
-}
-
-.quota-box strong {
-  color: var(--text);
-}
-
-.quota-box code {
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  padding: 0 4px;
-  font-size: 11px;
-}
-
 /* --- Visual Quick Guide below the chat box --- */
 .guide-below {
   margin-top: 18px;
@@ -1605,7 +1544,7 @@ body.pip-mode .ms-reply-output {
 
 /* --- Floating Overlay (Document Picture-in-Picture) --- */
 body.pip-mode {
-  background: var(--chat-bg);
+  background: #1a1e26;
   padding: 0;
   height: 100vh;
   overflow: hidden;
@@ -1620,6 +1559,9 @@ body.pip-mode .pip-only {
 
 body.pip-mode .ms-chat-shell {
   height: 100%;
+  background: #1a1e26;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
   border-left: none;
   border-right: none;
   border-bottom: none;
@@ -1628,12 +1570,54 @@ body.pip-mode .ms-chat-shell {
 }
 
 body.pip-mode .ms-tabs-row {
-  padding: 6px 8px;
+  padding: 4px 6px;
+  gap: 4px 6px;
+}
+
+body.pip-mode .ms-tab-actions {
+  gap: 4px;
+}
+
+body.pip-mode .mini-select {
+  padding: 2px 4px;
+  font-size: 11px;
+  max-width: 96px;
+}
+
+body.pip-mode .mini-btn {
+  padding: 2px 6px;
+  font-size: 11px;
+}
+
+body.pip-mode .ms-auto-banner {
+  padding: 3px 8px;
+  font-size: 11px;
 }
 
 body.pip-mode .ms-chat-box {
   flex: 1;
   min-height: 0;
   max-height: none;
-  padding: 8px 10px;
+  padding: 6px 8px;
+}
+
+body.pip-mode .ms-empty {
+  min-height: 0;
+  padding: 14px 8px;
+}
+
+body.pip-mode .ms-reply-bar {
+  padding: 4px 6px;
+  gap: 4px;
+}
+
+body.pip-mode .ms-reply-lang {
+  padding: 3px 5px;
+  font-size: 11px;
+  max-width: 108px;
+}
+
+body.pip-mode .ms-reply-input {
+  padding: 4px 6px;
+  font-size: 12px;
 }
