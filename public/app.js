@@ -2519,6 +2519,11 @@ function getZoneClockParts(now, tz) {
   return { time, day, offset, tag, weekday: parts.weekday, isDay: hour >= 6 && hour < 19 };
 }
 
+function clockDayDiff(zoneDay, localDay) {
+  const days = (zoneDay - localDay) / 86400000;
+  return days ? `${days > 0 ? "+" : ""}${days}d` : "";
+}
+
 function renderWorldClocks() {
   if (!el.clockGrid) return;
   const now = new Date();
@@ -2537,7 +2542,6 @@ function renderWorldClocks() {
   const frag = document.createDocumentFragment();
   for (const clock of clocks) {
     const hours = (clock.offset - local.offset) / 60;
-    const days = (clock.day - local.day) / 86400000;
     const chip = el.clockCard.content.firstElementChild.cloneNode(true);
     chip.classList.toggle("same", hours === 0);
     chip.classList.toggle("night", !clock.isDay);
@@ -2545,7 +2549,7 @@ function renderWorldClocks() {
     chip.querySelector(".clock-chip-label").textContent = clock.label;
     chip.querySelector(".clock-offset").textContent = hours ? `${hours > 0 ? "+" : ""}${hours}h` : "Same";
     chip.querySelector(".clock-chip-time").textContent = clock.time;
-    chip.querySelector(".clock-day-diff").textContent = days ? `${days > 0 ? "+" : ""}${days}d` : "";
+    chip.querySelector(".clock-day-diff").textContent = clockDayDiff(clock.day, local.day);
     chip.querySelector(".clock-chip-tag").textContent = clock.tag;
     chip.querySelector(".clock-cities").textContent = clock.cities;
     frag.appendChild(chip);
@@ -2615,6 +2619,7 @@ function initWorldClock() {
   });
   document.addEventListener("keydown", (event) => {
     if (event.key !== "Escape" || el.clockPicker.classList.contains("hidden")) return;
+    if (event.isComposing || el.settingsDrawer?.open || el.privacyModal?.open) return;
     const returnFocus = el.clockPicker.contains(document.activeElement) || document.activeElement === el.clockCustomizeBtn;
     el.clockPicker.classList.add("hidden");
     el.clockCustomizeBtn.setAttribute("aria-expanded", "false");

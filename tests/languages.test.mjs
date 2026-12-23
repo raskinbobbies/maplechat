@@ -634,19 +634,19 @@ test("Resilience: compact schema, thought parts, SAFETY finishReason, RPD vs RPM
 });
 
 // Exercise the clock code without booting the capture UI or a browser.
-function clockFixture(savedIds = []) {
+function clockFixture(savedIds = [], clock24h = true) {
   const source = [
     APP_JS.match(/const WORLD_CLOCK_ZONES = [\s\S]*?const MAX_CLOCK_ZONES = \d+;/)[0],
     APP_JS.match(/function loadClockIds\(\) [\s\S]*?\n\}/)[0],
     APP_JS.match(/const CLOCK_TAGS = [\s\S]*?(?=function renderWorldClocks)/)[0],
-    "({ WORLD_CLOCK_ZONES, DEFAULT_CLOCK_IDS, loadClockIds, getZoneClockParts })",
+    "({ WORLD_CLOCK_ZONES, DEFAULT_CLOCK_IDS, loadClockIds, getZoneClockParts, clockDayDiff })",
   ].join("\n");
-  let stored = JSON.stringify(savedIds);
+  let stored = typeof savedIds === "string" ? savedIds : JSON.stringify(savedIds);
   const clock = runInNewContext(source, {
     STORAGE_KEYS: { clocks: "mc_translator_clocks_v1" },
     safeStorageGet: () => stored,
     safeStorageSet: (_, value) => { stored = value; },
-    state: { clock24h: true },
+    state: { clock24h },
   });
   return { ...clock, storedIds: () => JSON.parse(stored) };
 }
@@ -687,14 +687,37 @@ test("World Clock migrates, deduplicates and caps saved country selections", () 
   assert.deepEqual([...clockFixture([...ids, "de"]).loadClockIds()], ids);
 });
 
+test("World Clock restores the five defaults for empty, corrupt or invalid storage", () => {
+  const defaults = ["us-west", "us-east", "eu-central", "sea-east", "kr-jp"];
+  for (const saved of ["", [], "{broken", ["unknown", null, 42]]) {
+    assert.deepEqual([...clockFixture(saved).loadClockIds()], defaults);
+  }
+});
+
+test("World Clock formats midnight and noon and assigns the correct day phase", () => {
+  const { getZoneClockParts: parts12 } = clockFixture([], false);
+  const midnight = new Date("2026-01-01T00:15:00Z");
+  const night = parts12(midnight, "UTC");
+  const noon = parts12(new Date("2026-01-01T12:15:00Z"), "UTC");
+  assert.equal(night.time, "12:15 AM");
+  assert.equal(night.isDay, false);
+  assert.equal(noon.time, "12:15 PM");
+  assert.equal(noon.isDay, true);
+  assert.equal(clockFixture().getZoneClockParts(midnight, "UTC").time, "00:15");
+});
+
 test("World Clock uses live DST offsets, calendar days and fractional hours", () => {
-  const { getZoneClockParts: parts } = clockFixture();
+  const { getZoneClockParts: parts, clockDayDiff } = clockFixture();
   const winter = new Date("2026-01-01T00:15:45Z");
   const summer = new Date("2026-07-01T00:15:45Z");
   const west = parts(winter, "America/Los_Angeles");
   assert.equal(west.tag, "PST");
   assert.equal(west.time, "16:15");
   assert.equal(west.day, Date.UTC(2025, 11, 31));
+  const utc = parts(winter, "UTC");
+  assert.equal(clockDayDiff(west.day, utc.day), "-1d");
+  assert.equal(clockDayDiff(utc.day, west.day), "+1d");
+  assert.equal(clockDayDiff(parts(winter, "Asia/Seoul").day, utc.day), "");
   assert.equal(parts(summer, "America/Los_Angeles").offset - west.offset, 60);
   assert.equal(parts(summer, "Europe/Berlin").tag, "CEST");
   const iran = parts(winter, "Asia/Tehran");
