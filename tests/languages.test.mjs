@@ -346,6 +346,9 @@ test("Language parity across gemini.js, HTML selectors, and app.js", () => {
 
   const myLangOptions = extractSelectValues(HTML, "myLangSelect");
   const replyLangOptions = extractSelectValues(HTML, "replyLangSelect");
+  assert.equal(USER_LANG_NAMES["ZH-TW"], "Traditional Chinese (繁體中文)");
+  assert.equal(myLangOptions[myLangOptions.indexOf("ZH") + 1], "ZH-TW");
+  assert.ok(!replyLangOptions.includes("ZH-TW"));
 
   for (const { code, replyCode } of LANGUAGE_CASES) {
     assert.ok(USER_LANG_NAMES[code], `USER_LANG_NAMES missing ${code}`);
@@ -610,7 +613,7 @@ function importerFixture() {
   control("#buddyRow").content = {};
   const modal = { ...element(), open: true, querySelector: control };
   const video = { ...element(), videoWidth: 800 };
-  const state = { stream: {}, captureMode: "auto", scanCount: 0, clockFriends: [], spriteCache: new Map() };
+  const state = { stream: {}, captureMode: "auto", scanCount: 0, clockIds: [], clockFriends: [], spriteCache: new Map() };
   const document = {
     ...element(), getElementById: control,
     createElement: () => ({ getContext: () => ({
@@ -821,6 +824,13 @@ test("Incoming translateChatImage supports My lang != EN with optional alsoEngli
     assert.equal(data.messages[0].isEnglish, false);
     assert.equal(data.messages[0].translation, "你好，还有位置吗？");
     assert.equal(data.messages[0].englishTranslation, "Hi, is there a spot?");
+
+    const traditional = await translateChatImage({
+      apiKey: "AIzaTestKey", image: "data:image/jpeg;base64,AAAA", targetLang: "ZH-TW",
+    });
+    assert.equal(traditional.ok, true);
+    assert.ok(capturedSystem.includes("convert it into clean native Traditional Chinese (繁體中文)"));
+    assert.match(capturedSystem, /Cantonese.*nei hou.*Taiwan\/HK/);
   } finally {
     globalThis.fetch = origFetch;
   }
@@ -1082,6 +1092,10 @@ test("Auto waits for incoming chat and labels the detected reply language in bot
   assert.deepEqual(labels(), ["Auto (ZH-Pinyin)", "Auto (ZH)"]);
   resetChatMessages();
   assert.deepEqual(labels(), ["Auto", "Auto"]);
+  state.myLang = "ZH-TW";
+  ingestMessages([korean]);
+  ingestMessages([{ ...korean, original: "nei hou", lang: "ZH" }, { ...korean, original: "mh goi", lang: "ZH-Pinyin" }]);
+  assert.deepEqual(labels(), ["Auto (KO)", "Auto (KO)"]);
 });
 
 function replyFixture() {
@@ -1141,10 +1155,10 @@ function clockFixture(savedIds = [], clock24h = true) {
   return { ...clock, storedIds: () => JSON.parse(stored) };
 }
 
-test("World Clock covers all 21 languages in 18 distinct zones with five defaults", () => {
+test("World Clock covers all 21 languages in 21 distinct zones with five defaults", () => {
   const { WORLD_CLOCK_ZONES: zones, DEFAULT_CLOCK_IDS: defaults } = clockFixture();
   const ids = new Set(zones.map((z) => z.id));
-  assert.equal(zones.length, 18);
+  assert.equal(zones.length, 21);
   assert.equal(ids.size, zones.length);
   assert.equal(new Set(zones.map((z) => z.tz)).size, zones.length);
   assert.ok(zones.some((z) => z.id === "utc" && z.tz === "UTC"));
@@ -1159,9 +1173,14 @@ test("World Clock covers all 21 languages in 18 distinct zones with five default
     assert.doesNotThrow(() => new Intl.DateTimeFormat("en-US", { timeZone: zone.tz }));
   }
   assert.deepEqual(new Set(zones.flatMap((z) => z.langs)), new Set(Object.keys(USER_LANG_NAMES)));
-  assert.equal(pins.size, 17);
-  assert.equal(defaults.length, 5);
-  assert.equal(new Set(defaults).size, 5);
+  assert.equal(pins.size, 20);
+  const byId = Object.fromEntries(zones.map(z => [z.id, z]));
+  assert.equal(byId["co-pe"].cities, "Bogota · Lima");
+  assert.equal(byId["eu-east"].cities, "Helsinki · Athens · Bucharest");
+  assert.equal(byId.nz.cities, "Auckland · Wellington");
+  assert.equal(byId.br.cities, "Sao Paulo · Buenos Aires");
+  assert.equal(byId["sea-east"].cities, "SG · Shanghai · Taipei");
+  assert.deepEqual([...defaults], ["us-west", "us-east", "eu-central", "sea-east", "kr-jp"]);
   assert.ok(defaults.every((id) => ids.has(id)));
 });
 
@@ -1192,6 +1211,10 @@ test("World Clock pairs live tags with full names across both seasons and all si
     if (zone.id === "utc") assert.deepEqual([winter.tag, winter.fullName], ["UTC", "Coordinated Universal Time"]);
     if (zone.id === "kr-jp") assert.deepEqual([winter.tag, winter.fullName], ["KST", "Korea Standard Time"]);
     if (zone.id === "eu-central") assert.deepEqual([winter.tag, summer.tag], ["CET", "CEST"]);
+    if (zone.id === "co-pe") assert.deepEqual([zone.tz, winter.tag, summer.tag], ["America/Bogota", "UTC-5", "UTC-5"]);
+    if (zone.id === "eu-east") assert.deepEqual([zone.tz, winter.tag, summer.tag], ["Europe/Helsinki", "EET", "EEST"]);
+    if (zone.id === "nz") assert.deepEqual([zone.tz, winter.tag, summer.tag], ["Pacific/Auckland", "NZDT", "NZST"]);
+    if (zone.id === "br") assert.deepEqual([winter.offset, summer.offset], [-180, -180]);
   }
 });
 
@@ -1254,6 +1277,11 @@ test("World Clock grips ignore text and shortcuts and keep nearly full-width dro
   const dataTransfer = { setData() {}, setDragImage(...args) { this.preview = args; } };
   events.dragstart({ target: text, dataTransfer });
   assert.equal(state.draggedClock, null);
+  state.clockFriendQuery = "leaf";
+  events.dragstart({ target: grip, dataTransfer });
+  events.keydown({ target: grip, key: "ArrowLeft", preventDefault: assert.fail });
+  assert.equal(state.draggedClock, null);
+  state.clockFriendQuery = "";
   events.dragstart({ target: grip, dataTransfer, clientX: 22, clientY: 35 });
   assert.deepEqual(dataTransfer.preview, [source, 12, 15]);
   frame();
@@ -1266,6 +1294,54 @@ test("World Clock grips ignore text and shortcuts and keep nearly full-width dro
   events.dragover({ target: { closest: () => row }, dataTransfer, clientX: 5, clientY: 90, preventDefault() {} });
   assert.equal(classes["drag-horizontal"], false);
   assert.equal(classes["drag-over-after"], true);
+});
+
+function clockSearchControls() {
+  function control() {
+    return { value: "", focus() {}, addEventListener(type, handler) { this[type] = handler; } };
+  }
+  return { clockSearchBar: {}, clockSearchMeta: {}, clockSearchClear: control(), clockFriendSearch: control() };
+}
+
+test("Buddy Search finds collapsed and unpinned friends without changing saved clocks", () => {
+  const el = clockSearchControls();
+  const state = {
+    clockIds: Object.freeze(["utc", "us-east"]), clockFriendQuery: "",
+    clockFriends: Array.from({ length: 65 }, (_, i) => ({ name: "Leaf" + i, zoneId: "us-east" })),
+  };
+  state.clockFriends.push({ name: "RedLeaf42", zoneId: "nz" });
+  const view = runInNewContext(
+    APP_JS.match(/function initClockSearch[\s\S]*?(?=function renderWorldClocks)/)[0] + "\ninitClockSearch(); getClockView",
+    { el, state, renderWorldClocks({ refreshFriends }) { assert.ok(refreshFriends); } },
+  );
+  const input = el.clockFriendSearch;
+  input.value = "  eAF42  ";
+  input.input();
+  assert.equal(state.clockFriendQuery, "eaf42");
+  assert.deepEqual([...view().ids], ["us-east", "nz"]);
+  assert.deepEqual(view().friends.map(f => f.name), ["Leaf42", "RedLeaf42"]);
+  assert.equal(el.clockSearchMeta.textContent, "2 matches");
+  assert.deepEqual(state.clockIds, ["utc", "us-east"]);
+  input.value = "Missing";
+  input.input();
+  assert.equal(view().ids.length, 0);
+  assert.equal(el.clockSearchMeta.textContent, 'No saved friends match "Missing"');
+  el.clockSearchClear.click();
+  assert.equal(input.value, "");
+  assert.equal(state.clockFriendQuery, "");
+  assert.equal(view().ids, state.clockIds);
+  assert.equal(view().friends, state.clockFriends);
+  input.value = "red";
+  input.input();
+  assert.deepEqual([...view().ids], ["nz"]);
+  let stopped = false;
+  input.keydown({ key: "Escape", preventDefault() {}, stopPropagation() { stopped = true; } });
+  assert.ok(stopped);
+  assert.equal(input.value, "");
+  assert.equal(view().ids, state.clockIds);
+  state.clockFriends = [];
+  view();
+  assert.ok(el.clockSearchBar.hidden);
 });
 
 test("World Clock renders saved order, preserves mounted rows and defers ticks during drag", () => {
@@ -1281,10 +1357,10 @@ test("World Clock renders saved order, preserves mounted rows and defers ticks d
       children.splice(children.indexOf(current), 0, row);
     },
   };
-  const state = { clockIds: ["kr-jp", "us-west", "utc"] };
-  const render = runInNewContext(APP_JS.match(/function renderWorldClocks[\s\S]*?\n\}/)[0] + "\nrenderWorldClocks", {
+  const state = { clockIds: ["kr-jp", "us-west", "utc"], clockFriends: [] };
+  const render = runInNewContext(APP_JS.match(/function getClockView[\s\S]*?(?=function renderClockPicker)/)[0] + "\nrenderWorldClocks", {
     ...clockFixture(), state, updateFriendHover() {},
-    el: { clockGrid, clockLocalTime: {}, clockLocalZone: {}, clockFormats: [] },
+    el: { ...clockSearchControls(), clockGrid, clockLocalTime: {}, clockLocalZone: {}, clockFormats: [] },
   });
   render();
   render();
@@ -1377,7 +1453,7 @@ test("Cross-tab clock changes clear opted-out sprites and refresh the importer w
     state, el,
     safeStorageGet: key => key.includes("sprites") ? "0" : key.includes("world") ? "zenith" : "1",
     loadClockFriends: () => [{ name: "Maple", zoneId: "utc" }], loadClockIds: () => ["utc"],
-    renderWorldClocks: () => renders.push("clocks"), renderClockFriends: () => renders.push("friends"),
+    renderWorldClocks: ({ refreshFriends }) => { renders.push("clocks"); if (refreshFriends) renders.push("friends"); },
     buddyImporter: { refreshFriends: () => renders.push("importer") },
   });
   storage({ key: "mc_translator_classicrank_sprites_v1" });
@@ -1439,7 +1515,7 @@ test("World Clock skips disabled avatars and reuses sprites across ticks, edits 
       "({ renderClockFriends, renderWorldClocks })",
     {
       ...clockFixture(), state, Image, document: { createElement: element },
-      el: { clockGrid, clockLocalTime: {}, clockLocalZone: {}, clockFormats: [] },
+      el: { ...clockSearchControls(), clockGrid, clockLocalTime: {}, clockLocalZone: {}, clockFormats: [] },
     },
   );
   render();
@@ -1512,6 +1588,13 @@ test("World Clock skips disabled avatars and reuses sprites across ticks, edits 
   state.clockFriends.push({ name: "Oak", zoneId: "utc" }, { name: "Ash", zoneId: "utc" });
   render();
   assert.equal(tiles[6].textContent, "+1 more");
+  state.clockFriendQuery = "a";
+  tick({ refreshFriends: true });
+  assert.equal(tiles.length, 7);
+  assert.ok(tiles.every(tile => tile.className === "clock-friend"));
+  state.clockFriendQuery = "";
+  tick({ refreshFriends: true });
+  assert.equal(tiles[6].textContent, "+1 more");
 });
 
 test("ClassicRank avatars encode one character segment and restrict the world", () => {
@@ -1530,9 +1613,14 @@ test("Buddy group suggestions match region tokens without guessing generic group
     " PT ": "us-west", MY: "sea-east", "My SG Guild": "sea-east",
     hst: "us-hawaii", ak: "us-alaska", cst: "us-central", mountain: "us-mountain", brazil: "br",
     mx: "mx", il: "il", msk: "msk-tr", iran: "ir",
+    nz: "nz", Auckland: "nz", NZST: "nz", NZDT: "nz", eet: "eu-east", eest: "eu-east",
+    Helsinki: "eu-east", Finland: "eu-east", Greece: "eu-east", Colombia: "co-pe", Peru: "co-pe",
+    bogota: "co-pe", Lima: "co-pe", argentina: "br", arg: "br", shanghai: "sea-east",
+    Taipei: "sea-east", Manila: "sea-east", KL: "sea-east", "eu-east": "eu-east", "co-pe": "co-pe",
   })) assert.equal(suggest(group), zone, group);
   for (const group of [
     "Default Group", "LPQ", "Friends", "Guild", "Boss", "Besties", "", "My Friends", "My Guild",
+    "Meet up", "Targets", "Lizards", "NZombies", "Zakum", "Knights", "Mages",
     "Boss PT", "LPQ PT", "Use Mules", "Amigos de LPQ", "Hi Friends", "Do It", "Guild ID", "La Guild", "ES Guild", "ET Friends",
   ]) assert.equal(suggest(group), "", group);
 });

@@ -19,6 +19,7 @@ const BLOCKED_FINISH_REASONS = new Set([
 export const USER_LANG_NAMES = {
   EN: "English",
   ZH: "Simplified Chinese (简体中文)",
+  "ZH-TW": "Traditional Chinese (繁體中文)",
   VI: "Vietnamese (Tiếng Việt with proper accents)",
   KO: "Korean (한국어 Hangul)",
   ID: "Indonesian (Bahasa Indonesia)",
@@ -64,7 +65,7 @@ export const ALLOWED_REPLY_LANGS = new Set([
   "RU",
 ]);
 
-const NON_LATIN_OR_DIACRITIC_LANGS = new Set(["ZH", "VI", "KO", "JA", "TH", "HE", "AR", "TR", "FA", "RU"]);
+const NON_LATIN_OR_DIACRITIC_LANGS = new Set(["ZH", "ZH-TW", "VI", "KO", "JA", "TH", "HE", "AR", "TR", "FA", "RU"]);
 
 export function buildSystemPrompt(targetLang = "EN", alsoEnglish = false, includeNotices = false, { fullScreen = false } = {}) {
   const isTargetEn = targetLang === "EN";
@@ -127,7 +128,8 @@ ${step3Rule} IMPORTANT:
        - Buffs & jobs (in buff/party context): "hua"/"qi dao" = HS (NOT "de hua" = if), "huo" = HB (NOT "huo" = goods/or), "kai men" = Mystic Door, "mu shi" = Cleric, "ji si" = Priest, "zhu jiao" = Bishop, "nai ma" = healer, "biao fei" = Sin/Hermit, "dao fei" = Bandit/CB, "long qi" = DK, "fa shi"/"bing lei"/"huo du" = Mage/I&L/F&P, "zhan shi" = Warrior.
        - PQs, bosses & map: "101" = LPQ (in PQ/party context), "fei qi" = KPQ, "nv shen"/"tian kong" = OPQ, "nao zhong" = Papulatus, "da zha"/"zha kun" = Zakum, "zha tou" = Zakum Helm, "hei long" = Horntail, "xian" = channel, "hx"/"huan xian" = CC, "qiang guai" = KS, "ceng"/"xi" = leech, "shang che"/"xia che" = hop on/off party/leech, "zhan tu"/"rang tu" = hold/give up map, "shuang bei" = 2x, "la ba" = smega, "ren qi" = fame.
        - Party & chat slang: "5=1"/"4=2" = LF1M/LF2M, "q1"/"que 1" = LF1M, "man le" = full, "you wei ma" = any spot?, "la wo" = invite me, "zd"/"zu dui" = party, "kou 1" = type 1 if in, "gj"/"gua ji" = AFK, "diao xian"/"ka le" = DC'd/lagging, "dyx"/"dd" = wait a sec, "sm" = what, "zm" = how, "ymy" = have?, "hd" = ok, "ll" = coming, "xswl" = LMAO, "bhys" = sorry, "bzd" = idk, "ms"/"mei shi" = np, "ky"/"keyi" = ok, "xx"/"3q" = ty, "hh" = haha, "88" = bye, "g le" = died/GG, "666"/"nb" = nice/OP; translate insults ("sb", "lj", "gun", "tmd") clearly.
-       - Dialects/swaps (si/shi, zi/zhi, ci/chi — never turn "si le" = died into "shi"!; n/l; f/h; -n/-ng; NE "gan ha"/"za"/"mei mao bing"; Sichuan "ba shi"; Cantonese "m goi"/"lei hou"/"yau mou"). Label Cantonese/Mandarin romanized Chinese as "ZH-Pinyin".
+       - Dialects/swaps (si/shi, zi/zhi, ci/chi — never turn "si le" = died into "shi"!; n/l; f/h; -n/-ng; NE "gan ha"/"za"/"mei mao bing"; Sichuan "ba shi").
+       - Recognize Cantonese romanization ("nei hou", "lei hou", "m goi", "mh goi", "dim gai", "ngoi", "yau mou") and Taiwan/HK Mandarin slang as Chinese (ZH). Label romanized Chinese "ZH-Pinyin" and translate the meaning naturally.
    - **Korean MapleStory Classic (Hangul or romanized -> lang "KO"):**
      * Buffs: "심"/"심비"/"심매미" = HS / HS fee / HS mule, "뻥"/"뻥캐" = HB / HB mule, "헤이" = Haste, "메용" = MW, "샤프" = SE, "블레스" = Bless, "도어" = Door, "힐케어" = heal/support.
      * Map & party: "자리"/"자리요" = map spot / "my map", "파사" = party grind, "솔플" = solo, "쩔"/"쩔비" = leech / leech fee, "파퀘"/"커파퀘"/"루파퀘"/"오파퀘" = PQ / KPQ / LPQ / OPQ, "구인"/"구직" = LFM / LFP, "1층"/"2층"/"옥상"/"젠" = bottom/mid/top lane & spawn, "스틸" = KS, "챈이"/"섭첸" = CC, "잠수" = AFK, "경쿠"/"드쿠" = 2x EXP/drop coupon, "물약"/"마엘"/"쭈쭈바" = pots / Power Elixir / Ice Pops, "자투" = Zakum Helm.

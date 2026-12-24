@@ -178,7 +178,8 @@
             <div class="ms-tab-actions">
               <select id="myLangSelect" class="mini-select" aria-label="My language" title="Translate incoming chat into your language">
                 <option value="EN">My lang: EN</option>
-                <option value="ZH">My lang: 中文</option>
+                <option value="ZH">My lang: 简体中文</option>
+                <option value="ZH-TW">My lang: 繁體中文</option>
                 <option value="VI">My lang: VI</option>
                 <option value="KO">My lang: 한국어</option>
                 <option value="ID">My lang: ID</option>
@@ -378,6 +379,11 @@
               </div>
             </div>
           </template>
+          <div id="clockSearchBar" hidden>
+            <input id="clockFriendSearch" type="search" placeholder="Search saved friends…" autocomplete="off" aria-label="Search saved friends" aria-controls="clockGrid" />
+            <button id="clockSearchClear" type="button" class="clock-action-btn" hidden>Clear</button>
+            <span id="clockSearchMeta" role="status"></span>
+          </div>
           <div class="clock-grid" id="clockGrid"></div>
         </section>
         </div>
@@ -756,7 +762,7 @@
 
           <div class="guide-footnotes">
             <span><strong>Reply:</strong> Type in your language in the reply bar and press Enter for ASCII Pinyin, unaccented Vietnamese, Hangul, or other languages. Click any line to reply in that language.</span>
-            <span><strong>World Clock &amp; Friends:</strong> Compare <strong>Your Time</strong> with other regions in 12h or 24h format. Use <strong>Customize</strong> to pick up to 10 of 18 zones on the world map. Click <strong>+</strong> on a zone or <strong>+ Friend</strong> beside a chat sender to save their IGN locally by time zone. A green dot marks friends seen in chat. Click a saved name to open their ClassicRank profile (Windia or Zenith).</span>
+            <span><strong>World Clock &amp; Friends:</strong> Compare <strong>Your Time</strong> with other regions in 12h or 24h format. Use <strong>Customize</strong> to pick up to 10 of 21 zones on the world map. Search saved friends across all zones, including hidden ones. Click <strong>+</strong> on a zone or <strong>+ Friend</strong> beside a chat sender to save their IGN locally by time zone. A green dot marks friends seen in chat. Click a saved name to open their ClassicRank profile (Windia or Zenith).</span>
             <span>By default, MapleChat loads saved and preview sprites from classicrank.com using each IGN and the selected world. Hover or focus to see a larger view. Closing the importer clears unsaved previews. MapleChat makes no avatar requests if you turn off <strong>Show ClassicRank avatars</strong> in World Clock → <strong>Customize</strong>.</span>
             <span><strong>Quota:</strong> Requires a free Google Gemini API key (30s setup in <strong>Settings</strong>, ~500 free scans/day). Previewing your chat box uses 0 API calls.</span>
           </div>
