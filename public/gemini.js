@@ -316,13 +316,16 @@ export function sanitizeMaplePasteText(raw, targetLang) {
   return { ok: true, text: s };
 }
 
-function isBadApiKeyResponse(status, json) {
+function hasExplicitKeyError(status, json) {
   const details = json?.error?.details;
   return (
     status === 401 ||
-    status === 403 ||
     (Array.isArray(details) && details.some(d => d?.reason === "API_KEY_INVALID"))
   );
+}
+
+function isBadApiKeyResponse(status, json) {
+  return status === 403 || hasExplicitKeyError(status, json);
 }
 
 function parseRetryDelayMs(val) {
@@ -500,29 +503,29 @@ async function fetchGeminiJson({ apiKey, payload, signal, retryDelayMs = 1200, p
   const primary = await request(GEMINI_MODEL);
   if (!isOverloaded(primary)) return parseGeminiResponse(primary, prefix);
 
+  // A network failure during recovery leaves the original overload in effect.
+  function preserveOverload(error) {
+    signal.throwIfAborted();
+    if (error instanceof TypeError) return null;
+    throw error;
+  }
+
   for (const model of GEMINI_FALLBACK_MODELS) {
-    // An unavailable or incompatible fallback must not hide the primary overload.
-    let fallback;
-    try {
-      fallback = await request(model);
-    } catch (error) {
-      signal.throwIfAborted();
-      if (error instanceof TypeError) continue; // Network failure
-      throw error;
-    }
-    if (fallback.ok || isBadApiKeyResponse(fallback.status, fallback.json)) {
+    const fallback = await request(model).catch(preserveOverload);
+    // A 403 may deny access to this model alone.
+    if (fallback && (fallback.ok || hasExplicitKeyError(fallback.status, fallback.json))) {
       return parseGeminiResponse(fallback, prefix);
     }
   }
 
   await waitForRetry(retryDelayMs, signal);
-  const retry = await request(GEMINI_MODEL);
-  if (!isOverloaded(retry)) return parseGeminiResponse(retry, prefix);
+  const retry = await request(GEMINI_MODEL).catch(preserveOverload);
+  if (retry && !isOverloaded(retry)) return parseGeminiResponse(retry, prefix);
   return {
     ok: false,
     status: 503,
     code: "GEMINI_OVERLOADED",
-    retryAfterMs: geminiRetryDelayMs(retry.json) || geminiRetryDelayMs(primary.json) || 5000,
+    retryAfterMs: geminiRetryDelayMs(retry?.json) || geminiRetryDelayMs(primary.json) || 5000,
     error: "Gemini is temporarily busy — try again in a few seconds.",
   };
 }

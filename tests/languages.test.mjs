@@ -655,7 +655,7 @@ function importerFixture() {
     setTimeout: (fn, ms) => schedule(fn, ms, true), clearTimeout: id => timers.delete(id),
     createImageBitmap: async file => ({ file, width: 800, height: 600, close() { closed.push(file); } }),
     encodeScreenshot: source => source.file ?? source,
-    extractBuddyListFromImage: args => new Promise(resolve => calls.push({ ...args, resolve })),
+    extractBuddyListFromImage: args => new Promise((resolve, reject) => calls.push({ ...args, resolve, reject })),
     recordDailyUsage: () => state.scanCount, updateQuotaUI: count => { state.displayed = count; },
   });
   const close = modal.close;
@@ -904,7 +904,7 @@ test("Recording pauses automatic chat scans but lets a manual scan read the fram
   assert.equal(reads, 1);
 });
 
-test("Auto chat schedules a busy backoff with Gemini's delay or a five-second minimum", async () => {
+test("Auto chat passes Gemini's delay or a five-second default to the live backoff scheduler", async () => {
   const backoffs = [];
   let retryAfterMs = 0;
   const scan = runInNewContext(APP_JS.match(/async function scanFrame[\s\S]*?\n\}/)[0] + "\nscanFrame", {
@@ -947,6 +947,28 @@ test("Recording holds the current page during overload and automatically scans i
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(control("#buddyStats").textContent, "Pages: 2/15 · 2 unique");
   assert.ok(importer.isRecording() && !scan.disabled);
+  record.click();
+});
+
+test("Recording waits five seconds from a timeout before retrying the same page", async () => {
+  const { importer, clock, calls, record, scan, badge, control } = importerFixture();
+  record.click();
+  clock.now = 20_000;
+  calls[0].reject(new DOMException("Deadline exceeded", "TimeoutError"));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.ok(importer.isRecording() && scan.disabled);
+  assert.equal(control("#buddyAnnouncement").textContent, "Scan timed out — retrying in 5s. Hold this page.");
+  clock.now = 24_999;
+  clock.tick();
+  assert.equal(calls.length, 1);
+  clock.now++;
+  clock.tick();
+  assert.equal(calls.length, 2);
+  assert.equal(badge.textContent, "REC · Page 1/15");
+  calls[1].resolve({ ok: true, listType: "buddy", buddies: [{ name: "Leaf" }] });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.ok(importer.isRecording() && !scan.disabled);
+  assert.equal(control("#buddyStats").textContent, "Pages: 1/15 · 1 unique");
   record.click();
 });
 
@@ -1079,11 +1101,15 @@ test("High demand falls back immediately for chat, screenshots, social lists and
   }
 });
 
-for (const status of [400, 404, 429, 503]) {
-  test(`Fallback HTTP ${status} allows one delayed retry on the recovered primary`, async t => {
+const networkFailure = () => { throw new TypeError("Failed to fetch"); };
+for (const [failure, respond] of [
+  ...[400, 404, 429, 503].map(status => [`HTTP ${status}`, () => new Response(null, { status })]),
+  ["HTTP 403 for this model", () => Response.json({ error: { status: "PERMISSION_DENIED" } }, { status: 403 })],
+  ["network failure", networkFailure],
+]) {
+  test(`Fallback ${failure} allows one delayed retry on the recovered primary`, async t => {
     t.mock.timers.enable({ apis: ["setTimeout"] });
-    const calls = mockGeminiSequence(t, highDemand, () => new Response(null, { status }),
-      makeMockGeminiFetch({ messages: [] }));
+    const calls = mockGeminiSequence(t, highDemand, respond, makeMockGeminiFetch({ messages: [] }));
     const result = translateChatImage(imageArgs);
     await new Promise(resolve => setImmediate(resolve));
     t.mock.timers.tick(1199);
@@ -1096,7 +1122,7 @@ for (const status of [400, 404, 429, 503]) {
   });
 }
 
-test("Persistent overload gives concise feedback and honors primary RetryInfo", async t => {
+test("Persistent overload gives concise feedback and honors RetryInfo on the final attempt", async t => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const calls = mockGeminiSequence(t, highDemand, highDemand, highDemand,
     () => new Response(null, { status: 500 }),
@@ -1117,6 +1143,34 @@ test("Persistent overload gives concise feedback and honors primary RetryInfo", 
   assert.equal(calls.length, 6);
 });
 
+test("RetryInfo from the first primary response survives a busy or unreachable retry", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const initial = () => Response.json({ error: { details: [
+    { "@type": "type.googleapis.com/google.rpc.RetryInfo", retryDelay: "9.5s" },
+  ] } }, { status: 503 });
+  const calls = mockGeminiSequence(t, initial, highDemand, highDemand, initial, highDemand, networkFailure);
+  for (let i = 0; i < 2; i++) {
+    const result = extractBuddyListFromImage(imageArgs);
+    await new Promise(resolve => setImmediate(resolve));
+    t.mock.timers.tick(1200);
+    assert.deepEqual(await result, {
+      ok: false, status: 503, code: "GEMINI_OVERLOADED", retryAfterMs: 9500,
+      error: "Gemini is temporarily busy — try again in a few seconds.",
+    });
+  }
+  assert.equal(calls.length, 6);
+});
+
+test("Fallback 401 and explicit invalid-key 403 still stop recovery", async t => {
+  const calls = mockGeminiSequence(t,
+    highDemand, () => new Response(null, { status: 401 }),
+    highDemand, () => Response.json({ error: { details: [{ reason: "API_KEY_INVALID" }] } }, { status: 403 }),
+  );
+  assert.equal((await translateChatImage(imageArgs)).code, "INVALID_KEY");
+  assert.equal((await translateReplyText(replyArgs)).code, "INVALID_KEY");
+  assert.equal(calls.length, 4);
+});
+
 test("Overload signals in the response body trigger fallback, but invalid keys and quota remain terminal", async t => {
   const failure = (status, error) => () => Response.json({ error }, { status });
   const success = makeMockGeminiFetch({ pasteText: "ty" });
@@ -1133,6 +1187,17 @@ test("Overload signals in the response body trigger fallback, but invalid keys a
   assert.equal((await translateReplyText(replyArgs)).code, "INVALID_KEY");
   assert.equal((await translateReplyText(replyArgs)).code, "GEMINI_RATE_LIMITED_RPM");
   assert.equal(calls.length, 12);
+});
+
+test("Malformed output and safety blocks on primary HTTP 200 each use exactly one request", async t => {
+  const calls = mockGeminiSequence(t,
+    () => Response.json({ candidates: [{ content: { parts: [{ text: "{" }] } }] }),
+    () => Response.json({ candidates: [{ finishReason: "SAFETY" }] }),
+  );
+  assert.equal((await translateChatImage(imageArgs)).code, "PARSE_ERROR");
+  assert.equal(calls.length, 1);
+  assert.equal((await translateReplyText(replyArgs)).code, "BLOCKED");
+  assert.deepEqual(calls.map(c => c.model), [GEMINI_MODEL, GEMINI_MODEL]);
 });
 
 test("A successful fallback HTTP response still respects safety blocks and JSON errors", async t => {
