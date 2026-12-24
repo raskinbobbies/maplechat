@@ -422,6 +422,7 @@
                 <button data-clock-format="24" class="clock-action-btn" type="button" aria-pressed="false">24h</button>
               </div>
               <button id="clockImportBtn" class="clock-action-btn" type="button" title="Import from MapleStory Buddy or Guild list" aria-expanded="false" aria-controls="buddyImportPanel">Import</button>
+              <button id="mapExportBtn" class="clock-action-btn" type="button" aria-haspopup="dialog" aria-controls="mapExportModal">Export PNG</button>
               <button id="clockCustomizeBtn" class="clock-action-btn" type="button" aria-haspopup="dialog" aria-controls="clockCustomizeModal">Customize</button>
             </div>
           </div>
@@ -501,6 +502,44 @@
           </section>
         </section>
         </div>
+
+        <dialog class="settings-modal map-export-modal" id="mapExportModal" aria-labelledby="mapExportTitle">
+          <form method="dialog">
+            <header class="modal-head">
+              <span class="modal-title" id="mapExportTitle">Export World Map PNG</span>
+              <button id="mapExportClose" class="modal-close" type="button" aria-label="Close export">×</button>
+            </header>
+            <div class="map-export-body">
+              <div class="map-export-options">
+                <canvas id="mapExportCanvas" width="1440" height="840" role="img" aria-label="Exported world map preview"></canvas>
+                <label for="mapExportHeading">Map title</label>
+                <input id="mapExportHeading" type="text" maxlength="48" placeholder="e.g. Delulu Guild Map" value="MapleChat World Map" />
+                <div class="map-export-row">
+                  <label class="inline-check"><input id="mapExportTimes" type="checkbox" checked /> Show live times</label>
+                  <label class="inline-check"><input id="mapExportShowEmpty" type="checkbox" /> Include pinned empty zones</label>
+                </div>
+              </div>
+              <div class="map-export-picker">
+                <strong>Friends in this PNG only</strong>
+                <div id="mapExportPresets" class="map-export-row" role="group" aria-label="Filter friends for export"></div>
+                <div class="map-export-row">
+                  <span id="mapExportCount" role="status"></span>
+                  <button id="mapExportAll" class="footer-link" type="button">Select all</button>
+                  <button id="mapExportClear" class="footer-link" type="button">Clear</button>
+                </div>
+                <input id="mapExportSearch" type="search" placeholder="Filter people…" aria-label="Filter people" />
+                <div id="mapExportList"></div>
+                <span id="mapExportUnsorted"></span>
+              </div>
+            </div>
+            <footer class="map-export-row">
+              <span id="mapExportStatus" role="status"></span>
+              <button id="mapExportCopy" class="btn btn-primary" type="button">Copy PNG</button>
+              <button id="mapExportSave" class="btn btn-ghost" type="button">Save PNG</button>
+              <button id="mapExportCancel" class="btn btn-ghost" type="button">Close</button>
+            </footer>
+          </form>
+        </dialog>
 
         <dialog class="settings-modal clock-map-modal" id="clockCustomizeModal" aria-labelledby="clockMapTitle">
           <form method="dialog">

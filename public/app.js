@@ -275,6 +275,7 @@ const el = {
   mapRegionMore: document.getElementById("mapRegionMore"),
   mapRegionAdd: document.getElementById("mapRegionAdd"),
   mapRegionClose: document.getElementById("mapRegionClose"),
+  mapExportModal: document.getElementById("mapExportModal"),
   clockSearchBar: document.getElementById("clockSearchBar"),
   clockFriendSearch: document.getElementById("clockFriendSearch"),
   clockSearchClear: document.getElementById("clockSearchClear"),
@@ -3238,6 +3239,7 @@ function getFriendSprite(name, world) {
   let detail, fallback;
   const sprite = { inline, image, getDetail };
   state.spriteCache.set(key, sprite);
+  image.crossOrigin = "anonymous";
   image.referrerPolicy = "no-referrer";
   image.decoding = "async";
   image.alt = "";
@@ -3611,6 +3613,7 @@ function renderWorldClocks({ refreshFriends = false } = {}) {
     clock.relative = hours ? `${hours > 0 ? "+" : ""}${hours}h` : "Same";
   }
   if (customizing) renderClockPicker(clocks, now);
+  if (el.mapExportModal?.open) refreshMapExport(now);
   if (map) {
     if (state.pendingClockFriendRefresh) {
       state.pendingClockFriendRefresh = false;
@@ -3881,7 +3884,7 @@ function cancelMapPlacement(restoreFocus = true) {
   if (restoreFocus) {
     const buttons = el.unsortedFriends.querySelectorAll(".map-place");
     const place = [...buttons].find(button => button.dataset.name === name);
-    (place ?? el.unsortedZoneSelect).focus();
+    (place ?? (el.clockUnsorted.hidden && !el.clockSearchBar.hidden ? el.clockFriendSearch : el.unsortedZoneSelect)).focus();
   }
 }
 
@@ -4028,6 +4031,359 @@ function initFriendsMap() {
       cancelMapPlacement();
     }
   }, true);
+}
+
+function mapExportFriends(friends, tag = null, search = "") {
+  const query = search.trim().toLowerCase();
+  return friends.filter(friend => friend.zoneId && (tag === null || (friend.tag || "") === tag)
+    && friend.name.toLowerCase().includes(query)).sort((a, b) => a.name.localeCompare(b.name));
+}
+
+function mapExportTitle(tag) {
+  const name = tag?.replace(/^Guild:\s*/i, "").trim();
+  return `${name || "MapleChat"} World Map`;
+}
+
+function mapExportFilename(title) {
+  const slug = title.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, "-").replace(/^-|-$/g, "");
+  return `${slug || "maplechat-world-map"}.png`;
+}
+
+async function loadMapExportAtlas() {
+  const atlas = el.clockFriendsMap.querySelector(".clock-atlas").cloneNode(true);
+  // The live leader paths include unselected friends and rely on page CSS.
+  for (const path of atlas.querySelectorAll(".map-leader")) path.remove();
+  atlas.setAttribute("width", "1360");
+  atlas.setAttribute("height", "646");
+  atlas.setAttribute("xmlns", "http://www.w3.org/2000/svg");
+  const svg = new XMLSerializer().serializeToString(atlas);
+  const url = URL.createObjectURL(new Blob([svg], { type: "image/svg+xml" }));
+  try {
+    const image = new Image();
+    image.src = url;
+    await image.decode();
+    return image;
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+function renderMapExportCanvas(canvas, atlas, { title, times, friends, showEmpty, now, onSprite, allowSprites }) {
+  // Reset the bitmap (including its origin-clean flag) before each render.
+  canvas.width = 1440;
+  canvas.height = 840;
+  const ctx = canvas.getContext("2d");
+  const regions = WORLD_CLOCK_ZONES.map(zone => ({
+    zone, party: seenFirst(friends.filter(friend => friend.zoneId === zone.id)),
+  })).filter(({ zone, party }) => party.length || (showEmpty && state.clockIds.includes(zone.id)));
+  const dense = regions.some(({ zone }) => MAP_LABELS[zone.id].length === 3);
+  const ink = "#47352c", orange = "#c94d1b", day = "#ffedb5", night = "#354573";
+  function box(x, y, width, height, radius, color) {
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.roundRect(x, y, width, height, radius);
+    ctx.fill();
+  }
+  function label(text, x, y, size, color, align = "center", width = 1360) {
+    ctx.font = `700 ${size}px system-ui, sans-serif`;
+    ctx.textAlign = align;
+    ctx.textBaseline = "middle";
+    ctx.fillStyle = color;
+    ctx.fillText(text, x, y, width);
+  }
+  box(0, 0, 1440, 840, 0, "#fcf8f2");
+  label(title, 40, 51, 40, ink, "left", 990);
+  label(`${mapFriendCount(friends.length)} · ${regions.length} region${regions.length === 1 ? "" : "s"}`, 40, 94, 22, orange, "left");
+  const stamp = now.toLocaleString("en-US", { dateStyle: "medium", ...(times && { timeStyle: "short", hour12: !state.clock24h }) });
+  label(times ? `${stamp} ${getZoneClockParts(now).tag}` : stamp, 1400, 78, 22, ink, "right", 360);
+  box(40, 788, 24, 24, 12, day);
+  label("Day", 74, 800, 21, ink, "left");
+  box(144, 788, 24, 24, 12, night);
+  label("Night", 178, 800, 21, ink, "left");
+  label("maplechat.pages.dev", 1400, 800, 23, orange, "right");
+
+  ctx.translate(40, 120);
+  box(0, 0, 1360, 646, 24, "#e8f1f6");
+  ctx.clip();
+  ctx.drawImage(atlas, 0, 0, 1360, 646);
+  ctx.imageSmoothingQuality = "high";
+  // Use the same spread-out labels as the living map, with leaders to the exact pins.
+  for (const region of regions) {
+    const { zone } = region;
+    const [, dx, dy, sx, sy] = MAP_LABELS[zone.id];
+    region.x = Math.round((dense ? dx : sx) * 1360 / 720);
+    region.y = Math.max(88, Math.round((dense ? dy : sy) * 646 / 342));
+    if (!zone.pin) continue; // UTC has a fixed bottom-left label.
+    const x = zone.pin[0] * 1360 / 720, y = zone.pin[1] * 646 / 342;
+    ctx.beginPath();
+    ctx.moveTo(region.x, region.y - 16);
+    ctx.lineTo(x, y);
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = "#9e5736";
+    ctx.stroke();
+    box(x - 6, y - 6, 12, 12, 6, "#fff");
+    box(x - 4, y - 4, 8, 8, 4, orange);
+  }
+  for (const { zone, party, x, y } of regions) {
+    const { time, isDay } = getZoneClockParts(now, zone.tz);
+    const tag = MAP_LABELS[zone.id][0];
+    const width = times ? 156 : 72;
+    box(x - width / 2 - 2, y - 36, width + 4, 38, 19, "#fff");
+    box(x - width / 2, y - 34, width, 34, 17, isDay ? day : night);
+    label(times ? `${tag}  ${time}` : tag, x, y - 17, 20, isDay ? ink : "#fff", "center", width - 14);
+
+    const first = party.slice(0, 4);
+    const extra = party.length - first.length;
+    const step = dense ? (extra ? 32 : 43) : 58;
+    const left = x - (first.length * step + (extra ? 50 : 0)) / 2;
+    const bottom = y - 38;
+    for (const [i, friend] of first.entries()) {
+      const cx = Math.round(left + (i + 0.5) * step);
+      const image = allowSprites && state.classicRankSprites && getFriendSprite(friend.name, state.classicRankWorld).image;
+      if (image && !image.complete) onSprite(image);
+      if (image?.complete && image.naturalWidth && image.naturalHeight) {
+        const scale = Math.min((dense ? step : step + 9) / image.naturalWidth, (dense ? 44 : 72) / image.naturalHeight);
+        ctx.imageSmoothingEnabled = scale < 1;
+        const w = Math.round(image.naturalWidth * scale), h = Math.round(image.naturalHeight * scale);
+        box(cx - 15, bottom - 5, 30, 6, 3, "#50332040");
+        ctx.drawImage(image, Math.round(cx - w / 2), bottom - h, w, h);
+      } else {
+        const r = Math.floor(step / 2) - 1;
+        box(cx - r, bottom - 2 * r, r * 2, r * 2, r, "#fff");
+        label(Array.from(friend.name)[0].toUpperCase(), cx, bottom - r, r, orange);
+      }
+    }
+    if (extra) {
+      const start = left + first.length * step;
+      box(start + 2, bottom - 31, 48, 30, 15, orange);
+      label(`+${extra}`, start + 26, bottom - 16, 19, "#fff", "center", 42);
+    }
+  }
+}
+
+async function mapExportBlob(canvas, drawMonograms) {
+  const encode = () => new Promise((resolve, reject) => {
+    canvas.toBlob(blob => blob ? resolve(blob) : reject(new Error("PNG encoding failed")), "image/png");
+  });
+  try {
+    return await encode();
+  } catch (error) {
+    if (error.name !== "SecurityError") throw error;
+    drawMonograms();
+    return encode();
+  }
+}
+
+let refreshMapExport, syncMapExport;
+function initMapExport() {
+  const control = name => document.getElementById("mapExport" + name);
+  const modal = el.mapExportModal, canvas = control("Canvas"), heading = control("Heading");
+  const times = control("Times"), showEmpty = control("ShowEmpty"), search = control("Search");
+  const presets = control("Presets"), list = control("List"), status = control("Status");
+  const copy = control("Copy"), save = control("Save");
+  let assigned, selected, customTitle, customEmpty, atlas, minute, busy, pendingDraw, allowSprites;
+  let renderGen = 0, session = 0, spriteFrame = 0;
+  const pending = new WeakSet();
+
+  function onSprite(image) {
+    if (pending.has(image)) return;
+    pending.add(image);
+    // Batch simultaneous loads and redraw only the current selection.
+    image.addEventListener("load", () => {
+      if (!modal.open || spriteFrame) return;
+      spriteFrame = requestAnimationFrame(() => {
+        spriteFrame = 0;
+        if (modal.open) draw();
+      });
+    }, { once: true });
+  }
+
+  function draw() {
+    if (busy) {
+      pendingDraw = true;
+      return;
+    }
+    paint();
+  }
+
+  function paint() {
+    if (!atlas) return;
+    renderMapExportCanvas(canvas, atlas, {
+      title: heading.value.trim() || mapExportTitle(), times: times.checked, showEmpty: showEmpty.checked,
+      friends: assigned.filter(friend => selected.has(friend.name)), now: new Date(), onSprite, allowSprites,
+    });
+  }
+
+  refreshMapExport = async now => {
+    if (!modal.open) return;
+    const current = Math.floor(now.getTime() / 60000);
+    if (atlas && minute === current) return draw();
+    const gen = ++renderGen;
+    // Keep the last good atlas usable while this minute's twilight decodes.
+    if (!atlas) copy.disabled = save.disabled = true;
+    try {
+      renderTwilight(now, "fm-");
+      const image = await loadMapExportAtlas();
+      if (gen !== renderGen || !modal.open) return;
+      atlas = image;
+      minute = current;
+      draw();
+      copy.disabled = save.disabled = busy;
+    } catch {
+      if (gen === renderGen) status.textContent = atlas
+        ? "Couldn’t refresh twilight. Using the previous map." : "Couldn’t draw the map. Close and reopen to retry.";
+    }
+  };
+
+  function updateSelection() {
+    control("Count").textContent = `${selected.size} of ${assigned.length} selected`;
+    if (!customEmpty) showEmpty.checked = !selected.size;
+    if (atlas) status.textContent = "";
+    draw();
+  }
+
+  function renderList() {
+    list.replaceChildren();
+    for (const friend of mapExportFriends(assigned, null, search.value)) {
+      const row = document.createElement("label");
+      row.className = "map-export-row";
+      const check = document.createElement("input");
+      check.type = "checkbox";
+      check.checked = selected.has(friend.name);
+      check.addEventListener("change", () => {
+        if (check.checked) selected.add(friend.name);
+        else selected.delete(friend.name);
+        for (const pill of presets.children) pill.setAttribute("aria-pressed", "false");
+        updateSelection();
+      });
+      const zone = document.createElement("small");
+      zone.textContent = MAP_LABELS[friend.zoneId][0];
+      row.append(check, friend.name, zone);
+      if (friend.tag) {
+        const tag = document.createElement("span");
+        tag.className = "unsorted-tag";
+        tag.textContent = friend.tag;
+        row.append(tag);
+      }
+      list.append(row);
+    }
+    if (!list.children.length) list.textContent = assigned.length ? "No matching friends" : "No assigned friends yet";
+  }
+
+  function choose(friends, preset, tag) {
+    selected = new Set(friends.map(friend => friend.name));
+    if (!customTitle) heading.value = mapExportTitle(tag);
+    for (const pill of presets.children) pill.setAttribute("aria-pressed", String(pill === preset));
+    renderList();
+    updateSelection();
+  }
+
+  function addPreset(tag, name) {
+    const friends = mapExportFriends(assigned, tag);
+    const pill = document.createElement("button");
+    pill.type = "button";
+    pill.className = "clock-action-btn";
+    pill.textContent = `${name} (${friends.length})`;
+    pill.addEventListener("click", () => choose(friends, pill, tag));
+    presets.append(pill);
+  }
+
+  syncMapExport = () => {
+    assigned = mapExportFriends(state.clockFriends);
+    const unsorted = state.clockFriends.length - assigned.length;
+    control("Unsorted").textContent = unsorted
+      ? `${unsorted} unsorted ${unsorted === 1 ? "friend isn’t" : "friends aren’t"} on the map yet.` : "";
+    presets.replaceChildren();
+    addPreset(null, "All assigned");
+    const tags = new Set(assigned.map(friend => friend.tag || ""));
+    for (const tag of tags) if (tag) addPreset(tag, tag);
+    if (tags.size > 1 && tags.has("")) addPreset("", "Untagged");
+    if (!selected) return choose(assigned, presets.firstElementChild);
+    // Keep only the user's existing picks, even when a tag gains new members.
+    selected = new Set(assigned.filter(friend => selected.has(friend.name)).map(friend => friend.name));
+    for (const pill of presets.children) pill.setAttribute("aria-pressed", "false");
+    renderList();
+    updateSelection();
+  };
+
+  control("Btn").addEventListener("click", () => {
+    session++;
+    customTitle = customEmpty = busy = pendingDraw = false;
+    allowSprites = true;
+    search.value = status.textContent = "";
+    times.checked = true;
+    selected = null;
+    syncMapExport();
+    modal.showModal();
+    refreshMapExport(new Date());
+  });
+  control("All").addEventListener("click", () => choose(assigned, presets.firstElementChild));
+  control("Clear").addEventListener("click", () => choose([]));
+  search.addEventListener("input", renderList);
+  heading.addEventListener("input", () => { customTitle = true; draw(); });
+  times.addEventListener("change", draw);
+  showEmpty.addEventListener("change", () => { customEmpty = true; draw(); });
+  control("Close").addEventListener("click", () => modal.close());
+  control("Cancel").addEventListener("click", () => modal.close());
+  modal.addEventListener("close", () => {
+    if (modal.open) return;
+    session++;
+    renderGen++;
+    if (spriteFrame) {
+      cancelAnimationFrame(spriteFrame);
+      spriteFrame = 0;
+    }
+    atlas = null;
+    canvas.width = 1440;
+    list.replaceChildren();
+    presets.replaceChildren();
+    assigned = selected = null;
+  });
+
+  async function exportPng(toClipboard) {
+    const current = session;
+    busy = copy.disabled = save.disabled = true;
+    status.textContent = "";
+    try {
+      if (toClipboard && (!navigator.clipboard?.write || typeof ClipboardItem === "undefined")) {
+        status.textContent = "Image copy unavailable. Use Save PNG instead.";
+        return;
+      }
+      const filename = mapExportFilename(heading.value);
+      const blobPromise = mapExportBlob(canvas, () => {
+        allowSprites = false;
+        paint();
+      });
+      if (toClipboard) {
+        // Start the clipboard write during the click to preserve WebKit activation.
+        await navigator.clipboard.write([new ClipboardItem({ "image/png": blobPromise })]);
+        if (current === session) status.textContent = "Copied PNG";
+      } else {
+        const blob = await blobPromise;
+        if (current !== session || !modal.open) return;
+        const link = document.createElement("a");
+        link.download = filename;
+        link.href = URL.createObjectURL(blob);
+        setTimeout(() => URL.revokeObjectURL(link.href), 45_000);
+        link.click();
+        status.textContent = "Saved PNG";
+      }
+    } catch {
+      if (current === session) status.textContent = toClipboard ? "Image copy unavailable. Use Save PNG instead." : "Couldn’t save PNG.";
+    } finally {
+      if (current === session) {
+        busy = false;
+        copy.disabled = save.disabled = !atlas;
+        if (pendingDraw) {
+          pendingDraw = false;
+          draw();
+        }
+        if (modal.open && document.activeElement === document.body) (toClipboard ? copy : save).focus();
+      }
+    }
+  }
+  copy.addEventListener("click", () => exportPng(true));
+  save.addEventListener("click", () => exportPng(false));
 }
 
 function renderClockPicker(clocks, now) {
@@ -5463,6 +5819,7 @@ function syncClockStorage({ key }) {
   state.clockIds = loadClockIds();
   if (key === keys.clockView || key === null) setClockView(loadClockView());
   state.clock24h = safeStorageGet(keys.clock24h, "0") === "1";
+  if (el.mapExportModal?.open) syncMapExport();
   refreshClockFriends();
   if (el.friendDialog.open) {
     const saved = findClockFriend(state.editingFriendKey || cleanFriendName(el.friendName.value));
@@ -5474,6 +5831,7 @@ function syncClockStorage({ key }) {
 function initWorldClock() {
   if (!el.clockGrid) return;
   initFriendsMap();
+  initMapExport();
   initClockReorder();
   initClockSearch();
   initUnsorted();
