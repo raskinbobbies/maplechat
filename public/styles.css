@@ -883,7 +883,165 @@ body.pip-mode .desktop-only {
   }
 }
 
+/* Original 256 × 80 scenes, shared by the chat shell and Settings swatches.
+   Keep the main landmark near (190, 50) so it survives the bottom-aligned crop. */
+[data-chat-theme="henesys"] {
+  --chat-scene: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 256 80' shape-rendering='crispEdges'>\
+    <linearGradient id='sky' x2='0' y2='1'><stop stop-color='%233cb9ff'/><stop offset='1' stop-color='%23fffcc7'/></linearGradient>\
+    <path fill='url(%23sky)' d='M0 0h256v80H0z'/>\
+    <defs><g id='cloud'><path fill='%23c3ecff' d='M0 4h6V0h32v4h6v3H0z'/><path fill='%23fffdf1' d='M0 3h4V0h6v-4h4v-3h11v3h3v4h3v-2h6v4h5v3H0z'/></g></defs>\
+    <use href='%23cloud' x='18' y='28'/><use href='%23cloud' x='125' y='19'/><use href='%23cloud' x='225' y='32'/>\
+    <path fill='%23edffff' d='M6 38h14v2H6zM68 25h13v2H68zM114 25h8v2h-8zM212 33h9v2h-9z'/>\
+    <path fill='%2361c9ad' d='M0 50h18v4h17v5h30v-7h12v-5h11v-4h20v4h10v4h9v5h37v-7h35v6h29v-8h14v-4h14v37H0z'/>\
+    <path fill='%238cda69' d='M0 45h14v3h12v4h9v4h13v4h46v4h25v-4h13v-4h12v-3h20v3h16v4h76v20H0z'/>\
+    <path fill='%23399967' d='M0 60h28v3h21v3h80v-3h27v-2h59v-4h11v-4h15v-3h15v30H0z'/>\
+    <path fill='%23aedf46' d='M0 63h23v3h17v2h29v2h48v-2h34v-2h105v14H0z'/>\
+    <path fill='%236db832' d='M0 72h32v3h59v-2h50v-2h38v3h39v-3h38v9H0z'/>\
+    <defs><g id='rail'><path fill='%23935034' d='M0 4h16v3H0zm0 5h16v3H0zM3 1h4v14H3z'/><path fill='%23ffbd65' d='M0 3h16v1H0zm0 5h16v1H0zM3 0h3v13H3z'/></g></defs>\
+    <use href='%23rail' x='11' y='55'/><use href='%23rail' x='27' y='55'/><use href='%23rail' x='43' y='55'/>\
+    <use href='%23rail' x='143' y='55'/><use href='%23rail' x='159' y='55'/><use href='%23rail' x='213' y='55'/><use href='%23rail' x='229' y='55'/>\
+    <path fill='%23563048' d='M172 50h42v7h-2v10h2v4h-42v-5h2V56h-2z'/>\
+    <path fill='%23ffc980' d='M175 54h36v3h-2v10h2v2h-36v-2h2V57h-2z'/>\
+    <path fill='%23fff1ba' d='M177 56h27v13h-29v-2h2z'/>\
+    <path fill='%23943f2b' d='M179 70V60h2v-2h7v2h2v10zM195 58h12v9h-12z'/>\
+    <path fill='%23ff9234' d='M181 70V60h6v10zM188 72h-10v2h10v2h6v4h10v-4h-6v-2h-6v-2z'/>\
+    <path fill='%23ffff72' d='M196 59h10v7h-10zM186 64h2v2h-2z'/><path fill='%23fff' d='M197 59h3v3h-3z'/>\
+    <path fill='%23bd5330' d='M195 62h12v1h-12zM200 58h2v9h-2z'/>\
+    <path fill='%23703047' d='M164 51v-9h3v-6h4v-5h5v-4h8v-3h17v3h8v4h5v5h4v6h3v9h-3v3h-9v2h-34v-2h-8v-3z'/>\
+    <path fill='%23eb4930' d='M166 50v-7h3v-6h4v-5h5v-3h7v-3h15v3h7v3h5v5h4v6h3v7h-4v2h-44v-2z'/>\
+    <path fill='%23ff9023' d='M166 48v-5h3v-6h4v-5h5v-3h7v-3h15v3h5v4h3v6h2v7h-7v2z'/>\
+    <path fill='%23ffdf77' d='M174 36v-3h5v-3h7v-3h12v2h-10v2h-7v3h-4v2z'/>\
+    <path fill='%23fff5cd' d='M171 43v-4h2v-2h5v2h2v4h-2v2h-5v-2zM189 32h7v2h2v5h-2v2h-7v-2h-2v-5h2zM206 42h2v-2h5v2h2v4h-9z'/>\
+    <defs><g id='bloom'><path fill='%23268454' d='M0 0h1v6H0zM-2 3h2v1h-2z'/><path fill='%23fff' d='M-2-1h5v2h-5zM0-2h1v5H0z'/><path fill='%23ff9433' d='M0-1h1v2H0z'/></g></defs>\
+    <use href='%23bloom' x='21' y='69'/><use href='%23bloom' x='68' y='71'/><use href='%23bloom' x='143' y='68'/><use href='%23bloom' x='218' y='70'/><use href='%23bloom' x='235' y='66'/>\
+    <path fill='%23ff7296' d='M29 72h5v2h-5zM30 71h3v4h-3zM158 71h5v2h-5zM159 70h3v4h-3zM225 73h5v2h-5zM226 72h3v4h-3z'/>\
+  </svg>");
+}
+
+[data-chat-theme="ellinia"] {
+  --chat-scene: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 256 80' shape-rendering='crispEdges'>\
+    <linearGradient id='sky' x2='0' y2='1'><stop stop-color='%23211350'/><stop offset='.55' stop-color='%236056af'/><stop offset='1' stop-color='%2353ddc6'/></linearGradient>\
+    <path fill='url(%23sky)' d='M0 0h256v80H0z'/>\
+    <path fill='%23fffada' d='M165 20h7v2h-4v3h-2v7h3v2h7v-2h3v-3h2v6h-3v3h-4v2h-9v-2h-4v-4h-2v-9h2v-3h4z'/>\
+    <path fill='%23363978' d='M0 0h45v80H0zM67 0h6v31h4v-5h5v5h-3v5h-6v44h-6zM111 0h10v80h-10zM140 0h5v80h-5zM199 0h7v80h-7zM235 0h21v80h-21z'/>\
+    <path fill='%23245779' d='M0 55h51v-5h17v6h10v6h14v-6h17v-6h12v5h9v7h28v-5h14v-4h18v6h31v-6h35v27H0z'/>\
+    <path fill='%23151c43' d='M0 0h35v25h5v5h8v4h-9v-3h-6v30h6v6h9v13H0zM90 0h13v60h4v8h-21v-7h4zM221 0h16v38h-5v28h7v14h-30v-9h7V41h-6v-5h-24v-4h29v-4h6z'/>\
+    <path fill='%2350375d' d='M26 0h5v54h-2v8h-5v-9h2zM97 22h3v34h-3zM221 36h6v20h-3v10h-6v-6h3z'/>\
+    <path fill='%23327482' d='M0 0h154v21h-9v6h-15v-4h-15v6H99v-7H76v-4H55v8H35v-5H16v10H0zM188 0h68v37h-16v-9h-22v-6h-11v4h-13v-7h-6z'/>\
+    <path fill='%23192652' d='M0 0h147v17h-12v5h-9v-6h-12v7H95v-4H83v-6H48v8H31v-4H12v9H0zM193 0h63v31h-12v-7h-18v-6h-18v3h-9v-7h-6z'/>\
+    <path fill='%23183557' d='M0 61h52v4h19v4h36v-6h16v3h10v4h23v-4h16v-5h18v3h19v-5h32v-5h15v26H0z'/>\
+    <path fill='%2311223f' d='M0 64h28v5h20v4h49v-2h19v4h63v-6h24v-4h24v-4h29v19H0z'/>\
+    <defs><radialGradient id='light'><stop stop-color='%23ffbb29'/><stop offset='1' stop-color='%23ff8d32' stop-opacity='0'/></radialGradient>\
+    <g id='lamp'><path fill='%23211433' d='M-1-18h2V0h-2z'/><circle r='20' fill='url(%23light)'/>\
+    <path fill='%233a1939' d='M-7-5h3v-2h8v2h3v2H5v10h-4v3h-2V7h-4V-3h-2z'/><path fill='%23ff9b31' d='M-4-3h8v8h-8z'/><path fill='%23ffff96' d='M-2-3h4v8h-4z'/></g>\
+    <g id='spark'><path fill='%23f3ff57' opacity='.25' d='M-2-2h5v5h-5z'/><path fill='%23fcff94' d='M0-1h1v3H0zM-1 0h3v1h-3z'/></g></defs>\
+    <use href='%23lamp' x='196' y='53'/><use href='%23lamp' x='42' y='43'/><use href='%23lamp' x='133' y='38'/>\
+    <use href='%23spark' x='12' y='42'/><use href='%23spark' x='52' y='60'/><use href='%23spark' x='85' y='32'/><use href='%23spark' x='153' y='49'/><use href='%23spark' x='172' y='66'/><use href='%23spark' x='213' y='48'/><use href='%23spark' x='242' y='36'/>\
+    <path fill='%23a4ffda' d='M22 52h2v2h-2zM58 38h1v1h-1zM67 66h2v2h-2zM122 61h2v2h-2zM149 32h1v1h-1zM180 54h2v2h-2zM231 56h2v2h-2zM203 24h1v1h-1z'/>\
+  </svg>");
+}
+
+[data-chat-theme="kerning"] {
+  --chat-scene: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 256 80' shape-rendering='crispEdges'>\
+    <linearGradient id='sky' x2='0' y2='1'><stop stop-color='%23201649'/><stop offset='.55' stop-color='%2388439a'/><stop offset='1' stop-color='%23ff888b'/></linearGradient>\
+    <path fill='url(%23sky)' d='M0 0h256v80H0z'/>\
+    <path fill='%23ffbfda' d='M29 30h2v2h-2zM83 24h1v1h-1zM121 35h2v2h-2zM183 21h1v1h-1zM197 32h2v2h-2zM246 26h2v2h-2z'/>\
+    <path fill='%23543373' d='M0 46h24v-7h20v12h12V27h17v12h8v18h15V42h10V24h4v-8h1v8h5v18h10v7h15v-8h16v16h30V39h15v7h32v-7h22v41H0z'/>\
+    <defs><pattern id='windows' width='12' height='11' patternUnits='userSpaceOnUse'><path fill='%23f9a969' d='M2 0h3v3H2zM8 6h3v3H8z'/><path fill='%23967bda' d='M2 6h3v3H2z'/></pattern>\
+    <path id='towers' d='M0 27h13v20h16V35h6v-9h15v9h5v24h22V44h13v14h23v-6h20V35h9v-4h16v9h7v22h17V49h18v7h10V32h5V22h22v19h8v13h11v26H0z'/>\
+    <radialGradient id='halo'><stop stop-color='%23ffb942'/><stop offset='1' stop-color='%23ff7d21' stop-opacity='0'/></radialGradient></defs>\
+    <use href='%23towers' fill='%23292052'/><use href='%23towers' fill='url(%23windows)'/>\
+    <path fill='%23141435' d='M0 60h23v-7h16v15h16v-5h29v7h37v-5h32v-9h16v14h41v-9h24v-9h22v28H0z'/>\
+    <path fill='%2348215c' d='M12 37h30v14H12zM204 29h14v33h-14z'/>\
+    <path fill='none' stroke='%23ff54bf' stroke-width='2' d='M13 38h28v12H13zM18 42h18M18 46h12M205 30h12v31h-12z'/>\
+    <path stroke='%2359fff2' stroke-width='2' fill='none' d='M140 37h28v13h-28zM146 41v5h4v-5h5v5h6v-5M208 36h6m-6 5h6m-6 5h6m-6 5h6m-6 5h6'/>\
+    <path fill='%23171032' d='M175 73V41h3v-3h15v3h2v3h-14v-2h-3v31zM63 70V45h12v3h-9v22z'/>\
+    <circle fill='url(%23halo)' cx='188' cy='49' r='18'/><circle fill='url(%23halo)' cx='72' cy='50' r='12'/>\
+    <path fill='%23fff592' d='M183 44h10v3h-10zM69 48h6v2h-6z'/>\
+    <path fill='%23ffc66a' d='M169 69h37v2h-37zM57 70h25v1H57zM160 76h16v1h-16zM185 74h12v1h-12z'/>\
+    <path fill='%23a6428c' d='M6 73h29v1H6zM25 77h22v1H25zM210 72h34v1h-34zM219 75h10v2h-10z'/>\
+    <path fill='%23368eaa' d='M110 72h35v1h-35zM130 75h22v1h-22zM124 78h15v1h-15z'/>\
+  </svg>");
+}
+
+[data-chat-theme="orbis"] {
+  --chat-scene: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 256 80' shape-rendering='crispEdges'>\
+    <linearGradient id='sky' x2='0' y2='1'><stop stop-color='%239883e9'/><stop offset='.47' stop-color='%23ffa59d'/><stop offset='1' stop-color='%23ffedaf'/></linearGradient>\
+    <path fill='url(%23sky)' d='M0 0h256v80H0z'/>\
+    <path fill='%23fffac2' d='M151 39h3v-5h5v-3h11v3h5v5h3v12h-3v5h-21v-5h-3z'/>\
+    <defs><g id='mist'><path fill='%23ffe4d7' d='M0 0h7v-4h10v-6h7v-4h14v4h5v6h7v-2h7v4h9v5H0z'/><path fill='%23ffbfbe' d='M7 2h56v3H7zM39 7h13v2H39z'/></g>\
+    <g id='column'><path fill='%23ab7eb2' d='M-4 0h8v28h4v5H-8v-5h4z'/><path fill='%23ffdeb2' d='M-4 0h5v28h-5zM-8 28H6v3H-8z'/>\
+    <path fill='%23fff8dc' d='M-4 2h2v24h-2zM-8-3H8v5H-8zM-6 26H6v2H-6z'/><path fill='%23da9783' d='M-6 2H6v2H-6zM-8-2H8v1H-8z'/></g></defs>\
+    <use href='%23mist' x='-18' y='42'/><use href='%23mist' x='61' y='34'/><use href='%23mist' x='123' y='56'/><use href='%23mist' x='223' y='39'/>\
+    <path fill='%23b781b4' d='M0 65h54V48h6v-6h4v6h5v17h28V53h8v-6h4v6h7v10h17v17H0zM208 67V43h6v-6h4v6h4v18h34v19H208z'/>\
+    <path fill='%2393639a' d='M176 63V32h4v-5h5v-4h5v-7h3v7h5v4h5v5h4v31h-9V38h-3v-3h-7v3h-3v25z'/>\
+    <path fill='%23ffe3a0' d='M176 32h4v-5h5v-4h5v-7h3v9h-6v4h-5v4h-6zM173 61h38v4h-38z'/>\
+    <use href='%23column' x='178' y='33'/><use href='%23column' x='205' y='33'/><use href='%23column' x='37' y='30'/><use href='%23column' x='232' y='51'/>\
+    <path fill='%23975994' d='M26 63h22v4h-5v4h-4v4h-5v-5h-4v-4h-4zM170 66h43v4h-9v4h-8v6h-10v-5h-7v-5h-9z'/>\
+    <use href='%23mist' x='-21' y='72'/><use href='%23mist' x='40' y='77'/><use href='%23mist' x='98' y='73'/><use href='%23mist' x='204' y='72'/>\
+    <path fill='%23fff8ec' d='M0 70h16v5h46v-5h15v-5h17v3h8v6h17v6H0zM139 80v-6h8v-4h11v3h12v4h11v3zM213 80v-4h15v-5h10v-5h18v14zM13 21h20v2H13zM120 29h17v2h-17zM138 43h17v2h-17z'/>\
+  </svg>");
+}
+
+[data-chat-theme="elnath"] {
+  --chat-scene: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 256 80' shape-rendering='crispEdges'>\
+    <linearGradient id='sky' x2='0' y2='1'><stop stop-color='%2310194a'/><stop offset='.7' stop-color='%234e8ccc'/><stop offset='1' stop-color='%23ffb4ba'/></linearGradient>\
+    <path fill='url(%23sky)' d='M0 0h256v80H0z'/>\
+    <defs><g id='peak'><path fill='%23405696' d='M-40 40v-5h6v-6h6v-6h6v-6h6v-6h6V6h5V0H5v6h5v5h6v6h6v6h6v6h6v6h6v5z'/>\
+    <path fill='%2380bafa' d='M-40 40v-5h6v-6h6v-6h6v-6h6v-6h6V6H0v10h-4v8h-5v7h-5v9z'/>\
+    <path fill='%23f2fbff' d='M-22 23v-6h6v-6h6V6h5V0H5v6h5v5h6v6h6v6h-9v-5H7v-4H2v5h-6v-4h-5v5h-7v3z'/></g>\
+    <g id='fir'><path fill='%23153665' d='M-8 0v-5h3v-5h-2v-4h3v-5h-1v-3h3v-6h4v6h3v3H4v5h3v4H5v5h3v5z'/>\
+    <path fill='%23bde8ff' d='M-6-18v-4h3v-5h2v-4h2v4h2v5h3v4H2v-2h-4v2zM-8-9v-4h3v-3h3v4h5v-2h2v2h3v3H1v-1h-4v1zM-9 0v-4h3v-2h3v3h5v2h6v2z'/></g>\
+    <pattern id='snow' width='47' height='33' patternUnits='userSpaceOnUse'><path fill='%23fff' d='M7 6h1v1H7zM26 21h2v2h-2zM39 12h1v1h-1zM11 23h1v5h-1zM9 25h5v1H9z'/></pattern>\
+    <radialGradient id='glow'><stop stop-color='%23ff9326'/><stop offset='1' stop-color='%23ff8834' stop-opacity='0'/></radialGradient></defs>\
+    <use href='%23peak' x='8' y='29'/><use href='%23peak' x='92' y='30'/><use href='%23peak' x='55' y='21'/><use href='%23peak' x='185' y='35'/><use href='%23peak' x='151' y='23'/><use href='%23peak' x='229' y='20'/>\
+    <path fill='%238eb6ed' d='M0 54h54v5h75v-3h46v5h36v-7h45v26H0z'/>\
+    <use href='%23fir' x='13' y='59'/><use href='%23fir' x='43' y='67'/><use href='%23fir' x='114' y='63'/><use href='%23fir' x='164' y='61'/><use href='%23fir' x='218' y='59'/>\
+    <path fill='%235a334d' d='M174 68V51h6v-5h5v-5h12v-6h5v16h5v17z'/>\
+    <path fill='%23ab553c' d='M175 52h30v15h-30z'/><path fill='%23ffe1ab' d='M187 53h7v11h-7z'/>\
+    <path fill='%23f2fbff' d='M169 55v-6h6v-5h5v-5h5v-4h11v4h5v5h5v5h6v6h-6v-3h-6v-5h-5v-5h-9v5h-5v5h-6v3zM196 32h8v3h-8z'/>\
+    <path fill='%23bde8ff' d='M198 28v-4h5v-4h7v-3h8v3h-6v3h-6v4z'/>\
+    <circle cx='190' cy='59' r='23' fill='url(%23glow)'/><path fill='%23fffc80' d='M177 55h7v7h-7zM197 55h7v7h-7z'/>\
+    <path fill='%23fff' d='M0 63h24v3h32v4h68v-3h33v-2h51v-4h48v19H0z'/>\
+    <path fill='%23b2dbff' d='M0 72h43v3h82v-3h50v4h44v-6h37v10H0z'/>\
+    <use href='%23fir' x='26' y='76'/><use href='%23fir' x='63' y='74'/><use href='%23fir' x='151' y='73'/><use href='%23fir' x='228' y='72'/><use href='%23fir' x='246' y='66'/>\
+    <path fill='url(%23snow)' d='M0 0h256v80H0z'/>\
+  </svg>");
+}
+
+[data-chat-theme="ludibrium"] {
+  --chat-scene: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 256 80' shape-rendering='crispEdges'>\
+    <linearGradient id='sky' x2='0' y2='1'><stop stop-color='%23151345'/><stop offset='.65' stop-color='%23523ba0'/><stop offset='1' stop-color='%23eb79a3'/></linearGradient>\
+    <path fill='url(%23sky)' d='M0 0h256v80H0z'/>\
+    <defs><pattern id='stars' width='54' height='31' patternUnits='userSpaceOnUse'><path fill='%23fff6ae' d='M8 25h5v1H8zM10 23h1v5h-1zM33 15h2v2h-2zM27 4h1v1h-1zM47 9h1v1h-1z'/></pattern>\
+    <g id='gear' fill-rule='evenodd'><path d='M-2-10h4v3h2v-2h3v2h2v3H7v2h3v4H7v2h2v3H7v2H4V7H2v3h-4V7h-2v2h-3V7h-2V4h2V2h-3v-4h3v-2h-2v-3h2v-2h3v2h2zM-4-3v6h1v1h6V3h1v-6H3v-1h-6v1z'/></g>\
+    <g id='brick'><path d='M0 0h16v14H0zM3-2h4v2H3zm6 0h4v2H9z'/><path fill='%23fff' opacity='.55' d='M0 0h16v2H2v8H0z'/>\
+    <path fill='%23532978' opacity='.45' d='M13 2h3v12H0v-3h13zM5 5h5v4H5z'/></g>\
+    <g id='blocks'><use href='%23brick' fill='%2374ddff'/><use href='%23brick' y='14' fill='%23ff8191'/><use href='%23brick' y='28' fill='%23ffdc6c'/><use href='%23brick' y='42' fill='%2374ddff'/></g></defs>\
+    <path fill='url(%23stars)' d='M0 0h256v80H0z'/>\
+    <path fill='%23382879' d='M0 38h17v19h17V39h18v17h12v-9h18v14h27V46h18v9h25v-8h26v12h25V43h17v11h22V39h14v41H0z'/>\
+    <use href='%23gear' x='44' y='31' fill='%23ffd065'/><use href='%23gear' x='147' y='38' fill='%23ff96b3'/><use href='%23gear' x='222' y='28' fill='%2382ecff'/>\
+    <use href='%23blocks' x='-2' y='49'/><use href='%23blocks' x='14' y='35'/><use href='%23blocks' x='30' y='63'/><use href='%23blocks' x='46' y='49'/><use href='%23blocks' x='62' y='63'/>\
+    <use href='%23blocks' x='126' y='68'/><use href='%23blocks' x='142' y='54'/><use href='%23blocks' x='158' y='68'/><use href='%23blocks' x='206' y='54'/><use href='%23blocks' x='222' y='68'/><use href='%23blocks' x='238' y='40'/>\
+    <use href='%23blocks' x='174' y='40'/><use href='%23blocks' x='190' y='40'/>\
+    <path fill='%23ff7089' d='M169 38v-5h5v-5h6v-5h6v-5h8v5h6v5h6v5h5v5z'/>\
+    <path fill='%23ffda72' d='M169 37h42v4h-42zM188 15h4v5h-4zM173 65h34v4h-34z'/>\
+    <path fill='%2342266b' d='M173 43h4v-5h5v-4h16v4h5v5h4v14h-4v5h-5v4h-16v-4h-5v-5h-4z'/>\
+    <path fill='%23ffba45' d='M175 44h4v-5h5v-3h12v3h5v5h4v12h-4v5h-5v3h-12v-3h-5v-5h-4z'/>\
+    <path fill='%23fff7bf' d='M178 45h3v-4h4v-2h10v2h4v4h3v10h-3v4h-4v2h-10v-2h-4v-4h-3z'/>\
+    <path fill='%23442557' d='M189 40h2v11h-7v-2h5zM179 49h3v2h-3zM198 49h3v2h-3zM189 57h2v3h-2z'/>\
+    <path fill='%23fa5571' d='M188 48h4v4h-4z'/>\
+  </svg>");
+}
+
 .ms-chat-box {
+  --scrim: linear-gradient(to bottom, rgba(16, 20, 28, 0.8), rgba(16, 20, 28, 0.82));
+  background-color: #252a33;
+  background-image: var(--scrim), var(--chat-scene, none);
+  background-size: cover;
+  background-position: center bottom;
+  background-repeat: no-repeat;
+  image-rendering: pixelated;
   min-height: 200px;
   max-height: min(360px, 44vh);
   overflow-y: auto;
@@ -895,6 +1053,34 @@ body.pip-mode .desktop-only {
   box-shadow: inset 0 2px 10px rgba(0, 0, 0, 0.45);
   scrollbar-width: thin;
   scrollbar-color: #6b7485 transparent;
+}
+
+.ms-chat-box.is-empty {
+  --scrim: linear-gradient(to bottom, rgba(16, 20, 28, 0.34), rgba(16, 20, 28, 0.46));
+  display: grid;
+  place-items: center;
+}
+
+[data-chat-theme="classic"] .ms-chat-box {
+  background-image: none;
+}
+
+body:not(.pip-mode) .ms-chat-shell:not([data-chat-theme="classic"]) .ms-empty {
+  min-height: 0;
+  width: fit-content;
+  max-width: min(56%, 390px);
+  justify-self: start;
+  margin-left: 2%;
+  padding: 10px 12px;
+  background: rgba(16, 20, 28, 0.72);
+  border-radius: 10px;
+  color: #fff;
+}
+
+/* Keep the landmark in frame when a narrow log crops the sides. */
+@media (max-width: 680px) {
+  .ms-chat-box { background-position: 73% bottom; }
+  .ms-empty-cta { white-space: normal; }
 }
 
 .ms-empty {
@@ -1036,6 +1222,9 @@ body.pip-mode .desktop-only {
 .ms-original-line {
   display: block;
   font-size: 12px;
+}
+
+body.pip-mode .ms-original-line {
   opacity: 0.78;
 }
 
@@ -1413,6 +1602,60 @@ body.pip-mode .ms-reply-list { max-height: none; }
 .drawer-pane {
   padding: 16px 18px;
   overflow-y: auto;
+}
+
+.theme-heading {
+  margin: 0 0 8px;
+  font-size: 13px;
+}
+
+.chat-themes {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(136px, 1fr));
+  gap: 8px;
+  margin-bottom: 16px;
+}
+
+.chat-themes button {
+  position: relative;
+  padding: 4px 4px 6px;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.chat-themes button::before {
+  content: "";
+  display: block;
+  margin-bottom: 4px;
+  aspect-ratio: 3.2;
+  border-radius: 4px;
+  background: #252a33 var(--chat-scene, none) center bottom / cover no-repeat;
+  image-rendering: pixelated;
+}
+
+.chat-themes button:hover,
+.chat-themes button[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.chat-themes button[aria-pressed="true"]::after {
+  content: "✓";
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  width: 18px;
+  line-height: 18px;
+  border-radius: 50%;
+  background: var(--accent);
+  color: white;
 }
 
 .drawer-two-col {
@@ -1932,18 +2175,23 @@ body.pip-mode .ms-reply-list { max-height: none; }
   font-size: 16px;
 }
 
-.friend-sprite img {
-  width: 44px;
-  height: 44px;
+.friend-sprite img,
+.friend-sprite canvas {
+  width: 100%;
+  height: 68px;
+  min-width: 0;
   object-fit: contain;
   object-position: bottom center;
   image-rendering: pixelated;
 }
 
+.with-avatar .friend-sprite img { height: 44px; }
+
 @keyframes sprite-fade { from { opacity: 0; } }
 @media (prefers-reduced-motion: no-preference) {
   .friend-sprite:empty::before { animation: sprite-fade 800ms ease-in-out infinite alternate; }
-  .friend-sprite img { animation: sprite-fade 150ms ease-out; }
+  .friend-sprite img,
+  .friend-sprite canvas { animation: sprite-fade 0.14s ease; }
 }
 
 .clock-friend-seen:not([hidden]) {
@@ -2365,6 +2613,8 @@ body.pip-mode .ms-auto-banner {
 }
 
 body.pip-mode .ms-chat-box {
+  background-image: none;
+  background-color: transparent;
   flex: 1;
   min-height: 0;
   max-height: none;

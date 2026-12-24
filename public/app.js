@@ -39,6 +39,7 @@ const STORAGE_KEYS = {
   alsoEnglish: "mc_translator_also_en_v1",
   showNotices: "mc_translator_show_notices_v1",
   compactMode: "mc_translator_compact_v1",
+  chatTheme: "mc_translator_chat_theme_v1",
   pipShowPreview: "mc_translator_pip_preview_v1",
   desktopShowPreview: "mc_translator_desktop_preview_v1",
   quickGuide: "mc_translator_quick_guide_v1",
@@ -49,6 +50,20 @@ const STORAGE_KEYS = {
   classicRankSprites: "mc_translator_classicrank_sprites_v1",
   replyHistory: "mc_translator_reply_history_v1",
 };
+
+const CHAT_THEMES = [
+  { id: "henesys", label: "Henesys Meadow" },
+  { id: "ellinia", label: "Ellinia Woods" },
+  { id: "kerning", label: "Kerning Night" },
+  { id: "orbis", label: "Orbis Clouds" },
+  { id: "elnath", label: "El Nath Snow" },
+  { id: "ludibrium", label: "Ludibrium" },
+  { id: "classic", label: "Classic Charcoal" },
+];
+
+function normalizeChatTheme(value) {
+  return CHAT_THEMES.some(({ id }) => id === value) ? value : "henesys";
+}
 
 const WORLD_CLOCK_ZONES = [
   { id: "us-west", label: "US West", tz: "America/Los_Angeles", cities: "LA · SF · Vancouver", langs: ["EN"] },
@@ -703,6 +718,33 @@ function updateControlsUI() {
     s.metricsText.classList.toggle("danger", quotaClass === "danger");
     updateEmptyMessage(s);
   }
+}
+
+function initChatThemes() {
+  const grid = document.getElementById("chatThemes");
+  function applyTheme(id) {
+    for (const { chatShell } of getAllShells()) chatShell.dataset.chatTheme = id;
+    for (const button of grid.children) {
+      button.setAttribute("aria-pressed", String(button.dataset.chatTheme === id));
+    }
+  }
+
+  for (const { id, label } of CHAT_THEMES) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.dataset.chatTheme = id;
+    button.textContent = label;
+    button.addEventListener("click", () => {
+      applyTheme(id);
+      safeStorageSet(STORAGE_KEYS.chatTheme, id);
+    });
+    grid.append(button);
+  }
+  applyTheme(normalizeChatTheme(safeStorageGet(STORAGE_KEYS.chatTheme)));
+  document.getElementById("chatThemeBtn").addEventListener("click", () => {
+    openSettingsTab("general");
+    grid.querySelector('[aria-pressed="true"]').focus();
+  });
 }
 
 function isSettingsOpen() {
@@ -1579,6 +1621,7 @@ function renderChatInto(shellRefs, visible) {
   const prevScrollTop = logEl.scrollTop;
   const now = Date.now();
 
+  logEl.classList.toggle("is-empty", visible.length === 0);
   if (visible.length === 0) {
     updateEmptyMessage(shellRefs);
     logEl.innerHTML = "";
@@ -2793,16 +2836,14 @@ function getFriendSprite(name, world) {
     // A second <img> can re-request even an identical URL. Draw the loaded
     // pixels directly, without moving the standing character out of its tile.
     const canvas = document.createElement("canvas");
-    const scale = 68 / Math.max(image.naturalWidth, image.naturalHeight);
-    canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
-    canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
+    canvas.width = image.naturalWidth;
+    canvas.height = image.naturalHeight;
     const context = canvas.getContext("2d");
     if (!context) {
       detail.textContent = "Preview unavailable";
       return;
     }
-    context.imageSmoothingEnabled = false;
-    context.drawImage(image, 0, 0, canvas.width, canvas.height);
+    context.drawImage(image, 0, 0);
     detail.replaceChildren(canvas);
   };
   image.src = buildClassicRankAvatarUrl(name, world);
@@ -3112,6 +3153,7 @@ if (!("documentPictureInPicture" in window)) {
 }
 initIntroBanner();
 initQuickGuide();
+initChatThemes();
 initWorldClock();
 renderReplyHistory();
 if (el.myLangSelect) el.myLangSelect.value = state.myLang;

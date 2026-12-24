@@ -302,12 +302,41 @@ test("CSP allows ClassicRank only for images and keeps connections limited to Ge
   const headers = fs.readFileSync(path.join(PUBLIC_DIR, "_headers"), "utf8");
   const csp = headers.match(/Content-Security-Policy: (.+)/)[1];
   const directives = csp.split(";").map((directive) => directive.trim());
+  assert.ok(directives.includes("style-src 'self' https://fonts.googleapis.com"));
   assert.deepEqual(directives.filter((d) => d.startsWith("connect-src")), [
     "connect-src https://generativelanguage.googleapis.com",
   ]);
   assert.deepEqual(directives.filter((d) => d.includes("classicrank.com")), [
     "img-src 'self' blob: data: https://classicrank.com",
   ]);
+});
+
+const THEME_IDS = ["henesys", "ellinia", "kerning", "orbis", "elnath", "ludibrium", "classic"];
+
+test("Chat themes preserve supported choices and safely default to Henesys Meadow", () => {
+  const { CHAT_THEMES, normalizeChatTheme } = runInNewContext([
+    APP_JS.match(/const CHAT_THEMES = \[[\s\S]*?\n\];/)[0],
+    APP_JS.match(/function normalizeChatTheme\(value\) [\s\S]*?\n\}/)[0],
+    "({ CHAT_THEMES, normalizeChatTheme })",
+  ].join("\n"));
+  assert.deepEqual(Array.from(CHAT_THEMES, ({ id }) => id), THEME_IDS);
+  for (const id of THEME_IDS) assert.equal(normalizeChatTheme(id), id);
+  for (const input of [undefined, null, "", "unknown", "__proto__", ["classic"]]) {
+    assert.equal(normalizeChatTheme(input), "henesys");
+  }
+});
+
+test("Six pixel art backdrops are inline and the PiP chat box stays plain", () => {
+  const css = fs.readFileSync(path.join(PUBLIC_DIR, "styles.css"), "utf8");
+  const scenes = css.matchAll(/\[data-chat-theme="(\w+)"\]\s*\{[^}]*?url\("data:image\/svg\+xml,([^"]+)"\)/g);
+  const illustrated = [];
+  for (const [, id, svg] of scenes) {
+    assert.match(svg, /shape-rendering='crispEdges'/);
+    assert.doesNotMatch(svg, /<image\b|href='(?!%23)/);
+    illustrated.push(id);
+  }
+  assert.deepEqual(illustrated.sort(), THEME_IDS.filter((id) => id !== "classic").sort());
+  assert.match(css, /body\.pip-mode \.ms-chat-box\s*\{[^}]*background-image:\s*none;/);
 });
 
 test("Language parity across gemini.js, HTML selectors, and app.js", () => {
@@ -794,6 +823,7 @@ test("ClassicRank avatars default to on and respect saved preferences", () => {
 
 test("World Clock skips disabled avatars and reuses each sprite across ticks and edits", () => {
   const images = [];
+  const draws = [];
   const requests = [];
   class Image {
     constructor() { images.push(this); }
@@ -808,7 +838,7 @@ test("World Clock skips disabled avatars and reuses each sprite across ticks and
       append(...nodes) { this.children.push(...nodes); },
       replaceChildren(...nodes) { this.children = nodes; },
       cloneNode() { return { ...this }; },
-      getContext() { return { drawImage() {} }; },
+      getContext() { return { drawImage: (...args) => draws.push(args) }; },
     };
   }
   const add = element();
@@ -854,8 +884,11 @@ test("World Clock skips disabled avatars and reuses each sprite across ticks and
   render(); // Still loading.
   assert.equal(images[0].referrerPolicy, "no-referrer");
   assert.equal(images[0].decoding, "async");
-  Object.assign(images[0], { naturalWidth: 48, naturalHeight: 64 });
+  Object.assign(images[0], { naturalWidth: 144, naturalHeight: 192 });
   images[0].onload();
+  const canvas = state.spriteCache.get("windia:maple").detail.children[0];
+  assert.deepEqual([canvas.width, canvas.height], [144, 192]);
+  assert.deepEqual(draws, [[images[0], 0, 0]]);
   const mounted = tile;
   tick();
   tick();
