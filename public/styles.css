@@ -2043,6 +2043,13 @@ body.pip-mode .ms-reply-list { max-height: none; }
 .clock-chip-top .ico { grid-area: icon; justify-self: end; width: 16px; height: 16px; }
 .clock-chip-label { grid-area: label; color: var(--text); font-size: 13px; }
 
+.clock-chip-label,
+.clock-cities {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .clock-sun { color: #bd6705; }
 .clock-moon { color: #536691; }
 .night .clock-sun,
@@ -2123,7 +2130,7 @@ body.pip-mode .ms-reply-list { max-height: none; }
   /* Center the two header lines together, even beside several rows of friends. */
   .clock-chip {
     padding-left: 4px;
-    grid-template-columns: 22px 16px 119px 48px 46px 18px minmax(0, 1fr);
+    grid-template-columns: 22px 16px 119px 54px 46px 22px minmax(0, 1fr);
     grid-template-rows: 1fr auto auto 1fr;
     grid-template-areas:
       "grip .      .      .   .      .   friends"
@@ -2175,13 +2182,17 @@ body.pip-mode .ms-reply-list { max-height: none; }
 
 .clock-friend-actions {
   display: flex;
+  align-self: center;
   align-items: center;
   gap: 4px;
   white-space: nowrap;
   margin-right: calc(-1 * var(--add-space, 0px));
 }
 
-.clock-friends:has(.with-avatar) { row-gap: 6px; }
+.clock-friends:has(.with-avatar) {
+  align-items: stretch;
+  row-gap: 6px;
+}
 
 .clock-friend.with-avatar {
   width: 92px;
