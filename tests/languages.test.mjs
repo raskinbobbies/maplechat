@@ -629,7 +629,18 @@ function importerFixture() {
     }) }),
   };
   const calls = [];
-  const clock = { now: 0 };
+  const timers = new Map();
+  let nextId = 0;
+  function schedule(fn, ms, once = false) {
+    const id = ++nextId;
+    timers.set(id, { ms, fire() { if (once) timers.delete(id); fn(); } });
+    return id;
+  }
+  const timer = ms => [...timers.values()].find(t => t.ms === ms)?.fire ?? null;
+  const clock = {
+    now: 0, get preview() { return timer(250); }, get tick() { return timer(450); }, get flash() { return timer(1400); },
+    expectTimers(...delays) { assert.deepEqual([...timers.values()].map(t => t.ms), delays); },
+  };
   const importer = runInNewContext([
     APP_JS.match(/function getClipboardImage[\s\S]*?(?=function initScreenshot)/)[0],
     APP_JS.match(/function frameDiff[\s\S]*?(?=function initWorldClock)/)[0],
@@ -638,10 +649,8 @@ function importerFixture() {
     document, state, el: { video, buddyImportModal: modal }, AbortController, AbortSignal,
     WORLD_CLOCK_ZONES: [], MAX_CLOCK_FRIENDS: 500, performance: { now: () => clock.now },
     hideFriendHover() {}, findClockFriend() {}, suggestZoneFromBuddyGroup: () => "",
-    setInterval(fn, ms) { const id = ms === 250 ? "preview" : "tick"; clock[id] = fn; return id; },
-    clearInterval(id) { if (id) clock[id] = null; },
-    setTimeout(fn, ms) { assert.equal(ms, 1400); clock.flash = fn; return "flash"; },
-    clearTimeout(id) { if (id) clock[id] = null; },
+    setInterval: schedule, clearInterval: id => timers.delete(id),
+    setTimeout: (fn, ms) => schedule(fn, ms, true), clearTimeout: id => timers.delete(id),
     createImageBitmap: async file => ({ file, width: 800, height: 600, close() { closed.push(file); } }),
     encodeScreenshot: source => source.file ?? source,
     extractBuddyListFromImage: args => new Promise(resolve => calls.push({ ...args, resolve })),
@@ -663,11 +672,14 @@ test("Opening Import previews a contained live frame locally and stops on pause,
   assert.equal(badge.textContent, "LIVE");
   assert.equal(monitor.scanState, "ready");
   assert.equal(monitor.detected, "none");
+  assert.equal(control("#buddyStats").textContent, "0 unique");
+  importer.syncCapture();
+  clock.expectTimers(250);
   clock.preview();
   assert.deepEqual(draws[1], [video, 96, 0, 576, 432]);
   state.captureMode = "paused";
   importer.syncCapture();
-  assert.equal(clock.preview, null);
+  clock.expectTimers();
   assert.equal(monitor.scanState, "paused");
   assert.equal(badge.textContent, "PAUSED");
   state.stream = null;
@@ -682,7 +694,7 @@ test("Opening Import previews a contained live frame locally and stops on pause,
   assert.equal(calls.length, 0);
   modal.close();
   importer.syncCapture();
-  assert.equal(clock.preview, null);
+  clock.expectTimers();
 });
 
 test("Recording shows page, detection, motion, capture and warning feedback", async () => {
@@ -694,6 +706,7 @@ test("Recording shows page, detection, motion, capture and warning feedback", as
   }
   record.click();
   assert.equal(record.textContent, "Stop recording");
+  assert.equal(control("#buddyStats").textContent, "Pages: 0/15 · 0 unique");
   assert.ok(!scan.hidden && scan.classes.has("btn-ghost"));
   assert.equal(scan.textContent, "Capture now");
   assert.equal(badge.textContent, "REC · Page 1/15");
@@ -721,19 +734,82 @@ test("Recording shows page, detection, motion, capture and warning feedback", as
   assert.equal(control("#buddyDetectedBadge").textContent, "Guild detected: Sprouts");
   assert.equal(control("#buddyStats").textContent, "Pages: 2/15 · 2 unique");
   scan.click();
-  assert.equal(clock.flash, null);
+  clock.expectTimers(250, 450);
   await finish("unknown");
   assert.equal(monitor.scanState, "warning");
   assert.equal(monitor.detected, "unknown");
   assert.equal(control("#buddyDetectedBadge").textContent, "No Buddy or Guild list found");
   scan.click();
+  clock.expectTimers(250, 450);
   await finish("guild", "Seed");
   assert.equal(control("#buddyDetectedBadge").textContent, "Guild List detected");
   record.click();
-  assert.ok(scan.hidden && !clock.flash && !clock.tick);
+  assert.ok(scan.hidden);
+  clock.expectTimers(250);
+  assert.match(control("#buddyAnnouncement").textContent, /Recording stopped/);
   record.click();
   modal.close();
-  assert.ok(calls.at(-1).signal.aborted && !clock.preview && !clock.tick);
+  assert.ok(calls.at(-1).signal.aborted);
+  clock.expectTimers();
+});
+
+test("Motion and settling cannot replace a capture or no-rows warning during feedback", async () => {
+  const { clock, pixels, monitor, record, scan, control, calls, modal } = importerFixture();
+  record.click();
+  for (const [phase, listType, buddies] of [["captured", "buddy", [{ name: "Leaf" }]], ["warning", "guild", []]]) {
+    if (phase === "warning") scan.click();
+    calls.at(-1).resolve({ ok: true, listType, buddies, title: "Sprouts" });
+    await new Promise(resolve => setImmediate(resolve));
+    const message = control("#buddyStatus").textContent;
+    if (phase === "warning") {
+      assert.equal(monitor.detected, "guild");
+      assert.equal(control("#buddyDetectedBadge").textContent, "Guild detected: Sprouts — no complete rows");
+      assert.match(message, /No complete rows/);
+    }
+    pixels.fill(255 - pixels[0]);
+    for (const delay of [102, 450, 450]) {
+      clock.now += delay;
+      clock.tick();
+      clock.expectTimers(250, 450, 1400);
+      assert.equal(monitor.scanState, phase);
+      assert.equal(control("#buddyStatus").textContent, message);
+      if (phase === "captured") assert.equal(control("#buddyFlash").textContent, "+1 new");
+    }
+    clock.flash();
+    clock.expectTimers(250, 450);
+    clock.now += 450;
+    clock.tick();
+    assert.equal(monitor.scanState, "settling");
+    assert.equal(control("#buddyAnnouncement").textContent, message);
+  }
+  for (let i = 0; i < 2; i++) {
+    scan.click();
+    calls.at(-1).resolve({ ok: true, listType: "buddy", buddies: [] });
+    await new Promise(resolve => setImmediate(resolve));
+  }
+  assert.equal(monitor.scanState, "warning");
+  assert.match(control("#buddyAnnouncement").textContent, /No new names on three pages/);
+  clock.expectTimers(250);
+  modal.close();
+  clock.expectTimers();
+});
+
+test("The last allowed page shows its new names and stops polling", async () => {
+  const { importer, clock, monitor, record, scan, control, calls } = importerFixture();
+  record.click();
+  for (let i = 0; i < 15; i++) {
+    if (i) scan.click();
+    calls[i].resolve({ ok: true, listType: "buddy", buddies: [{ name: `Leaf${i}` }] });
+    await new Promise(resolve => setImmediate(resolve));
+  }
+  assert.ok(!importer.isRecording());
+  assert.equal(monitor.scanState, "captured");
+  assert.equal(control("#buddyAnnouncement").textContent, "Scan limit reached · +1 new · 15 unique");
+  assert.equal(control("#buddyStats").textContent, "Pages: 15/15 · 15 unique");
+  clock.expectTimers(250, 1400);
+  clock.flash();
+  assert.equal(monitor.scanState, "ready");
+  clock.expectTimers(250);
 });
 
 test("Staging an image stops preview and discarding it ignores late bitmap draws", async () => {
@@ -741,7 +817,8 @@ test("Staging an image stops preview and discarding it ignores late bitmap draws
   const file = { type: "image/png" };
   control("#buddyFile").files = [file];
   control("#buddyFile").change();
-  assert.equal(clock.preview, null);
+  clock.expectTimers();
+  assert.equal(control("#buddyPreviewCanvas")["aria-label"], "Screenshot preview");
   assert.equal(badge.textContent, "IMAGE");
   assert.equal(monitor.scanState, "staged");
   assert.ok(record.hidden && !scan.hidden && scan.classes.has("btn-primary"));
@@ -752,6 +829,8 @@ test("Staging an image stops preview and discarding it ignores late bitmap draws
   await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(closed, [file, file]);
   assert.equal(draws.at(-1)[0], video);
+  assert.equal(control("#buddyPreviewCanvas")["aria-label"], "Live MapleStory window preview");
+  clock.expectTimers(250);
   assert.ok(clock.preview && scan.hidden && !record.hidden);
   assert.equal(calls.length, 0);
 });
@@ -770,12 +849,14 @@ test("Offline uploads flag empty lists, keep their source on retry and cancel fe
     calls.at(-1).resolve({ ok: true, listType: "buddy", buddies });
     await request;
     assert.equal(monitor.scanState, buddies.length ? "captured" : "warning");
-    assert.equal(monitor.detected, buddies.length ? "buddy" : "unknown");
+    assert.equal(monitor.detected, "buddy");
+    if (!buddies.length) assert.equal(control("#buddyDetectedBadge").textContent, "Buddy List detected — no complete rows");
+    assert.equal(control("#buddyStats").textContent, `${buddies.length} unique`);
   }
   assert.deepEqual(closed, [file, file, file]);
-  assert.ok(clock.flash);
+  clock.expectTimers(1400);
   modal.close();
-  assert.equal(clock.flash, null);
+  clock.expectTimers();
 });
 
 test("Paused importer accepts pasted images and never falls back to a window on repeat scans", async () => {
@@ -833,6 +914,7 @@ test("Recording retries after eight seconds when RPM provides no delay", async (
   clock.now = 9999;
   clock.tick();
   assert.match(control("#buddyStatus").textContent, /retrying in 1s/);
+  assert.match(control("#buddyAnnouncement").textContent, /retrying in 8s/);
   assert.equal(calls.length, 1);
   clock.now++;
   clock.tick();

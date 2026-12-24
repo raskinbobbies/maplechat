@@ -483,14 +483,15 @@
             </header>
             <div class="buddy-capture">
               <div class="buddy-monitor" data-scan-state="disconnected" data-detected="none">
-                <canvas id="buddyPreviewCanvas" width="768" height="432" aria-label="Live game screen preview"></canvas>
+                <canvas id="buddyPreviewCanvas" width="768" height="432" role="img" aria-label="Live MapleStory window preview"></canvas>
                 <span id="buddyPlaceholder"></span>
                 <span id="buddyLiveBadge"></span>
                 <span id="buddyDetectedBadge"></span>
                 <span id="buddyFlash"></span>
               </div>
               <div class="buddy-hud">
-                <strong id="buddyStatus" role="status"></strong>
+                <strong id="buddyStatus"></strong>
+                <span id="buddyAnnouncement" class="sr-only" role="status"></span>
                 <span id="buddyStats"></span>
                 <div class="map-row">
                   <button class="btn btn-primary btn-sm" id="buddyRecordBtn" type="button" aria-pressed="false" autofocus>Record while scrolling</button>

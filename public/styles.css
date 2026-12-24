@@ -2419,7 +2419,7 @@ body.pip-mode .ms-reply-list { max-height: none; }
   font-size: 11px; line-height: 1.3; font-weight: 700; background: #101623e8;
 }
 #buddyLiveBadge { top: 8px; letter-spacing: .05em; }
-#buddyDetectedBadge { bottom: 8px; }
+#buddyDetectedBadge { bottom: 8px; white-space: normal; overflow-wrap: anywhere; }
 .buddy-monitor[data-detected=buddy] #buddyDetectedBadge { background: #07533fee; color: #bbf7d0; }
 .buddy-monitor[data-detected=guild] #buddyDetectedBadge { background: #482787ee; color: #ede9fe; }
 .buddy-monitor[data-detected=unknown] #buddyDetectedBadge { background: #713509ee; color: #fef3c7; }
@@ -2450,6 +2450,10 @@ body.pip-mode .ms-reply-list { max-height: none; }
 }
 .buddy-hud { display: grid; gap: 8px; color: var(--muted); min-width: 0; }
 .buddy-hud .hint { margin: 0; }
+.sr-only {
+  position: absolute; width: 1px; height: 1px; overflow: hidden;
+  clip-path: inset(50%); white-space: nowrap;
+}
 #buddyStats { font-weight: 600; font-variant-numeric: tabular-nums; }
 @media (width < 640px) {
   .buddy-capture { grid-template-columns: minmax(0, 1fr); gap: 12px; }
