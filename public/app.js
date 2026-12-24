@@ -151,7 +151,7 @@ const state = {
   keyVerifyGen: 0,
   pipWindow: null,
   pipEls: null,
-  lastDetectedLang: "ZH-Pinyin",
+  lastDetectedLang: "",
   lastReplyDraft: "",
   replyGen: 0,
   replyInFlight: false,
@@ -906,9 +906,9 @@ async function startCapture(evt) {
   state.tempCrop = null;
   if (hadPriorSource) {
     state.dismissedKeys.clear();
-    state.lastDetectedLang = state.myLang !== "EN" ? "EN" : "ZH-Pinyin";
-    updateAutoOptionLabel();
     resetChatMessages();
+  } else {
+    resetAutoReplyLanguage();
   }
   state.stream = stream;
   state.streamOwnerWin = callerWin;
@@ -1850,12 +1850,17 @@ function normalizeDetectedLang(lang) {
   return null;
 }
 
+function resetAutoReplyLanguage() {
+  state.lastDetectedLang = "";
+  updateAutoOptionLabel();
+}
+
 function updateAutoOptionLabel() {
   for (const s of getAllShells()) {
     const autoOpt = s.replyLangSelect.querySelector('option[value="AUTO"]');
     if (autoOpt) {
       const labelLang = s.isPip && state.lastDetectedLang === "ZH-Pinyin" ? "ZH" : state.lastDetectedLang;
-      autoOpt.textContent = `Auto (${labelLang})`;
+      autoOpt.textContent = labelLang ? `Auto (${labelLang})` : "Auto";
     }
   }
 }
@@ -1876,6 +1881,12 @@ function ingestMessages(incoming, { allowUpdate = false } = {}) {
     if (sender) state.seenSenders.add(sender.toLowerCase());
 
     const existingIdx = state.seenIndex.get(key);
+    // A rescan after changing My language can redetect chat already in the log.
+    if (!m.isEnglish && m.lang && (existingIdx === undefined || (allowUpdate && !state.lastDetectedLang))) {
+      const norm = normalizeDetectedLang(m.lang);
+      const code = norm === "ZH-Pinyin" ? "ZH" : norm;
+      if (norm && code !== state.myLang) newestLang = norm;
+    }
     if (existingIdx !== undefined) {
       if (allowUpdate && state.messages[existingIdx]) {
         state.messages[existingIdx] = m;
@@ -1886,10 +1897,6 @@ function ingestMessages(incoming, { allowUpdate = false } = {}) {
     const tagged = !allowUpdate && !m.isEnglish && m.translation ? { ...m, _highlightUntil: now + 1600 } : m;
     state.seenIndex.set(key, state.messages.length);
     state.messages.push(tagged);
-    if (!m.isEnglish && m.lang) {
-      const norm = normalizeDetectedLang(m.lang);
-      if (norm) newestLang = norm;
-    }
     if (!allowUpdate && !m.isNotice) {
       if (m.channel === "green") hasNewWhisper = true;
       else if (m.channel === "purple") hasNewParty = true;
@@ -2322,14 +2329,8 @@ function setMyLang(lang) {
     if (s.myLangSelect) s.myLangSelect.value = state.myLang;
   }
 
-  if (state.myLang !== "EN") {
-    state.lastDetectedLang = "EN";
-    selectReplyLanguage("EN");
-  } else {
-    state.lastDetectedLang = "ZH-Pinyin";
-    selectReplyLanguage("AUTO");
-  }
-  updateAutoOptionLabel();
+  resetAutoReplyLanguage();
+  selectReplyLanguage(state.myLang === "EN" ? "AUTO" : "EN");
   triggerLiveLanguageRescan();
 }
 
@@ -2517,6 +2518,7 @@ function handleDisconnect() {
 }
 
 function resetChatMessages() {
+  resetAutoReplyLanguage();
   state.messages = [];
   state.seenIndex.clear();
   state.seenSenders.clear();
@@ -2956,6 +2958,12 @@ async function translateReply(evt) {
   if (state.replyInFlight) return;
   const text = el.replyInput.value.trim();
   if (!text) return;
+  const selected = el.replyLangSelect.value;
+  const targetLang = selected === "AUTO" ? state.lastDetectedLang : selected;
+  if (!targetLang) {
+    setStatus("Pick a reply language or scan chat first", false, true);
+    return;
+  }
   if (!state.customApiKey) {
     openSettingsTab("apikey");
     setStatus("Add your Gemini API key first", true);
@@ -2963,8 +2971,6 @@ async function translateReply(evt) {
   }
 
   const sourceWin = evt?.view || window;
-  const selected = el.replyLangSelect.value;
-  const targetLang = selected === "AUTO" ? state.lastDetectedLang : selected;
   const reqGen = ++state.replyGen;
   if (state.replyAbortController) state.replyAbortController.abort();
   const controller = new AbortController();
@@ -4124,10 +4130,7 @@ initWorldClock();
 const buddyImporter = initBuddyImporter();
 renderReplyHistory();
 if (el.myLangSelect) el.myLangSelect.value = state.myLang;
-if (state.myLang !== "EN") {
-  state.lastDetectedLang = "EN";
-  el.replyLangSelect.value = "EN";
-}
+if (state.myLang !== "EN") el.replyLangSelect.value = "EN";
 updateAutoOptionLabel();
 initCropDragging();
 updateCropOverlay();

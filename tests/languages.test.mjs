@@ -1050,6 +1050,40 @@ test("Resilience: compact schema, thought parts, SAFETY finishReason, RPD vs RPM
   }
 });
 
+test("Auto waits for incoming chat and labels the detected reply language in both views", async () => {
+  const state = {
+    myLang: "EN", lastDetectedLang: "", customApiKey: "test", messages: [],
+    seenSenders: new Set(), dismissedKeys: new Set(), seenIndex: new Map(),
+  };
+  const options = [{}, {}];
+  const shells = options.map((option, i) => ({
+    isPip: i === 1, replyLangSelect: { value: "AUTO", querySelector: () => option },
+  }));
+  const labels = () => options.map(option => option.textContent);
+  const statuses = [];
+  const { updateAutoOptionLabel, ingestMessages, resetChatMessages, translateReply } = runInNewContext([
+    APP_JS.match(/function messageKey[\s\S]*?(?=function pinToBottomIfSticky)/)[0],
+    APP_JS.match(/function resetChatMessages[\s\S]*?\n\}/)[0],
+    APP_JS.match(/async function translateReply\([\s\S]*?\n\}/)[0],
+    "({ updateAutoOptionLabel, ingestMessages, resetChatMessages, translateReply })",
+  ].join("\n"), {
+    state, el: { ...shells[0], replyInput: { value: "Hi" } }, getAllShells: () => shells,
+    setStatus: (...args) => statuses.push(args), cleanFriendName: name => name,
+    refreshSeenFriends() {}, renderChat() {},
+  });
+  updateAutoOptionLabel();
+  assert.deepEqual(labels(), ["Auto", "Auto"]);
+  await translateReply();
+  assert.deepEqual(statuses, [["Pick a reply language or scan chat first", false, true]]);
+  const korean = { sender: "Maple", original: "안녕", lang: "KO", isEnglish: false };
+  ingestMessages([korean]);
+  assert.deepEqual(labels(), ["Auto (KO)", "Auto (KO)"]);
+  ingestMessages([{ ...korean, original: "ni hao", lang: "ZH" }]);
+  assert.deepEqual(labels(), ["Auto (ZH-Pinyin)", "Auto (ZH)"]);
+  resetChatMessages();
+  assert.deepEqual(labels(), ["Auto", "Auto"]);
+});
+
 function replyFixture() {
   return runInNewContext([
     APP_JS.match(/const MAX_REPLY_HISTORY = \d+;\s*const MAX_PINNED_REPLIES = \d+;/)[0],
