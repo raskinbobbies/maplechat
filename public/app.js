@@ -164,6 +164,8 @@ const state = {
   replyHistory: loadReplyHistory(),
   clockIds: loadClockIds(),
   draggedClock: null,
+  pendingClockFriendRefresh: false,
+  friendZoneChanged: false,
   clockFriends: loadClockFriends(),
   clockFriendQuery: "",
   unsortedTag: "",
@@ -387,8 +389,10 @@ function normalizeClockFriends(items) {
     const key = name.toLowerCase();
     if (friends.size >= MAX_CLOCK_FRIENDS && !friends.has(key)) continue;
     const id = LEGACY_CLOCK_IDS[item.zoneId] ?? item.zoneId;
-    const zoneId = WORLD_CLOCK_ZONES.some(zone => zone.id === id) ? id : "";
-    const tag = cleanFriendText(item.tag);
+    // A partial duplicate in storage must not erase an earlier assignment or tag.
+    const prior = friends.get(key);
+    const zoneId = WORLD_CLOCK_ZONES.some(zone => zone.id === id) ? id : prior?.zoneId ?? "";
+    const tag = cleanFriendText(item.tag) || prior?.tag;
     friends.set(key, tag ? { name, zoneId, tag } : { name, zoneId });
   }
   return [...friends.values()];
@@ -3126,6 +3130,7 @@ function updateFriendDialog() {
 }
 
 function openFriendDialog(zoneId, name = "") {
+  state.friendZoneChanged = false;
   el.friendName.value = name;
   el.friendZone.value = findClockFriend(name)?.zoneId ?? zoneId ?? "";
   el.friendWorld.value = state.classicRankWorld;
@@ -3150,6 +3155,7 @@ function saveClockFriends(friends, assignedZones = []) {
   state.clockFriends = normalizeClockFriends(friends);
   safeStorageSet(STORAGE_KEYS.clockFriends, JSON.stringify(state.clockFriends));
   renderWorldClocks({ refreshFriends: true });
+  buddyImporter.refreshFriends({ zonesOnly: true });
 }
 
 function submitFriend(event) {
@@ -3157,8 +3163,23 @@ function submitFriend(event) {
   const zoneId = el.friendZone.value;
   const name = cleanFriendName(el.friendName.value);
   setClassicRankWorld(el.friendWorld.value);
-  saveClockFriends([...state.clockFriends, { ...findClockFriend(name), name, zoneId }], [zoneId]);
+  // Replace the record so an explicit move to Unsorted is not a partial duplicate.
+  const existing = findClockFriend(name);
+  const friends = existing
+    ? state.clockFriends.map(friend => friend === existing ? { ...friend, name, zoneId } : friend)
+    : [...state.clockFriends, { name, zoneId }];
+  saveClockFriends(friends, [zoneId]);
   el.friendDialog.close();
+}
+
+function initFriendDialog() {
+  el.friendName.addEventListener("input", updateFriendDialog);
+  el.friendZone.addEventListener("change", () => {
+    state.friendZoneChanged = true;
+    updateFriendDialog();
+  });
+  el.friendForm.addEventListener("submit", submitFriend);
+  el.friendCancel.addEventListener("click", () => el.friendDialog.close());
 }
 
 function refreshSeenFriends() {
@@ -3396,6 +3417,11 @@ function matchesUnsortedFilter(friend) {
   return !friend.zoneId && (!state.unsortedTag || friend.tag === state.unsortedTag);
 }
 
+function resetUnsortedMove() {
+  el.unsortedZoneSelect.value = "";
+  el.unsortedMove.disabled = true;
+}
+
 function renderUnsorted(visibleFriends) {
   const friends = visibleFriends.filter(friend => !friend.zoneId);
   el.clockUnsorted.hidden = !friends.length;
@@ -3405,9 +3431,10 @@ function renderUnsorted(visibleFriends) {
   for (const { tag } of friends) {
     if (tag) counts.set(tag, (counts.get(tag) || 0) + 1);
   }
-  if (state.unsortedTag && !counts.has(state.unsortedTag)) {
+  if (!friends.length || (state.unsortedTag && !counts.has(state.unsortedTag))) {
     state.unsortedTag = "";
     state.unsortedExpanded = false;
+    resetUnsortedMove();
   }
   el.unsortedCount.textContent = `Unsorted (${friends.length})`;
   if (counts.size) {
@@ -3455,12 +3482,11 @@ function initUnsorted() {
   });
   el.unsortedMove.addEventListener("click", () => {
     const zoneId = el.unsortedZoneSelect.value;
-    if (!zoneId) return;
+    if (!zoneId || state.draggedClock) return;
     const label = el.unsortedZoneSelect.selectedOptions[0].textContent;
     const moving = new Set(getClockView().friends.filter(matchesUnsortedFilter));
     saveClockFriends(state.clockFriends.map(friend => moving.has(friend) ? { ...friend, zoneId } : friend), [zoneId]);
-    el.unsortedZoneSelect.value = "";
-    el.unsortedMove.disabled = true;
+    resetUnsortedMove();
     showFriendConfirmation(`Moved ${moving.size} to ${label}.`
       + (state.clockIds.includes(zoneId) ? "" : " Use Customize to show this hidden zone."));
     (el.clockUnsorted.hidden ? el.clockFriendSearch : el.unsortedZoneSelect).focus();
@@ -3517,6 +3543,8 @@ function getClockView() {
 }
 
 function renderWorldClocks({ refreshFriends = false } = {}) {
+  // Both a drop and a cancelled drag render again after releasing the row.
+  if (refreshFriends) state.pendingClockFriendRefresh = true;
   if (!el.clockGrid || state.draggedClock) return;
   const now = new Date();
   const local = getZoneClockParts(now);
@@ -3574,8 +3602,10 @@ function renderWorldClocks({ refreshFriends = false } = {}) {
     chip.querySelector(".clock-cities").textContent = clock.cities;
   }
   el.clockGrid.dataset.count = selected.length;
-  if (added || refreshFriends) renderClockFriends(null, friends);
-  else updateFriendHover();
+  if (added || state.pendingClockFriendRefresh) {
+    state.pendingClockFriendRefresh = false;
+    renderClockFriends(null, friends);
+  } else updateFriendHover();
 }
 
 function renderClockPicker(clocks, now) {
@@ -4299,8 +4329,9 @@ function initBuddyImporter() {
       }
       row.node.hidden = reviewOnly && !row.hint && document.activeElement !== row.input;
       row.node.classList.toggle("suspect", !!row.hint);
-      badge.title = row.hint;
-      badge.textContent = warning || row.hint || [saved && "Saved", source].filter(Boolean).join(" · ");
+      const savedNote = saved?.zoneId && !select.value ? "Keeps saved zone" : saved && "Saved";
+      badge.textContent = warning || [row.hint, savedNote, source].filter(Boolean).join(" · ");
+      badge.title = badge.textContent;
       badge.classList.toggle("error", !!warning);
     }
     updateView();
@@ -4316,27 +4347,13 @@ function initBuddyImporter() {
     return ready;
   }
 
-  // Keep large captures as cheap as the collapsed tray. OCR ties still request
-  // their candidates independently, even if the row hasn't scrolled into view.
-  const deferredPreviews = new Map();
-  const previewObserver = new IntersectionObserver(entries => {
-    for (const { target, isIntersecting } of entries) {
-      if (!isIntersecting) continue;
-      const row = deferredPreviews.get(target);
-      if (!row) continue;
-      previewObserver.unobserve(target);
-      deferredPreviews.delete(target);
-      preview(row);
-    }
-  }, { root: list });
-
   function preview(row) {
     clearTimeout(row.timer);
     const { name, avatar } = row;
     avatar.textContent = Array.from(name)[0]?.toUpperCase() || "?";
     row.canvas = null;
     row.avatarFailed = row.avatarPending = false;
-    if (!name || !state.classicRankSprites || !rows.has(row) || panel.hidden || deferredPreviews.has(row.node)) return;
+    if (!name || !state.classicRankSprites || !rows.has(row) || panel.hidden) return;
     const { image } = getFriendSprite(name, state.classicRankWorld);
     // Reuse the cached image without moving it out of a saved friend's clock.
     const canvas = document.createElement("canvas");
@@ -4457,8 +4474,6 @@ function initBuddyImporter() {
       }
       entries.delete(entry);
       clearTimeout(row.timer);
-      previewObserver.unobserve(node);
-      deferredPreviews.delete(node);
       rows.delete(row);
       node.remove();
       summarize();
@@ -4467,18 +4482,13 @@ function initBuddyImporter() {
     syncRow(row);
     rows.add(row);
     list.append(node);
-    if (rows.size > UNSORTED_VISIBLE_FRIENDS) {
-      deferredPreviews.set(node, row);
-      previewObserver.observe(node);
-    }
+    // Completion depends on avatar failures even for rows outside the viewport.
     preview(row);
   }
 
   function clearRows() {
     stopRecording();
     for (const row of rows) clearTimeout(row.timer);
-    previewObserver.disconnect();
-    deferredPreviews.clear();
     rows.clear();
     list.replaceChildren();
     entries.clear();
@@ -4769,7 +4779,7 @@ function initBuddyImporter() {
     if (type === "guild" && rosterTitle && !guildTags.has(roster)) {
       guildTags.set(roster, `Guild: ${title.trim()}`);
     }
-    const guild = guildTags.get(roster) || "";
+    const guild = type === "guild" ? guildTags.get(roster) || "Guild" : "";
     const before = uniqueRows(roster).size;
     reconcileSocialPage(entries, buddies, {
       pageIndex: ++pageIndex, dismissed, tombstones, roster, avatarLoaded,
@@ -4999,10 +5009,16 @@ function initBuddyImporter() {
     if (previewTimer && canScanWindow()) releaseLock({ all: true });
     else syncCapture();
   });
-  function refreshFriends() {
+  function refreshFriends({ zonesOnly = false } = {}) {
     if (panel.hidden) return;
     panel.querySelector("#buddyPrivacy").hidden = !state.classicRankSprites;
-    rows.forEach(row => { syncRow(row); resolveAvatarTie(row); preview(row); });
+    for (const row of rows) {
+      syncRow(row);
+      if (!zonesOnly) {
+        resolveAvatarTie(row);
+        preview(row);
+      }
+    }
     summarize();
     checkCompletion();
   }
@@ -5028,7 +5044,11 @@ function syncClockStorage({ key }) {
   state.clockIds = loadClockIds();
   state.clock24h = safeStorageGet(keys.clock24h, "0") === "1";
   refreshClockFriends();
-  if (el.friendDialog.open) updateFriendDialog();
+  if (el.friendDialog.open) {
+    const saved = findClockFriend(cleanFriendName(el.friendName.value));
+    if (saved && !state.friendZoneChanged) el.friendZone.value = saved.zoneId;
+    updateFriendDialog();
+  }
 }
 
 function initWorldClock() {
@@ -5061,10 +5081,7 @@ function initWorldClock() {
       refreshClockFriends();
     });
   }
-  el.friendName.addEventListener("input", updateFriendDialog);
-  el.friendZone.addEventListener("change", updateFriendDialog);
-  el.friendForm.addEventListener("submit", submitFriend);
-  el.friendCancel.addEventListener("click", () => el.friendDialog.close());
+  initFriendDialog();
   for (const btn of el.clockFormats) {
     btn.addEventListener("click", () => {
       state.clock24h = btn.dataset.clockFormat === "24";

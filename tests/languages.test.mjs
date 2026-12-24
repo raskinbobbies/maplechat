@@ -843,18 +843,20 @@ function importerFixture(overrides = {}) {
     now: 0, get preview() { return timer(100); }, get tick() { return timer(150); }, get flash() { return timer(1400); },
     expectTimers(...delays) { assert.deepEqual([...timers.values()].map(t => t.ms), delays); },
   };
-  const importer = runInNewContext([
+  const { importer, submitFriend } = runInNewContext([
     overrides.findClockFriend ? "" : APP_JS.match(/function findClockFriend[\s\S]*?\n\}/)[0],
-    APP_JS.match(/function saveClockFriends[\s\S]*?\n\}/)[0],
+    APP_JS.match(/function saveClockFriends[\s\S]*?(?=function initFriendDialog)/)[0],
     APP_JS.match(/function getClipboardImage[\s\S]*?(?=function initScreenshot)/)[0],
     APP_JS.match(/function frameDiff[\s\S]*?(?=function initWorldClock)/)[0],
-    "initBuddyImporter()",
+    "const buddyImporter = initBuddyImporter(); ({ importer: buddyImporter, submitFriend })",
   ].join("\n"), {
-    matchMedia: () => ({ matches: false }), document, state, el: { video, buddyImportPanel: panel }, AbortController, AbortSignal,
+    matchMedia: () => ({ matches: false }), document, state, AbortController, AbortSignal,
+    el: { video, buddyImportPanel: panel, friendName: control("friendName"), friendZone: control("friendZone"),
+      friendWorld: {}, friendDialog: { close() {} } },
     ...clockFixture(), Option: class {}, performance: { now: () => clock.now },
     STORAGE_KEYS: { clockFriends: "friends" }, safeStorageSet(key, value) { stored[key] = JSON.parse(value); },
     saveClockIds() { stored.ids = [...state.clockIds]; }, renderWorldClocks() {}, hideFriendHover() {},
-    IntersectionObserver: class { observe() {} unobserve() {} disconnect() {} },
+    setClassicRankWorld() {},
     getFriendSprite: () => ({ image: { complete: true, naturalWidth: 0 } }),
     setInterval: schedule, clearInterval: id => timers.delete(id),
     setTimeout: (fn, ms) => schedule(fn, ms, true), clearTimeout: id => timers.delete(id),
@@ -868,7 +870,7 @@ function importerFixture(overrides = {}) {
     recordDailyUsage: () => state.scanCount, updateQuotaUI: count => { state.displayed = count; },
   });
   control("clockImportBtn").click();
-  return { importer, panel, samples, shots, strokes, nodes, video, state, stored, document, clock, calls, control, draws, closed, pixels,
+  return { importer, submitFriend, panel, samples, shots, strokes, nodes, video, state, stored, document, clock, calls, control, draws, closed, pixels,
     monitor: control(".buddy-monitor").dataset, badge: control("#buddyLiveBadge"),
     scan: control("#buddyScanBtn"), record: control("#buddyRecordBtn") };
 }
@@ -881,7 +883,7 @@ async function resolveSocial(call, buddies, count = 0, box = null) {
 const listBox = normalizeSocialBox([100, 200, 700, 450]);
 const nextTick = () => new Promise(resolve => setImmediate(resolve));
 
-test("A single click imports a full guild without zones and defers offscreen avatar previews", async () => {
+test("A single click imports a full guild without zones and checks all 51 avatar previews", async () => {
   const requests = [];
   const { record, calls, control, state, stored } = importerFixture({
     getFriendSprite(name) { requests.push(name); return { image: { complete: true, naturalWidth: 0 } }; },
@@ -892,7 +894,7 @@ test("A single click imports a full guild without zones and defers offscreen ava
   const buddies = Array.from({ length: 51 }, (_, i) => ({ name: "Leaf" + i }));
   calls[0].resolve({ ok: true, listType: "guild", title: "Delulu", buddies, count: 51 });
   await nextTick();
-  assert.equal(requests.length, 12);
+  assert.deepEqual(requests, buddies.map(buddy => buddy.name));
   assert.equal(control("#buddySummary").textContent, "51 ready to import (51 unsorted)");
   assert.equal(control("#buddySave").textContent, "Import 51 friends");
   assert.equal(control("#buddySave").disabled, false);
@@ -901,6 +903,34 @@ test("A single click imports a full guild without zones and defers offscreen ava
   assert.deepEqual([...state.clockIds], ["utc"]);
   assert.match(control("buddyConfirmation").textContent, /51 unsorted/);
   assert.doesNotMatch(control("buddyConfirmation").textContent, /hidden/);
+});
+
+test("A pending then failed avatar on row 13 blocks automatic completion without blocking import", async () => {
+  let finish;
+  const pending = new Promise(resolve => { finish = resolve; });
+  const { record, calls, control, state, nodes, importer, stored } = importerFixture({
+    getFriendSprite(name) {
+      return { image: name === "Leaf13"
+        ? { complete: false, naturalWidth: 0, decode: () => pending }
+        : { complete: true, naturalWidth: 32, naturalHeight: 32 } };
+    },
+  });
+  state.classicRankSprites = true;
+  record.click();
+  const buddies = Array.from({ length: 15 }, (_, i) => ({ name: "Leaf" + (i + 1) }));
+  calls[0].resolve({ ok: true, listType: "guild", title: "", buddies, count: 15 });
+  await nextTick();
+  assert.ok(importer.isRecording());
+  assert.ok(control("#buddyReviewCount").hidden);
+  finish();
+  await nextTick();
+  assert.ok(importer.isRecording());
+  assert.notEqual(control("#buddyAnnouncement").textContent, "All 15/15 captured!");
+  assert.match(nodes[12].querySelector("small").textContent, /Avatar unavailable/);
+  assert.equal(control("#buddyReviewCount").textContent, "1 to review");
+  assert.equal(control("#buddySave").disabled, false);
+  control("form").submit({ preventDefault() {} });
+  assert.equal(stored.friends[12].tag, "Guild");
 });
 
 test("Import keeps saved zones on blank rows, preserves or updates tags and suggests zones for unsorted friends", async () => {
@@ -918,6 +948,7 @@ test("Import keeps saved zones on blank rows, preserves or updates tags and sugg
   assert.equal(nodes[1].querySelector("select").value, "sea-east");
   nodes[0].querySelector(".buddy-pills").children[0].click();
   assert.equal(nodes[0].querySelector("select").value, "");
+  assert.match(nodes[0].querySelector("small").textContent, /Keeps saved zone/);
   const select = nodes[2].querySelector("select");
   select.value = "nz";
   select.change();
@@ -928,6 +959,27 @@ test("Import keeps saved zones on blank rows, preserves or updates tags and sugg
     { name: "Ash", zoneId: "nz", tag: "Guild: Delulu" }, { name: "Birch", zoneId: "", tag: "Pals" },
   ]);
   assert.deepEqual(stored.ids, ["utc", "sea-east", "nz"]);
+});
+
+test("Same-tab dialog edits refresh automatic importer zones without changing manual choices", async () => {
+  const { record, calls, control, nodes, state, stored, submitFriend } = importerFixture();
+  state.clockIds = ["utc"];
+  state.clockFriends = ["Maple", "Oak", "Ash"].map(name => ({ name, zoneId: "utc" }));
+  record.click();
+  await resolveSocial(calls[0], [{ name: "Maple" }, { name: "Oak", group: "sg" }, { name: "Ash" }]);
+  const zones = nodes.map(node => node.querySelector("select"));
+  assert.deepEqual(zones.map(zone => zone.value), ["utc", "utc", "utc"]);
+  zones[2].value = "nz";
+  zones[2].change();
+  for (const name of ["Maple", "Oak", "Ash"]) {
+    control("friendName").value = name;
+    control("friendZone").value = "";
+    submitFriend({ preventDefault() {} });
+  }
+  assert.deepEqual(zones.map(zone => zone.value), ["", "sea-east", "nz"]);
+  assert.equal(control("#buddySummary").textContent, "3 ready to import (1 unsorted)");
+  control("form").submit({ preventDefault() {} });
+  assert.deepEqual(stored.friends.map(friend => friend.zoneId), ["", "sea-east", "nz"]);
 });
 
 test("Unsorted imports respect remaining capacity and still update existing friends", async () => {
@@ -3202,6 +3254,26 @@ test("Unsorted limits avatars, searches every match and moves the entire filtere
   assert.equal(tiles().length, 1);
 });
 
+test("The bulk destination resets when a tag loses its last member or the tray empties", () => {
+  const el = clockSearchControls();
+  const state = { unsortedTag: "Raiders", clockFriendQuery: "" };
+  const render = runInNewContext(
+    APP_JS.match(/function matchesUnsortedFilter[\s\S]*?(?=function refreshUnsorted)/)[0] + "\nrenderUnsorted",
+    { state, el, document: { createElement: el.createElement }, createFriendPill: f => f, UNSORTED_VISIBLE_FRIENDS: 12 },
+  );
+  const friends = [{ name: "Ash", zoneId: "", tag: "Raiders" }, { name: "Oak", zoneId: "", tag: "Pals" }];
+  render(friends);
+  for (const remaining of [friends.slice(1), []]) {
+    el.unsortedZoneSelect.value = "utc";
+    el.unsortedMove.disabled = false;
+    render(remaining);
+    assert.equal(state.unsortedTag, "");
+    assert.equal(el.unsortedZoneSelect.value, "");
+    assert.ok(el.unsortedMove.disabled);
+    assert.equal(el.clockUnsorted.hidden, !remaining.length);
+  }
+});
+
 test("Friend dialog assigns and unsorts a tagged friend without ever pinning a blank zone", () => {
   const tagged = { name: "Maple", zoneId: "", tag: "Guild: Delulu" };
   const state = { clockIds: ["utc"], clockFriends: [tagged] };
@@ -3215,7 +3287,7 @@ test("Friend dialog assigns and unsorts a tagged friend without ever pinning a b
     "({ open: openFriendDialog, submit: submitFriend, update: updateFriendDialog })",
   ].join("\n"), {
     ...clockFixture(), state, el, STORAGE_KEYS: {}, setClassicRankWorld() {}, renderWorldClocks() {},
-    saveClockIds() {}, safeStorageSet() {},
+    saveClockIds() {}, safeStorageSet() {}, buddyImporter: { refreshFriends() {} },
   });
   open("us-west");
   assert.equal(el.friendZone.value, "us-west");
@@ -3234,6 +3306,45 @@ test("Friend dialog assigns and unsorts a tagged friend without ever pinning a b
   assert.deepEqual([...state.clockIds], ["utc", "nz"]);
   state.clockIds = Array(10).fill("utc");
   update();
+  assert.match(el.friendZoneNote.textContent, /Saved in Unsorted/);
+});
+
+test("Storage updates follow the saved zone in an open dialog until the player chooses one", () => {
+  const state = { clockIds: ["utc"], clockFriends: [{ name: "Maple", zoneId: "" }], classicRankWorld: "windia" };
+  const { createElement } = clockSearchControls();
+  const el = {
+    friendName: { ...createElement(), setCustomValidity() {}, select() {} },
+    friendZone: createElement(), friendWorld: {}, friendTitle: {}, friendZoneNote: {},
+    friendDialog: { showModal() { this.open = true; } }, friendForm: createElement(), friendCancel: createElement(),
+  };
+  let zoneId;
+  const { open, sync } = runInNewContext([
+    APP_JS.match(/function findClockFriend[\s\S]*?(?=function setClassicRankWorld)/)[0],
+    APP_JS.match(/function initFriendDialog[\s\S]*?\n\}/)[0],
+    APP_JS.match(/function syncClockStorage[\s\S]*?\n\}/)[0],
+    "initFriendDialog(); ({ open: openFriendDialog, sync: syncClockStorage })",
+  ].join("\n"), {
+    ...clockFixture(), state, el, STORAGE_KEYS: { clockFriends: "friends" }, submitFriend() {}, refreshClockFriends() {},
+    normalizeClassicRankWorld: () => "windia", safeStorageGet() {}, loadClockIds: () => ["utc"],
+    loadClockFriends: () => [{ name: "Maple", zoneId }],
+  });
+  open("", "maple");
+  zoneId = "utc";
+  sync({ key: "friends" });
+  assert.equal(el.friendZone.value, "utc");
+  el.friendZone.value = "nz";
+  el.friendZone.change();
+  zoneId = "";
+  sync({ key: "friends" });
+  assert.equal(el.friendZone.value, "nz");
+  open("utc", "Maple");
+  assert.equal(el.friendZone.value, "");
+  zoneId = "us-west";
+  sync({ key: "friends" });
+  assert.equal(el.friendZone.value, "us-west");
+  zoneId = "";
+  sync({ key: "friends" });
+  assert.equal(el.friendZone.value, "");
   assert.match(el.friendZoneNote.textContent, /Saved in Unsorted/);
 });
 
@@ -3266,6 +3377,49 @@ test("World Clock renders saved order, preserves mounted rows and defers ticks d
   state.draggedClock = null;
   render();
   assert.deepEqual(children.map(row => row.dataset.zoneId), state.clockIds);
+});
+
+test("Clock drop and cancelled drag each flush the latest pending friend refresh exactly once", () => {
+  const events = {}, renders = [];
+  const children = ["utc", "nz"].map(zoneId => ({
+    dataset: { zoneId }, classList: { toggle() {}, remove() {}, contains: () => true },
+    querySelector: () => ({ setAttribute() {} }), contains: () => true,
+    getBoundingClientRect: () => ({ top: 0, height: 40 }),
+  }));
+  const clockGrid = {
+    children, dataset: {}, addEventListener(type, listener) { events[type] = listener; },
+    querySelector: selector => children.find(row => selector === `[data-zone-id="${row.dataset.zoneId}"]`),
+    insertBefore(row, current) {
+      children.splice(children.indexOf(row), 1);
+      children.splice(children.indexOf(current), 0, row);
+    },
+  };
+  const state = { clockIds: ["utc", "nz"], clockFriends: [] };
+  const render = runInNewContext([
+    APP_JS.match(/function getClockView[\s\S]*?(?=function renderClockPicker)/)[0],
+    APP_JS.match(/function setClockIds[\s\S]*?(?=function scheduleWorldClockTick)/)[0],
+    "initClockReorder(); renderWorldClocks",
+  ].join("\n"), {
+    ...clockFixture(), state, el: { ...clockSearchControls(), clockGrid, clockLocalTime: {}, clockLocalZone: {}, clockFormats: [] },
+    renderClockFriends: (_, friends) => renders.push(friends), updateFriendHover() {}, saveClockIds() {},
+  });
+  for (const drop of [false, true]) {
+    state.draggedClock = children[0];
+    render({ refreshFriends: true });
+    state.clockFriends = [{ name: "Maple", zoneId: drop ? "utc" : "" }];
+    render({ refreshFriends: true });
+    render();
+    assert.equal(renders.length, 0);
+    if (drop) {
+      const event = { target: { closest: () => children[1] }, preventDefault() {}, dataTransfer: {}, clientY: 32 };
+      events.dragover(event);
+      events.drop(event);
+    }
+    events.dragend();
+    render();
+    assert.equal(state.draggedClock, null);
+    assert.deepEqual(renders.splice(0), [state.clockFriends]);
+  }
 });
 
 test("World Clock picker guards the last clock and the ten-clock limit", () => {
@@ -3301,6 +3455,22 @@ test("World Clock friends migrate, clean IGNs and move duplicates with the lates
   for (const invalid of ["not JSON", null, {}]) {
     assert.equal(clockFixture(invalid).loadClockFriends().length, 0);
   }
+});
+
+test("Blank and unknown duplicate storage rows retain valid assignments and nonempty tags", () => {
+  const clock = clockFixture([
+    { name: "Oak", zoneId: "sg", tag: "Pals" },
+    { name: "OAK", zoneId: "", tag: "  " },
+    { name: "Ash", zoneId: "utc", tag: "Old" },
+    { name: "ash", zoneId: "retired", tag: "Guild: Sprouts" },
+    { name: "Leaf", zoneId: "us-west", tag: "Raiders" },
+    { name: "leaf", zoneId: "unknown" },
+  ]);
+  assert.deepEqual(Array.from(clock.loadClockFriends(), friend => ({ ...friend })), [
+    { name: "OAK", zoneId: "sea-east", tag: "Pals" },
+    { name: "ash", zoneId: "utc", tag: "Guild: Sprouts" },
+    { name: "leaf", zoneId: "us-west", tag: "Raiders" },
+  ]);
 });
 
 test("World Clock friends limit name length and allow moves even at capacity", () => {
