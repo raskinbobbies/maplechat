@@ -1214,6 +1214,91 @@ test("World Clock migrates, deduplicates and caps saved country selections", () 
   assert.deepEqual([...clockFixture([...ids, "de"]).loadClockIds()], ids);
 });
 
+test("World Clock moves a single zone before or after its target without mutating the saved list", () => {
+  const move = runInNewContext(APP_JS.match(/function reorderClockIds[\s\S]*?\n\}/)[0] + "\nreorderClockIds");
+  const ids = Object.freeze(["us-west", "utc", "sea-east", "kr-jp"]);
+  assert.deepEqual(move(ids, "us-west", "sea-east", false), ["utc", "us-west", "sea-east", "kr-jp"]);
+  assert.deepEqual(move(ids, "us-west", "kr-jp", true), ["utc", "sea-east", "kr-jp", "us-west"]);
+  assert.deepEqual(move(ids, "kr-jp", "us-west", false), ["kr-jp", "us-west", "utc", "sea-east"]);
+  assert.deepEqual(move(ids, "kr-jp", "utc", true), ["us-west", "utc", "kr-jp", "sea-east"]);
+  for (const after of [true, false]) {
+    for (const from of [...ids, "missing"]) {
+      for (const to of [...ids, "missing"]) {
+        const next = move(ids, from, to, after);
+        assert.deepEqual([...next].sort(), [...ids].sort());
+        if (from === to || from === "missing" || to === "missing") assert.deepEqual(next, ids);
+      }
+    }
+  }
+  assert.deepEqual(move(ids, "us-west", "utc", false), ids);
+  assert.deepEqual(move([], "utc", "us-west", true), []);
+});
+
+test("World Clock grips ignore text and shortcuts and keep nearly full-width drops vertical", () => {
+  const events = {};
+  const state = { draggedClock: null };
+  const clockGrid = { clientWidth: 338, addEventListener(type, handler) { events[type] = handler; } };
+  let frame;
+  runInNewContext(APP_JS.match(/function initClockReorder[\s\S]*?\n\}/)[0] + "\ninitClockReorder()", {
+    state, el: { clockGrid }, hideFriendHover() {}, requestAnimationFrame(fn) { frame = fn; },
+  });
+  const source = {
+    dataset: { zoneId: "utc" }, getBoundingClientRect: () => ({ left: 10, top: 20 }),
+    classList: { add(name) { assert.equal(name, "dragging"); } },
+  };
+  const grip = { matches: () => true, closest: () => source };
+  for (const modifier of ["altKey", "ctrlKey", "metaKey", "shiftKey"]) {
+    events.keydown({ target: grip, key: "ArrowLeft", [modifier]: true, preventDefault: assert.fail });
+  }
+  const text = { nodeType: 3 };
+  const dataTransfer = { setData() {}, setDragImage(...args) { this.preview = args; } };
+  events.dragstart({ target: text, dataTransfer });
+  assert.equal(state.draggedClock, null);
+  events.dragstart({ target: grip, dataTransfer, clientX: 22, clientY: 35 });
+  assert.deepEqual(dataTransfer.preview, [source, 12, 15]);
+  frame();
+  events.dragover({ target: text });
+  const classes = {};
+  const row = {
+    offsetWidth: 337, getBoundingClientRect: () => ({ top: 0, left: 0, width: 337, height: 100 }),
+    classList: { toggle(name, active) { classes[name] = active; } },
+  };
+  events.dragover({ target: { closest: () => row }, dataTransfer, clientX: 5, clientY: 90, preventDefault() {} });
+  assert.equal(classes["drag-horizontal"], false);
+  assert.equal(classes["drag-over-after"], true);
+});
+
+test("World Clock renders saved order, preserves mounted rows and defers ticks during drag", () => {
+  const children = ["us-west", "utc", "kr-jp"].map(zoneId => ({
+    dataset: { zoneId }, classList: { toggle() {} }, querySelector: () => ({ setAttribute() {} }),
+  }));
+  const original = children.slice();
+  const clockGrid = {
+    children, dataset: {},
+    querySelector: selector => children.find(row => selector === `[data-zone-id="${row.dataset.zoneId}"]`),
+    insertBefore(row, current) {
+      children.splice(children.indexOf(row), 1);
+      children.splice(children.indexOf(current), 0, row);
+    },
+  };
+  const state = { clockIds: ["kr-jp", "us-west", "utc"] };
+  const render = runInNewContext(APP_JS.match(/function renderWorldClocks[\s\S]*?\n\}/)[0] + "\nrenderWorldClocks", {
+    ...clockFixture(), state, updateFriendHover() {},
+    el: { clockGrid, clockLocalTime: {}, clockLocalZone: {}, clockFormats: [] },
+  });
+  render();
+  render();
+  assert.deepEqual(children.map(row => row.dataset.zoneId), state.clockIds);
+  assert.equal(children[0], original[2]);
+  state.draggedClock = children[0];
+  state.clockIds = ["utc", "kr-jp", "us-west"];
+  render();
+  assert.equal(children[0], original[2]);
+  state.draggedClock = null;
+  render();
+  assert.deepEqual(children.map(row => row.dataset.zoneId), state.clockIds);
+});
+
 test("World Clock picker guards the last clock and the ten-clock limit", () => {
   const state = { clockIds: clockFixture(["us-alaska"]).loadClockIds() };
   const limit = runInNewContext(APP_JS.match(/function clockLimit[\s\S]*?\n\}/)[0] + "\nclockLimit", { state, MAX_CLOCK_ZONES: 10 });

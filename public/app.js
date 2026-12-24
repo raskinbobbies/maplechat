@@ -158,6 +158,7 @@ const state = {
   replyAbortController: null,
   replyHistory: loadReplyHistory(),
   clockIds: loadClockIds(),
+  draggedClock: null,
   clockFriends: loadClockFriends(),
   expandedClockZones: new Set(),
   classicRankWorld: normalizeClassicRankWorld(safeStorageGet(STORAGE_KEYS.classicRankWorld)),
@@ -3411,7 +3412,7 @@ function renderClockFriends(onlyRow) {
 }
 
 function renderWorldClocks() {
-  if (!el.clockGrid) return;
+  if (!el.clockGrid || state.draggedClock) return;
   const now = new Date();
   const local = getZoneClockParts(now);
   el.clockLocalTime.textContent = local.time;
@@ -3421,17 +3422,15 @@ function renderWorldClocks() {
     btn.setAttribute("aria-pressed", String(btn.dataset.clockFormat === format));
   }
 
-  // Stable sort keeps catalog order for equal offsets, including UK and UTC in winter.
   const customizing = el.clockCustomizeModal?.open;
   const clocks = WORLD_CLOCK_ZONES.filter((z) => customizing || state.clockIds.includes(z.id))
-    .map((z) => ({ ...z, ...getZoneClockParts(now, z.tz) }))
-    .sort((a, b) => a.offset - b.offset);
+    .map((z) => ({ ...z, ...getZoneClockParts(now, z.tz) }));
   for (const clock of clocks) {
     const hours = (clock.offset - local.offset) / 60;
     clock.relative = hours ? `${hours > 0 ? "+" : ""}${hours}h` : "Same";
   }
   if (customizing) renderClockPicker(clocks, now);
-  const selected = customizing ? clocks.filter((clock) => state.clockIds.includes(clock.id)) : clocks;
+  const selected = state.clockIds.map(id => clocks.find(clock => clock.id === id));
   // Keep interactive elements mounted on minute ticks and visibility changes.
   for (const row of [...el.clockGrid.children]) {
     if (!state.clockIds.includes(row.dataset.zoneId)) row.remove();
@@ -3449,9 +3448,13 @@ function renderWorldClocks() {
       added = true;
     }
     const current = el.clockGrid.children[index];
-    if (chip !== current && (!chip.isConnected || !el.clockGrid.contains(document.activeElement))) {
-      el.clockGrid.insertBefore(chip, current ?? null);
+    if (chip !== current) {
+      // Preserve focus and running sprite animations when the browser supports atomic moves.
+      if (chip.isConnected && el.clockGrid.moveBefore) el.clockGrid.moveBefore(chip, current ?? null);
+      else el.clockGrid.insertBefore(chip, current ?? null);
     }
+    chip.querySelector(".clock-drag-handle").setAttribute("aria-label",
+      `Reorder ${clock.label}, position ${index + 1} of ${selected.length}. Use arrow keys to move.`);
     chip.classList.toggle("same", clock.offset === local.offset);
     chip.classList.toggle("night", !clock.isDay);
     chip.title = `${clock.label} · ${clock.fullName} (${clock.tag}) · ${clock.cities} · ${clock.isDay ? "Daytime" : "Nighttime"}`;
@@ -3469,7 +3472,6 @@ function renderWorldClocks() {
 
 function renderClockPicker(clocks, now) {
   el.clockCount.textContent = `${state.clockIds.length} / ${MAX_CLOCK_ZONES} selected`;
-  let index = 0;
   for (const clock of clocks) {
     const controls = clockControls.get(clock.id);
     controls.clock = clock;
@@ -3492,7 +3494,10 @@ function renderClockPicker(clocks, now) {
     controls.time.textContent = clock.time;
     controls.remove.disabled = Boolean(limit);
     chip.title = limit || pin.title;
-    const current = el.clockSelection.children[index++];
+  }
+  for (const [index, id] of state.clockIds.entries()) {
+    const { chip } = clockControls.get(id);
+    const current = el.clockSelection.children[index];
     if (chip !== current) el.clockSelection.insertBefore(chip, current ?? null);
   }
   inspectClock(inspectedClock);
@@ -3606,6 +3611,90 @@ function setClockIds(ids) {
   state.clockIds = ids;
   saveClockIds();
   renderWorldClocks();
+}
+
+function reorderClockIds(ids, fromId, toId, placeAfter) {
+  if (fromId === toId || !ids.includes(fromId) || !ids.includes(toId)) return ids;
+  const next = ids.slice();
+  next.splice(next.indexOf(fromId), 1);
+  next.splice(next.indexOf(toId) + (placeAfter ? 1 : 0), 0, fromId);
+  return next;
+}
+
+function initClockReorder() {
+  const grid = el.clockGrid;
+  let target;
+  function clearTarget() {
+    target?.classList.remove("drag-over-before", "drag-over-after", "drag-horizontal");
+    target = null;
+  }
+  function finishDrag() {
+    clearTarget();
+    state.draggedClock.classList.remove("dragging");
+    state.draggedClock = null;
+  }
+
+  grid.addEventListener("dragstart", event => {
+    if (!event.target?.matches?.(".clock-drag-handle") || !event.dataTransfer) return;
+    hideFriendHover();
+    const chip = event.target.closest(".clock-chip");
+    const rect = chip.getBoundingClientRect();
+    state.draggedClock = chip;
+    event.dataTransfer.effectAllowed = "move";
+    event.dataTransfer.setData("text/plain", chip.dataset.zoneId);
+    event.dataTransfer.setDragImage?.(chip, event.clientX - rect.left, event.clientY - rect.top);
+    // Let the browser capture the undimmed card before fading the source.
+    requestAnimationFrame(() => {
+      if (state.draggedClock === chip) chip.classList.add("dragging");
+    });
+  });
+  grid.addEventListener("dragover", event => {
+    if (!state.draggedClock) return;
+    const chip = event.target?.closest?.(".clock-chip");
+    if (target !== chip) clearTarget();
+    if (!chip || chip === state.draggedClock) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "move";
+    target = chip;
+    const rect = chip.getBoundingClientRect();
+    // Full-width rows can round a pixel narrower than the grid at fractional zoom.
+    const horizontal = chip.offsetWidth < grid.clientWidth * 0.9;
+    const after = horizontal ? event.clientX >= rect.left + rect.width / 2
+      : event.clientY >= rect.top + rect.height / 2;
+    chip.classList.toggle("drag-horizontal", horizontal);
+    chip.classList.toggle("drag-over-before", !after);
+    chip.classList.toggle("drag-over-after", after);
+  });
+  grid.addEventListener("dragleave", event => {
+    if (!grid.contains(event.relatedTarget)) clearTarget();
+  });
+  grid.addEventListener("drop", event => {
+    if (!state.draggedClock || !target || !target.contains(event.target)) return;
+    event.preventDefault();
+    const ids = reorderClockIds(state.clockIds, state.draggedClock.dataset.zoneId,
+      target.dataset.zoneId, target.classList.contains("drag-over-after"));
+    finishDrag();
+    setClockIds(ids);
+  });
+  grid.addEventListener("dragend", () => {
+    if (!state.draggedClock) return;
+    finishDrag();
+    renderWorldClocks(); // Catch up on a minute tick if the drag was cancelled.
+  });
+  grid.addEventListener("keydown", event => {
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    if (state.draggedClock || !event.target?.matches?.(".clock-drag-handle")) return;
+    const step = { ArrowUp: -1, ArrowLeft: -1, ArrowDown: 1, ArrowRight: 1 }[event.key];
+    if (!step) return;
+    event.preventDefault();
+    const id = event.target.closest(".clock-chip").dataset.zoneId;
+    const ids = state.clockIds;
+    const neighbor = ids[ids.indexOf(id) + step];
+    if (!neighbor) return;
+    setClockIds(reorderClockIds(ids, id, neighbor, step > 0));
+    event.target.focus();
+    event.target.scrollIntoView({ block: "nearest" });
+  });
 }
 
 function scheduleWorldClockTick() {
@@ -4041,6 +4130,7 @@ function syncClockStorage({ key }) {
 
 function initWorldClock() {
   if (!el.clockGrid) return;
+  initClockReorder();
   window.addEventListener("storage", syncClockStorage);
   el.clockSpritesToggle.checked = state.classicRankSprites;
   el.clockSpritesToggle.addEventListener("change", () => {
