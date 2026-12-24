@@ -1081,6 +1081,7 @@ body:not(.pip-mode) .ms-chat-shell:not([data-chat-theme="classic"]) .ms-empty {
 /* Keep the landmark in frame when a narrow log crops the sides. */
 @media (max-width: 680px) {
   .ms-chat-box { background-position: 73% bottom; }
+  body:not(.pip-mode) .ms-chat-shell:not([data-chat-theme="classic"]) .ms-empty { max-width: min(88%, 390px); }
   .ms-empty-cta { white-space: normal; }
 }
 

@@ -424,6 +424,58 @@ test("Screenshot strip skips empty messages and wraps originals and indented tra
   assert.equal(rows.at(-1).line, "ty");
 });
 
+test("Copy PNG starts clipboard access before encoding completes and Save stays disabled during export", async () => {
+  let finish, clipboardData;
+  const save = {};
+  const exportPng = runInNewContext(APP_JS.match(/async function exportPng[\s\S]*?\n  \}/)[0] + "\nexportPng", {
+    generation: 1, modal: { open: true }, save, copy: {}, strip: {}, translate: {}, messages: [],
+    canvas: { toBlob(callback) { finish = callback; } },
+    ClipboardItem: class { constructor(data) { this.data = data; } },
+    navigator: { clipboard: { write([item]) { return clipboardData = item.data["image/png"]; } } },
+    report() {},
+  });
+  const pending = exportPng(true);
+  assert.equal(typeof clipboardData.then, "function");
+  assert.ok(save.disabled);
+  const blob = new Blob(["test"], { type: "image/png" });
+  finish(blob);
+  await pending;
+  assert.equal(await clipboardData, blob);
+  assert.equal(save.disabled, false);
+  const saving = exportPng(false);
+  assert.ok(save.disabled);
+  finish(null);
+  await saving;
+  assert.equal(save.disabled, false);
+});
+
+test("Settings closes active dialogs and changes only its own drawer panes", () => {
+  const pane = id => ({ id, classList: { toggle(_, value) { this.hidden = value; } } });
+  const panes = [pane("pane-general"), pane("pane-apikey")];
+  const dialogs = ["screenshotModal", "privacyModal", "buddyImportModal", "clockCustomizeModal", "friendDialog"]
+    .map(id => ({ id, body: pane(id), open: true, close() { this.open = false; } }));
+  const settingsDrawer = {
+    showModal() {
+      assert.ok(dialogs.every(dialog => !dialog.open));
+      this.open = true;
+    },
+    querySelectorAll: selector => selector === ".drawer-pane" ? panes : [],
+  };
+  const document = { querySelectorAll(selector) {
+    if (selector === ".drawer-pane") return [...panes, ...dialogs.map(dialog => dialog.body)];
+    assert.equal(selector, "dialog[open]");
+    return dialogs;
+  } };
+  const open = runInNewContext(APP_JS.match(/function openSettingsTab[\s\S]*?\n\}/)[0] + "\nopenSettingsTab", {
+    document, el: { settingsDrawer, drawerBtn: { setAttribute() {} } },
+  });
+  open("general");
+  assert.deepEqual(panes.map(p => p.classList.hidden), [false, true]);
+  open("apikey");
+  assert.deepEqual(panes.map(p => p.classList.hidden), [true, false]);
+  for (const dialog of dialogs) assert.equal(dialog.body.classList.hidden, undefined, dialog.id);
+});
+
 test("Buddy List scans request only complete online and offline NAME rows with their group", async t => {
   const signal = new AbortController().signal;
   const args = { apiKey: "test", image: "data:image/png;base64," + "A".repeat(900_004), signal };
@@ -476,6 +528,10 @@ test("Guild scans separate the title from complete NAME rows and ignore ranks an
     buddies: [{ name: "Cipro", group: "" }, { name: "Aimie", group: "" }],
   });
   globalThis.fetch.mock.mockImplementation(makeMockGeminiFetch({
+    listType: "guild", title: "\udc00" + "A".repeat(30) + "🌱extra", buddies: [],
+  }));
+  assert.equal((await extractBuddyListFromImage(args)).title, "A".repeat(30));
+  globalThis.fetch.mock.mockImplementation(makeMockGeminiFetch({
     listType: "unknown", title: "Party", buddies: [{ n: "Leaf" }],
   }));
   assert.deepEqual(await extractBuddyListFromImage(args), { ok: true, listType: "unknown", title: "", buddies: [] });
@@ -497,14 +553,113 @@ test("Scroll recording waits for meaningful change, settling and cooldown, and l
   assert.equal(step(session, next, 450), "moving");
   session.previous = next;
   session.lastMotion = 450;
-  assert.equal(step(session, next, 1799), "wait");
-  assert.equal(step(session, next, 1800), "scan");
-  session.lastMotion = 2000;
-  assert.equal(step(session, next, 2699), "wait");
-  assert.equal(step(session, next, 2700), "scan");
-  assert.equal(stop({ pages: 14, empty: 2 }), "");
-  assert.match(stop({ pages: 15, empty: 0 }), /limit/);
-  assert.match(stop({ pages: 5, empty: 3 }), /No new/);
+  assert.equal(step(session, next, 3499), "wait");
+  assert.equal(step(session, next, 3500), "scan");
+  session.lastMotion = 4000;
+  assert.equal(step(session, next, 4699), "wait");
+  assert.equal(step(session, next, 4700), "scan");
+  session.lastScan = 10_000;
+  assert.equal(step(session, first, 99_999), "moving");
+  assert.equal(step(session, first, 100_000), "idle");
+  assert.equal(stop({ attempts: 14, empty: 2 }), "");
+  assert.match(stop({ attempts: 15, empty: 0 }), /limit/);
+  assert.match(stop({ attempts: 5, empty: 3 }), /No new/);
+});
+
+function importerFixture() {
+  const controls = new Map();
+  function element() {
+    return {
+      addEventListener(type, listener) { this[type] = listener; },
+      setAttribute() {}, classList: { toggle() {} }, replaceChildren() {},
+    };
+  }
+  function control(id) {
+    if (!controls.has(id)) controls.set(id, element());
+    return controls.get(id);
+  }
+  control("#buddyRow").content = {};
+  const modal = { ...element(), open: true, querySelector: control };
+  const video = { ...element(), videoWidth: 800 };
+  const state = { stream: {}, captureMode: "auto", scanCount: 0, clockFriends: [], spriteCache: new Map() };
+  const document = {
+    ...element(), getElementById: control,
+    createElement: () => ({ getContext: () => ({
+      drawImage() {}, getImageData: () => ({ data: new Uint8Array(160 * 90 * 4) }),
+    }) }),
+  };
+  const calls = [];
+  const clock = { now: 0 };
+  const importer = runInNewContext([
+    APP_JS.match(/function getClipboardImage[\s\S]*?(?=function initScreenshot)/)[0],
+    APP_JS.match(/function frameDiff[\s\S]*?(?=function initWorldClock)/)[0],
+    "initBuddyImporter()",
+  ].join("\n"), {
+    document, state, el: { video, buddyImportModal: modal }, AbortController, AbortSignal,
+    WORLD_CLOCK_ZONES: [], MAX_CLOCK_FRIENDS: 500, performance: { now: () => clock.now },
+    setInterval(fn) { clock.tick = fn; }, clearInterval() { clock.tick = null; },
+    createImageBitmap: async file => ({ file, close() {} }), encodeScreenshot: source => source.file ?? source,
+    extractBuddyListFromImage: args => new Promise(resolve => calls.push({ ...args, resolve })),
+    recordDailyUsage: () => state.scanCount, updateQuotaUI: count => { state.displayed = count; },
+  });
+  importer.syncCapture();
+  return { importer, modal, video, state, document, clock, calls, control,
+    scan: control("#buddyScanBtn"), record: control("#buddyRecordBtn") };
+}
+
+test("Paused importer accepts pasted images and never falls back to a window on repeat scans", async () => {
+  const { importer, state, document, control, calls, scan, record, modal } = importerFixture();
+  state.captureMode = "paused";
+  importer.syncCapture();
+  assert.ok(scan.disabled && record.hidden && !control("#buddyPaused").hidden);
+  const file = { type: "image/png" };
+  document.paste({ preventDefault() {}, clipboardData: { items: [{ ...file, kind: "file", getAsFile: () => file }] } });
+  for (let i = 0; i < 2; i++) {
+    assert.equal(scan.textContent, "Scan uploaded image");
+    assert.ok(!scan.disabled && record.disabled);
+    const pending = scan.click();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(calls[i].image, file);
+    calls[i].resolve({ ok: true, buddies: [] });
+    await pending;
+    state.captureMode = "live";
+    importer.syncCapture();
+  }
+  assert.equal(state.displayed, 2);
+  control("#buddyDiscard").click();
+  assert.ok(!record.disabled && !record.hidden);
+  state.clockFriends.push({ name: "Maple" });
+  state.spriteCache.set("windia:maple", {}).set("windia:preview", {});
+  modal.close();
+  assert.deepEqual([...state.spriteCache.keys()], ["windia:maple"]);
+});
+
+test("Recording waits for chat, honors RPM backoff, supports manual scans and aborts on pause", async () => {
+  const { importer, state, clock, calls, scan, record, video } = importerFixture();
+  state.inFlight = true;
+  record.click();
+  assert.equal(calls.length, 0);
+  state.inFlight = false;
+  clock.tick();
+  assert.equal(calls[0].image, video);
+  clock.now = 2000;
+  calls[0].resolve({ ok: false, code: "GEMINI_RATE_LIMITED_RPM", retryAfterMs: 6000 });
+  await new Promise(resolve => setImmediate(resolve));
+  clock.now = 7999;
+  clock.tick();
+  scan.click();
+  assert.equal(calls.length, 1);
+  clock.now++;
+  clock.tick();
+  calls[1].resolve({ ok: true, buddies: [] });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.ok(importer.isRecording() && !scan.disabled);
+  scan.click();
+  state.captureMode = "paused";
+  importer.syncCapture();
+  assert.ok(calls[2].signal.aborted);
+  assert.equal(clock.tick, null);
+  assert.ok(!importer.isRecording() && scan.disabled && record.hidden);
 });
 
 test("Buddy List scans reject invalid inputs and report key and quota errors", async t => {
@@ -1028,6 +1183,32 @@ test("ClassicRank avatars default to on and respect saved preferences", () => {
   }
 });
 
+test("Cross-tab clock changes clear opted-out sprites and refresh the importer without writing back", () => {
+  const state = { classicRankSprites: true, spriteCache: new Map([["windia:maple", {}]]) };
+  const el = { clockSpritesToggle: {}, clockWorlds: [], friendWorld: {}, friendDialog: {} };
+  const renders = [];
+  const storage = runInNewContext([
+    APP_JS.match(/const STORAGE_KEYS = [\s\S]*?\n\};/)[0],
+    APP_JS.match(/function normalizeClassicRankWorld[\s\S]*?\n\}/)[0],
+    APP_JS.match(/function setClassicRankWorld[\s\S]*?\n\}/)[0],
+    APP_JS.match(/function refreshClockFriends[\s\S]*?(?=function initWorldClock)/)[0],
+    "syncClockStorage",
+  ].join("\n"), {
+    state, el,
+    safeStorageGet: key => key.includes("sprites") ? "0" : key.includes("world") ? "zenith" : "1",
+    loadClockFriends: () => [{ name: "Maple", zoneId: "utc" }], loadClockIds: () => ["utc"],
+    renderWorldClocks: () => renders.push("clocks"), renderClockFriends: () => renders.push("friends"),
+    buddyImporter: { refreshFriends: () => renders.push("importer") },
+  });
+  storage({ key: "mc_translator_classicrank_sprites_v1" });
+  assert.equal(state.spriteCache.size, 0);
+  assert.equal(el.clockSpritesToggle.checked, false);
+  assert.equal(el.friendWorld.value, "zenith");
+  assert.equal(state.clock24h, true);
+  assert.equal(state.clockFriends[0].zoneId, state.clockIds[0]);
+  assert.deepEqual(renders, ["clocks", "friends", "importer"]);
+});
+
 test("World Clock skips disabled avatars and reuses sprites across ticks, edits and eight-friend collapse", () => {
   const images = [];
   const draws = [];
@@ -1040,6 +1221,7 @@ test("World Clock skips disabled avatars and reuses sprites across ticks, edits 
   function element() {
     return {
       dataset: {}, children: [],
+      get firstChild() { return this.children[0]; },
       classList: { add() {}, toggle() {} },
       setAttribute() {}, addEventListener(type, handler) { this[type] = handler; },
       focus() { this.focused = true; },
@@ -1094,7 +1276,10 @@ test("World Clock skips disabled avatars and reuses sprites across ticks, edits 
   assert.equal(images[0].decoding, "async");
   Object.assign(images[0], { naturalWidth: 144, naturalHeight: 192 });
   images[0].onload();
-  const canvas = state.spriteCache.get("windia:maple").detail.children[0];
+  assert.equal(draws.length, 0);
+  const sprite = state.spriteCache.get("windia:maple");
+  const canvas = sprite.getDetail().children[0];
+  assert.equal(sprite.getDetail().children[0], canvas);
   assert.deepEqual([canvas.width, canvas.height], [144, 192]);
   assert.deepEqual(draws, [[images[0], 0, 0]]);
   const mounted = tiles[0];
@@ -1135,6 +1320,14 @@ test("World Clock skips disabled avatars and reuses sprites across ticks, edits 
   assert.equal(tiles.length, 9);
   assert.ok(tiles[8].focused);
   assert.equal(requests.length, 12);
+  tiles[8].click();
+  assert.ok(state.expandedClockZones.has("utc"));
+  state.clockFriends.length = 8;
+  render();
+  assert.equal(state.expandedClockZones.has("utc"), false);
+  state.clockFriends.push({ name: "Oak", zoneId: "utc" });
+  render();
+  assert.equal(tiles[8].textContent, "+1 more");
 });
 
 test("ClassicRank avatars encode one character segment and restrict the world", () => {

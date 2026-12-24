@@ -806,15 +806,16 @@ function closeSettings() {
 
 function openSettingsTab(tabName) {
   if (!el.settingsDrawer.open) {
+    for (const dialog of document.querySelectorAll("dialog[open]")) dialog.close();
     el.settingsDrawer.showModal();
   }
   el.drawerBtn.setAttribute("aria-expanded", "true");
-  document.querySelectorAll(".drawer-tab").forEach((btn) => {
+  el.settingsDrawer.querySelectorAll(".drawer-tab").forEach((btn) => {
     const active = btn.dataset.dtab === tabName;
     btn.classList.toggle("active", active);
     btn.setAttribute("aria-selected", String(active));
   });
-  document.querySelectorAll(".drawer-pane").forEach((pane) => {
+  el.settingsDrawer.querySelectorAll(".drawer-pane").forEach((pane) => {
     pane.classList.toggle("hidden", pane.id !== `pane-${tabName}`);
   });
   if (tabName === "crop") {
@@ -978,7 +979,7 @@ function stopCapture() {
   }
   state.streamOwnerWin = null;
   el.video.srcObject = null;
-  syncBuddyCapture();
+  buddyImporter.syncCapture();
   clearLivePreview();
   updateControlsUI();
 }
@@ -987,12 +988,14 @@ function setCaptureMode(mode) {
   if (!state.stream) {
     state.captureMode = "paused";
     state.live = false;
+    buddyImporter.syncCapture();
     updateControlsUI();
     return;
   }
   const next = mode === "paused" || mode === "auto" ? mode : "live";
   state.captureMode = next;
   state.live = next === "auto";
+  buddyImporter.syncCapture();
   state.retrying = false;
   if (state.timerId) {
     clearInterval(state.timerId);
@@ -1393,6 +1396,17 @@ function encodeScreenshot(frame) {
   return encodeCrispImage(input);
 }
 
+function getClipboardImage(event) {
+  const data = event.clipboardData;
+  return [...(data?.files ?? [])].find(file => file.type.startsWith("image/"))
+    ?? [...(data?.items ?? [])].find(item => item.kind === "file" && item.type.startsWith("image/"))?.getAsFile();
+}
+
+function recordImageScan() {
+  state.scanCount++;
+  updateQuotaUI(recordDailyUsage("scan"));
+}
+
 function initScreenshot() {
   const modal = el.screenshotModal;
   const canvas = document.getElementById("screenshotCanvas");
@@ -1501,8 +1515,7 @@ function initScreenshot() {
         report(data.error + retry, true);
         return;
       }
-      state.scanCount++;
-      updateQuotaUI(recordDailyUsage("scan"));
+      recordImageScan();
       messages = data.messages;
       strip.checked = messages.length > 0;
       render();
@@ -1523,14 +1536,17 @@ function initScreenshot() {
 
   async function exportPng(toClipboard) {
     const gen = generation;
+    copy.disabled = save.disabled = strip.disabled = translate.disabled = true;
     try {
-      const blob = await new Promise(resolve => canvas.toBlob(resolve, "image/png"));
-      if (gen !== generation || !modal.open) return;
-      if (!blob) return report("Couldn’t encode this PNG. Try a smaller image.", true);
+      const blobPromise = new Promise(resolve => canvas.toBlob(resolve, "image/png"));
       if (toClipboard) {
-        await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
+        // WebKit requires write() during the activating click, before encoding finishes.
+        await navigator.clipboard.write([new ClipboardItem({ "image/png": blobPromise })]);
         if (gen === generation) report("Copied PNG");
       } else {
+        const blob = await blobPromise;
+        if (gen !== generation || !modal.open) return;
+        if (!blob) return report("Couldn’t encode this PNG. Try a smaller image.", true);
         releaseDownload();
         const link = document.createElement("a");
         const now = new Date();
@@ -1546,6 +1562,11 @@ function initScreenshot() {
       }
     } catch {
       if (gen === generation) report(toClipboard ? "Image copy unavailable. Use Save PNG instead." : "Couldn’t save PNG.", true);
+    } finally {
+      if (gen === generation) {
+        translate.disabled = copy.disabled = save.disabled = false;
+        strip.disabled = !messages.length;
+      }
     }
   }
 
@@ -1554,9 +1575,6 @@ function initScreenshot() {
     loadImage();
   });
   modal.querySelector(".modal-close").addEventListener("click", () => modal.close());
-  modal.addEventListener("click", event => {
-    if (event.target === modal) modal.close();
-  });
   modal.addEventListener("close", reset);
   el.retakeScreenshot.addEventListener("click", () => loadImage());
   document.getElementById("chooseScreenshot").addEventListener("click", () => file.click());
@@ -1566,7 +1584,7 @@ function initScreenshot() {
   });
   document.addEventListener("paste", event => {
     if (!modal.open) return;
-    const image = Array.from(event.clipboardData.files).find(item => item.type.startsWith("image/"));
+    const image = getClipboardImage(event);
     if (!image) return;
     event.preventDefault();
     loadImage(image);
@@ -1620,6 +1638,7 @@ async function scanFrame({ force = false, allowUpdate = false, settled = false }
     }
   }
   if (!hasSource() || state.inFlight) return;
+  if (state.live && buddyImporter.isRecording()) return;
   if (state.stream && state.captureMode === "paused") return;
   if (!force && !state.live) return;
   if (!force && Date.now() - state.lastScanAt < MIN_LIVE_SCAN_GAP_MS) return;
@@ -2509,7 +2528,7 @@ el.drawerBtn.addEventListener("click", () => {
   if (isSettingsOpen()) {
     closeSettings();
   } else {
-    const activeTab = document.querySelector(".drawer-tab.active")?.dataset.dtab || "general";
+    const activeTab = el.settingsDrawer.querySelector(".drawer-tab.active")?.dataset.dtab || "general";
     openSettingsTab(activeTab);
   }
 });
@@ -2518,18 +2537,20 @@ el.closeSettingsBtn.addEventListener("click", closeSettings);
 el.settingsDrawer.addEventListener("close", () => {
   el.drawerBtn.setAttribute("aria-expanded", "false");
 });
-// Close popup when clicking the dimmed backdrop outside the dialog box
-el.settingsDrawer.addEventListener("click", (evt) => {
-  if (evt.target === el.settingsDrawer) closeSettings();
-});
+// Dragging a text selection onto the backdrop can also send a click to the dialog.
+for (const dialog of document.querySelectorAll("dialog")) {
+  let startedOutside = false;
+  dialog.addEventListener("pointerdown", event => { startedOutside = event.target === dialog; });
+  dialog.addEventListener("click", event => {
+    if (startedOutside && event.target === dialog) dialog.close();
+    startedOutside = false;
+  });
+}
 
 el.openPrivacyBtn.addEventListener("click", () => {
   if (!el.privacyModal.open) el.privacyModal.showModal();
 });
 el.closePrivacyBtn.addEventListener("click", () => el.privacyModal.close());
-el.privacyModal.addEventListener("click", (evt) => {
-  if (evt.target === el.privacyModal) el.privacyModal.close();
-});
 
 // First-visit intro banner (dismissible, remembered in localStorage)
 function initQuickGuide() {
@@ -2567,7 +2588,7 @@ el.keyStatusBadge.addEventListener("click", () => {
   el.apiKeyInput.focus();
 });
 
-document.querySelectorAll(".drawer-tab").forEach((btn) => {
+el.settingsDrawer.querySelectorAll(".drawer-tab").forEach((btn) => {
   btn.addEventListener("click", () => openSettingsTab(btn.dataset.dtab));
 });
 
@@ -3127,11 +3148,11 @@ function openFriendDialog(zoneId, name = "") {
   el.friendName.select();
 }
 
-function setClassicRankWorld(world) {
+function setClassicRankWorld(world, persist = true) {
   state.classicRankWorld = normalizeClassicRankWorld(world);
   el.friendWorld.value = state.classicRankWorld;
   for (const btn of el.clockWorlds) btn.setAttribute("aria-pressed", btn.dataset.clockWorld === state.classicRankWorld);
-  safeStorageSet(STORAGE_KEYS.classicRankWorld, state.classicRankWorld);
+  if (persist) safeStorageSet(STORAGE_KEYS.classicRankWorld, state.classicRankWorld);
 }
 
 function saveClockFriends(friends) {
@@ -3158,18 +3179,17 @@ function refreshSeenFriends() {
   }
 }
 
-// Each IGN belongs to one zone. Keep both views across edits, including
-// pending and failed loads, so a world switch never retries an old request.
+// Cache one image per world and IGN, including pending and failed loads.
 function getFriendSprite(name, world) {
   const key = `${world}:${name.toLowerCase()}`;
   if (state.spriteCache.has(key)) return state.spriteCache.get(key);
 
   const inline = document.createElement("span");
-  const detail = document.createElement("div");
-  inline.className = detail.className = "friend-sprite";
+  inline.className = "friend-sprite";
   inline.setAttribute("aria-hidden", "true");
   const image = new Image();
-  const sprite = { inline, detail, image };
+  let detail, fallback;
+  const sprite = { inline, image, getDetail };
   state.spriteCache.set(key, sprite);
   image.referrerPolicy = "no-referrer";
   image.decoding = "async";
@@ -3179,12 +3199,25 @@ function getFriendSprite(name, world) {
     initial.textContent = Array.from(name)[0].toUpperCase();
     initial.setAttribute("aria-hidden", "true");
     inline.replaceChildren(initial);
-    detail.replaceChildren(initial.cloneNode(true), "Avatar unavailable");
+    fallback = initial;
+    if (detail) drawDetail();
   }
   image.onerror = unavailable;
   image.onload = () => {
     if (!image.naturalWidth || !image.naturalHeight) return unavailable();
     inline.replaceChildren(image);
+    if (detail) drawDetail();
+  };
+  function getDetail() {
+    if (!detail) {
+      detail = document.createElement("div");
+      detail.className = "friend-sprite";
+      if (fallback || inline.firstChild === image) drawDetail();
+    }
+    return detail;
+  }
+  function drawDetail() {
+    if (fallback) return detail.replaceChildren(fallback.cloneNode(true), "Avatar unavailable");
     // A second <img> can re-request even an identical URL. Draw the loaded
     // pixels directly, without moving the standing character out of its tile.
     const canvas = document.createElement("canvas");
@@ -3197,7 +3230,7 @@ function getFriendSprite(name, world) {
     }
     context.drawImage(image, 0, 0);
     detail.replaceChildren(canvas);
-  };
+  }
   image.src = buildClassicRankAvatarUrl(name, world);
   return sprite;
 }
@@ -3248,7 +3281,7 @@ function showFriendHover(link, name, worldLabel) {
   info.append(ign, state.friendHover.localTime, attribution);
   const hint = document.createElement("small");
   hint.textContent = "Click to open ClassicRank profile";
-  card.replaceChildren(getFriendSprite(name, state.classicRankWorld).detail, info, hint);
+  card.replaceChildren(getFriendSprite(name, state.classicRankWorld).getDetail(), info, hint);
   card.classList.remove("hidden");
   link.setAttribute("aria-describedby", card.id);
   updateFriendHover();
@@ -3561,19 +3594,22 @@ function frameDiff(a, b) {
   return changed / a.length;
 }
 
-function recordingStopReason({ pages, empty }) {
-  if (pages >= 15) return "Page limit reached";
+const RECORDING_COOLDOWN_MS = 3500;
+
+function recordingStopReason({ attempts, empty }) {
+  if (attempts >= 15) return "Scan limit reached";
   if (empty >= 3) return "No new names on three pages";
   return "";
 }
 
 function decideAutoScrollStep({ scanned, previous, lastMotion, lastScan }, frame, now) {
+  if (now - lastScan >= 90_000) return "idle";
   if (!scanned) return "scan";
   const change = frameDiff(frame, scanned);
   // At 160×90, even a page of similar names can change just 40 pixels.
   const motionThreshold = Math.min(0.01, Math.max(0.001, change * 0.2));
   if (frameDiff(frame, previous) > motionThreshold) return "moving";
-  if (change >= 0.002 && now - lastMotion >= 700 && now - lastScan >= 1800) return "scan";
+  if (change >= 0.002 && now - lastMotion >= 700 && now - lastScan >= RECORDING_COOLDOWN_MS) return "scan";
   return "wait";
 }
 
@@ -3606,7 +3642,6 @@ function initBuddyImporter() {
   function report(message, error = false) {
     status.textContent = message;
     status.classList.toggle("error", error);
-    discard.hidden = !pendingFile || !!controller;
   }
 
   // Prefer an assigned row over an earlier unassigned duplicate after IGN edits.
@@ -3731,17 +3766,24 @@ function initBuddyImporter() {
     stopRecording();
     rows.clear();
     list.replaceChildren();
-    if (!controller) report(pendingFile ? "Image ready. Click Scan once." : "");
+    if (!controller) report(pendingFile ? "Image ready." : "");
     summarize();
   }
 
+  function canScanWindow() {
+    return state.stream && el.video.videoWidth > 0 && state.captureMode !== "paused";
+  }
+
   function syncControls() {
-    record.hidden = !(state.stream && el.video.videoWidth > 0);
-    record.disabled = !!controller && !recording;
+    const live = canScanWindow();
+    modal.querySelector("#buddyPaused").hidden = !state.stream || state.captureMode !== "paused" || !!pendingFile;
+    record.hidden = !live;
+    record.disabled = !!pendingFile || (!!controller && !recording);
     record.setAttribute("aria-pressed", String(!!recording));
     record.textContent = recording ? "Stop recording" : "Record while scrolling";
-    scan.disabled = !!controller || !!recording;
-    scan.setAttribute("aria-busy", String(!!controller && !recording));
+    scan.textContent = pendingFile ? "Scan uploaded image" : "Scan once";
+    scan.disabled = !!controller || (!pendingFile && !live);
+    scan.setAttribute("aria-busy", String(!!controller));
     upload.disabled = !!controller && !recording;
     discard.hidden = !pendingFile || !!controller;
   }
@@ -3758,13 +3800,24 @@ function initBuddyImporter() {
   }
 
   function syncCapture() {
-    if (!state.stream || !el.video.videoWidth) stopRecording("Sharing ended");
+    if (!canScanWindow() && !pendingFile) {
+      stopRecording(state.stream ? "Recording stopped" : "Sharing ended");
+      if (controller) {
+        controller.abort();
+        controller = null;
+        report("Window scan stopped.");
+        summarize();
+      }
+    }
     syncControls();
   }
 
-  function poll() {
-    if (!modal.open || !state.stream || !el.video.videoWidth) return stopRecording();
+  function poll(manual = false) {
+    if (!recording) return;
+    if (!modal.open || !canScanWindow()) return stopRecording();
     if (controller) return;
+    const now = performance.now();
+    if (now < recording.retryAt || state.inFlight) return;
     try {
       const { width, height } = sample;
       context.drawImage(el.video, 0, 0, width, height);
@@ -3773,11 +3826,12 @@ function initBuddyImporter() {
       for (let i = 0, j = 0; i < frame.length; i++, j += 4) {
         frame[i] = (data[j] + 2 * data[j + 1] + data[j + 2]) >> 2;
       }
-      const now = performance.now();
-      const step = decideAutoScrollStep(recording, frame, now);
+      const step = manual || recording.retryAt ? "scan" : decideAutoScrollStep(recording, frame, now);
+      if (step === "idle") return stopRecording("No scan for 90 seconds. Try Scan once if the map keeps moving");
       recording.previous = frame;
       if (step === "moving") recording.lastMotion = now;
       if (step === "scan") {
+        recording.retryAt = 0;
         recording.scanned = frame;
         recording.lastMotion = now;
         scanPage();
@@ -3788,10 +3842,7 @@ function initBuddyImporter() {
   }
 
   async function scanPage() {
-    if (controller) return;
-    if (!pendingFile && !(state.stream && el.video.videoWidth > 0)) {
-      return report("Connect a game window, upload or paste an image first.", true);
-    }
+    if (controller || !modal.open || (!pendingFile && !canScanWindow())) return;
     controller = new AbortController();
     const { signal } = controller;
     syncControls();
@@ -3802,18 +3853,25 @@ function initBuddyImporter() {
       if (pendingFile) bitmap = await createImageBitmap(pendingFile);
       if (signal.aborted || !modal.open) return;
       const image = encodeScreenshot(bitmap || el.video);
-      if (recording) recording.lastScan = performance.now();
+      if (recording) recording.attempts++;
       const result = await extractBuddyListFromImage({
         apiKey: state.customApiKey, image,
         signal: AbortSignal.any([signal, AbortSignal.timeout(20_000)]),
       });
       if (signal.aborted || !modal.open) return;
+      if (recording) recording.lastScan = performance.now();
       if (!result.ok) {
+        if (recording && result.code === "GEMINI_RATE_LIMITED_RPM" && result.retryAfterMs > 0) {
+          const reason = recordingStopReason(recording);
+          if (reason) return stopRecording(reason);
+          const wait = Math.max(RECORDING_COOLDOWN_MS, result.retryAfterMs);
+          recording.retryAt = recording.lastScan + wait;
+          return report(`Rate limited. Hold this page, retrying in ${Math.ceil(wait / 1000)}s.`);
+        }
         stopRecording();
         return report(result.error, true);
       }
-      updateQuotaUI(recordDailyUsage("scan"));
-      pendingFile = null;
+      recordImageScan();
       const seen = new Set([...rows].flatMap(row => [row.original, row.name.toLowerCase()]));
       const guild = result.listType === "guild" ? (result.title ? `Guild: ${result.title}` : "Guild") : "";
       const source = guild || (result.listType === "buddy" ? "Buddy" : "Unknown");
@@ -3852,28 +3910,25 @@ function initBuddyImporter() {
     stopRecording();
     if (controller) return;
     pendingFile = image;
-    report("Image ready. Click Scan once.");
+    syncControls();
+    report("Image ready.");
   }
-  discard.addEventListener("click", () => { pendingFile = null; report(""); });
-  scan.addEventListener("click", scanPage);
+  discard.addEventListener("click", () => { pendingFile = null; syncControls(); report(""); });
+  scan.addEventListener("click", () => recording ? poll(true) : scanPage());
   record.addEventListener("click", () => {
     if (recording) return stopRecording();
-    pendingFile = null;
-    recording = { pages: 0, empty: 0, timer: setInterval(poll, 450) };
+    if (pendingFile || controller || !canScanWindow()) return;
+    recording = { pages: 0, attempts: 0, empty: 0, retryAt: 0, lastScan: performance.now(), timer: setInterval(poll, 450) };
+    syncControls();
+    if (state.inFlight) report("Waiting for the current chat scan…");
     poll();
   });
   upload.addEventListener("click", () => { stopRecording(); file.click(); });
   file.addEventListener("change", () => { stage(file.files[0]); file.value = ""; });
   document.addEventListener("paste", event => {
     if (!modal.open) return;
-    const data = event.clipboardData;
-    const image = [...(data?.files ?? [])].find(file => file.type.startsWith("image/"))
-      ?? [...(data?.items ?? [])].find(item => item.kind === "file" && item.type.startsWith("image/"))?.getAsFile();
+    const image = getClipboardImage(event);
     if (image) { event.preventDefault(); stage(image); }
-  });
-  modal.addEventListener("click", event => {
-    if (event.target === modal) modal.close();
-    if (event.target.matches("[data-clock-world]")) rows.forEach(preview);
   });
   apply.addEventListener("click", () => {
     for (const row of uniqueRows().values()) if (!row.select.value) assign(row, bulk.value);
@@ -3888,6 +3943,10 @@ function initBuddyImporter() {
     pendingFile = controller = null;
     syncControls();
     clearRows();
+    const saved = new Set(state.clockFriends.map(friend => friend.name.toLowerCase()));
+    for (const key of state.spriteCache.keys()) {
+      if (!saved.has(key.slice(key.indexOf(":") + 1))) state.spriteCache.delete(key);
+    }
   });
   modal.querySelector("form").addEventListener("submit", event => {
     event.preventDefault();
@@ -3912,16 +3971,46 @@ function initBuddyImporter() {
     modal.showModal();
   });
   el.video.addEventListener("resize", syncCapture);
-  return syncCapture;
+  function refreshFriends() {
+    if (!modal.open) return;
+    modal.querySelector("#buddyPrivacy").hidden = !state.classicRankSprites;
+    rows.forEach(preview);
+    summarize();
+  }
+  return { syncCapture, refreshFriends, isRecording: () => !!recording };
+}
+
+function refreshClockFriends() {
+  el.clockSpritesToggle.checked = state.classicRankSprites;
+  if (!state.classicRankSprites) state.spriteCache.clear();
+  renderClockFriends();
+  buddyImporter.refreshFriends();
+}
+
+function syncClockStorage({ key }) {
+  const keys = STORAGE_KEYS;
+  const watched = [keys.clocks, keys.clock24h, keys.clockFriends, keys.classicRankWorld, keys.classicRankSprites];
+  if (key !== null && !watched.includes(key)) return;
+  // Read the latest avatar preference before any render can request a sprite.
+  state.classicRankSprites = safeStorageGet(keys.classicRankSprites, "1") !== "0";
+  const world = normalizeClassicRankWorld(safeStorageGet(keys.classicRankWorld));
+  if (world !== state.classicRankWorld) setClassicRankWorld(world, false);
+  state.clockFriends = loadClockFriends();
+  state.clockIds = loadClockIds();
+  state.clock24h = safeStorageGet(keys.clock24h, "0") === "1";
+  renderWorldClocks();
+  refreshClockFriends();
+  if (el.friendDialog.open) updateFriendDialog();
 }
 
 function initWorldClock() {
   if (!el.clockGrid) return;
+  window.addEventListener("storage", syncClockStorage);
   el.clockSpritesToggle.checked = state.classicRankSprites;
   el.clockSpritesToggle.addEventListener("change", () => {
     state.classicRankSprites = el.clockSpritesToggle.checked;
     safeStorageSet(STORAGE_KEYS.classicRankSprites, state.classicRankSprites ? "1" : "0");
-    renderClockFriends();
+    refreshClockFriends();
   });
   window.addEventListener("scroll", () => {
     const hover = state.friendHover;
@@ -3938,16 +4027,13 @@ function initWorldClock() {
     btn.setAttribute("aria-pressed", btn.dataset.clockWorld === state.classicRankWorld);
     btn.addEventListener("click", () => {
       setClassicRankWorld(btn.dataset.clockWorld);
-      renderClockFriends();
+      refreshClockFriends();
     });
   }
   el.friendName.addEventListener("input", updateFriendDialog);
   el.friendZone.addEventListener("change", updateFriendDialog);
   el.friendForm.addEventListener("submit", submitFriend);
   el.friendCancel.addEventListener("click", () => el.friendDialog.close());
-  el.friendDialog.addEventListener("click", (evt) => {
-    if (evt.target === el.friendDialog) el.friendDialog.close();
-  });
   for (const btn of el.clockFormats) {
     btn.addEventListener("click", () => {
       state.clock24h = btn.dataset.clockFormat === "24";
@@ -3969,9 +4055,6 @@ function initWorldClock() {
     el.clockCustomizeModal.showModal();
     inspectedClock ??= state.clockIds[0];
     renderWorldClocks();
-  });
-  el.clockCustomizeModal.addEventListener("click", (event) => {
-    if (event.target === el.clockCustomizeModal) el.clockCustomizeModal.close();
   });
   document.addEventListener("keydown", (event) => {
     if (event.key === "Escape" && !el.buddyImportModal?.open) hideFriendHover();
@@ -4008,7 +4091,7 @@ initQuickGuide();
 initChatThemes();
 initScreenshot();
 initWorldClock();
-const syncBuddyCapture = initBuddyImporter();
+const buddyImporter = initBuddyImporter();
 renderReplyHistory();
 if (el.myLangSelect) el.myLangSelect.value = state.myLang;
 if (state.myLang !== "EN") {

@@ -547,11 +547,12 @@ export async function extractBuddyListFromImage({ apiKey, image, signal }) {
   // Older responses contained only buddies.
   const type = result.parsed.listType ?? "buddy";
   const listType = ["buddy", "guild"].includes(type) ? type : "unknown";
-  const title = listType === "guild" ? clean(result.parsed.title) : "";
+  const cleanName = value => clean(value).slice(0, 32).replace(/\p{Cs}/gu, "").trim();
+  const title = listType === "guild" ? cleanName(result.parsed.title) : "";
   if (listType === "unknown") return { ok: true, listType, title, buddies: [] };
   const buddies = new Map();
   for (const item of result.parsed.buddies) {
-    const name = clean(item?.n).slice(0, 32).replace(/\p{Cs}/gu, "").trim();
+    const name = cleanName(item?.n);
     const key = name.toLowerCase();
     if (!name || key === title.toLowerCase() || buddies.has(key)) continue;
     if (/^(?:\.+|NAME|JOB|LV|RANK)$|(?:\.\.\.|…)$/.test(name)) continue;
