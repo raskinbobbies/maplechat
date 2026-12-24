@@ -4821,23 +4821,24 @@ function decideAutoScrollStep({ scanned, previous, lastMotion, lastScan }, frame
   const motionThreshold = Math.min(0.01, Math.max(0.001, change * 0.2));
   if (frameDiff(frame, previous) > motionThreshold) return "moving";
   if (change < 0.002) return "waiting";
-  return now - lastMotion >= 320 ? "scan" : "settling";
+  return now - lastMotion >= 250 ? "scan" : "settling";
 }
 
-function padSocialBox(box, pad = 0.015) {
+function padSocialBox(box, pad = { left: 0.05, right: 0.05, top: 0.06, bottom: 0.10 }) {
   if (!box) return null;
-  const x = Math.max(0, box.x - pad), y = Math.max(0, box.y - pad);
-  const right = Math.min(1, box.x + box.w + pad), bottom = Math.min(1, box.y + box.h + pad);
+  if (typeof pad === "number") pad = { left: pad, right: pad, top: pad, bottom: pad };
+  const x = Math.max(0, box.x - pad.left), y = Math.max(0, box.y - pad.top);
+  const right = Math.min(1, box.x + box.w + pad.right), bottom = Math.min(1, box.y + box.h + pad.bottom);
   return { x, y, w: right - x, h: bottom - y };
 }
 
 function socialNameStrip(box) {
-  return { x: box.x, y: box.y + box.h * 0.20, w: box.w * 0.46, h: box.h * 0.66 };
+  return { x: box.x + box.w * 0.04, y: box.y + box.h * 0.14, w: box.w * 0.84, h: box.h * 0.78 };
 }
 
 function freezeSocialFrame(source, box) {
   const w = source.videoWidth || source.width, h = source.videoHeight || source.height;
-  const crop = padSocialBox(box, 0.025);
+  const crop = padSocialBox(box);
   const x = crop ? Math.round(crop.x * w) : 0, y = crop ? Math.round(crop.y * h) : 0;
   const shot = document.createElement("canvas");
   shot.width = crop ? Math.round((crop.x + crop.w) * w) - x : w;
@@ -4994,6 +4995,7 @@ function showFriendConfirmation(message) {
 function initBuddyImporter() {
   const panel = el.buddyImportPanel;
   const opener = document.getElementById("clockImportBtn");
+  const redetect = panel.querySelector("#buddyRedetectBtn");
   const viewToggle = panel.querySelector("#buddyViewToggle");
   const scan = panel.querySelector("#buddyScanBtn");
   const record = panel.querySelector("#buddyRecordBtn");
@@ -5047,6 +5049,7 @@ function initBuddyImporter() {
     if (recording) recording.motion = null;
     status.textContent = message;
     status.classList.toggle("error", name === "warning");
+    status.classList.toggle("gap", false);
     if (announce || name === "warning" || name === "captured") announcement.textContent = message;
   }
 
@@ -5060,6 +5063,11 @@ function initBuddyImporter() {
       flashTimer = null;
       if (captured) monitor.dataset.scanState = recording ? "waiting" : pendingFile ? "staged" : "ready";
     }, 1400);
+  }
+
+  function showGap(prefix = "") {
+    showResult(prefix + "No overlap with previous page — scroll up slightly so 1–2 names overlap");
+    status.classList.add("gap");
   }
 
   function showBackoff(ms) {
@@ -5096,7 +5104,7 @@ function initBuddyImporter() {
 
   function updateView() {
     panel.dataset.stage = detectedBox || rows.size ? "split" : "before";
-    viewToggle.hidden = !detectedBox;
+    redetect.hidden = viewToggle.hidden = !detectedBox;
     viewToggle.textContent = showFullView ? "Zoom list" : "Full view";
     const zoomed = !!detectedBox && !showFullView;
     monitor.dataset.zoomed = String(zoomed);
@@ -5112,7 +5120,8 @@ function initBuddyImporter() {
 
   function drawPreview(source) {
     const width = source.videoWidth || source.width, height = source.videoHeight || source.height;
-    const box = !showFullView && padSocialBox(detectedBox);
+    const padded = padSocialBox(detectedBox);
+    const box = !showFullView && padded;
     const w = box ? box.w * width : width, h = box ? box.h * height : height;
     const scale = Math.min(canvas.width / w, canvas.height / h);
     const dest = [(canvas.width - w * scale) / 2, (canvas.height - h * scale) / 2, w * scale, h * scale];
@@ -5125,7 +5134,7 @@ function initBuddyImporter() {
     const phase = recording?.motion || monitor.dataset.scanState;
     const color = ["warning", "rate-limited", "queue-full"].includes(phase) ? "#fbbf24"
       : phase === "captured" ? "#34ff99" : phase === "settling" ? "#2dd4bf" : "#60a5fa";
-    const area = detectedBox || { x: 0, y: 0, w: 1, h: 1 };
+    const area = padded || { x: 0, y: 0, w: 1, h: 1 };
     const x = dest[0] + (area.x - (box?.x || 0)) * width * scale;
     const y = dest[1] + (area.y - (box?.y || 0)) * height * scale;
     const sw = area.w * width * scale, sh = area.h * height * scale;
@@ -5144,11 +5153,8 @@ function initBuddyImporter() {
     }
     ctx.stroke();
     if (detectedBox) {
-      const strip = socialNameStrip({ x, y, w: sw, h: sh });
-      ctx.lineWidth = box ? 3 : 1;
-      ctx.fillStyle = color + "16";
-      ctx.fillRect(strip.x, strip.y, strip.w, strip.h);
-      ctx.strokeRect(strip.x, strip.y, strip.w, strip.h);
+      ctx.fillStyle = color + "10";
+      ctx.fillRect(x, y, sw, sh);
     }
     ctx.restore();
   }
@@ -5197,8 +5203,10 @@ function initBuddyImporter() {
   function updateStats(count = uniqueRows(activeRoster).size) {
     const total = expectedCount && !pendingFile && canScanWindow() ? `${count} / ${expectedCount} captured` : `${count} unique`;
     const queued = recording?.captureQueue.length;
-    const activity = queued ? `${queued} queued` : recording && controller ? "1 reading" : recording?.result;
-    stats.textContent = activity ? `${total} · ${activity}` : total;
+    const reading = recording && controller ? `Reading page ${recording.active.page}…` : "";
+    const activity = queued ? `${queued} queued` : !reading && recording?.result;
+    stats.textContent = [total, reading, activity].filter(Boolean).join(" · ");
+    stats.classList.toggle("reading", !!reading);
     stats.classList.toggle("overflow", !!expectedCount && count > expectedCount);
   }
 
@@ -5285,7 +5293,7 @@ function initBuddyImporter() {
     updateView();
     panel.querySelector("#buddyCount").textContent = String(byName.size);
     panel.querySelector("#buddyClear").hidden = !rows.size;
-    cancel.textContent = rows.size ? "Discard & back" : "← Back to World Clock";
+    cancel.textContent = rows.size ? "Discard & close" : "Close";
     panel.querySelector("#buddyBar").hidden = !rows.size;
     panel.querySelector("#buddySummary").textContent = `${ready.length} ready to import (${unassigned} unsorted)`
       + (invalid ? ` · ${invalid} skipped` : "") + (full ? ` · ${full} over limit (${MAX_CLOCK_FRIENDS})` : "");
@@ -5429,7 +5437,10 @@ function initBuddyImporter() {
     });
     syncRow(row);
     rows.add(row);
-    list.append(node);
+    if (recording && !list.scrollTop && !list.contains(document.activeElement)) {
+      node.classList.add("fresh");
+      list.prepend(node);
+    } else list.append(node);
     // Completion depends on avatar failures even for rows outside the viewport.
     preview(row);
   }
@@ -5517,6 +5528,7 @@ function initBuddyImporter() {
     if (!panel.hidden) summarize();
     if (complete) return phase("ready", message, true);
     const total = `${uniqueRows(activeRoster).size} unique`;
+    if (added !== undefined && status.classList.contains("gap")) return showGap(`${message} · ${total}. `);
     if (added) return showResult(`${message} · +${added} new · ${total}`, added);
     phase(added === 0 ? "warning" : "ready", `${message} · ${total}`, true);
   }
@@ -5566,6 +5578,15 @@ function initBuddyImporter() {
     redrawPreview();
   }
 
+  redetect.addEventListener("click", () => {
+    releaseLock();
+    if (recording) {
+      // Freeze the replacement now, even if a stale crop is still in flight.
+      if (!recording.captureQueue.length && !captureLimitReached()) poll(true);
+      if (recording && !recording.retryAt && !recording.pacing) phase("waiting", "Re-detecting list…", true);
+    } else resetMonitor();
+  });
+
   function sampleVideoFrame(box, source = el.video, frozen) {
     const { width, height } = sample;
     context.imageSmoothingEnabled = !box;
@@ -5595,7 +5616,7 @@ function initBuddyImporter() {
     recording.captureQueue.push(item);
     setBaseline(item);
     recording.lastScan = recording.lastMotion = now;
-    recording.captured++;
+    item.page = ++recording.captured;
     recording.result = "";
     const next = captureLimitReached() ? "finishing scans" : detectedBox ? "keep scrolling" : "locating list…";
     showResult(`✓ Page ${recording.captured} captured — ${next}`, 0, `✓ Page ${recording.captured}`);
@@ -5658,7 +5679,7 @@ function initBuddyImporter() {
   function requestDelay(now) {
     while (requestStarts.length && now - requestStarts[0] >= 60_000) requestStarts.shift();
     if (requestStarts.length >= MAX_SCANS_PER_MIN) return requestStarts[0] + 60_000 - now;
-    return requestStarts.length ? Math.max(0, requestStarts.at(-1) + 1200 - now) : 0;
+    return requestStarts.length ? Math.max(0, requestStarts.at(-1) + 800 - now) : 0;
   }
 
   function reserveRequest() {
@@ -5723,6 +5744,7 @@ function initBuddyImporter() {
       activeRoster = roster;
       expectedCount = recording.pages = recording.empty = 0;
       recording.counts.clear();
+      recording.previousEntries = null;
     }
     if (type === "guild" && rosterTitle && !guildTags.has(roster)) {
       guildTags.set(roster, `Guild: ${title.trim()}`);
@@ -5736,9 +5758,11 @@ function initBuddyImporter() {
       const zone = WORLD_CLOCK_ZONES.find(z => z.id === id);
       return { id, label: zone.label, tag: zone.mapTag || getZoneClockParts(new Date(), zone.tz).tag };
     });
+    const pageEntries = new Set();
     const current = new Map([...rows].map(row => [row.entry, row]));
     for (const entry of entries) {
       if (!entry.pages.has(pageIndex)) continue;
+      pageEntries.add(entry);
       const row = current.get(entry);
       if (!row) addRow(entry, guild, quickZones);
       else {
@@ -5748,7 +5772,8 @@ function initBuddyImporter() {
       }
     }
     if (stale) return;
-    const added = uniqueRows(roster).size - before;
+    const total = uniqueRows(roster).size;
+    const added = total - before;
     if (recording) {
       recording.validPage = true;
       recording.pages++;
@@ -5761,12 +5786,21 @@ function initBuddyImporter() {
       recording.result = `+${added} new`;
       recording.empty = added ? 0 : recording.empty + 1;
       recording.added = added;
+      if (buddies.length) {
+        const previous = recording.previousEntries;
+        recording.previousEntries = buddies.length >= 3 && pageEntries.size ? pageEntries : null;
+        if (previous && (!expectedCount || total < expectedCount) && ![...pageEntries].some(entry => previous.has(entry))) {
+          return showGap();
+        }
+      }
     }
     if (recording && detectedBox && !item.cropped && buddies.length && !captureLimitReached()) {
       showResult(`✓ Page ${recording.captured} captured — keep scrolling`, added, `✓ Page ${recording.captured}`);
     }
     if (!buddies.length) return showResult("No complete rows — make sure the full names are visible");
-    if (!recording) showResult(`Captured +${added} new · ${uniqueRows().size} unique`, added);
+    if (!recording || status.classList.contains("gap")) {
+      showResult(`Captured +${added} new · ${recording ? total : uniqueRows().size} unique`, added);
+    }
   }
 
   async function scanPage(item) {

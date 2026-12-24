@@ -1878,7 +1878,7 @@ body.pip-mode .ms-reply-list { max-height: none; }
 
 /* --- World Clock rail and stacked grid --- */
 .world-clock-bar {
-  container-type: inline-size;
+  container: world-clock / inline-size;
   padding: 10px 14px;
   background: var(--surface);
   border: 1px solid var(--border);
@@ -2452,8 +2452,15 @@ body.pip-mode .ms-reply-list { max-height: none; }
 .friend-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
 
 /* Buddy and Guild list review */
+.clock-import-actions {
+  display: flex; justify-content: center; padding: 12px; border-top: 1px solid var(--border); margin-top: 12px;
+}
+@media (min-width: 1120px) {
+  .clock-import-actions { margin-top: 0; }
+  .buddy-import-panel { margin-inline: 12px; }
+}
 .buddy-import-panel {
-  margin-bottom: 16px; border: 1px solid var(--border); border-radius: 16px; overflow: hidden;
+  margin-bottom: 12px; border: 1px solid var(--border); border-radius: 12px; overflow: hidden;
   background: var(--surface); font-size: 12.5px; box-shadow: 0 3px 12px #6546170a;
 }
 .buddy-import-panel .modal-head { padding: 12px 16px; }
@@ -2470,7 +2477,7 @@ body.pip-mode .ms-reply-list { max-height: none; }
 [data-stage=split] .buddy-scanner-body {
   grid-template-columns: 248px minmax(0, 1fr); align-items: start; column-gap: 16px;
 }
-@media (width >= 960px) {
+@container (width >= 880px) {
   [data-stage=split] .buddy-scanner-body:has(.buddy-monitor[data-zoomed=false]) {
     grid-template-columns: 340px minmax(0, 1fr);
   }
@@ -2480,24 +2487,30 @@ body.pip-mode .ms-reply-list { max-height: none; }
   container-type: inline-size; display: flex; flex-direction: column; min-width: 0;
   border: 1px solid var(--border); border-radius: 12px; overflow: hidden;
 }
-@media (width >= 740px) {
+@container (width >= 660px) {
   #buddyPlayers { grid-area: 1 / 2 / 3; align-self: stretch; contain: size; }
 }
 @media (prefers-reduced-motion: no-preference) {
   [data-stage=split] :is(#buddyPlayers, .buddy-monitor) { animation: buddy-reveal .24s ease-out; }
+  .buddy-row.fresh { animation: buddy-arrival 1.6s ease-out; }
+  #buddyStats.reading::before { animation: buddy-pulse .75s ease-in-out infinite alternate; }
 }
+@keyframes buddy-arrival { from { background-color: #10b98138; } }
 @keyframes buddy-reveal { from { opacity: .45; transform: translateY(5px); } }
 .buddy-monitor {
   position: relative; width: 100%; aspect-ratio: 16 / 9; overflow: hidden; border-radius: 12px;
   background: #171d26; color: white; border: 2px solid #374151;
 }
 .buddy-monitor[data-zoomed=true] { aspect-ratio: 216 / 306; padding-block: 34px 32px; }
-#buddyViewToggle {
-  position: absolute; right: 8px; top: 8px; cursor: pointer; border-radius: 20px;
-  color: white; background: #101623e8; border: 1px solid #ffffff80; font: inherit;
-  font-weight: 600; font-size: 11px; padding: 4px 9px;
+.buddy-monitor-tools {
+  position: absolute; inset: 6px 5px auto; display: flex; align-items: center; gap: 4px; white-space: nowrap;
 }
-#buddyViewToggle:hover { background: #374151; }
+.buddy-monitor-tools button {
+  cursor: pointer; border-radius: 20px;
+  color: white; background: #101623e8; border: 1px solid #ffffff80; font: inherit;
+  font-weight: 600; font-size: 11px; padding: 4px;
+}
+.buddy-monitor-tools button:hover { background: #374151; }
 #buddyPreviewCanvas { width: 100%; height: 100%; display: block; object-fit: contain; }
 #buddyPlaceholder { position: absolute; inset: 0 14px; display: grid; place-items: center; text-align: center; line-height: 1.4; }
 .buddy-monitor span:where(:not(#buddyPlaceholder)) {
@@ -2505,7 +2518,7 @@ body.pip-mode .ms-reply-list { max-height: none; }
   white-space: nowrap; text-overflow: ellipsis; border-radius: 20px; padding: 4px 9px;
   font-size: 11px; line-height: 1.3; font-weight: 700; background: #101623e8;
 }
-#buddyLiveBadge { top: 8px; letter-spacing: .05em; }
+#buddyLiveBadge { position: static; margin-right: auto; padding-inline: 3px; font-size: 10px; }
 #buddyDetectedBadge { bottom: 8px; white-space: normal; overflow-wrap: anywhere; }
 .buddy-monitor[data-detected=buddy] #buddyDetectedBadge { background: #07533fee; color: #bbf7d0; }
 .buddy-monitor[data-detected=guild] #buddyDetectedBadge { background: #482787ee; color: #ede9fe; }
@@ -2540,8 +2553,12 @@ body.pip-mode .ms-reply-list { max-height: none; }
   position: absolute; width: 1px; height: 1px; overflow: hidden;
   clip-path: inset(50%); white-space: nowrap;
 }
+#buddyStats.reading::before {
+  content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 6px;
+  background: #059669; border-radius: 50%;
+}
 #buddyStats { font-weight: 600; font-variant-numeric: tabular-nums; }
-@media (width < 740px) {
+@container world-clock (width < 660px) {
   .buddy-import-panel .modal-head { padding: 10px 12px; flex-wrap: wrap; }
   .buddy-heading { flex: 1 1 230px; }
   #buddyTitle { font-size: 16px; }
@@ -2555,6 +2572,7 @@ body.pip-mode .ms-reply-list { max-height: none; }
 #buddyStatus { font-size: 14px; overflow-wrap: anywhere; }
 #buddyStatus:not(.error) { color: var(--text); }
 .buddy-import-panel .error { color: var(--danger); }
+#buddyStatus.gap { color: #92400e; }
 #buddyPlayers > .map-row { padding: 9px 12px; }
 #buddyPlayersTitle { margin: 0; font-size: 15px; }
 #buddyCount { border-radius: 20px; padding: 1px 8px; background: var(--accent-soft); color: var(--accent); font-weight: 700; }
@@ -3026,6 +3044,7 @@ body.pip-mode .ms-reply-list { max-height: none; }
   #worldClockBar[data-view="list"] .world-clock-actions { gap: 4px; }
   #worldClockBar[data-view="list"] .map-segment button { padding: 3px 6px; }
 }
+#clockFriendsMap.narrow:not(.dense) { margin-top: 5%; }
 @container (width < 610px) {
   #clockFriendsMap:not(.dense) .map-time {
     flex-direction: column;
@@ -3039,7 +3058,6 @@ body.pip-mode .ms-reply-list { max-height: none; }
   #clockFriendsMap:not(.dense) .map-time .ico { display: none; }
   #clockFriendsMap:not(.dense) [data-zone-id="us-any"] .map-time { font-size: 2.4cqw; }
   #clockFriendsMap:not(.dense) .map-extra { font-size: 2cqw; }
-  #clockFriendsMap:not(.dense) { margin-top: 5%; }
   .map-legend { min-height: 50px; font-size: 11px; padding: 7px; }
   .friends-atlas-frame:has(.dense) .map-legend { min-height: 73px; }
   #mapRegionHint { flex-basis: 100%; }
