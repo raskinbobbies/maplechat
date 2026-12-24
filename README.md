@@ -22,7 +22,7 @@ MapleStory Classic only renders basic ASCII and Korean Hangul, so players type C
   - Each scan sends the entire image to Gemini. Recording scans the first page immediately, then checks locally for screen changes and scans again once motion settles. Background activity can trigger scans. Recording stops after 15 pages or three consecutive scans with no new names.
 - **Floating overlay:** pop out the chat box into an always-on-top Document Picture-in-Picture window (Chrome, Edge, Brave).
 - **Color-aware diffing:** skips yellow `[Notice]` and salmon system lines so API calls only fire when player chat changes.
-- **Bring your own free key:** runs 100% client-side with your own free Google AI Studio key (`gemini-3.5-flash-lite`) stored only in your browser's `localStorage` and sent directly to Google Gemini.
+- **Bring your own free key:** MapleChat runs entirely in your browser, stores your free Google AI Studio key only in `localStorage`, and sends it directly to Google Gemini. If `gemini-3.5-flash-lite` is overloaded, MapleChat automatically tries `gemini-3.1-flash-lite`.
 
 ## Safety & privacy
 

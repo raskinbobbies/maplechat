@@ -4,6 +4,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { runInNewContext } from "node:vm";
 import {
+  GEMINI_MODEL,
+  GEMINI_FALLBACK_MODELS,
   USER_LANG_NAMES,
   buildSystemPrompt,
   classifyGeminiRateLimit,
@@ -653,7 +655,7 @@ function importerFixture() {
     setTimeout: (fn, ms) => schedule(fn, ms, true), clearTimeout: id => timers.delete(id),
     createImageBitmap: async file => ({ file, width: 800, height: 600, close() { closed.push(file); } }),
     encodeScreenshot: source => source.file ?? source,
-    extractBuddyListFromImage: args => new Promise(resolve => calls.push({ ...args, resolve })),
+    extractBuddyListFromImage: args => new Promise((resolve, reject) => calls.push({ ...args, resolve, reject })),
     recordDailyUsage: () => state.scanCount, updateQuotaUI: count => { state.displayed = count; },
   });
   const close = modal.close;
@@ -902,6 +904,94 @@ test("Recording pauses automatic chat scans but lets a manual scan read the fram
   assert.equal(reads, 1);
 });
 
+test("Auto chat passes Gemini's delay or a five-second default to the live backoff scheduler", async () => {
+  const backoffs = [];
+  let retryAfterMs = 0;
+  const scan = runInNewContext(APP_JS.match(/async function scanFrame[\s\S]*?\n\}/)[0] + "\nscanFrame", {
+    state: { live: true, captureGen: 1, customApiKey: "test", messages: [] },
+    el: { workCanvas: {} }, AbortController, setTimeout, clearTimeout,
+    hasSource: () => true, drawCroppedToCanvas: () => true,
+    captureDiffSnapshot: () => ({}), encodeCrispImage: () => "AAAA",
+    updateControlsUI() {}, renderCroppedPreview() {}, setStatus() {},
+    translateChatImage: async () => ({ ok: false, code: "GEMINI_OVERLOADED", retryAfterMs }),
+    scheduleLiveBackoff: (...args) => backoffs.push(args),
+  });
+  await scan({ force: true });
+  retryAfterMs = 12500;
+  await scan({ force: true });
+  assert.deepEqual(backoffs, [[1, "Gemini is busy", true, 5000], [1, "Gemini is busy", true, 12500]]);
+});
+
+test("Recording holds the current page during overload and automatically scans it again", async () => {
+  const { importer, clock, calls, record, scan, badge, control } = importerFixture();
+  record.click();
+  calls[0].resolve({ ok: true, listType: "buddy", buddies: [{ name: "Leaf" }] });
+  await new Promise(resolve => setImmediate(resolve));
+  scan.click();
+  clock.now = 2000;
+  calls[1].resolve({ ok: false, code: "GEMINI_OVERLOADED" });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.ok(importer.isRecording() && scan.disabled);
+  assert.equal(badge.textContent, "REC · Page 2/15");
+  assert.equal(control("#buddyAnnouncement").textContent, "Gemini is busy — retrying in 5s. Hold this page.");
+  clock.now = 6999;
+  clock.tick();
+  scan.click();
+  assert.equal(control("#buddyStatus").textContent, "Gemini is busy — retrying in 1s. Hold this page.");
+  assert.equal(calls.length, 2);
+  clock.now++;
+  clock.tick();
+  assert.equal(calls.length, 3);
+  assert.equal(badge.textContent, "REC · Page 2/15");
+  calls[2].resolve({ ok: true, listType: "guild", buddies: [{ name: "Sprout" }] });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(control("#buddyStats").textContent, "Pages: 2/15 · 2 unique");
+  assert.ok(importer.isRecording() && !scan.disabled);
+  record.click();
+});
+
+test("Recording waits five seconds from a timeout before retrying the same page", async () => {
+  const { importer, clock, calls, record, scan, badge, control } = importerFixture();
+  record.click();
+  clock.now = 20_000;
+  calls[0].reject(new DOMException("Deadline exceeded", "TimeoutError"));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.ok(importer.isRecording() && scan.disabled);
+  assert.equal(control("#buddyAnnouncement").textContent, "Scan timed out — retrying in 5s. Hold this page.");
+  clock.now = 24_999;
+  clock.tick();
+  assert.equal(calls.length, 1);
+  clock.now++;
+  clock.tick();
+  assert.equal(calls.length, 2);
+  assert.equal(badge.textContent, "REC · Page 1/15");
+  calls[1].resolve({ ok: true, listType: "buddy", buddies: [{ name: "Leaf" }] });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.ok(importer.isRecording() && !scan.disabled);
+  assert.equal(control("#buddyStats").textContent, "Pages: 1/15 · 1 unique");
+  record.click();
+});
+
+test("Repeated overload honors the cooldown, server delay and 15-attempt recording cap", async () => {
+  const { importer, clock, calls, record, control } = importerFixture();
+  record.click();
+  for (let i = 0; i < 15; i++) {
+    const retryAfterMs = i % 2 ? 7000 : 1000;
+    calls[i].resolve({ ok: false, code: "GEMINI_OVERLOADED", retryAfterMs });
+    await new Promise(resolve => setImmediate(resolve));
+    if (i === 14) break;
+    clock.now += Math.max(3500, retryAfterMs) - 1;
+    clock.tick();
+    assert.equal(calls.length, i + 1);
+    clock.now++;
+    clock.tick();
+  }
+  assert.equal(calls.length, 15);
+  assert.ok(!importer.isRecording());
+  assert.equal(control("#buddyStatus").textContent, "Scan limit reached · 0 unique");
+  clock.expectTimers(250);
+});
+
 test("Recording retries after eight seconds when RPM provides no delay", async () => {
   const { importer, clock, calls, record, monitor, control } = importerFixture();
   record.click();
@@ -964,6 +1054,189 @@ test("Buddy List scans reject invalid inputs and report key and quota errors", a
     globalThis.fetch.mock.mockImplementation(async () => Response.json({ error: { message } }, { status: 429 }));
     assert.equal((await scan(args)).code, code);
   }
+});
+
+const highDemand = () => Response.json({
+  error: { status: "UNAVAILABLE", message: "This model is currently experiencing high demand. Please try again later." },
+}, { status: 503 });
+const imageArgs = { apiKey: "test", image: "AAAA" };
+const replyArgs = { apiKey: "test", targetLang: "EN", text: "thanks" };
+
+function mockGeminiSequence(t, ...responses) {
+  const calls = [];
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    const model = url.match(/\/models\/([^/]+):generateContent$/)[1];
+    const respond = responses[calls.length];
+    calls.push({ model, ...options });
+    assert.ok(respond, `Unexpected request to ${model}`);
+    return respond();
+  });
+  return calls;
+}
+
+test("High demand falls back immediately for chat, screenshots, social lists and replies", async t => {
+  assert.equal(GEMINI_MODEL, "gemini-3.5-flash-lite");
+  assert.deepEqual(GEMINI_FALLBACK_MODELS, ["gemini-3.1-flash-lite"]);
+  const chat = makeMockGeminiFetch({ messages: [{ o: "hola", tr: "hello" }] });
+  const calls = mockGeminiSequence(t,
+    highDemand, chat, highDemand, chat,
+    highDemand, makeMockGeminiFetch({ listType: "guild", buddies: [{ n: "Maple" }] }),
+    highDemand, makeMockGeminiFetch({ pasteText: "ty!", nativeText: "" }),
+  );
+  for (const fullScreen of [false, true]) {
+    const result = await translateChatImage({ ...imageArgs, fullScreen });
+    assert.equal(result.model, GEMINI_FALLBACK_MODELS[0]);
+    assert.equal(result.messages[0].translation, "hello");
+  }
+  assert.equal((await extractBuddyListFromImage(imageArgs)).buddies[0].name, "Maple");
+  assert.equal((await translateReplyText(replyArgs)).pasteText, "ty!");
+  assert.equal(calls.length, 8);
+  for (let i = 0; i < calls.length; i += 2) {
+    const [primary, fallback] = calls.slice(i, i + 2);
+    assert.equal(primary.model, GEMINI_MODEL);
+    assert.equal(fallback.model, GEMINI_FALLBACK_MODELS[0]);
+    assert.equal(fallback.signal, primary.signal);
+    assert.equal(fallback.body, primary.body);
+    assert.equal(fallback.headers["x-goog-api-key"], "test");
+  }
+});
+
+const networkFailure = () => { throw new TypeError("Failed to fetch"); };
+for (const [failure, respond] of [
+  ...[400, 404, 429, 503].map(status => [`HTTP ${status}`, () => new Response(null, { status })]),
+  ["HTTP 403 for this model", () => Response.json({ error: { status: "PERMISSION_DENIED" } }, { status: 403 })],
+  ["network failure", networkFailure],
+]) {
+  test(`Fallback ${failure} allows one delayed retry on the recovered primary`, async t => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const calls = mockGeminiSequence(t, highDemand, respond, makeMockGeminiFetch({ messages: [] }));
+    const result = translateChatImage(imageArgs);
+    await new Promise(resolve => setImmediate(resolve));
+    t.mock.timers.tick(1199);
+    assert.deepEqual(calls.map(c => c.model), [GEMINI_MODEL, ...GEMINI_FALLBACK_MODELS]);
+    t.mock.timers.tick(1);
+    assert.deepEqual(await result, { ok: true, status: 200, model: GEMINI_MODEL, messages: [] });
+    assert.equal(calls.length, 3);
+    assert.equal(calls[2].model, GEMINI_MODEL);
+    assert.equal(calls[2].signal, calls[0].signal);
+  });
+}
+
+test("Persistent overload gives concise feedback and honors RetryInfo on the final attempt", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const calls = mockGeminiSequence(t, highDemand, highDemand, highDemand,
+    () => new Response(null, { status: 500 }),
+    () => new Response(null, { status: 404 }),
+    () => Response.json({ error: { details: [{ retryDelay: "7.5s" }] } }, { status: 504 }));
+  const reply = translateReplyText(replyArgs);
+  await new Promise(resolve => setImmediate(resolve));
+  t.mock.timers.tick(1200);
+  const busy = {
+    ok: false, status: 503, code: "GEMINI_OVERLOADED", retryAfterMs: 5000,
+    error: "Gemini is temporarily busy — try again in a few seconds.",
+  };
+  assert.deepEqual(await reply, busy);
+  const scan = extractBuddyListFromImage(imageArgs);
+  await new Promise(resolve => setImmediate(resolve));
+  t.mock.timers.tick(1200);
+  assert.deepEqual(await scan, { ...busy, retryAfterMs: 7500 });
+  assert.equal(calls.length, 6);
+});
+
+test("RetryInfo from the first primary response survives a busy or unreachable retry", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const initial = () => Response.json({ error: { details: [
+    { "@type": "type.googleapis.com/google.rpc.RetryInfo", retryDelay: "9.5s" },
+  ] } }, { status: 503 });
+  const calls = mockGeminiSequence(t, initial, highDemand, highDemand, initial, highDemand, networkFailure);
+  for (let i = 0; i < 2; i++) {
+    const result = extractBuddyListFromImage(imageArgs);
+    await new Promise(resolve => setImmediate(resolve));
+    t.mock.timers.tick(1200);
+    assert.deepEqual(await result, {
+      ok: false, status: 503, code: "GEMINI_OVERLOADED", retryAfterMs: 9500,
+      error: "Gemini is temporarily busy — try again in a few seconds.",
+    });
+  }
+  assert.equal(calls.length, 6);
+});
+
+test("Fallback 401 and explicit invalid-key 403 still stop recovery", async t => {
+  const calls = mockGeminiSequence(t,
+    highDemand, () => new Response(null, { status: 401 }),
+    highDemand, () => Response.json({ error: { details: [{ reason: "API_KEY_INVALID" }] } }, { status: 403 }),
+  );
+  assert.equal((await translateChatImage(imageArgs)).code, "INVALID_KEY");
+  assert.equal((await translateReplyText(replyArgs)).code, "INVALID_KEY");
+  assert.equal(calls.length, 4);
+});
+
+test("Overload signals in the response body trigger fallback, but invalid keys and quota remain terminal", async t => {
+  const failure = (status, error) => () => Response.json({ error }, { status });
+  const success = makeMockGeminiFetch({ pasteText: "ty" });
+  const calls = mockGeminiSequence(t,
+    failure(502, { status: "UNAVAILABLE" }), success,
+    failure(502, { status: "OVERLOADED" }), success,
+    failure(502, { message: "High demand" }), success,
+    failure(502, { message: "Temporarily unavailable" }), success,
+    highDemand, failure(400, { details: [{ reason: "API_KEY_INVALID" }] }),
+    failure(401, { message: "Overloaded" }), failure(429, { message: "High demand" }),
+  );
+  for (let i = 0; i < 4; i++) assert.equal((await translateReplyText(replyArgs)).pasteText, "ty");
+  assert.equal((await translateReplyText(replyArgs)).code, "INVALID_KEY");
+  assert.equal((await translateReplyText(replyArgs)).code, "INVALID_KEY");
+  assert.equal((await translateReplyText(replyArgs)).code, "GEMINI_RATE_LIMITED_RPM");
+  assert.equal(calls.length, 12);
+});
+
+test("Malformed output and safety blocks on primary HTTP 200 each use exactly one request", async t => {
+  const calls = mockGeminiSequence(t,
+    () => Response.json({ candidates: [{ content: { parts: [{ text: "{" }] } }] }),
+    () => Response.json({ candidates: [{ finishReason: "SAFETY" }] }),
+  );
+  assert.equal((await translateChatImage(imageArgs)).code, "PARSE_ERROR");
+  assert.equal(calls.length, 1);
+  assert.equal((await translateReplyText(replyArgs)).code, "BLOCKED");
+  assert.deepEqual(calls.map(c => c.model), [GEMINI_MODEL, GEMINI_MODEL]);
+});
+
+test("A successful fallback HTTP response still respects safety blocks and JSON errors", async t => {
+  const calls = mockGeminiSequence(t,
+    highDemand, () => Response.json({ candidates: [{ finishReason: "SAFETY" }] }),
+    highDemand, () => Response.json({ candidates: [{ finishReason: "MAX_TOKENS" }] }),
+  );
+  assert.deepEqual(await translateReplyText(replyArgs), {
+    ok: false, status: 502, code: "BLOCKED", error: "Reply blocked by Gemini safety filter (SAFETY)",
+  });
+  assert.deepEqual(await translateChatImage(imageArgs), {
+    ok: false, status: 502, code: "PARSE_ERROR", error: "Model returned unreadable JSON (truncated)",
+  });
+  assert.equal(calls.length, 4);
+});
+
+test("Cancellation during fallback fetch or body read never starts another attempt", async t => {
+  const calls = mockGeminiSequence(t,
+    highDemand, () => { throw new DOMException("Cancelled", "AbortError"); },
+    highDemand, () => ({ ok: true, json: async () => { throw new DOMException("Expired", "TimeoutError"); } }),
+  );
+  await assert.rejects(translateChatImage(imageArgs), { name: "AbortError" });
+  await assert.rejects(translateReplyText(replyArgs), { name: "TimeoutError" });
+  assert.equal(calls.length, 4);
+});
+
+test("Aborting or timing out during backoff rejects without advancing the clock or retrying", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const calls = mockGeminiSequence(t, highDemand, highDemand, highDemand, highDemand);
+  for (const name of ["AbortError", "TimeoutError"]) {
+    const controller = new AbortController();
+    const result = translateChatImage({ ...imageArgs, signal: controller.signal });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(calls.at(-1).model, GEMINI_FALLBACK_MODELS[0]);
+    controller.abort(new DOMException("Cancelled", name));
+    await assert.rejects(result, error => error === controller.signal.reason);
+    t.mock.timers.tick(1200);
+  }
+  assert.equal(calls.length, 4);
 });
 
 test("Incoming translateChatImage works directly for all 21 languages (2 cases each)", async () => {

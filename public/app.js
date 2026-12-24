@@ -1761,6 +1761,10 @@ async function scanFrame({ force = false, allowUpdate = false, settled = false }
         }
       }
       if (state.live) {
+        if (data.code === "GEMINI_OVERLOADED") {
+          scheduleLiveBackoff(gen, "Gemini is busy", true, data.retryAfterMs || 5000);
+          return;
+        }
         const isRl =
           data.status === 429 ||
           data.code === "RATE_LIMITED" ||
@@ -3864,8 +3868,18 @@ function initBuddyImporter() {
   }
 
   function showBackoff(ms) {
-    phase("rate-limited", `Rate limited — retrying in ${Math.ceil(ms / 1000)}s. Hold this page.`,
+    phase("rate-limited", `${recording.retryReason} — retrying in ${Math.ceil(ms / 1000)}s. Hold this page.`,
       monitor.dataset.scanState !== "rate-limited");
+  }
+
+  function scheduleRecordingRetry(reason, delayMs) {
+    const stopReason = recordingStopReason(recording);
+    if (stopReason) return stopRecording(stopReason);
+    const wait = Math.max(RECORDING_COOLDOWN_MS, delayMs);
+    recording.lastScan = performance.now();
+    recording.retryAt = recording.lastScan + wait;
+    recording.retryReason = reason;
+    showBackoff(wait);
   }
 
   function detection(type = "none", title, empty = false) {
@@ -4164,18 +4178,17 @@ function initBuddyImporter() {
         signal: AbortSignal.any([signal, AbortSignal.timeout(20_000)]),
       });
       if (signal.aborted || !modal.open) return;
-      if (recording) recording.lastScan = performance.now();
       if (!result.ok) {
+        if (recording && result.code === "GEMINI_OVERLOADED") {
+          return scheduleRecordingRetry("Gemini is busy", result.retryAfterMs || 5000);
+        }
         if (recording && result.code === "GEMINI_RATE_LIMITED_RPM") {
-          const reason = recordingStopReason(recording);
-          if (reason) return stopRecording(reason);
-          const wait = Math.max(RECORDING_COOLDOWN_MS, result.retryAfterMs || 8000);
-          recording.retryAt = recording.lastScan + wait;
-          return showBackoff(wait);
+          return scheduleRecordingRetry("Rate limited", result.retryAfterMs || 8000);
         }
         stopRecording();
         return phase("warning", result.error);
       }
+      if (recording) recording.lastScan = performance.now();
       recordImageScan();
       const seen = new Set([...rows].flatMap(row => [row.original, row.name.toLowerCase()]));
       const guild = result.listType === "guild" ? (result.title ? `Guild: ${result.title}` : "Guild") : "";
@@ -4201,6 +4214,9 @@ function initBuddyImporter() {
       showResult(`Captured +${added} new · ${uniqueRows().size} unique` + (recording ? " — scroll down" : ""), added);
     } catch (error) {
       if (signal.aborted) return;
+      if (recording && error.name === "TimeoutError") {
+        return scheduleRecordingRetry("Scan timed out", 5000);
+      }
       stopRecording();
       phase("warning", error.name === "TimeoutError" ? "Scan timed out. Try again." : "Scan failed. Check the image and connection.");
     } finally {
