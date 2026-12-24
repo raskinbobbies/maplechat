@@ -590,18 +590,28 @@ Locate MAPLE SOCIAL anywhere in a full-screen MapleStory Classic screenshot or c
 - Buddy tab: blue BUDDY LIST [50/50] banner, group headers, NAME | JOB | LV. Set listType="buddy", title="". For g use the active collapsible group header above each row, e.g. "sg" from "[-] sg (3/12)". Strip the toggle and (online/total) count. Keep the group across column headings until the next group. Use "" if none is visible.
 - Guild tab: emblem, guild name, [65/65], MANAGE and notice bar, NAME | JOB | LV | RANK. Set listType="guild", title to the guild name (e.g. "Delulu", or "" if unreadable), g="" for every player.
 - Party, Blacklist or no identifiable list: listType="unknown", title="", buddies=[].
+Return box as [ymin, xmin, ymax, xmax] using integers 0..1000 normalized to the image. Frame the entire visible MAPLE SOCIAL window from title bar to bottom buttons. Use [] for unknown lists or images already tightly cropped to the list.
 Read ONLY complete character IGNs from the NAME column, top to bottom, as n. Preserve exact case and digits. Include BOTH dark black (online) and light grey (offline) rows, even very faint names.
 Skip partially clipped rows, especially any half-cut row at the bottom edge of the scroll viewport. Never treat guild name (Delulu), guild notice text, rank titles (Gamba, Delulu, Unhinged, Dreamer), jobs (Cleric, Wizard), levels, group headers (sg (3/12)), column headers (NAME, JOB, LV, RANK), My Location, My Status or buttons (ADD, DELETE, CREATE GROUP, WHISPER, TALK, JOURNAL, INVITE, LEAVE, PROMOTE, DEMOTE, EXPEL, TRANSFER) as player names. Return an empty buddies array if no complete rows are visible.`;
+
+export function normalizeSocialBox(raw) {
+  if (!Array.isArray(raw) || raw.length !== 4 || !raw.every(Number.isFinite)) return null;
+  const [top, left, bottom, right] = raw.map(value => Math.max(0, Math.min(1000, value)));
+  const w = (right - left) / 1000, h = (bottom - top) / 1000;
+  if (!(w >= 0.08 && h >= 0.12) || (w >= 0.96 && h >= 0.96)) return null;
+  return { x: left / 1000, y: top / 1000, w, h };
+}
 
 export async function extractBuddyListFromImage({ apiKey, image, signal }) {
   const result = await requestImageJson({
     apiKey, image, signal, fullScreen: true, prompt: BUDDY_PROMPT,
     contextText: "Extract the visible Buddy or Guild list.",
     responseSchema: {
-      type: "OBJECT", required: ["listType", "title", "buddies"],
+      type: "OBJECT", required: ["listType", "title", "buddies", "box"],
       properties: {
         listType: { type: "STRING", enum: ["buddy", "guild", "unknown"] },
         title: { type: "STRING" },
+        box: { type: "ARRAY", items: { type: "INTEGER" } },
         buddies: {
           type: "ARRAY", items: {
             type: "OBJECT", required: ["n", "g"],
@@ -621,7 +631,7 @@ export async function extractBuddyListFromImage({ apiKey, image, signal }) {
   const listType = ["buddy", "guild"].includes(type) ? type : "unknown";
   const cleanName = value => clean(value).slice(0, 32).replace(/\p{Cs}/gu, "").trim();
   const title = listType === "guild" ? cleanName(result.parsed.title) : "";
-  if (listType === "unknown") return { ok: true, listType, title, buddies: [] };
+  if (listType === "unknown") return { ok: true, listType, title, buddies: [], box: null };
   const buddies = new Map();
   for (const item of result.parsed.buddies) {
     const name = cleanName(item?.n);
@@ -632,7 +642,7 @@ export async function extractBuddyListFromImage({ apiKey, image, signal }) {
     buddies.set(key, { name, group });
     if (buddies.size === 100) break;
   }
-  return { ok: true, listType, title, buddies: [...buddies.values()] };
+  return { ok: true, listType, title, buddies: [...buddies.values()], box: normalizeSocialBox(result.parsed.box) };
 }
 
 export async function translateChatImage({

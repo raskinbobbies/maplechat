@@ -257,7 +257,7 @@ const el = {
   clockFormats: document.querySelectorAll("[data-clock-format]"),
   clockCount: document.getElementById("clockCount"),
   clockCustomizeBtn: document.getElementById("clockCustomizeBtn"),
-  buddyImportModal: document.getElementById("buddyImportModal"),
+  buddyImportPanel: document.getElementById("buddyImportPanel"),
   clockCustomizeModal: document.getElementById("clockCustomizeModal"),
   clockMap: document.getElementById("clockMap"),
   clockSelection: document.getElementById("clockSelection"),
@@ -3807,30 +3807,40 @@ function decideAutoScrollStep({ scanned, previous, lastMotion, lastScan }, frame
   return now - lastMotion >= 700 && now - lastScan >= RECORDING_COOLDOWN_MS ? "scan" : "settling";
 }
 
+function padSocialBox(box, pad = 0.015) {
+  if (!box) return null;
+  const x = Math.max(0, box.x - pad), y = Math.max(0, box.y - pad);
+  const right = Math.min(1, box.x + box.w + pad), bottom = Math.min(1, box.y + box.h + pad);
+  return { x, y, w: right - x, h: bottom - y };
+}
+
 function initBuddyImporter() {
-  const modal = el.buddyImportModal;
-  const scan = modal.querySelector("#buddyScanBtn");
-  const record = modal.querySelector("#buddyRecordBtn");
-  const upload = modal.querySelector("#buddyUpload");
-  const file = modal.querySelector("#buddyFile");
-  const status = modal.querySelector("#buddyStatus");
-  const announcement = modal.querySelector("#buddyAnnouncement");
-  const monitor = modal.querySelector(".buddy-monitor");
-  const canvas = modal.querySelector("#buddyPreviewCanvas");
+  const panel = el.buddyImportPanel;
+  const opener = document.getElementById("clockImportBtn");
+  const viewToggle = panel.querySelector("#buddyViewToggle");
+  const scan = panel.querySelector("#buddyScanBtn");
+  const record = panel.querySelector("#buddyRecordBtn");
+  const upload = panel.querySelector("#buddyUpload");
+  const file = panel.querySelector("#buddyFile");
+  const status = panel.querySelector("#buddyStatus");
+  const announcement = panel.querySelector("#buddyAnnouncement");
+  const monitor = panel.querySelector(".buddy-monitor");
+  const canvas = panel.querySelector("#buddyPreviewCanvas");
   const previewContext = canvas.getContext("2d");
-  const placeholder = modal.querySelector("#buddyPlaceholder");
-  const liveBadge = modal.querySelector("#buddyLiveBadge");
-  const detected = modal.querySelector("#buddyDetectedBadge");
-  const stats = modal.querySelector("#buddyStats");
-  const discard = modal.querySelector("#buddyDiscard");
+  const placeholder = panel.querySelector("#buddyPlaceholder");
+  const liveBadge = panel.querySelector("#buddyLiveBadge");
+  const detected = panel.querySelector("#buddyDetectedBadge");
+  const stats = panel.querySelector("#buddyStats");
+  const discard = panel.querySelector("#buddyDiscard");
   const confirmation = document.getElementById("buddyConfirmation");
-  const list = modal.querySelector("#buddyRows");
-  const template = modal.querySelector("#buddyRow").content.firstElementChild;
-  const bulk = modal.querySelector("#buddyBulk");
-  const apply = modal.querySelector("#buddyApply");
-  const save = modal.querySelector("#buddySave");
+  const list = panel.querySelector("#buddyRows");
+  const template = panel.querySelector("#buddyRow").content.firstElementChild;
+  const bulk = panel.querySelector("#buddyBulk");
+  const apply = panel.querySelector("#buddyApply");
+  const save = panel.querySelector("#buddySave");
   const rows = new Set();
   let pendingFile, controller, confirmationTimer, recording;
+  let detectedBox = null, showFullView = false;
   let previewTimer, flashTimer, pages = 0;
   const sample = document.createElement("canvas");
   sample.width = 160;
@@ -3858,7 +3868,7 @@ function initBuddyImporter() {
 
   function showResult(message, added) {
     const captured = added !== undefined;
-    if (captured) modal.querySelector("#buddyFlash").textContent = `+${added} new`;
+    if (captured) panel.querySelector("#buddyFlash").textContent = `+${added} new`;
     phase(captured ? "captured" : "warning", message);
     if (!captured && !recording) return;
     flashTimer = setTimeout(() => {
@@ -3892,12 +3902,43 @@ function initBuddyImporter() {
     detected.title = detected.textContent;
   }
 
-  function drawPreview(source) {
-    const w = source.videoWidth || source.width, h = source.videoHeight || source.height;
-    const scale = Math.min(canvas.width / w, canvas.height / h);
-    previewContext.clearRect(0, 0, canvas.width, canvas.height);
-    previewContext.drawImage(source, (canvas.width - w * scale) / 2, (canvas.height - h * scale) / 2, w * scale, h * scale);
+  function updateView() {
+    panel.dataset.stage = detectedBox || rows.size ? "split" : "before";
+    viewToggle.hidden = !detectedBox;
+    viewToggle.textContent = showFullView ? "Zoom list" : "Full view";
+    const zoomed = !!detectedBox && !showFullView;
+    monitor.dataset.zoomed = String(zoomed);
+    const height = zoomed ? 1024 : 432;
+    if (canvas.height !== height) canvas.height = height;
   }
+
+  function resetView() {
+    detectedBox = null;
+    showFullView = false;
+    updateView();
+  }
+
+  function drawPreview(source) {
+    const width = source.videoWidth || source.width, height = source.videoHeight || source.height;
+    const box = !showFullView && padSocialBox(detectedBox);
+    const w = box ? box.w * width : width, h = box ? box.h * height : height;
+    const scale = Math.min(canvas.width / w, canvas.height / h);
+    const dest = [(canvas.width - w * scale) / 2, (canvas.height - h * scale) / 2, w * scale, h * scale];
+    previewContext.clearRect(0, 0, canvas.width, canvas.height);
+    if (box) previewContext.drawImage(source, box.x * width, box.y * height, w, h, ...dest);
+    else previewContext.drawImage(source, ...dest);
+  }
+
+  function redrawPreview() {
+    if (pendingFile) previewFile(pendingFile);
+    else if (canScanWindow()) drawPreview(el.video);
+  }
+
+  viewToggle.addEventListener("click", () => {
+    showFullView = !showFullView;
+    updateView();
+    redrawPreview();
+  });
 
   function stopPreview() {
     clearInterval(previewTimer);
@@ -3909,9 +3950,9 @@ function initBuddyImporter() {
     let bitmap;
     try {
       bitmap = await createImageBitmap(image);
-      if (modal.open && pendingFile === image) drawPreview(bitmap);
+      if (!panel.hidden && pendingFile === image) drawPreview(bitmap);
     } catch {
-      if (modal.open && pendingFile === image) phase("warning", "Could not preview this image. Try another screenshot.");
+      if (!panel.hidden && pendingFile === image) phase("warning", "Could not preview this image. Try another screenshot.");
     } finally {
       bitmap?.close();
     }
@@ -3959,8 +4000,11 @@ function initBuddyImporter() {
       badge.textContent = warning || [saved && "Saved", source].filter(Boolean).join(" · ");
       badge.classList.toggle("error", !!warning);
     }
-    modal.querySelector("#buddyBar").hidden = !rows.size;
-    modal.querySelector("#buddySummary").textContent = `${ready.length} ready to import · ${unassigned} unassigned`
+    updateView();
+    panel.querySelector("#buddyCount").textContent = String(byName.size);
+    panel.querySelector("#buddyClear").hidden = !rows.size;
+    panel.querySelector("#buddyBar").hidden = !rows.size;
+    panel.querySelector("#buddySummary").textContent = `${ready.length} ready to import · ${unassigned} unassigned`
       + (invalid ? ` · ${invalid} skipped` : "") + (full ? ` · ${full} over limit (${MAX_CLOCK_FRIENDS})` : "");
     apply.disabled = !unassigned;
     save.disabled = !ready.length || (!!controller && !recording);
@@ -3973,7 +4017,7 @@ function initBuddyImporter() {
     const { name, avatar } = row;
     avatar.textContent = Array.from(name)[0]?.toUpperCase() || "?";
     row.canvas = null;
-    if (!name || !state.classicRankSprites || !rows.has(row) || !modal.open) return;
+    if (!name || !state.classicRankSprites || !rows.has(row) || panel.hidden) return;
     const { image } = getFriendSprite(name, state.classicRankWorld);
     // Reuse the cached image without moving it out of a saved friend's clock.
     const canvas = document.createElement("canvas");
@@ -4042,10 +4086,15 @@ function initBuddyImporter() {
 
   function clearRows() {
     stopRecording();
+    for (const row of rows) clearTimeout(row.timer);
     rows.clear();
     list.replaceChildren();
     pages = 0;
-    if (!controller && modal.open) resetMonitor();
+    if (!panel.hidden) {
+      resetView();
+      resetMonitor();
+      redrawPreview();
+    }
     summarize();
   }
 
@@ -4077,6 +4126,7 @@ function initBuddyImporter() {
     upload.disabled = !!controller && !recording;
     discard.hidden = !pendingFile;
     discard.disabled = !!controller;
+    panel.querySelector("#buddyClear").disabled = !!controller && !recording;
   }
 
   function resetMonitor() {
@@ -4098,20 +4148,21 @@ function initBuddyImporter() {
     controller?.abort();
     controller = null;
     syncControls();
-    if (modal.open) summarize();
+    if (!panel.hidden) summarize();
     const total = `${uniqueRows().size} unique`;
     if (added) return showResult(`${message} · +${added} new · ${total}`, added);
     phase(added === 0 ? "warning" : "ready", `${message} · ${total}`, true);
   }
 
   function syncCapture() {
-    if (!modal.open || pendingFile) return;
+    if (panel.hidden || pendingFile) return;
     if (!canScanWindow()) {
       stopRecording();
       stopPreview();
+      resetView();
     } else if (!previewTimer) {
       const draw = () => {
-        if (modal.open && !pendingFile && canScanWindow()) drawPreview(el.video);
+        if (!panel.hidden && !pendingFile && canScanWindow()) drawPreview(el.video);
       };
       draw();
       previewTimer = setInterval(draw, 250);
@@ -4120,9 +4171,38 @@ function initBuddyImporter() {
     syncControls();
   }
 
+  function sampleVideoFrame(box) {
+    const { width, height } = sample;
+    // Avoid changes in video interpolation showing up as moving text on a locked page.
+    context.imageSmoothingEnabled = !box;
+    let left = 0, top = 0, right = width, bottom = height;
+    if (box) {
+      const crop = padSocialBox(box);
+      const { videoWidth: w, videoHeight: h } = el.video;
+      context.drawImage(el.video, crop.x * w, crop.y * h, crop.w * w, crop.h * h, 0, 0, width, height);
+      // Ignore the preview padding plus one sample pixel where video scaling
+      // can blend in motion from the map just outside the window.
+      left = Math.ceil((box.x - crop.x) * width / crop.w) + 1;
+      top = Math.ceil((box.y - crop.y) * height / crop.h) + 1;
+      right = Math.floor((box.x + box.w - crop.x) * width / crop.w) - 1;
+      bottom = Math.floor((box.y + box.h - crop.y) * height / crop.h) - 1;
+    } else {
+      context.drawImage(el.video, 0, 0, width, height);
+    }
+    const { data } = context.getImageData(0, 0, width, height);
+    const frame = new Uint8Array(width * height);
+    for (let y = top; y < bottom; y++) {
+      for (let x = left; x < right; x++) {
+        const i = y * width + x, j = i * 4;
+        frame[i] = (data[j] + 2 * data[j + 1] + data[j + 2]) >> 2;
+      }
+    }
+    return frame;
+  }
+
   function poll(manual = false) {
     if (!recording) return;
-    if (!modal.open || !canScanWindow()) return stopRecording();
+    if (panel.hidden || !canScanWindow()) return stopRecording();
     if (controller) return;
     const now = performance.now();
     if (now < recording.retryAt) return showBackoff(recording.retryAt - now);
@@ -4131,13 +4211,7 @@ function initBuddyImporter() {
       return;
     }
     try {
-      const { width, height } = sample;
-      context.drawImage(el.video, 0, 0, width, height);
-      const { data } = context.getImageData(0, 0, width, height);
-      const frame = new Uint8Array(width * height);
-      for (let i = 0, j = 0; i < frame.length; i++, j += 4) {
-        frame[i] = (data[j] + 2 * data[j + 1] + data[j + 2]) >> 2;
-      }
+      const frame = sampleVideoFrame(detectedBox);
       const step = manual || recording.retryAt ? "scan" : decideAutoScrollStep(recording, frame, now);
       if (step === "idle") return stopRecording("No scan for 90 seconds. Try Capture now during recording on busy maps");
       recording.previous = frame;
@@ -4161,7 +4235,7 @@ function initBuddyImporter() {
   }
 
   async function scanPage() {
-    if (controller || !modal.open || (!pendingFile && (!recording || !canScanWindow()))) return;
+    if (controller || panel.hidden || (!pendingFile && (!recording || !canScanWindow()))) return;
     controller = new AbortController();
     const { signal } = controller;
     syncControls();
@@ -4170,14 +4244,14 @@ function initBuddyImporter() {
     let bitmap;
     try {
       if (pendingFile) bitmap = await createImageBitmap(pendingFile);
-      if (signal.aborted || !modal.open) return;
+      if (signal.aborted || panel.hidden) return;
       const image = encodeScreenshot(recording ? el.video : bitmap);
       if (recording) recording.attempts++;
       const result = await extractBuddyListFromImage({
         apiKey: state.customApiKey, image,
         signal: AbortSignal.any([signal, AbortSignal.timeout(20_000)]),
       });
-      if (signal.aborted || !modal.open) return;
+      if (signal.aborted || panel.hidden) return;
       if (!result.ok) {
         if (recording && result.code === "GEMINI_OVERLOADED") {
           return scheduleRecordingRetry("Gemini is busy", result.retryAfterMs || 5000);
@@ -4194,6 +4268,19 @@ function initBuddyImporter() {
       const guild = result.listType === "guild" ? (result.title ? `Guild: ${result.title}` : "Guild") : "";
       const type = result.listType ?? "unknown";
       detection(type, result.title, !result.buddies.length);
+      const box = type === "unknown" ? null : result.box ?? null;
+      // Keep the sampled page if the player scrolls during a scan of the same region.
+      if (["x", "y", "w", "h"].some(key => box?.[key] !== detectedBox?.[key])) {
+        detectedBox = box;
+        if (!box) showFullView = false;
+        updateView();
+        drawPreview(recording ? el.video : bitmap);
+        if (recording && canScanWindow()) {
+          const baseline = sampleVideoFrame(detectedBox);
+          recording.scanned = baseline;
+          recording.previous = baseline;
+        }
+      }
       const before = rows.size;
       const quickZones = state.clockIds.slice(0, 6).map(id => {
         const zone = WORLD_CLOCK_ZONES.find(z => z.id === id);
@@ -4230,10 +4317,11 @@ function initBuddyImporter() {
   }
 
   function stage(image) {
-    if (!image || !modal.open) return;
+    if (!image || panel.hidden) return;
     stopRecording();
     if (controller) return;
     pendingFile = image;
+    resetView();
     stopPreview();
     resetMonitor();
     syncControls();
@@ -4242,6 +4330,7 @@ function initBuddyImporter() {
   discard.addEventListener("click", () => {
     if (controller) return;
     pendingFile = null;
+    resetView();
     syncCapture();
   });
   scan.addEventListener("click", () => recording ? poll(true) : scanPage());
@@ -4259,7 +4348,7 @@ function initBuddyImporter() {
   upload.addEventListener("click", () => { stopRecording(); file.click(); });
   file.addEventListener("change", () => { stage(file.files[0]); file.value = ""; });
   document.addEventListener("paste", event => {
-    if (!modal.open) return;
+    if (panel.hidden || document.querySelector("dialog[open]")) return;
     const image = getClipboardImage(event);
     if (image) { event.preventDefault(); stage(image); }
   });
@@ -4267,24 +4356,29 @@ function initBuddyImporter() {
     for (const row of uniqueRows().values()) if (!row.select.value) assign(row, bulk.value);
     summarize();
   });
-  modal.querySelector("#buddyClear").addEventListener("click", clearRows);
-  modal.querySelector(".modal-close").addEventListener("click", () => modal.close());
-  modal.querySelector("#buddyCancel").addEventListener("click", () => modal.close());
-  modal.addEventListener("close", () => {
+  panel.querySelector("#buddyClear").addEventListener("click", clearRows);
+  panel.querySelector("#buddyCloseBtn").addEventListener("click", closeImporter);
+  panel.querySelector("#buddyCancel").addEventListener("click", closeImporter);
+  function closeImporter() {
+    const restoreFocus = panel.contains(document.activeElement);
+    panel.hidden = true;
+    opener.setAttribute("aria-expanded", "false");
     stopPreview();
     clearFeedback();
     stopRecording();
     announcement.textContent = "";
     controller?.abort();
     pendingFile = controller = null;
-    syncControls();
+    resetView();
     clearRows();
+    syncControls();
     const saved = new Set(state.clockFriends.map(friend => friend.name.toLowerCase()));
     for (const key of state.spriteCache.keys()) {
       if (!saved.has(key.slice(key.indexOf(":") + 1))) state.spriteCache.delete(key);
     }
-  });
-  modal.querySelector("form").addEventListener("submit", event => {
+    if (restoreFocus) opener.focus();
+  }
+  panel.querySelector("form").addEventListener("submit", event => {
     event.preventDefault();
     if (save.disabled) return;
     stopRecording();
@@ -4292,26 +4386,31 @@ function initBuddyImporter() {
     const ids = new Set([...state.clockIds, ...friends.map(f => f.zoneId)]);
     setClockIds([...ids].slice(0, MAX_CLOCK_ZONES));
     saveClockFriends([...state.clockFriends, ...friends]);
-    modal.close();
+    closeImporter();
     const hidden = friends.filter(friend => !state.clockIds.includes(friend.zoneId)).length;
     confirmation.textContent = `Imported ${friends.length} friend${friends.length === 1 ? "" : "s"} to World Clock.`
       + (hidden ? ` ${hidden} saved in hidden zones. Use Customize to show them.` : "");
     clearTimeout(confirmationTimer);
     confirmationTimer = setTimeout(() => { confirmation.textContent = ""; }, 8000);
   });
-  document.getElementById("clockImportBtn").addEventListener("click", () => {
+  opener.addEventListener("click", () => {
     hideFriendHover();
-    bulk.value = state.clockIds[0];
-    modal.querySelector("#buddyPrivacy").hidden = !state.classicRankSprites;
-    summarize();
-    syncControls();
-    modal.showModal();
-    syncCapture();
+    if (panel.hidden) {
+      panel.hidden = false;
+      opener.setAttribute("aria-expanded", "true");
+      resetView();
+      bulk.value = state.clockIds[0];
+      panel.querySelector("#buddyPrivacy").hidden = !state.classicRankSprites;
+      summarize();
+      syncCapture();
+    }
+    panel.scrollIntoView?.({ behavior: "smooth", block: "nearest" });
+    (record.hidden ? upload : record).focus({ preventScroll: true });
   });
   el.video.addEventListener("resize", syncCapture);
   function refreshFriends() {
-    if (!modal.open) return;
-    modal.querySelector("#buddyPrivacy").hidden = !state.classicRankSprites;
+    if (panel.hidden) return;
+    panel.querySelector("#buddyPrivacy").hidden = !state.classicRankSprites;
     rows.forEach(preview);
     summarize();
   }
@@ -4396,7 +4495,7 @@ function initWorldClock() {
     renderWorldClocks();
   });
   document.addEventListener("keydown", (event) => {
-    if (event.key === "Escape" && !el.buddyImportModal?.open) hideFriendHover();
+    if (event.key === "Escape") hideFriendHover();
   });
   el.clockResetBtn.addEventListener("click", () => setClockIds([...DEFAULT_CLOCK_IDS]));
   renderWorldClocks();
