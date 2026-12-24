@@ -10,6 +10,7 @@ import {
   buildSystemPrompt,
   classifyGeminiRateLimit,
   extractBuddyListFromImage,
+  normalizeSocialBox,
   sanitizeMaplePasteText,
   translateChatImage,
   translateReplyText,
@@ -486,7 +487,7 @@ test("Zoom keeps presets, corners and full-window crops in bounds", () => {
 test("Settings closes active dialogs and changes only its own drawer panes", () => {
   const pane = id => ({ id, classList: { toggle(_, value) { this.hidden = value; } } });
   const panes = [pane("pane-general"), pane("pane-apikey")];
-  const dialogs = ["screenshotModal", "privacyModal", "buddyImportModal", "clockCustomizeModal", "friendDialog"]
+  const dialogs = ["screenshotModal", "privacyModal", "clockCustomizeModal", "friendDialog"]
     .map(id => ({ id, body: pane(id), open: true, close() { this.open = false; } }));
   const settingsDrawer = {
     showModal() {
@@ -528,14 +529,16 @@ test("Buddy List scans request only complete online and offline NAME rows with t
     assert.deepEqual(config.responseSchema.properties.buddies.items, {
       type: "OBJECT", required: ["n", "g"], properties: { n: { type: "STRING" }, g: { type: "STRING" } },
     });
-    assert.deepEqual(config.responseSchema.required, ["listType", "title", "buddies"]);
+    assert.match(prompt, /\[ymin, xmin, ymax, xmax\].*0\.\.1000.*title bar.*bottom buttons.*tightly cropped/);
+    assert.deepEqual(config.responseSchema.required, ["listType", "title", "buddies", "box"]);
+    assert.deepEqual(config.responseSchema.properties.box, { type: "ARRAY", items: { type: "INTEGER" } });
     assert.deepEqual(config.responseSchema.properties.listType.enum, ["buddy", "guild", "unknown"]);
-    return makeMockGeminiFetch({ listType: "buddy", title: "", buddies: [
+    return makeMockGeminiFetch({ listType: "buddy", title: "", box: [100, 200, 700, 450], buddies: [
       { n: "  BabyMilo ", g: "[-] sg (3/12)" }, { n: "Ael\u0000le", g: " sg " },
       { n: "babymilo", g: "kr" }, { n: "Leaf" }, { n: " " }, { n: ".." }, null,
     ] })();
   });
-  assert.deepEqual(await extractBuddyListFromImage(args), { ok: true, listType: "buddy", title: "", buddies: [
+  assert.deepEqual(await extractBuddyListFromImage(args), { ok: true, listType: "buddy", title: "", box: { x: 0.2, y: 0.1, w: 0.25, h: 0.6 }, buddies: [
     { name: "BabyMilo", group: "sg" }, { name: "Aelle", group: "sg" }, { name: "Leaf", group: "" },
   ] });
   globalThis.fetch.mock.mockImplementation(makeMockGeminiFetch({
@@ -558,7 +561,7 @@ test("Guild scans separate the title from complete NAME rows and ignore ranks an
     ] })();
   });
   assert.deepEqual(await extractBuddyListFromImage(args), {
-    ok: true, listType: "guild", title: "Delulu",
+    ok: true, listType: "guild", title: "Delulu", box: null,
     buddies: [{ name: "Cipro", group: "" }, { name: "Aimie", group: "" }],
   });
   globalThis.fetch.mock.mockImplementation(makeMockGeminiFetch({
@@ -566,9 +569,24 @@ test("Guild scans separate the title from complete NAME rows and ignore ranks an
   }));
   assert.equal((await extractBuddyListFromImage(args)).title, "A".repeat(30));
   globalThis.fetch.mock.mockImplementation(makeMockGeminiFetch({
-    listType: "unknown", title: "Party", buddies: [{ n: "Leaf" }],
+    listType: "unknown", title: "Party", box: [100, 200, 700, 450], buddies: [{ n: "Leaf" }],
   }));
-  assert.deepEqual(await extractBuddyListFromImage(args), { ok: true, listType: "unknown", title: "", buddies: [] });
+  assert.deepEqual(await extractBuddyListFromImage(args), { ok: true, listType: "unknown", title: "", buddies: [], box: null });
+});
+
+test("Social boxes reject bad coordinates, clamp edges and pad only inside the image", () => {
+  const pad = runInNewContext(APP_JS.match(/function padSocialBox[\s\S]*?\n\}/)[0] + "\npadSocialBox");
+  for (const raw of [null, [], [10, 10, 20], [0, "0", 800, 900], [0, 0, NaN, 500],
+    [Infinity, 0, 800, 900], [800, 0, 200, 400], [0, 500, 400, 500], [0, 0, 119, 900],
+    [0, 0, 800, 79], [0, 0, 960, 960], [-1, -1, 1100, 1100]]) {
+    assert.equal(normalizeSocialBox(raw), null);
+  }
+  assert.deepEqual(normalizeSocialBox([0, 0, 120, 80]), { x: 0, y: 0, w: 0.08, h: 0.12 });
+  const edge = normalizeSocialBox([-10, 500, 500, 1050]);
+  assert.deepEqual(edge, { x: 0.5, y: 0, w: 0.5, h: 0.5 });
+  assert.deepEqual({ ...pad(edge) }, { x: 0.485, y: 0, w: 0.515, h: 0.515 });
+  assert.deepEqual({ ...pad({ x: 0, y: 0.5, w: 0.5, h: 0.5 }, 0.25) }, { x: 0, y: 0.25, w: 0.75, h: 0.75 });
+  assert.equal(pad(null), null);
 });
 
 test("Scroll recording waits for meaningful change, settling and cooldown, and limits repeat scans", () => {
@@ -605,6 +623,7 @@ function importerFixture() {
   function element() {
     const classes = new Set();
     return {
+      focus() { document.activeElement = this; },
       dataset: {}, children: [], append() {}, querySelector: element,
       addEventListener(type, listener) { this[type] = listener; },
       setAttribute(key, value) { this[key] = value; }, replaceChildren() {},
@@ -616,19 +635,33 @@ function importerFixture() {
     return controls.get(id);
   }
   control("#buddyRow").content = { firstElementChild: { cloneNode: element } };
-  const modal = { ...element(), open: false, showModal() { this.open = true; }, querySelector: control };
+  const panel = { ...element(), hidden: true, contains: node => node !== control("clockImportBtn"), querySelector: control };
   const video = { ...element(), videoWidth: 800, videoHeight: 600 };
-  const draws = [], closed = [];
+  const draws = [], samples = [], closed = [];
   Object.assign(control("#buddyPreviewCanvas"), {
     width: 768, height: 432, getContext: () => ({ drawImage(...args) { draws.push(args); }, clearRect() {} }),
   });
   const pixels = new Uint8Array(160 * 90 * 4);
   const state = { stream: {}, captureMode: "auto", scanCount: 0, clockIds: [], clockFriends: [], spriteCache: new Map() };
   const document = {
-    ...element(), getElementById: control,
-    createElement: () => ({ getContext: () => ({
-      drawImage() {}, getImageData: () => ({ data: pixels }),
-    }) }),
+    ...element(), getElementById: control, querySelector: selector => selector === "dialog[open]" && document.dialog,
+    createElement() {
+      const canvas = {};
+      canvas.getContext = () => ({
+        drawImage(source, ...args) {
+          if (args.length === 2) {
+            canvas.source = source;
+            canvas.pixels = pixels.slice();
+            return;
+          }
+          assert.equal(this.imageSmoothingEnabled, args.length === 4);
+          samples.push([source, ...args]);
+          this.data = source.pixels ?? pixels;
+        },
+        getImageData() { return { data: this.data }; },
+      });
+      return canvas;
+    },
   };
   const calls = [];
   const timers = new Map();
@@ -648,7 +681,7 @@ function importerFixture() {
     APP_JS.match(/function frameDiff[\s\S]*?(?=function initWorldClock)/)[0],
     "initBuddyImporter()",
   ].join("\n"), {
-    document, state, el: { video, buddyImportModal: modal }, AbortController, AbortSignal,
+    document, state, el: { video, buddyImportPanel: panel }, AbortController, AbortSignal,
     WORLD_CLOCK_ZONES: [], MAX_CLOCK_FRIENDS: 500, performance: { now: () => clock.now },
     hideFriendHover() {}, findClockFriend() {}, suggestZoneFromBuddyGroup: () => "",
     setInterval: schedule, clearInterval: id => timers.delete(id),
@@ -658,17 +691,18 @@ function importerFixture() {
     extractBuddyListFromImage: args => new Promise((resolve, reject) => calls.push({ ...args, resolve, reject })),
     recordDailyUsage: () => state.scanCount, updateQuotaUI: count => { state.displayed = count; },
   });
-  const close = modal.close;
-  modal.close = () => { modal.open = false; close(); };
   control("clockImportBtn").click();
-  return { importer, modal, video, state, document, clock, calls, control, draws, closed, pixels,
+  return { importer, panel, samples, video, state, document, clock, calls, control, draws, closed, pixels,
     monitor: control(".buddy-monitor").dataset, badge: control("#buddyLiveBadge"),
     scan: control("#buddyScanBtn"), record: control("#buddyRecordBtn") };
 }
 
 test("Opening Import previews a contained live frame locally and stops on pause, disconnect or close", () => {
-  const { importer, modal, state, video, clock, calls, draws, monitor, badge, scan, record, control } = importerFixture();
-  assert.match(HTML, /class="btn btn-primary btn-sm" id="buddyRecordBtn"[^>]*autofocus/);
+  const { importer, panel, document, state, video, clock, calls, draws, monitor, badge, scan, record, control } = importerFixture();
+  assert.match(HTML, /id="introBanner"[\s\S]*<section class="buddy-import-panel" id="buddyImportPanel" hidden[\s\S]*class="workspace-grid"/);
+  assert.equal(panel.hidden, false);
+  assert.equal(panel.dataset.stage, "before");
+  assert.equal(document.activeElement, record);
   assert.equal(record.textContent, "Record while scrolling");
   assert.ok(!record.hidden && scan.hidden);
   assert.equal(badge.textContent, "LIVE");
@@ -694,13 +728,246 @@ test("Opening Import previews a contained live frame locally and stops on pause,
   importer.syncCapture();
   clock.preview();
   assert.equal(calls.length, 0);
-  modal.close();
+  control("#buddyCancel").click();
+  assert.ok(panel.hidden);
+  assert.equal(document.activeElement, control("clockImportBtn"));
   importer.syncCapture();
   clock.expectTimers();
 });
 
+test("Auto-zoom locks motion to the list even in Full view and re-baselines on relocation and unknown", async () => {
+  const { panel, monitor, control, record, scan, calls, samples, draws, pixels, video, clock } = importerFixture();
+  const toggle = control("#buddyViewToggle");
+  const full = [video, 0, 0, 160, 90];
+  async function finish(listType, box) {
+    assert.equal(calls.at(-1).image.source, video);
+    calls.at(-1).resolve({ ok: true, listType, box, buddies: listType === "guild" ? [{ name: "Leaf" }] : [] });
+    await new Promise(resolve => setImmediate(resolve));
+    clock.flash();
+  }
+  const crop = args => args.slice(1, 5).map(Math.round);
+  assert.ok(toggle.hidden);
+  pixels.fill(80);
+  record.click();
+  assert.deepEqual(samples.at(-1), full);
+  await finish("buddy", normalizeSocialBox([100, 200, 700, 450]));
+  assert.equal(panel.dataset.stage, "split");
+  assert.equal(monitor.zoomed, "true");
+  assert.equal(toggle.textContent, "Full view");
+  assert.ok(!toggle.hidden);
+  assert.deepEqual(crop(draws.at(-1)), [148, 51, 224, 378]);
+  assert.deepEqual(crop(samples.at(-1)), [148, 51, 224, 378]);
+  toggle.click();
+  assert.equal(monitor.zoomed, "false");
+  assert.equal(toggle.textContent, "Zoom list");
+  assert.deepEqual(draws.at(-1), [video, 96, 0, 576, 432]);
+  pixels.fill(255, 0, 160 * 4); // Map animation in the padding.
+  clock.now = 5000;
+  clock.tick();
+  assert.deepEqual(crop(samples.at(-1)), [148, 51, 224, 378]);
+  assert.deepEqual(samples.at(-1).slice(5), [0, 0, 160, 90]);
+  assert.equal(monitor.scanState, "warning");
+  clock.now += 900;
+  clock.tick();
+  assert.equal(calls.length, 1);
+  toggle.click();
+  pixels.fill(140);
+  clock.tick();
+  assert.equal(monitor.scanState, "moving");
+  clock.now += 900;
+  clock.tick();
+  assert.equal(calls.length, 2);
+  await finish("guild", normalizeSocialBox([200, 600, 900, 800]));
+  assert.deepEqual(crop(samples.at(-1)), [468, 111, 184, 438]);
+  assert.equal(monitor.zoomed, "true");
+  scan.click();
+  await finish("unknown", null);
+  assert.deepEqual(samples.at(-1), [calls.at(-1).image, 0, 0, 160, 90]);
+  assert.equal(monitor.zoomed, "false");
+  assert.equal(panel.dataset.stage, "split");
+  assert.ok(toggle.hidden);
+  clock.now += 5000;
+  clock.tick();
+  assert.deepEqual(samples.at(-1), full);
+  assert.equal(calls.length, 3);
+  control("#buddyClear").click();
+  assert.equal(panel.dataset.stage, "before");
+  assert.equal(draws.at(-1).length, 5);
+});
+
+test("Scrolls during the first scan and a jittered second scan capture all three pages", async () => {
+  const { record, clock, calls, samples, pixels, video, control, document } = importerFixture();
+  record.click();
+  let firstCrop;
+  for (let page = 0; page < 3; page++) {
+    assert.equal(calls.length, page + 1);
+    const shot = calls[page].image;
+    assert.equal(shot.source, video);
+    assert.deepEqual([shot.width, shot.height], [video.videoWidth, video.videoHeight]);
+    assert.equal(shot.pixels[0], page * 100);
+    // Move to the next page before Gemini replies with the submitted page's bounds.
+    if (page < 2) pixels.fill((page + 1) * 100);
+    const box = normalizeSocialBox(page === 1 ? [102, 199, 701, 451] : [100, 200, 700, 450]);
+    calls[page].resolve({ ok: true, listType: "buddy", buddies: [{ name: "Leaf" + page }], box });
+    await new Promise(resolve => setImmediate(resolve));
+    if (!page) {
+      assert.equal(samples.at(-1)[0], shot);
+      firstCrop = samples.at(-1).slice(1);
+    }
+    clock.now += 450;
+    clock.tick();
+    assert.equal(samples.at(-1)[0], video);
+    assert.deepEqual(samples.at(-1).slice(1), firstCrop);
+    clock.flash();
+    clock.now += 3050;
+    clock.tick();
+  }
+  assert.equal(calls.length, 3);
+  assert.equal(control("#buddyCount").textContent, "3");
+  assert.equal(control("#buddyCancel").textContent, "Discard & back");
+  control("#buddyClear").click();
+  assert.equal(document.activeElement, record);
+  assert.equal(control("#buddyCancel").textContent, "← Back to World Clock");
+});
+
+test("Animation outside a stationary first page never triggers another capture or releases the lock", async () => {
+  const { record, clock, calls, pixels, monitor } = importerFixture();
+  record.click();
+  const box = normalizeSocialBox([100, 200, 700, 450]);
+  calls[0].resolve({ ok: true, listType: "buddy", buddies: [{ name: "Leaf" }], box });
+  await new Promise(resolve => setImmediate(resolve));
+  clock.flash();
+  for (let i = 0; i < 20; i++) {
+    pixels.fill(i % 2 * 255, 0, 160 * 2 * 4);
+    clock.now += 450;
+    clock.tick();
+  }
+  assert.equal(monitor.zoomed, "true");
+  assert.equal(monitor.scanState, "waiting");
+  assert.equal(calls.length, 1);
+  record.click();
+});
+
+test("A resize releases the lock and ignores old geometry even if a scan is pending", async () => {
+  const { record, scan, clock, calls, monitor, samples, draws, video, control } = importerFixture();
+  record.click();
+  const box = normalizeSocialBox([100, 200, 700, 450]);
+  const result = { ok: true, listType: "buddy", buddies: [{ name: "Leaf" }], box };
+  calls[0].resolve(result);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(monitor.zoomed, "true");
+  scan.click();
+  video.videoWidth = 1200;
+  video.resize();
+  assert.equal(monitor.zoomed, "false");
+  assert.equal(draws.at(-1).length, 5);
+  calls[1].resolve({ ...result, buddies: [{ name: "Sprout" }] });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(monitor.zoomed, "false");
+  assert.equal(control("#buddyCount").textContent, "2");
+  clock.now = 3499;
+  clock.tick();
+  assert.equal(calls.length, 2);
+  clock.now++;
+  clock.tick();
+  assert.deepEqual(samples.at(-1), [video, 0, 0, 160, 90]);
+  assert.equal(calls[2].image.width, 1200);
+  calls[2].resolve(result);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(monitor.zoomed, "true");
+  video.resize();
+  assert.equal(monitor.zoomed, "false");
+  record.click();
+});
+
+test("Sustained motion in a stale box releases it and scans the full window for the relocated list", async () => {
+  const { record, clock, calls, monitor, samples, pixels, video } = importerFixture();
+  record.click();
+  const result = { ok: true, listType: "buddy", buddies: [{ name: "Leaf" }] };
+  calls[0].resolve({ ...result, box: normalizeSocialBox([100, 200, 700, 450]) });
+  await new Promise(resolve => setImmediate(resolve));
+  clock.flash();
+  for (let i = 0; i < 13; i++) {
+    assert.equal(monitor.zoomed, "true");
+    pixels.fill(255 - pixels[0]);
+    clock.now += 450;
+    clock.tick();
+  }
+  assert.equal(monitor.zoomed, "false");
+  assert.equal(calls.length, 1);
+  clock.now += 450;
+  clock.tick();
+  assert.deepEqual(samples.at(-1), [video, 0, 0, 160, 90]);
+  calls[1].resolve({ ...result, box: normalizeSocialBox([200, 600, 900, 800]) });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(monitor.zoomed, "true");
+  assert.equal(Math.round(samples.at(-1)[1]), 468);
+  record.click();
+});
+
+test("A scroll during a scan of the same locked area still triggers the next page", async () => {
+  const { record, scan, clock, calls, pixels, monitor } = importerFixture();
+  const result = { ok: true, listType: "buddy", buddies: [{ name: "Leaf" }] };
+  record.click();
+  for (let i = 0; i < 2; i++) {
+    if (i) {
+      scan.click();
+      pixels.fill(100);
+    }
+    calls[i].resolve({ ...result, box: normalizeSocialBox([100, 200, 700, 450]) });
+    await new Promise(resolve => setImmediate(resolve));
+    clock.flash();
+  }
+  clock.now = 4000;
+  clock.tick();
+  assert.equal(monitor.scanState, "moving");
+  clock.now += 900;
+  clock.tick();
+  assert.equal(calls.length, 3);
+  record.click();
+});
+
+test("An offline image zooms locally, closes its bitmaps and drops the lock on discard", async () => {
+  const { panel, document, state, control, calls, draws, closed, monitor, scan, clock } = importerFixture();
+  control("#buddyCloseBtn").click();
+  state.stream = null;
+  control("clockImportBtn").click();
+  assert.equal(document.activeElement, control("#buddyUpload"));
+  const file = { type: "image/png" };
+  control("#buddyFile").files = [file];
+  control("#buddyFile").change();
+  const pending = scan.click();
+  await new Promise(resolve => setImmediate(resolve));
+  calls[0].resolve({ ok: true, listType: "buddy", buddies: [], box: normalizeSocialBox([100, 200, 700, 450]) });
+  await pending;
+  assert.equal(monitor.zoomed, "true");
+  assert.equal(draws.at(-1)[0].file, file);
+  assert.equal(draws.at(-1).length, 9);
+  assert.equal(panel.dataset.stage, "split");
+  control("#buddyViewToggle").click();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(draws.at(-1)[0].file, file);
+  assert.equal(draws.at(-1).length, 5);
+  assert.deepEqual(closed, [file, file, file]);
+  assert.equal(calls.length, 1);
+  control("#buddyDiscard").click();
+  assert.equal(panel.dataset.stage, "before");
+  assert.ok(control("#buddyViewToggle").hidden);
+  clock.expectTimers();
+});
+
+test("An open dialog keeps pasted images out of the inline scanner", () => {
+  const { document, clock, badge, calls } = importerFixture();
+  document.dialog = { id: "screenshotModal" };
+  const image = { type: "image/png", kind: "file", getAsFile: () => ({}) };
+  document.paste({ preventDefault: assert.fail, clipboardData: { items: [image] } });
+  assert.equal(badge.textContent, "LIVE");
+  clock.expectTimers(250);
+  assert.equal(calls.length, 0);
+});
+
 test("Recording shows page, detection, motion, capture and warning feedback", async () => {
-  const { modal, clock, calls, pixels, monitor, badge, scan, record, control } = importerFixture();
+  const { clock, calls, pixels, monitor, badge, scan, record, control } = importerFixture();
   async function finish(listType, name, title) {
     assert.equal(monitor.scanState, "scanning");
     calls.at(-1).resolve({ ok: true, listType, title, buddies: name ? [{ name }] : [] });
@@ -750,13 +1017,13 @@ test("Recording shows page, detection, motion, capture and warning feedback", as
   clock.expectTimers(250);
   assert.match(control("#buddyAnnouncement").textContent, /Recording stopped/);
   record.click();
-  modal.close();
+  control("#buddyCloseBtn").click();
   assert.ok(calls.at(-1).signal.aborted);
   clock.expectTimers();
 });
 
 test("Motion and settling cannot replace a capture or no-rows warning during feedback", async () => {
-  const { clock, pixels, monitor, record, scan, control, calls, modal } = importerFixture();
+  const { clock, pixels, monitor, record, scan, control, calls } = importerFixture();
   record.click();
   for (const [phase, listType, buddies] of [["captured", "buddy", [{ name: "Leaf" }]], ["warning", "guild", []]]) {
     if (phase === "warning") scan.click();
@@ -792,7 +1059,7 @@ test("Motion and settling cannot replace a capture or no-rows warning during fee
   assert.equal(monitor.scanState, "warning");
   assert.match(control("#buddyAnnouncement").textContent, /No new names on three pages/);
   clock.expectTimers(250);
-  modal.close();
+  control("#buddyCloseBtn").click();
   clock.expectTimers();
 });
 
@@ -838,7 +1105,7 @@ test("Staging an image stops preview and discarding it ignores late bitmap draws
 });
 
 test("Offline uploads flag empty lists, keep their source on retry and cancel feedback on close", async () => {
-  const { state, importer, modal, clock, control, monitor, scan, calls, closed } = importerFixture();
+  const { state, importer, panel, clock, control, monitor, scan, calls, closed } = importerFixture();
   state.stream = null;
   importer.syncCapture();
   const file = { type: "image/png" };
@@ -850,6 +1117,8 @@ test("Offline uploads flag empty lists, keep their source on retry and cancel fe
     assert.equal(calls.at(-1).image, file);
     calls.at(-1).resolve({ ok: true, listType: "buddy", buddies });
     await request;
+    assert.equal(panel.dataset.stage, buddies.length ? "split" : "before");
+    assert.equal(monitor.zoomed, "false");
     assert.equal(monitor.scanState, buddies.length ? "captured" : "warning");
     assert.equal(monitor.detected, "buddy");
     if (!buddies.length) assert.equal(control("#buddyDetectedBadge").textContent, "Buddy List detected — no complete rows");
@@ -857,12 +1126,12 @@ test("Offline uploads flag empty lists, keep their source on retry and cancel fe
   }
   assert.deepEqual(closed, [file, file, file]);
   clock.expectTimers(1400);
-  modal.close();
+  control("#buddyCloseBtn").click();
   clock.expectTimers();
 });
 
 test("Paused importer accepts pasted images and never falls back to a window on repeat scans", async () => {
-  const { importer, state, document, control, calls, scan, record, modal } = importerFixture();
+  const { importer, state, document, control, calls, scan, record } = importerFixture();
   state.captureMode = "paused";
   importer.syncCapture();
   assert.ok(scan.disabled && record.hidden && !control("#buddyPlaceholder").hidden);
@@ -884,7 +1153,7 @@ test("Paused importer accepts pasted images and never falls back to a window on 
   assert.ok(!record.disabled && !record.hidden);
   state.clockFriends.push({ name: "Maple" });
   state.spriteCache.set("windia:maple", {}).set("windia:preview", {});
-  modal.close();
+  control("#buddyCloseBtn").click();
   assert.deepEqual([...state.spriteCache.keys()], ["windia:maple"]);
 });
 
@@ -1021,7 +1290,7 @@ test("Recording waits for chat, honors RPM backoff, supports manual scans and ab
   assert.equal(calls.length, 0);
   state.inFlight = false;
   clock.tick();
-  assert.equal(calls[0].image, video);
+  assert.equal(calls[0].image.source, video);
   clock.now = 2000;
   calls[0].resolve({ ok: false, code: "GEMINI_RATE_LIMITED_RPM", retryAfterMs: 6000 });
   await new Promise(resolve => setImmediate(resolve));
