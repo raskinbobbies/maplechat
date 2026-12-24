@@ -44,6 +44,8 @@ const STORAGE_KEYS = {
   quickGuide: "mc_translator_quick_guide_v1",
   clocks: "mc_translator_clocks_v1",
   clock24h: "mc_translator_clock_24h_v1",
+  clockFriends: "mc_translator_clock_friends_v1",
+  classicRankWorld: "mc_translator_classicrank_world_v1",
   replyHistory: "mc_translator_reply_history_v1",
 };
 
@@ -73,6 +75,7 @@ const LEGACY_CLOCK_IDS = {
 };
 const DEFAULT_CLOCK_IDS = ["us-west", "us-east", "eu-central", "sea-east", "kr-jp"];
 const MAX_CLOCK_ZONES = 10;
+const MAX_CLOCK_FRIENDS = 50;
 
 const MAX_REPLY_HISTORY = 8;
 const MAX_PINNED_REPLIES = 6;
@@ -130,6 +133,9 @@ const state = {
   replyAbortController: null,
   replyHistory: loadReplyHistory(),
   clockIds: loadClockIds(),
+  clockFriends: loadClockFriends(),
+  classicRankWorld: normalizeClassicRankWorld(safeStorageGet(STORAGE_KEYS.classicRankWorld)),
+  seenSenders: new Set(),
   clock24h: safeStorageGet(STORAGE_KEYS.clock24h, "0") === "1",
   clockTimerId: null,
 };
@@ -211,6 +217,15 @@ const el = {
   clockPicker: document.getElementById("clockPicker"),
   clockPickerList: document.getElementById("clockPickerList"),
   clockResetBtn: document.getElementById("clockResetBtn"),
+  clockWorld: document.getElementById("clockWorld"),
+  friendDialog: document.getElementById("friendDialog"),
+  friendForm: document.getElementById("friendForm"),
+  friendTitle: document.getElementById("friendTitle"),
+  friendName: document.getElementById("friendName"),
+  friendZone: document.getElementById("friendZone"),
+  friendZoneNote: document.getElementById("friendZoneNote"),
+  friendWorld: document.getElementById("friendWorld"),
+  friendCancel: document.getElementById("friendCancel"),
   video: document.getElementById("captureVideo"),
   workCanvas: document.getElementById("workCanvas"),
   stickToBottom: true,
@@ -286,6 +301,50 @@ function loadClockIds() {
 
 function saveClockIds() {
   safeStorageSet(STORAGE_KEYS.clocks, JSON.stringify(state.clockIds));
+}
+
+function cleanFriendName(name) {
+  if (typeof name !== "string") return "";
+  // Strip controls and any unpaired surrogate left by the input length limit.
+  const clean = name.replace(/\p{Cc}/gu, "").trim().slice(0, 32).replace(/\p{Cs}/gu, "").trim();
+  return clean === "." || clean === ".." ? "" : clean;
+}
+
+function normalizeClockFriends(items) {
+  if (!Array.isArray(items)) return [];
+  const friends = new Map();
+  for (const item of items) {
+    const name = cleanFriendName(item?.name);
+    if (!name || typeof item.zoneId !== "string") continue;
+    const zoneId = LEGACY_CLOCK_IDS[item.zoneId] ?? item.zoneId;
+    if (!WORLD_CLOCK_ZONES.some((zone) => zone.id === zoneId)) continue;
+    const key = name.toLowerCase();
+    if (friends.size < MAX_CLOCK_FRIENDS || friends.has(key)) friends.set(key, { name, zoneId });
+  }
+  return [...friends.values()];
+}
+
+function loadClockFriends() {
+  try {
+    return normalizeClockFriends(JSON.parse(safeStorageGet(STORAGE_KEYS.clockFriends, "[]")));
+  } catch {
+    return [];
+  }
+}
+
+function normalizeClassicRankWorld(world) {
+  return world === "zenith" ? "zenith" : "windia";
+}
+
+function buildClassicRankProfileUrl(name, world) {
+  return `https://classicrank.com/user/${normalizeClassicRankWorld(world)}/${encodeURIComponent(name)}`;
+}
+
+function suggestClockZone(lang, fallback) {
+  // Reply detection suppresses EN when it is already the user's language.
+  const detected = normalizeDetectedLang(lang) || lang?.toUpperCase();
+  const code = detected === "ZH-Pinyin" ? "ZH" : detected;
+  return WORLD_CLOCK_ZONES.find((zone) => zone.langs.includes(code))?.id ?? fallback;
 }
 
 function getPacificDateKey() {
@@ -614,14 +673,16 @@ function updateControlsUI() {
           ? "Scanning…"
           : "Click to scan";
     }
-    if (!s.isPip && !state.desktopShowPreview) {
-      s.livePreviewMetaText.textContent = "Preview hidden";
-    } else if (s.livePreviewMetaText) {
-      s.livePreviewMetaText.textContent = isPaused
-        ? "Paused · window connected, 0 API calls"
-        : state.captureMode === "auto"
-          ? "Live preview · Auto-translating new player chat"
-          : "Live preview · 0 API calls until you scan";
+    if (s.livePreviewMetaText) {
+      if (!s.isPip && !state.desktopShowPreview) {
+        s.livePreviewMetaText.textContent = "Preview hidden";
+      } else {
+        s.livePreviewMetaText.textContent = isPaused
+          ? "Paused · window connected, 0 API calls"
+          : state.captureMode === "auto"
+            ? "Live preview · Auto-translating new player chat"
+            : "Live preview · 0 API calls until you scan";
+      }
     }
 
     s.metricsText.textContent = s.isPip
@@ -741,12 +802,10 @@ async function startCapture(evt) {
   state.staticImage = null;
   state.tempCrop = null;
   if (hadPriorSource) {
-    state.messages = [];
-    state.seenIndex.clear();
     state.dismissedKeys.clear();
     state.lastDetectedLang = state.myLang !== "EN" ? "EN" : "ZH-Pinyin";
     updateAutoOptionLabel();
-    renderChat();
+    resetChatMessages();
   }
   state.stream = stream;
   state.streamOwnerWin = callerWin;
@@ -1387,6 +1446,7 @@ function updateAutoOptionLabel() {
 
 function ingestMessages(incoming, { allowUpdate = false } = {}) {
   let changed = false;
+  const seenBefore = state.seenSenders.size;
   let newestLang = null;
   let hasNewWhisper = false;
   let hasNewParty = false;
@@ -1396,6 +1456,8 @@ function ingestMessages(incoming, { allowUpdate = false } = {}) {
     const key = messageKey(m);
     if (!allowUpdate && state.dismissedKeys.has(key)) continue;
     state.dismissedKeys.delete(key);
+    const sender = !m.isNotice && cleanFriendName(m.sender);
+    if (sender) state.seenSenders.add(sender.toLowerCase());
 
     const existingIdx = state.seenIndex.get(key);
     if (existingIdx !== undefined) {
@@ -1419,6 +1481,7 @@ function ingestMessages(incoming, { allowUpdate = false } = {}) {
     changed = true;
   }
 
+  if (state.seenSenders.size !== seenBefore) refreshSeenFriends();
   if (!allowUpdate && state.soundAlert !== "off") {
     if (hasNewWhisper) {
       playAlertChime(true);
@@ -1523,6 +1586,22 @@ function renderChatInto(shellRefs, visible) {
     row.className = `ms-line ch-${ch}${m._highlightUntil && m._highlightUntil > now ? " ms-line-new" : ""}`;
 
     const ts = m.timestamp ? `[${m.timestamp}] ` : "";
+
+    const friendName = !shellRefs.isPip && !m.isNotice && cleanFriendName(m.sender);
+    if (friendName) {
+      const add = doc.createElement("button");
+      add.type = "button";
+      add.className = "ms-add-friend desktop-only";
+      add.textContent = "+ Friend";
+      add.title = `Add ${friendName} to World Clock`;
+      add.setAttribute("aria-label", add.title);
+      add.addEventListener("click", (event) => {
+        event.stopPropagation();
+        const fallback = el.clockGrid.firstElementChild.dataset.zoneId;
+        openFriendDialog(suggestClockZone(m.lang, fallback), friendName);
+      });
+      row.appendChild(add);
+    }
 
     if (!m.isEnglish && m.translation) {
       const normLang = normalizeDetectedLang(m.lang);
@@ -1989,6 +2068,14 @@ function handleDisconnect() {
   setStatus("Stopped sharing");
 }
 
+function resetChatMessages() {
+  state.messages = [];
+  state.seenIndex.clear();
+  state.seenSenders.clear();
+  refreshSeenFriends();
+  renderChat();
+}
+
 function handleClearChat() {
   for (const key of state.seenIndex.keys()) {
     state.dismissedKeys.add(key);
@@ -2001,9 +2088,7 @@ function handleClearChat() {
       if (++removed >= excess) break;
     }
   }
-  state.messages = [];
-  state.seenIndex.clear();
-  renderChat();
+  resetChatMessages();
 }
 
 el.captureBtn.addEventListener("click", startCapture);
@@ -2145,10 +2230,8 @@ el.testImageInput.addEventListener("change", () => {
     URL.revokeObjectURL(objUrl);
     stopCapture();
     state.tempCrop = null;
-    state.messages = [];
-    state.seenIndex.clear();
     state.dismissedKeys.clear();
-    renderChat();
+    resetChatMessages();
     state.staticImage = img;
     state.lastDiffSnap = null;
     updateControlsUI();
@@ -2612,6 +2695,103 @@ function clockDayDiff(zoneDay, localDay) {
   return days ? `${days > 0 ? "+" : ""}${days}d` : "";
 }
 
+function findClockFriend(name) {
+  const key = name.toLowerCase();
+  return state.clockFriends.find((friend) => friend.name.toLowerCase() === key);
+}
+
+function updateFriendDialog() {
+  const name = cleanFriendName(el.friendName.value);
+  const existing = findClockFriend(name);
+  el.friendTitle.textContent = existing ? "Edit friend" : "Add friend";
+  const full = !existing && state.clockFriends.length >= MAX_CLOCK_FRIENDS;
+  el.friendName.setCustomValidity(full
+    ? `Remove a friend first. You can save up to ${MAX_CLOCK_FRIENDS}.`
+    : name ? "" : "Enter a valid IGN.");
+  const hidden = !state.clockIds.includes(el.friendZone.value);
+  el.friendZoneNote.textContent = hidden && state.clockIds.length >= MAX_CLOCK_ZONES
+    ? "Your friend will be saved. Swap out a time zone in Customize to see them."
+    : existing ? "Saving updates this friend's time zone." : "";
+}
+
+function openFriendDialog(zoneId, name = "") {
+  el.friendName.value = name;
+  el.friendZone.value = findClockFriend(name)?.zoneId ?? zoneId;
+  el.friendWorld.value = state.classicRankWorld;
+  updateFriendDialog();
+  el.friendDialog.showModal();
+  el.friendName.select();
+}
+
+function setClassicRankWorld(world) {
+  state.classicRankWorld = normalizeClassicRankWorld(world);
+  el.clockWorld.value = state.classicRankWorld;
+  safeStorageSet(STORAGE_KEYS.classicRankWorld, state.classicRankWorld);
+}
+
+function saveClockFriends(friends) {
+  state.clockFriends = normalizeClockFriends(friends);
+  safeStorageSet(STORAGE_KEYS.clockFriends, JSON.stringify(state.clockFriends));
+  renderClockFriends();
+}
+
+function submitFriend(event) {
+  event.preventDefault();
+  const zoneId = el.friendZone.value;
+  const name = cleanFriendName(el.friendName.value);
+  setClassicRankWorld(el.friendWorld.value);
+  if (!state.clockIds.includes(zoneId) && state.clockIds.length < MAX_CLOCK_ZONES) {
+    setClockIds([...state.clockIds, zoneId]);
+  }
+  saveClockFriends([...state.clockFriends, { name, zoneId }]);
+  el.friendDialog.close();
+}
+
+function refreshSeenFriends() {
+  for (const dot of el.clockGrid.querySelectorAll(".clock-friend-seen")) {
+    dot.hidden = !state.seenSenders.has(dot.dataset.sender);
+  }
+}
+
+function renderClockFriends() {
+  const world = state.classicRankWorld;
+  const worldLabel = world === "zenith" ? "Zenith" : "Windia";
+  for (const row of el.clockGrid.children) {
+    const strip = row.querySelector(".clock-friends");
+    const add = strip.querySelector(".clock-friend-add");
+    for (const pill of strip.querySelectorAll(".clock-friend")) pill.remove();
+    for (const friend of state.clockFriends) {
+      if (friend.zoneId !== row.dataset.zoneId) continue;
+      const pill = document.createElement("span");
+      pill.className = "clock-friend";
+      const link = document.createElement("a");
+      link.className = "clock-friend-link";
+      link.href = buildClassicRankProfileUrl(friend.name, world);
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      link.title = `Open ${friend.name} on ClassicRank (${worldLabel})`;
+      link.textContent = friend.name;
+      const dot = document.createElement("span");
+      dot.className = "clock-friend-seen";
+      dot.title = "Seen in chat";
+      dot.dataset.sender = friend.name.toLowerCase();
+      link.prepend(dot);
+      const remove = document.createElement("button");
+      remove.type = "button";
+      remove.className = "clock-friend-remove";
+      remove.textContent = "×";
+      remove.setAttribute("aria-label", `Remove ${friend.name}`);
+      remove.addEventListener("click", () => {
+        saveClockFriends(state.clockFriends.filter((item) => item !== friend));
+        add.focus();
+      });
+      pill.append(link, remove);
+      strip.insertBefore(pill, add);
+    }
+  }
+  refreshSeenFriends();
+}
+
 function renderWorldClocks() {
   if (!el.clockGrid) return;
   const now = new Date();
@@ -2627,10 +2807,27 @@ function renderWorldClocks() {
   const clocks = WORLD_CLOCK_ZONES.filter((z) => state.clockIds.includes(z.id))
     .map((z) => ({ ...z, ...getZoneClockParts(now, z.tz) }))
     .sort((a, b) => a.offset - b.offset);
-  const frag = document.createDocumentFragment();
-  for (const clock of clocks) {
+  // Keep interactive elements mounted on minute ticks and visibility changes.
+  for (const row of [...el.clockGrid.children]) {
+    if (!state.clockIds.includes(row.dataset.zoneId)) row.remove();
+  }
+  let added = false;
+  for (const [index, clock] of clocks.entries()) {
     const hours = (clock.offset - local.offset) / 60;
-    const chip = el.clockCard.content.firstElementChild.cloneNode(true);
+    let chip = el.clockGrid.querySelector(`[data-zone-id="${clock.id}"]`);
+    if (!chip) {
+      chip = el.clockCard.content.firstElementChild.cloneNode(true);
+      chip.dataset.zoneId = clock.id;
+      const add = chip.querySelector(".clock-friend-add");
+      add.title = `Add friend in ${clock.label}`;
+      add.setAttribute("aria-label", add.title);
+      add.addEventListener("click", () => openFriendDialog(clock.id));
+      added = true;
+    }
+    const current = el.clockGrid.children[index];
+    if (chip !== current && (!chip.isConnected || !el.clockGrid.contains(document.activeElement))) {
+      el.clockGrid.insertBefore(chip, current ?? null);
+    }
     chip.classList.toggle("same", hours === 0);
     chip.classList.toggle("night", !clock.isDay);
     chip.title = `${clock.label} (${clock.tz}) · ${clock.cities} · ${clock.isDay ? "Daytime" : "Nighttime"}`;
@@ -2640,10 +2837,9 @@ function renderWorldClocks() {
     chip.querySelector(".clock-day-diff").textContent = clockDayDiff(clock.day, local.day);
     chip.querySelector(".clock-chip-tag").textContent = clock.tag;
     chip.querySelector(".clock-cities").textContent = clock.cities;
-    frag.appendChild(chip);
   }
   el.clockGrid.dataset.count = clocks.length;
-  el.clockGrid.replaceChildren(frag);
+  if (added) renderClockFriends();
 }
 
 function renderClockPicker() {
@@ -2683,6 +2879,18 @@ function scheduleWorldClockTick() {
 
 function initWorldClock() {
   if (!el.clockGrid) return;
+  el.clockWorld.value = state.classicRankWorld;
+  el.clockWorld.addEventListener("change", () => {
+    setClassicRankWorld(el.clockWorld.value);
+    renderClockFriends();
+  });
+  el.friendName.addEventListener("input", updateFriendDialog);
+  el.friendZone.addEventListener("change", updateFriendDialog);
+  el.friendForm.addEventListener("submit", submitFriend);
+  el.friendCancel.addEventListener("click", () => el.friendDialog.close());
+  el.friendDialog.addEventListener("click", (evt) => {
+    if (evt.target === el.friendDialog) el.friendDialog.close();
+  });
   for (const btn of el.clockFormats) {
     btn.addEventListener("click", () => {
       state.clock24h = btn.dataset.clockFormat === "24";
@@ -2691,6 +2899,7 @@ function initWorldClock() {
     });
   }
   for (const zone of WORLD_CLOCK_ZONES) {
+    el.friendZone.add(new Option(zone.label, zone.id));
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = "clock-opt-btn";
@@ -2707,7 +2916,7 @@ function initWorldClock() {
   });
   document.addEventListener("keydown", (event) => {
     if (event.key !== "Escape" || el.clockPicker.classList.contains("hidden")) return;
-    if (event.isComposing || el.settingsDrawer?.open || el.privacyModal?.open) return;
+    if (event.isComposing || el.settingsDrawer?.open || el.privacyModal?.open || el.friendDialog.open) return;
     const returnFocus = el.clockPicker.contains(document.activeElement) || document.activeElement === el.clockCustomizeBtn;
     el.clockPicker.classList.add("hidden");
     el.clockCustomizeBtn.setAttribute("aria-expanded", "false");
