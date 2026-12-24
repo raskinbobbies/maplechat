@@ -449,6 +449,35 @@ test("Copy PNG starts clipboard access before encoding completes and Save stays 
   assert.equal(save.disabled, false);
 });
 
+const { computeCropViewport, presets } = runInNewContext(
+  APP_JS.match(/const PRESETS = [\s\S]*?\n\};/)[0] +
+  APP_JS.match(/function computeCropViewport[\s\S]*?\n\}/)[0] +
+  "\n({ computeCropViewport, presets: PRESETS })"
+);
+
+test("Crop view switches between the full source and a padded close-up of chat", () => {
+  const crop = presets.default16x9;
+  assert.deepEqual({ ...computeCropViewport(crop, false) }, { vx: 0, vy: 0, vw: 1, vh: 1 });
+  const { vx, vy, vw, vh } = computeCropViewport(crop, true);
+  assert.ok(vw >= 0.42 && vw <= 0.60 && vh >= 0.42 && vh <= 0.60);
+  assert.ok(vx < crop.x0 && vx + vw > crop.x1);
+  assert.ok(vy < crop.y0 && vy + vh > crop.y1);
+});
+
+test("Zoom keeps presets, corners and full-window crops in bounds", () => {
+  const full = { x0: 0, y0: 0, x1: 1, y1: 1 };
+  for (const crop of [
+    ...Object.values(presets), full,
+    { x0: 0.92, y0: 0, x1: 1, y1: 0.04 },
+    { x0: 0, y0: 0.9, x1: 0.2, y1: 1 },
+  ]) {
+    const { vx, vy, vw, vh } = computeCropViewport(crop, true);
+    assert.ok(vw >= 0.42 && vh >= 0.42);
+    assert.ok(0 <= vx && vx <= crop.x0 && crop.x1 <= vx + vw && vx + vw <= 1);
+    assert.ok(0 <= vy && vy <= crop.y0 && crop.y1 <= vy + vh && vy + vh <= 1);
+  }
+});
+
 test("Settings closes active dialogs and changes only its own drawer panes", () => {
   const pane = id => ({ id, classList: { toggle(_, value) { this.hidden = value; } } });
   const panes = [pane("pane-general"), pane("pane-apikey")];
@@ -632,6 +661,38 @@ test("Paused importer accepts pasted images and never falls back to a window on 
   state.spriteCache.set("windia:maple", {}).set("windia:preview", {});
   modal.close();
   assert.deepEqual([...state.spriteCache.keys()], ["windia:maple"]);
+});
+
+test("Recording pauses automatic chat scans but lets a manual scan read the frame", async () => {
+  let reads = 0;
+  const scan = runInNewContext(APP_JS.match(/async function scanFrame[\s\S]*?\n\}/)[0] + "\nscanFrame", {
+    state: { live: true, customApiKey: "test", lastScanAt: 0 },
+    el: { workCanvas: {} },
+    MIN_LIVE_SCAN_GAP_MS: 4000,
+    hasSource: () => true,
+    buddyImporter: { isRecording: () => true },
+    drawCroppedToCanvas() { reads++; return false; },
+  });
+  await scan();
+  assert.equal(reads, 0);
+  await scan({ force: true, allowUpdate: true });
+  assert.equal(reads, 1);
+});
+
+test("Recording retries after eight seconds when RPM provides no delay", async () => {
+  const { importer, clock, calls, record } = importerFixture();
+  record.click();
+  clock.now = 2000;
+  calls[0].resolve({ ok: false, code: "GEMINI_RATE_LIMITED_RPM", retryAfterMs: 0 });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.ok(importer.isRecording());
+  clock.now = 9999;
+  clock.tick();
+  assert.equal(calls.length, 1);
+  clock.now++;
+  clock.tick();
+  assert.equal(calls.length, 2);
+  record.click();
 });
 
 test("Recording waits for chat, honors RPM backoff, supports manual scans and aborts on pause", async () => {
@@ -1209,7 +1270,7 @@ test("Cross-tab clock changes clear opted-out sprites and refresh the importer w
   assert.deepEqual(renders, ["clocks", "friends", "importer"]);
 });
 
-test("World Clock skips disabled avatars and reuses sprites across ticks, edits and eight-friend collapse", () => {
+test("World Clock skips disabled avatars and reuses sprites across ticks, edits and six-friend collapse", () => {
   const images = [];
   const draws = [];
   const requests = [];
@@ -1234,7 +1295,11 @@ test("World Clock skips disabled avatars and reuses sprites across ticks, edits 
   const add = element();
   const tiles = [];
   const strip = {
-    querySelector: selector => selector === ".clock-friend-add" ? add : tiles.at(-1),
+    querySelector(selector) {
+      if (selector === ".clock-friend-add") return add;
+      if (selector === ".clock-friend-actions") return { insertBefore: this.insertBefore };
+      return tiles.at(-1);
+    },
     querySelectorAll: () => tiles.slice(),
     insertBefore(node) {
       tiles.push(node);
@@ -1302,32 +1367,32 @@ test("World Clock skips disabled avatars and reuses sprites across ticks, edits 
     "https://classicrank.com/api/avatar/zenith/Maple",
   ]);
 
-  state.clockFriends = Array.from({ length: 8 }, (_, i) => ({ name: `Leaf${i}`, zoneId: "utc" }));
+  state.clockFriends = Array.from({ length: 6 }, (_, i) => ({ name: `Leaf${i}`, zoneId: "utc" }));
   render();
-  assert.equal(tiles.length, 8);
+  assert.equal(tiles.length, 6);
   assert.ok(tiles.every(tile => tile.className === "clock-friend"));
   state.clockFriends.push({ name: "Oak", zoneId: "utc" }, { name: "Ash", zoneId: "utc" });
   render();
+  assert.equal(tiles.length, 7);
+  assert.equal(tiles[6].className, "clock-friend-more");
+  assert.equal(tiles[6].textContent, "+2 more");
+  assert.equal(requests.length, 8);
+  tiles[6].click();
   assert.equal(tiles.length, 9);
-  assert.equal(tiles[8].className, "clock-friend-more");
-  assert.equal(tiles[8].textContent, "+2 more");
-  assert.equal(requests.length, 10);
-  tiles[8].click();
-  assert.equal(tiles.length, 11);
-  assert.equal(tiles[10].textContent, "Show less");
-  assert.ok(tiles[10].focused);
-  tiles[10].click();
-  assert.equal(tiles.length, 9);
+  assert.equal(tiles[8].textContent, "Show less");
   assert.ok(tiles[8].focused);
-  assert.equal(requests.length, 12);
   tiles[8].click();
+  assert.equal(tiles.length, 7);
+  assert.ok(tiles[6].focused);
+  assert.equal(requests.length, 10);
+  tiles[6].click();
   assert.ok(state.expandedClockZones.has("utc"));
-  state.clockFriends.length = 8;
+  state.clockFriends.length = 5;
   render();
   assert.equal(state.expandedClockZones.has("utc"), false);
-  state.clockFriends.push({ name: "Oak", zoneId: "utc" });
+  state.clockFriends.push({ name: "Oak", zoneId: "utc" }, { name: "Ash", zoneId: "utc" });
   render();
-  assert.equal(tiles[8].textContent, "+1 more");
+  assert.equal(tiles[6].textContent, "+1 more");
 });
 
 test("ClassicRank avatars encode one character segment and restrict the world", () => {

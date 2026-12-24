@@ -371,7 +371,9 @@
               </div>
               <div class="clock-cities"></div>
               <div class="clock-friends">
-                <button class="clock-friend-add" type="button">+</button>
+                <div class="clock-friend-actions">
+                  <button class="clock-friend-add" type="button">+</button>
+                </div>
               </div>
             </div>
           </template>
@@ -628,6 +630,7 @@
               <div class="preset-row">
                 <button id="presetDefaultBtn" class="btn btn-sm" type="button">16:9 Default</button>
                 <button id="presetTallBtn" class="btn btn-sm" type="button">16:9 Tall</button>
+                <button id="presetWideBtn" class="btn btn-sm" type="button">16:9 Wide</button>
                 <button id="preset4x3Btn" class="btn btn-sm" type="button">4:3 Default</button>
                 <label class="btn btn-sm file-btn">
                   Test Screenshot
@@ -636,7 +639,11 @@
               </div>
             </div>
 
-            <div class="drawer-two-col">
+            <div class="map-segment crop-view" role="group" aria-label="Crop view">
+              <button id="cropZoomBtn" type="button" aria-pressed="true">Zoom chat area</button>
+              <button id="cropFullBtn" type="button" aria-pressed="false">Full screen</button>
+            </div>
+            <div class="crop-stage">
               <div class="preview-wrap" id="previewWrap">
                 <canvas id="previewCanvas" width="640" height="360"></canvas>
                 <div class="crop-rect" id="cropRect">
@@ -650,10 +657,10 @@
                   <span class="crop-handle ch-w" data-handle="w"></span>
                 </div>
               </div>
-              <div class="crop-strip-wrap">
-                <span class="hint">Exact image sent to Gemini:</span>
-                <canvas id="cropPreviewCanvas" width="420" height="120"></canvas>
-              </div>
+            </div>
+            <div class="crop-strip-wrap">
+              <span class="hint">Exact image sent to Gemini:</span>
+              <canvas id="cropPreviewCanvas" width="420" height="120"></canvas>
             </div>
           </div>
 
