@@ -2031,8 +2031,8 @@ body.pip-mode .ms-reply-list { max-height: none; }
 
 .clock-drag-handle {
   flex: none;
-  width: 18px;
-  height: 22px;
+  width: 22px;
+  height: 28px;
   padding: 0;
   border: 0;
   border-radius: 4px;
@@ -2536,15 +2536,15 @@ body.pip-mode .ms-reply-list { max-height: none; }
   .clock-grid { grid-template-columns: minmax(0, 1fr); }
   .clock-chip {
     display: grid;
-    grid-template-columns: 18px minmax(0, 1fr) auto auto auto;
+    grid-template-columns: 25px minmax(0, 1fr) auto auto auto;
     grid-template-areas: "icon label time time time" ". cities tag offset day";
     align-items: center;
     gap: 0 5px;
     padding: 10px 15px;
   }
   .clock-chip-top, .clock-chip-bottom { display: contents; }
-  .clock-drag-handle { position: absolute; left: 0; top: 10px; width: 15px; }
-  .clock-chip-top .ico { grid-area: icon; width: 16px; height: 16px; }
+  .clock-drag-handle { position: absolute; left: 0; top: 5px; }
+  .clock-chip-top .ico { grid-area: icon; justify-self: end; width: 16px; height: 16px; }
   .clock-chip-label { grid-area: label; color: var(--text); font-size: 13px; }
   .clock-cities { grid-area: cities; font-size: 11px; }
   .clock-friends:not(:has(.clock-friend)) {
@@ -2559,7 +2559,7 @@ body.pip-mode .ms-reply-list { max-height: none; }
   .clock-offset { grid-area: offset; }
   .clock-day-diff { grid-area: day; }
   .clock-chip:has(.clock-day-diff:empty) {
-    grid-template-columns: 18px minmax(0, 1fr) auto auto;
+    grid-template-columns: 25px minmax(0, 1fr) auto auto;
     grid-template-areas: "icon label time time" ". cities tag offset";
   }
 }

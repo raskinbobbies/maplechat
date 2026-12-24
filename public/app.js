@@ -3635,24 +3635,30 @@ function initClockReorder() {
   }
 
   grid.addEventListener("dragstart", event => {
-    if (!event.target.matches(".clock-drag-handle")) return;
+    if (!event.target?.matches?.(".clock-drag-handle") || !event.dataTransfer) return;
     hideFriendHover();
     const chip = event.target.closest(".clock-chip");
+    const rect = chip.getBoundingClientRect();
     state.draggedClock = chip;
     event.dataTransfer.effectAllowed = "move";
     event.dataTransfer.setData("text/plain", chip.dataset.zoneId);
-    chip.classList.add("dragging");
+    event.dataTransfer.setDragImage?.(chip, event.clientX - rect.left, event.clientY - rect.top);
+    // Let the browser capture the undimmed card before fading the source.
+    requestAnimationFrame(() => {
+      if (state.draggedClock === chip) chip.classList.add("dragging");
+    });
   });
   grid.addEventListener("dragover", event => {
     if (!state.draggedClock) return;
-    const chip = event.target.closest(".clock-chip");
+    const chip = event.target?.closest?.(".clock-chip");
     if (target !== chip) clearTarget();
     if (!chip || chip === state.draggedClock) return;
     event.preventDefault();
     event.dataTransfer.dropEffect = "move";
     target = chip;
     const rect = chip.getBoundingClientRect();
-    const horizontal = chip.offsetWidth < grid.clientWidth;
+    // Full-width rows can round a pixel narrower than the grid at fractional zoom.
+    const horizontal = chip.offsetWidth < grid.clientWidth * 0.9;
     const after = horizontal ? event.clientX >= rect.left + rect.width / 2
       : event.clientY >= rect.top + rect.height / 2;
     chip.classList.toggle("drag-horizontal", horizontal);
@@ -3676,7 +3682,8 @@ function initClockReorder() {
     renderWorldClocks(); // Catch up on a minute tick if the drag was cancelled.
   });
   grid.addEventListener("keydown", event => {
-    if (state.draggedClock || !event.target.matches(".clock-drag-handle")) return;
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    if (state.draggedClock || !event.target?.matches?.(".clock-drag-handle")) return;
     const step = { ArrowUp: -1, ArrowLeft: -1, ArrowDown: 1, ArrowRight: 1 }[event.key];
     if (!step) return;
     event.preventDefault();

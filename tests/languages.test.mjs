@@ -1234,6 +1234,40 @@ test("World Clock moves a single zone before or after its target without mutatin
   assert.deepEqual(move([], "utc", "us-west", true), []);
 });
 
+test("World Clock grips ignore text and shortcuts and keep nearly full-width drops vertical", () => {
+  const events = {};
+  const state = { draggedClock: null };
+  const clockGrid = { clientWidth: 338, addEventListener(type, handler) { events[type] = handler; } };
+  let frame;
+  runInNewContext(APP_JS.match(/function initClockReorder[\s\S]*?\n\}/)[0] + "\ninitClockReorder()", {
+    state, el: { clockGrid }, hideFriendHover() {}, requestAnimationFrame(fn) { frame = fn; },
+  });
+  const source = {
+    dataset: { zoneId: "utc" }, getBoundingClientRect: () => ({ left: 10, top: 20 }),
+    classList: { add(name) { assert.equal(name, "dragging"); } },
+  };
+  const grip = { matches: () => true, closest: () => source };
+  for (const modifier of ["altKey", "ctrlKey", "metaKey", "shiftKey"]) {
+    events.keydown({ target: grip, key: "ArrowLeft", [modifier]: true, preventDefault: assert.fail });
+  }
+  const text = { nodeType: 3 };
+  const dataTransfer = { setData() {}, setDragImage(...args) { this.preview = args; } };
+  events.dragstart({ target: text, dataTransfer });
+  assert.equal(state.draggedClock, null);
+  events.dragstart({ target: grip, dataTransfer, clientX: 22, clientY: 35 });
+  assert.deepEqual(dataTransfer.preview, [source, 12, 15]);
+  frame();
+  events.dragover({ target: text });
+  const classes = {};
+  const row = {
+    offsetWidth: 337, getBoundingClientRect: () => ({ top: 0, left: 0, width: 337, height: 100 }),
+    classList: { toggle(name, active) { classes[name] = active; } },
+  };
+  events.dragover({ target: { closest: () => row }, dataTransfer, clientX: 5, clientY: 90, preventDefault() {} });
+  assert.equal(classes["drag-horizontal"], false);
+  assert.equal(classes["drag-over-after"], true);
+});
+
 test("World Clock renders saved order, preserves mounted rows and defers ticks during drag", () => {
   const children = ["us-west", "utc", "kr-jp"].map(zoneId => ({
     dataset: { zoneId }, classList: { toggle() {} }, querySelector: () => ({ setAttribute() {} }),
