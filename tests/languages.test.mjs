@@ -633,6 +633,41 @@ test("Resilience: compact schema, thought parts, SAFETY finishReason, RPD vs RPM
   }
 });
 
+function replyFixture() {
+  return runInNewContext([
+    APP_JS.match(/const MAX_REPLY_HISTORY = \d+;\s*const MAX_PINNED_REPLIES = \d+;/)[0],
+    APP_JS.match(/function normalizeReplyHistory\(items\) [\s\S]*?\n\}/)[0],
+    "normalizeReplyHistory",
+  ].join("\n"));
+}
+
+test("Legacy replies keep six macros and the newest unpinned reply above older history", () => {
+  const normalize = replyFixture();
+  const pins = Array.from({ length: 7 }, (_, i) => ({ pasteText: `pin${i}`, pinned: true }));
+  const history = Array.from({ length: 10 }, (_, i) => ({ pasteText: `reply${i}`, sourceText: `draft${i}` }));
+  const saved = normalize([null, {}, ...pins, ...history]);
+  assert.equal(saved.filter((x) => x.pinned).length, 6);
+  assert.equal(saved.filter((x) => !x.pinned).length, 8);
+  assert.equal(saved.find((x) => x.latest).sourceText, "draft0");
+  assert.equal(normalize(pins).find((x) => x.latest).pasteText, "pin0");
+  assert.equal(normalize([]).length, 0);
+});
+
+test("Latest reply survives pinning, reload, and unpinning a different reply into full history", () => {
+  const normalize = replyFixture();
+  const saved = normalize([{ pasteText: "macro", pinned: true }, { pasteText: "first" }]);
+  const next = normalize([{ pasteText: "second", latest: true }, ...saved]);
+  assert.equal(next.filter((x) => x.latest).length, 1);
+  next.find((x) => x.latest).pinned = true;
+  const reloaded = normalize(JSON.parse(JSON.stringify(next)));
+  assert.equal(reloaded.find((x) => x.latest).pasteText, "second");
+  for (const item of reloaded) item.pinned = false;
+  const full = normalize([...reloaded, ...Array(8).fill({ pasteText: "older" })]);
+  assert.equal(full.length, 8);
+  assert.equal(full[0].pasteText, "second");
+  assert.ok(full[0].latest);
+});
+
 // Exercise the clock code without booting the capture UI or a browser.
 function clockFixture(savedIds = [], clock24h = true) {
   const source = [
