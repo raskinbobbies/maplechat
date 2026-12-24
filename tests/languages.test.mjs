@@ -3390,7 +3390,7 @@ test("Storage updates follow the saved zone in an open dialog until the player c
   assert.match(el.friendZoneNote.textContent, /Saved in Unsorted/);
 });
 
-function friendsMapFixture(friends, { view, sprites = true, atlas } = {}) {
+function friendsMapFixture(friends, { view, sprites = true, atlas, globals } = {}) {
   const storage = new Map([["mc_translator_clock_view_v1", view]]);
   const requests = [];
   const frames = [];
@@ -3444,10 +3444,12 @@ function friendsMapFixture(friends, { view, sprites = true, atlas } = {}) {
     APP_JS.match(/const CLOCK_TAGS = [\s\S]*?(?=function renderClockPicker)/)[0],
     APP_JS.match(/function refreshClockFriends[\s\S]*?(?=function initWorldClock)/)[0],
     "state.clockView = loadClockView(); initFriendsMap(); initFriendDialog(); initClockSearch(); renderWorldClocks({ refreshFriends: true });",
-    "({ keys: STORAGE_KEYS, mapRegions, refreshSeenFriends, submitFriend, syncClockStorage, renderWorldClocks })",
+    "({ keys: STORAGE_KEYS, mapRegions, refreshSeenFriends, submitFriend, syncClockStorage, renderWorldClocks,",
+    "   initMapExport, setAtlasLoader(load) { loadMapExportAtlas = load; } })",
   ].join("\n"), {
     ...clockFixture(), state, el, document, CSSStyleSheet: class { insertRule() {} },
     requestAnimationFrame: callback => frames.push(callback),
+    cancelAnimationFrame: id => frames.splice(id - 1, 1),
     Date: class extends Date { constructor() { super(now); } },
     Image: class {
       complete = true;
@@ -3457,11 +3459,12 @@ function friendsMapFixture(friends, { view, sprites = true, atlas } = {}) {
     },
     safeStorageGet: (key, fallback) => storage.get(key) ?? fallback,
     safeStorageSet: (key, value) => storage.set(key, value),
-    loadClockFriends: () => JSON.parse(storage.get("mc_translator_clock_friends_v1")),
+    loadClockFriends: () => JSON.parse(storage.get("mc_translator_clock_friends_v1") ?? "[]"),
     loadClockIds: () => state.clockIds, saveClockIds() {}, buddyImporter: { refreshFriends() {} },
     renderTwilight(date, prefix) { assert.equal(prefix, "fm-"); assert.equal(date.getTime(), now); },
+    ...globals,
   });
-  return { ...api, state, el, document, storage, requests, region: id => api.mapRegions.get(id),
+  return { ...api, state, el, document, storage, requests, frames, region: id => api.mapRegions.get(id),
     frame() { frames.shift()(); },
     tick() { now += 60000; api.renderWorldClocks(); } };
 }
@@ -3557,44 +3560,52 @@ test("Map PNG presets and search only filter assigned friends, with safe titles 
   assert.equal(mapExportFilename(" ../ "), "maplechat-world-map.png");
 });
 
-async function mapExportFixture(friends, sprites = false) {
-  const { state, document, requests, storage } = friendsMapFixture(friends, { sprites: false });
+async function mapExportFixture(friends, sprites = false, loadAtlas = async () => "atlas") {
+  const labels = [], images = [], writes = [], downloads = [], revoked = [], draws = [];
+  const navigator = { clipboard: { write(items) { writes.push(items[0].data); return items[0].data["image/png"]; } } };
+  const clock = friendsMapFixture(friends, { sprites: false, globals: {
+    navigator,
+    Image: class {
+      set src(url) { clock.requests.push(url); }
+      addEventListener(type, handler) { this[type] = handler; }
+      async decode() {}
+    },
+    ClipboardItem: class { constructor(data) { this.data = data; } },
+    URL: { createObjectURL: blob => "blob:" + blob, revokeObjectURL: url => revoked.push(url) },
+    setTimeout(callback, delay) {
+      assert.equal(delay, 45_000);
+      setImmediate(callback);
+    },
+  } });
+  const { state, document } = clock;
   state.classicRankSprites = sprites;
   const controls = {};
   for (const [, id] of HTML.matchAll(/id="mapExport(\w+)"/g)) controls[id] = document.createElement(id);
   document.getElementById = id => controls[id.slice("mapExport".length)];
   Object.defineProperty(controls.Presets, "firstElementChild", { get() { return this.children[0]; } });
-  const labels = [], images = [], writes = [], downloads = [], revoked = [], frames = [];
+  clock.el.mapExportModal = controls.Modal;
+  document.body = document.createElement("body");
   const context = {
-    fillText(text) { labels.push(text); }, drawImage(image) { images.push(image); },
+    fillText(text) { labels.push(text); },
+    drawImage(image, x, y, width) {
+      images.push(image);
+      draws.push({ image, x, width, smoothing: this.imageSmoothingEnabled, quality: this.imageSmoothingQuality });
+    },
     beginPath() {}, roundRect() {}, fill() {}, clip() {}, translate() {}, moveTo() {}, lineTo() {}, stroke() {},
   };
   controls.Canvas.getContext = () => context;
   controls.Canvas.toBlob = resolve => resolve("encoded");
   const create = document.createElement;
-  document.createElement = tag => tag === "a" ? { click() { downloads.push(this.download); } } : create(tag);
-  const navigator = { clipboard: { write(items) { writes.push(items[0].data); return items[0].data["image/png"]; } } };
-  runInNewContext([
-    APP_JS.match(/function getFriendSprite[\s\S]*?\n\}/)[0],
-    APP_JS.match(/const MAP_LABELS = [\s\S]*?\n\};/)[0],
-    APP_JS.match(/function mapFriendCount[\s\S]*?(?=function refreshMapHeadliners)/)[0],
-    APP_JS.match(/function mapExportFriends[\s\S]*?(?=async function loadMapExportAtlas)/)[0],
-    APP_JS.match(/function renderMapExportCanvas[\s\S]*?(?=function renderClockPicker)/)[0],
-    "initMapExport()",
-  ].join("\n"), {
-    ...clockFixture(), state, document, navigator, loadMapExportAtlas: async () => "atlas",
-    requestAnimationFrame: callback => frames.push(callback),
-    Image: class {
-      set src(url) { requests.push(url); }
-      addEventListener(type, handler) { this[type] = handler; }
-    },
-    ClipboardItem: class { constructor(data) { this.data = data; } },
-    URL: { createObjectURL: blob => "blob:" + blob, revokeObjectURL: url => revoked.push(url) },
-    setTimeout: callback => setImmediate(callback),
-  });
+  document.createElement = tag => {
+    const node = create(tag);
+    if (tag === "a") node.click = () => downloads.push(node.download);
+    return node;
+  };
+  clock.setAtlasLoader(loadAtlas);
+  clock.initMapExport();
   controls.Btn.click();
   await new Promise(resolve => setImmediate(resolve));
-  return { ...controls, labels, images, state, storage, requests, navigator, writes, downloads, revoked, frames };
+  return { ...clock, ...controls, labels, images, draws, navigator, writes, downloads, revoked };
 }
 
 test("Map PNG picker keeps individual edits across searches, respects custom titles and resets on close", async () => {
@@ -3639,7 +3650,108 @@ test("Map PNG picker keeps individual edits across searches, respects custom tit
   assert.deepEqual(ui.requests, []);
 });
 
-test("Map PNG caps headliners at four, redraws loading sprites and retries tainted exports with monograms", async () => {
+test("Map PNG intersects picks on storage sync and never requests deleted friends after a cross-tab clear", async () => {
+  const ui = await mapExportFixture([
+    { name: "Ivy", zoneId: "uk", tag: "Guild: Delulu" }, { name: "Pip", zoneId: "nz", tag: "Guild: Delulu" },
+    { name: "Max", zoneId: "utc", tag: "sg" },
+  ]);
+  ui.Presets.children[1].click();
+  ui.storage.set(ui.keys.classicRankSprites, "0");
+  ui.storage.set(ui.keys.clockFriends, JSON.stringify([
+    { name: "Ivy", zoneId: "nz", tag: "Guild: Delulu" }, { name: "Pip", zoneId: "" },
+    { name: "Max", zoneId: "utc" }, { name: "Sam", zoneId: "uk", tag: "Guild: Delulu" },
+  ]));
+  ui.syncClockStorage({ key: ui.keys.clockFriends });
+  assert.equal(ui.Count.textContent, "1 of 3 selected");
+  assert.deepEqual(ui.List.children.map(row => row.children[0].checked), [true, false, false]);
+  assert.equal(ui.List.children[0].children[2].textContent, "NZ");
+  assert.match(ui.Unsorted.textContent, /1 unsorted/);
+  assert.deepEqual(ui.Presets.children.map(pill => pill.textContent),
+    ["All assigned (3)", "Guild: Delulu (2)", "Untagged (1)"]);
+  ui.storage.clear();
+  ui.syncClockStorage({ key: null });
+  assert.equal(ui.state.classicRankSprites, true); // Default after clearing storage.
+  assert.equal(ui.Count.textContent, "0 of 0 selected");
+  assert.equal(ui.List.children.length, 0);
+  assert.equal(ui.Unsorted.textContent, "");
+  assert.equal(ui.Presets.children.length, 1);
+  ui.labels.length = 0;
+  ui.All.click();
+  assert.ok(ui.labels.includes("0 friends · 1 region"));
+  assert.deepEqual(ui.requests, []);
+});
+
+test("Map PNG refreshes times, avatar world and opt-out while another tab switches to List", async () => {
+  const friends = [{ name: "Ivy", zoneId: "utc" }];
+  const ui = await mapExportFixture(friends, true);
+  ui.storage.set(ui.keys.clockFriends, JSON.stringify(friends));
+  ui.storage.set(ui.keys.clockView, "list");
+  ui.storage.set(ui.keys.classicRankWorld, "zenith");
+  ui.syncClockStorage({ key: ui.keys.clockView });
+  assert.equal(ui.state.clockView, "list");
+  const image = ui.state.spriteCache.get("zenith:ivy").image;
+  Object.assign(image, { complete: true, naturalWidth: 96, naturalHeight: 96 });
+  image.load();
+  ui.frame();
+  assert.equal(ui.images.at(-1), image);
+  assert.equal(ui.labels.at(-1), "UTC  5:59 AM");
+  ui.storage.set(ui.keys.classicRankSprites, "0");
+  ui.storage.set(ui.keys.clock24h, "1");
+  ui.images.length = ui.requests.length = 0;
+  ui.syncClockStorage({ key: ui.keys.classicRankSprites });
+  assert.deepEqual(ui.labels.slice(-2), ["UTC  05:59", "I"]);
+  ui.setAtlasLoader(async () => "list twilight");
+  ui.tick();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(ui.images.at(-1), "list twilight");
+  assert.ok(!ui.images.includes(image));
+  assert.deepEqual(ui.labels.slice(-2), ["UTC  06:00", "I"]);
+  const localTag = ui.el.clockLocalZone.textContent.split(", ").at(-1);
+  assert.ok(ui.labels.some(label => label.endsWith(" " + localTag)));
+  assert.deepEqual(ui.requests, []);
+});
+
+test("Map PNG shrinks 96px sprites without overlap and keeps nearest-neighbor for small sprites", async () => {
+  const friends = ["Ash", "Bee", "Cole", "Dawn", "Elm"].map(name => ({ name, zoneId: "uk" }));
+  const ui = await mapExportFixture(friends, true);
+  const sprites = [...ui.state.spriteCache.values()].map(sprite => sprite.image);
+  for (const [index, image] of sprites.entries()) {
+    const size = index === 3 ? 16 : 96;
+    Object.assign(image, { complete: true, naturalWidth: size, naturalHeight: size });
+    image.load();
+  }
+  ui.frame();
+  const draws = ui.draws.slice(-4);
+  assert.deepEqual(draws.map(draw => draw.smoothing), [true, true, true, false]);
+  assert.equal(draws[0].quality, "high");
+  for (let i = 1; i < draws.length; i++) assert.ok(draws[i - 1].x + draws[i - 1].width <= draws[i].x);
+});
+
+test("Map PNG cancels queued frames on close and draws late sprites during twilight refresh", async () => {
+  const ui = await mapExportFixture([{ name: "Ivy", zoneId: "uk" }, { name: "Max", zoneId: "utc" }], true);
+  const [ivy, max] = [...ui.state.spriteCache.values()].map(sprite => sprite.image);
+  ivy.load();
+  assert.equal(ui.frames.length, 1);
+  ui.Cancel.click();
+  assert.equal(ui.frames.length, 0);
+  ui.Btn.click();
+  await new Promise(resolve => setImmediate(resolve));
+  Object.assign(max, { complete: true, naturalWidth: 96, naturalHeight: 96 });
+  max.load();
+  ui.tick();
+  ui.frame();
+  assert.equal(ui.images.at(-1), max);
+});
+
+test("Map PNG leaves the initial atlas error visible when the selection changes", async () => {
+  const ui = await mapExportFixture([], false, async () => { throw new Error("decode failed"); });
+  ui.Clear.click();
+  assert.match(ui.Status.textContent, /Couldn’t draw/);
+  assert.equal(ui.Copy.disabled, true);
+  assert.equal(ui.Save.disabled, true);
+});
+
+test("Map PNG caps headliners and retries tainted exports with the last atlas during a minute rollover", async () => {
   const friends = ["Zed", "Birch", "Cedar", "Dawn", "Elm", "Ash"].map(name => ({ name, zoneId: "sea-east" }));
   const ui = await mapExportFixture(friends, true);
   ui.state.seenSenders.add("zed");
@@ -3650,21 +3762,30 @@ test("Map PNG caps headliners at four, redraws loading sprites and retries taint
   const image = ui.state.spriteCache.get("windia:zed").image;
   Object.assign(image, { complete: true, naturalWidth: 48, naturalHeight: 56 });
   image.load();
-  ui.frames.shift()();
+  ui.frame();
   assert.ok(ui.images.includes(image));
-  assert.equal(ui.Canvas.getContext().imageSmoothingEnabled, false);
-  let attempts = 0;
+  let attempts = 0, load, finish;
+  ui.setAtlasLoader(() => new Promise(resolve => { load = resolve; }));
+  ui.tick();
+  assert.equal(ui.Copy.disabled, false);
+  assert.equal(ui.Save.disabled, false);
   ui.Canvas.toBlob = resolve => {
     if (++attempts === 1) {
       ui.images.length = ui.labels.length = 0;
       throw new DOMException("tainted", "SecurityError");
     }
-    resolve("clean");
+    finish = resolve;
   };
-  await ui.Save.click();
+  const saving = ui.Save.click();
+  load("next minute");
+  await new Promise(resolve => setImmediate(resolve));
   assert.equal(attempts, 2);
   assert.deepEqual(ui.images, ["atlas"]);
   assert.deepEqual(ui.labels.slice(-6), ["SG", "Z", "A", "B", "C", "+2"]);
+  assert.equal(ui.Save.disabled, true);
+  finish("clean");
+  await saving;
+  assert.deepEqual(ui.images, ["atlas", "next minute"]);
   assert.deepEqual(ui.downloads, ["maplechat-world-map.png"]);
 });
 
@@ -3673,21 +3794,25 @@ test("Map PNG starts clipboard writes in the click and disables Save until encod
   let finish;
   ui.Canvas.toBlob = (resolve, type) => { assert.equal(type, "image/png"); finish = resolve; };
   const copying = ui.Copy.click();
+  ui.document.body.focus();
   assert.equal(ui.writes.length, 1);
   assert.equal(typeof ui.writes[0]["image/png"].then, "function");
   finish("copied");
   await copying;
   assert.equal(await ui.writes[0]["image/png"], "copied");
   assert.equal(ui.Status.textContent, "Copied PNG");
+  assert.equal(ui.document.activeElement, ui.Copy);
   ui.navigator.clipboard = null;
   await ui.Copy.click();
   assert.match(ui.Status.textContent, /Use Save PNG/);
   const saving = ui.Save.click();
+  ui.document.body.focus();
   assert.equal(ui.Save.disabled, true);
   assert.deepEqual(ui.downloads, []);
   finish("saved");
   await saving;
   assert.equal(ui.Save.disabled, false);
+  assert.equal(ui.document.activeElement, ui.Save);
   assert.deepEqual(ui.downloads, ["maplechat-world-map.png"]);
   await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(ui.revoked, ["blob:saved"]);

@@ -275,6 +275,7 @@ const el = {
   mapRegionMore: document.getElementById("mapRegionMore"),
   mapRegionAdd: document.getElementById("mapRegionAdd"),
   mapRegionClose: document.getElementById("mapRegionClose"),
+  mapExportModal: document.getElementById("mapExportModal"),
   clockSearchBar: document.getElementById("clockSearchBar"),
   clockFriendSearch: document.getElementById("clockFriendSearch"),
   clockSearchClear: document.getElementById("clockSearchClear"),
@@ -3612,6 +3613,7 @@ function renderWorldClocks({ refreshFriends = false } = {}) {
     clock.relative = hours ? `${hours > 0 ? "+" : ""}${hours}h` : "Same";
   }
   if (customizing) renderClockPicker(clocks, now);
+  if (el.mapExportModal?.open) refreshMapExport(now);
   if (map) {
     if (state.pendingClockFriendRefresh) {
       state.pendingClockFriendRefresh = false;
@@ -3863,7 +3865,6 @@ function renderMapRoster() {
 
 function updateMapTimes(clocks, now) {
   renderTwilight(now, "fm-");
-  refreshMapExport?.(now);
   for (const clock of clocks) {
     const region = mapRegions.get(clock.id);
     region.time.textContent = clock.time;
@@ -4094,7 +4095,7 @@ function renderMapExportCanvas(canvas, atlas, { title, times, friends, showEmpty
   label(title, 40, 51, 40, ink, "left", 990);
   label(`${mapFriendCount(friends.length)} · ${regions.length} region${regions.length === 1 ? "" : "s"}`, 40, 94, 22, orange, "left");
   const stamp = now.toLocaleString("en-US", { dateStyle: "medium", ...(times && { timeStyle: "short", hour12: !state.clock24h }) });
-  label(stamp, 1400, 78, 22, ink, "right");
+  label(times ? `${stamp} ${getZoneClockParts(now).tag}` : stamp, 1400, 78, 22, ink, "right", 360);
   box(40, 788, 24, 24, 12, day);
   label("Day", 74, 800, 21, ink, "left");
   box(144, 788, 24, 24, 12, night);
@@ -4105,7 +4106,7 @@ function renderMapExportCanvas(canvas, atlas, { title, times, friends, showEmpty
   box(0, 0, 1360, 646, 24, "#e8f1f6");
   ctx.clip();
   ctx.drawImage(atlas, 0, 0, 1360, 646);
-  ctx.imageSmoothingEnabled = false;
+  ctx.imageSmoothingQuality = "high";
   // Use the same spread-out labels as the living map, with leaders to the exact pins.
   for (const region of regions) {
     const { zone } = region;
@@ -4141,7 +4142,8 @@ function renderMapExportCanvas(canvas, atlas, { title, times, friends, showEmpty
       const image = allowSprites && state.classicRankSprites && getFriendSprite(friend.name, state.classicRankWorld).image;
       if (image && !image.complete) onSprite(image);
       if (image?.complete && image.naturalWidth && image.naturalHeight) {
-        const scale = Math.min((step + 9) / image.naturalWidth, (dense ? 44 : 72) / image.naturalHeight);
+        const scale = Math.min((dense ? step : step + 9) / image.naturalWidth, (dense ? 44 : 72) / image.naturalHeight);
+        ctx.imageSmoothingEnabled = scale < 1;
         const w = Math.round(image.naturalWidth * scale), h = Math.round(image.naturalHeight * scale);
         box(cx - 15, bottom - 5, 30, 6, 3, "#50332040");
         ctx.drawImage(image, Math.round(cx - w / 2), bottom - h, w, h);
@@ -4172,14 +4174,14 @@ async function mapExportBlob(canvas, drawMonograms) {
   }
 }
 
-let refreshMapExport;
+let refreshMapExport, syncMapExport;
 function initMapExport() {
   const control = name => document.getElementById("mapExport" + name);
-  const modal = control("Modal"), canvas = control("Canvas"), heading = control("Heading");
+  const modal = el.mapExportModal, canvas = control("Canvas"), heading = control("Heading");
   const times = control("Times"), showEmpty = control("ShowEmpty"), search = control("Search");
   const presets = control("Presets"), list = control("List"), status = control("Status");
   const copy = control("Copy"), save = control("Save");
-  let assigned, selected, customTitle, customEmpty, atlas, minute, busy, allowSprites;
+  let assigned, selected, customTitle, customEmpty, atlas, minute, busy, pendingDraw, allowSprites;
   let renderGen = 0, session = 0, spriteFrame = 0;
   const pending = new WeakSet();
 
@@ -4189,15 +4191,22 @@ function initMapExport() {
     // Batch simultaneous loads and redraw only the current selection.
     image.addEventListener("load", () => {
       if (!modal.open || spriteFrame) return;
-      const gen = renderGen;
       spriteFrame = requestAnimationFrame(() => {
         spriteFrame = 0;
-        if (modal.open && gen === renderGen) draw();
+        if (modal.open) draw();
       });
     }, { once: true });
   }
 
   function draw() {
+    if (busy) {
+      pendingDraw = true;
+      return;
+    }
+    paint();
+  }
+
+  function paint() {
     if (!atlas) return;
     renderMapExportCanvas(canvas, atlas, {
       title: heading.value.trim() || mapExportTitle(), times: times.checked, showEmpty: showEmpty.checked,
@@ -4210,9 +4219,10 @@ function initMapExport() {
     const current = Math.floor(now.getTime() / 60000);
     if (atlas && minute === current) return draw();
     const gen = ++renderGen;
-    atlas = null;
-    copy.disabled = save.disabled = true;
+    // Keep the last good atlas usable while this minute's twilight decodes.
+    if (!atlas) copy.disabled = save.disabled = true;
     try {
+      renderTwilight(now, "fm-");
       const image = await loadMapExportAtlas();
       if (gen !== renderGen || !modal.open) return;
       atlas = image;
@@ -4220,14 +4230,15 @@ function initMapExport() {
       draw();
       copy.disabled = save.disabled = busy;
     } catch {
-      if (gen === renderGen) status.textContent = "Couldn’t draw the map. Close and reopen to retry.";
+      if (gen === renderGen) status.textContent = atlas
+        ? "Couldn’t refresh twilight. Using the previous map." : "Couldn’t draw the map. Close and reopen to retry.";
     }
   };
 
   function updateSelection() {
     control("Count").textContent = `${selected.size} of ${assigned.length} selected`;
     if (!customEmpty) showEmpty.checked = !selected.size;
-    status.textContent = "";
+    if (atlas) status.textContent = "";
     draw();
   }
 
@@ -4277,12 +4288,7 @@ function initMapExport() {
     presets.append(pill);
   }
 
-  control("Btn").addEventListener("click", () => {
-    session++;
-    customTitle = customEmpty = busy = false;
-    allowSprites = true;
-    search.value = "";
-    times.checked = true;
+  syncMapExport = () => {
     assigned = mapExportFriends(state.clockFriends);
     const unsorted = state.clockFriends.length - assigned.length;
     control("Unsorted").textContent = unsorted
@@ -4292,7 +4298,22 @@ function initMapExport() {
     const tags = new Set(assigned.map(friend => friend.tag || ""));
     for (const tag of tags) if (tag) addPreset(tag, tag);
     if (tags.size > 1 && tags.has("")) addPreset("", "Untagged");
-    choose(assigned, presets.firstElementChild);
+    if (!selected) return choose(assigned, presets.firstElementChild);
+    // Keep only the user's existing picks, even when a tag gains new members.
+    selected = new Set(assigned.filter(friend => selected.has(friend.name)).map(friend => friend.name));
+    for (const pill of presets.children) pill.setAttribute("aria-pressed", "false");
+    renderList();
+    updateSelection();
+  };
+
+  control("Btn").addEventListener("click", () => {
+    session++;
+    customTitle = customEmpty = busy = pendingDraw = false;
+    allowSprites = true;
+    search.value = status.textContent = "";
+    times.checked = true;
+    selected = null;
+    syncMapExport();
     modal.showModal();
     refreshMapExport(new Date());
   });
@@ -4308,6 +4329,10 @@ function initMapExport() {
     if (modal.open) return;
     session++;
     renderGen++;
+    if (spriteFrame) {
+      cancelAnimationFrame(spriteFrame);
+      spriteFrame = 0;
+    }
     atlas = null;
     canvas.width = 1440;
     list.replaceChildren();
@@ -4327,7 +4352,7 @@ function initMapExport() {
       const filename = mapExportFilename(heading.value);
       const blobPromise = mapExportBlob(canvas, () => {
         allowSprites = false;
-        draw();
+        paint();
       });
       if (toClipboard) {
         // Start the clipboard write during the click to preserve WebKit activation.
@@ -4339,7 +4364,7 @@ function initMapExport() {
         const link = document.createElement("a");
         link.download = filename;
         link.href = URL.createObjectURL(blob);
-        setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+        setTimeout(() => URL.revokeObjectURL(link.href), 45_000);
         link.click();
         status.textContent = "Saved PNG";
       }
@@ -4349,6 +4374,11 @@ function initMapExport() {
       if (current === session) {
         busy = false;
         copy.disabled = save.disabled = !atlas;
+        if (pendingDraw) {
+          pendingDraw = false;
+          draw();
+        }
+        if (modal.open && document.activeElement === document.body) (toClipboard ? copy : save).focus();
       }
     }
   }
@@ -5789,6 +5819,7 @@ function syncClockStorage({ key }) {
   state.clockIds = loadClockIds();
   if (key === keys.clockView || key === null) setClockView(loadClockView());
   state.clock24h = safeStorageGet(keys.clock24h, "0") === "1";
+  if (el.mapExportModal?.open) syncMapExport();
   refreshClockFriends();
   if (el.friendDialog.open) {
     const saved = findClockFriend(state.editingFriendKey || cleanFriendName(el.friendName.value));
