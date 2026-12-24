@@ -3534,6 +3534,170 @@ test("Map prioritizes seen friends, caps headliners at three and makes no avatar
   assert.deepEqual(requests, []);
 });
 
+test("Map PNG presets and search only filter assigned friends, with safe titles and filenames", () => {
+  const { mapExportFriends, mapExportTitle, mapExportFilename } = runInNewContext(
+    APP_JS.match(/function mapExportFriends[\s\S]*?(?=async function loadMapExportAtlas)/)[0] +
+    "({ mapExportFriends, mapExportTitle, mapExportFilename })");
+  const friends = Object.freeze([
+    { name: "Milo", zoneId: "utc", tag: "sg" }, { name: "Zed", zoneId: "nz", tag: "Guild: Delulu" },
+    { name: "Fern", zoneId: "", tag: "sg" }, { name: "Anna", zoneId: "uk" },
+  ].map(Object.freeze));
+  const names = (...args) => mapExportFriends(friends, ...args).map(friend => friend.name);
+  assert.deepEqual(names(), ["Anna", "Milo", "Zed"]);
+  assert.deepEqual(names("sg"), ["Milo"]);
+  assert.deepEqual(names("Guild: Delulu"), ["Zed"]);
+  assert.deepEqual(names(""), ["Anna"]);
+  assert.deepEqual(names(null, " iL "), ["Milo"]);
+  assert.deepEqual(names("sg", "Zed"), []);
+  assert.equal(mapExportTitle("Guild: Delulu"), "Delulu World Map");
+  assert.equal(mapExportTitle("sg"), "sg World Map");
+  assert.equal(mapExportTitle(""), "MapleChat World Map");
+  assert.equal(mapExportFilename(mapExportTitle("Guild: Delulu")), "delulu-world-map.png");
+  assert.equal(mapExportFilename("../日本 / SG?!"), "日本-sg.png");
+  assert.equal(mapExportFilename(" ../ "), "maplechat-world-map.png");
+});
+
+async function mapExportFixture(friends, sprites = false) {
+  const { state, document, requests, storage } = friendsMapFixture(friends, { sprites: false });
+  state.classicRankSprites = sprites;
+  const controls = {};
+  for (const [, id] of HTML.matchAll(/id="mapExport(\w+)"/g)) controls[id] = document.createElement(id);
+  document.getElementById = id => controls[id.slice("mapExport".length)];
+  Object.defineProperty(controls.Presets, "firstElementChild", { get() { return this.children[0]; } });
+  const labels = [], images = [], writes = [], downloads = [], revoked = [], frames = [];
+  const context = {
+    fillText(text) { labels.push(text); }, drawImage(image) { images.push(image); },
+    beginPath() {}, roundRect() {}, fill() {}, clip() {}, translate() {}, moveTo() {}, lineTo() {}, stroke() {},
+  };
+  controls.Canvas.getContext = () => context;
+  controls.Canvas.toBlob = resolve => resolve("encoded");
+  const create = document.createElement;
+  document.createElement = tag => tag === "a" ? { click() { downloads.push(this.download); } } : create(tag);
+  const navigator = { clipboard: { write(items) { writes.push(items[0].data); return items[0].data["image/png"]; } } };
+  runInNewContext([
+    APP_JS.match(/function getFriendSprite[\s\S]*?\n\}/)[0],
+    APP_JS.match(/const MAP_LABELS = [\s\S]*?\n\};/)[0],
+    APP_JS.match(/function mapFriendCount[\s\S]*?(?=function refreshMapHeadliners)/)[0],
+    APP_JS.match(/function mapExportFriends[\s\S]*?(?=async function loadMapExportAtlas)/)[0],
+    APP_JS.match(/function renderMapExportCanvas[\s\S]*?(?=function renderClockPicker)/)[0],
+    "initMapExport()",
+  ].join("\n"), {
+    ...clockFixture(), state, document, navigator, loadMapExportAtlas: async () => "atlas",
+    requestAnimationFrame: callback => frames.push(callback),
+    Image: class {
+      set src(url) { requests.push(url); }
+      addEventListener(type, handler) { this[type] = handler; }
+    },
+    ClipboardItem: class { constructor(data) { this.data = data; } },
+    URL: { createObjectURL: blob => "blob:" + blob, revokeObjectURL: url => revoked.push(url) },
+    setTimeout: callback => setImmediate(callback),
+  });
+  controls.Btn.click();
+  await new Promise(resolve => setImmediate(resolve));
+  return { ...controls, labels, images, state, storage, requests, navigator, writes, downloads, revoked, frames };
+}
+
+test("Map PNG picker keeps individual edits across searches, respects custom titles and resets on close", async () => {
+  const friends = Object.freeze([
+    { name: "Ivy", zoneId: "uk", tag: "Guild: Delulu" }, { name: "Max", zoneId: "utc", tag: "sg" },
+    { name: "Pip", zoneId: "nz" }, { name: "Milo", zoneId: "" },
+  ].map(Object.freeze));
+  const ui = await mapExportFixture(friends);
+  assert.deepEqual(ui.Presets.children.map(pill => pill.textContent),
+    ["All assigned (3)", "Guild: Delulu (1)", "sg (1)", "Untagged (1)"]);
+  assert.match(ui.Unsorted.textContent, /1 unsorted friend/);
+  ui.Presets.children[1].click();
+  assert.equal(ui.Heading.value, "Delulu World Map");
+  assert.equal(ui.Count.textContent, "1 of 3 selected");
+  ui.Search.value = "MAX";
+  ui.Search.input();
+  assert.equal(ui.List.children.length, 1);
+  const max = ui.List.children[0].children[0];
+  assert.equal(max.checked, false);
+  max.checked = true;
+  max.change();
+  ui.Search.value = "";
+  ui.Search.input();
+  assert.deepEqual(ui.List.children.map(row => row.children[0].checked), [true, true, false]);
+  assert.equal(ui.Count.textContent, "2 of 3 selected");
+  ui.Heading.value = "My party";
+  ui.Heading.input();
+  ui.Presets.children[3].click();
+  assert.equal(ui.Heading.value, "My party");
+  ui.Clear.click();
+  assert.equal(ui.ShowEmpty.checked, true);
+  assert.ok(ui.labels.includes("0 friends · 1 region"));
+  ui.All.click();
+  assert.equal(ui.ShowEmpty.checked, false);
+  ui.Clear.click();
+  ui.Cancel.click();
+  ui.Btn.click();
+  assert.equal(ui.Count.textContent, "3 of 3 selected");
+  assert.equal(ui.Heading.value, "MapleChat World Map");
+  assert.equal(ui.state.clockFriends, friends);
+  assert.equal(ui.storage.size, 1);
+  assert.deepEqual(ui.requests, []);
+});
+
+test("Map PNG caps headliners at four, redraws loading sprites and retries tainted exports with monograms", async () => {
+  const friends = ["Zed", "Birch", "Cedar", "Dawn", "Elm", "Ash"].map(name => ({ name, zoneId: "sea-east" }));
+  const ui = await mapExportFixture(friends, true);
+  ui.state.seenSenders.add("zed");
+  ui.Times.checked = false;
+  ui.labels.length = 0;
+  ui.Times.change();
+  assert.deepEqual(ui.labels.slice(-6), ["SG", "Z", "A", "B", "C", "+2"]);
+  const image = ui.state.spriteCache.get("windia:zed").image;
+  Object.assign(image, { complete: true, naturalWidth: 48, naturalHeight: 56 });
+  image.load();
+  ui.frames.shift()();
+  assert.ok(ui.images.includes(image));
+  assert.equal(ui.Canvas.getContext().imageSmoothingEnabled, false);
+  let attempts = 0;
+  ui.Canvas.toBlob = resolve => {
+    if (++attempts === 1) {
+      ui.images.length = ui.labels.length = 0;
+      throw new DOMException("tainted", "SecurityError");
+    }
+    resolve("clean");
+  };
+  await ui.Save.click();
+  assert.equal(attempts, 2);
+  assert.deepEqual(ui.images, ["atlas"]);
+  assert.deepEqual(ui.labels.slice(-6), ["SG", "Z", "A", "B", "C", "+2"]);
+  assert.deepEqual(ui.downloads, ["maplechat-world-map.png"]);
+});
+
+test("Map PNG starts clipboard writes in the click and disables Save until encoding finishes", async () => {
+  const ui = await mapExportFixture([]);
+  let finish;
+  ui.Canvas.toBlob = (resolve, type) => { assert.equal(type, "image/png"); finish = resolve; };
+  const copying = ui.Copy.click();
+  assert.equal(ui.writes.length, 1);
+  assert.equal(typeof ui.writes[0]["image/png"].then, "function");
+  finish("copied");
+  await copying;
+  assert.equal(await ui.writes[0]["image/png"], "copied");
+  assert.equal(ui.Status.textContent, "Copied PNG");
+  ui.navigator.clipboard = null;
+  await ui.Copy.click();
+  assert.match(ui.Status.textContent, /Use Save PNG/);
+  const saving = ui.Save.click();
+  assert.equal(ui.Save.disabled, true);
+  assert.deepEqual(ui.downloads, []);
+  finish("saved");
+  await saving;
+  assert.equal(ui.Save.disabled, false);
+  assert.deepEqual(ui.downloads, ["maplechat-world-map.png"]);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(ui.revoked, ["blob:saved"]);
+  const cancelled = ui.Save.click();
+  ui.Cancel.click();
+  finish("late");
+  await cancelled;
+  assert.equal(ui.downloads.length, 1);
+});
+
 test("Region roster loads 18 friends lazily, filters, expands and supports adding and removing", () => {
   const friends = Array.from({ length: 150 }, (_, i) => ({ name: "Leaf" + i, zoneId: "utc" }));
   const { el, region, requests, submitFriend, state } = friendsMapFixture(friends);
@@ -3634,6 +3798,12 @@ test("Keyboard roster activation focuses the heading and cancelling placement re
   el.unsortedFriends.replaceChildren();
   el.mapCancel.click();
   assert.equal(document.activeElement, el.unsortedZoneSelect);
+  place.click();
+  el.clockFriendSearch.value = "other";
+  el.clockFriendSearch.input();
+  assert.equal(el.clockUnsorted.hidden, true);
+  el.mapCancel.click();
+  assert.equal(document.activeElement, el.clockFriendSearch);
 });
 
 test("Map click and drag placement preserve tags, expose 21 zones and support Escape", () => {
@@ -3946,7 +4116,10 @@ test("World Clock skips disabled avatars and reuses sprites across ticks, edits 
   const requests = [];
   class Image {
     constructor() { images.push(this); }
-    set src(url) { requests.push(url); }
+    set src(url) {
+      assert.equal(this.crossOrigin, "anonymous");
+      requests.push(url);
+    }
   }
   // A single mounted clock row, with the same add button across renders.
   function element() {

@@ -1979,7 +1979,7 @@ body.pip-mode .ms-reply-list { max-height: none; }
   margin: 0 0 8px;
 }
 
-#clockFriendSearch, #mapRegionFilter {
+#clockFriendSearch, #mapRegionFilter, #mapExportSearch, #mapExportHeading {
   flex: 1 1 155px;
   min-width: 0;
   padding: 5px 9px;
@@ -2717,7 +2717,56 @@ body.pip-mode .ms-reply-list { max-height: none; }
 /* Living World Map */
 .world-clock-actions { flex-wrap: wrap; }
 .world-clock-bar [hidden], #worldClockBar[data-view="map"] #clockGrid,
-#worldClockBar[data-view="list"] #clockMapView { display: none; }
+#worldClockBar[data-view="list"] :is(#clockMapView, #mapExportBtn) { display: none; }
+
+.map-export-modal { width: min(1060px, calc(100vw - 24px)); overflow: hidden; }
+.map-export-modal > form { overflow: auto; min-height: 0; font-size: 13px; }
+.map-export-modal .modal-close { font-size: 22px; }
+.map-export-body {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(290px, 1fr);
+  padding: 16px;
+  gap: 18px;
+}
+.map-export-options, .map-export-picker { display: grid; align-content: start; gap: 10px; min-width: 0; }
+#mapExportCanvas {
+  display: block;
+  width: 100%;
+  height: auto;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  margin-bottom: 4px;
+}
+.map-export-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; }
+.map-export-options > label { font-weight: 650; }
+.map-export-options .inline-check { margin: 0; }
+#mapExportHeading, #mapExportSearch { width: 100%; font-size: 14px; padding: 8px 10px; }
+#mapExportPresets, #mapExportList { max-height: 96px; overflow: auto; padding: 3px; }
+#mapExportPresets { gap: 6px; }
+#mapExportPresets button { border-radius: 16px; padding: 5px 10px; overflow-wrap: anywhere; }
+#mapExportCount, #mapExportStatus { margin-right: auto; }
+#mapExportList { max-height: 250px; border-block: 1px solid var(--border); }
+#mapExportList label { padding: 7px 4px; cursor: pointer; flex-wrap: nowrap; gap: 7px; overflow-wrap: anywhere; }
+#mapExportList label:hover, #mapExportList .unsorted-tag { background: var(--surface-subtle); }
+#mapExportList input { accent-color: var(--accent); }
+#mapExportList small { margin-left: auto; color: var(--muted); }
+#mapExportList .unsorted-tag { max-width: 42%; }
+#mapExportUnsorted, #mapExportStatus { color: var(--muted); font-size: 12px; }
+#mapExportUnsorted:empty { display: none; }
+.map-export-modal footer {
+  position: sticky;
+  bottom: 0;
+  padding: 12px 16px;
+  border-top: 1px solid var(--border);
+  background: var(--surface);
+}
+@media (max-width: 760px) {
+  .map-export-body { grid-template-columns: minmax(0, 1fr); padding: 12px; }
+  #mapExportList { max-height: 185px; }
+  .map-export-modal footer { padding: 10px; gap: 6px; }
+  .map-export-modal footer .btn { padding-inline: 10px; }
+  #mapExportStatus:not(:empty) { width: 100%; }
+}
 #clockMapView { margin-bottom: 12px; }
 #mapPlacement:not([hidden]), .map-legend, #mapRegionRoster header {
   display: flex;
