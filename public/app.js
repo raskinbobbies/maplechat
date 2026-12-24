@@ -45,6 +45,7 @@ const STORAGE_KEYS = {
   desktopShowPreview: "mc_translator_desktop_preview_v1",
   quickGuide: "mc_translator_quick_guide_v1",
   clocks: "mc_translator_clocks_v1",
+  clockView: "mc_translator_clock_view_v1",
   clock24h: "mc_translator_clock_24h_v1",
   clockFriends: "mc_translator_clock_friends_v1",
   classicRankWorld: "mc_translator_classicrank_world_v1",
@@ -163,9 +164,14 @@ const state = {
   replyAbortController: null,
   replyHistory: loadReplyHistory(),
   clockIds: loadClockIds(),
+  clockView: loadClockView(),
+  placingFriend: null,
+  mapRegion: null,
+  mapExpanded: false,
   draggedClock: null,
   pendingClockFriendRefresh: false,
   friendZoneChanged: false,
+  editingFriendKey: null,
   clockFriends: loadClockFriends(),
   clockFriendQuery: "",
   unsortedTag: "",
@@ -252,6 +258,23 @@ const el = {
   replyOutputRow: document.getElementById("replyOutputRow"),
   replyHistoryList: document.getElementById("replyHistoryList"),
   clearRepliesBtn: document.getElementById("clearRepliesBtn"),
+  worldClockBar: document.getElementById("worldClockBar"),
+  clockViews: document.querySelectorAll("[data-clock-view]"),
+  clockFriendsMap: document.getElementById("clockFriendsMap"),
+  mapPlacement: document.getElementById("mapPlacement"),
+  mapPlacementText: document.getElementById("mapPlacementText"),
+  mapCancel: document.getElementById("mapCancel"),
+  mapCount: document.getElementById("mapCount"),
+  mapRegionRoster: document.getElementById("mapRegionRoster"),
+  mapRegionName: document.getElementById("mapRegionName"),
+  mapRegionCities: document.getElementById("mapRegionCities"),
+  mapRegionTime: document.getElementById("mapRegionTime"),
+  mapRegionCount: document.getElementById("mapRegionCount"),
+  mapRegionFilter: document.getElementById("mapRegionFilter"),
+  mapRegionFriends: document.getElementById("mapRegionFriends"),
+  mapRegionMore: document.getElementById("mapRegionMore"),
+  mapRegionAdd: document.getElementById("mapRegionAdd"),
+  mapRegionClose: document.getElementById("mapRegionClose"),
   clockSearchBar: document.getElementById("clockSearchBar"),
   clockFriendSearch: document.getElementById("clockFriendSearch"),
   clockSearchClear: document.getElementById("clockSearchClear"),
@@ -3113,26 +3136,33 @@ function findClockFriend(name) {
 
 function updateFriendDialog() {
   const name = cleanFriendName(el.friendName.value);
-  const existing = findClockFriend(name);
-  el.friendTitle.textContent = existing ? "Edit friend" : "Add friend";
-  const full = !existing && state.clockFriends.length >= MAX_CLOCK_FRIENDS;
-  el.friendName.setCustomValidity(full
-    ? `Remove a friend first. You can save up to ${MAX_CLOCK_FRIENDS}.`
-    : name ? "" : "Enter a valid IGN.");
+  const match = findClockFriend(name);
+  const existing = state.editingFriendKey ? findClockFriend(state.editingFriendKey) : match;
+  el.friendTitle.textContent = state.editingFriendKey || existing ? "Edit friend" : "Add friend";
+  let error = "";
+  if (state.editingFriendKey && !existing) error = "This friend is no longer saved.";
+  else if (match && match !== existing) error = "That IGN is already saved.";
+  else if (!existing && state.clockFriends.length >= MAX_CLOCK_FRIENDS) {
+    error = `Remove a friend first. You can save up to ${MAX_CLOCK_FRIENDS}.`;
+  } else if (!name) error = "Enter a valid IGN.";
+  el.friendName.setCustomValidity(error);
   const zoneId = el.friendZone.value;
   if (!zoneId) {
     el.friendZoneNote.textContent = "Saved in Unsorted until you pick a time zone.";
-  } else if (!state.clockIds.includes(zoneId) && state.clockIds.length >= MAX_CLOCK_ZONES) {
+  } else if (state.clockView !== "map" && !state.clockIds.includes(zoneId) && state.clockIds.length >= MAX_CLOCK_ZONES) {
     el.friendZoneNote.textContent = "Your friend will be saved. Swap out a time zone in Customize to see them.";
   } else {
-    el.friendZoneNote.textContent = existing ? "Saving updates this friend's time zone." : "";
+    el.friendZoneNote.textContent = existing ? "Saving updates this friend." : "";
   }
+  return !error;
 }
 
 function openFriendDialog(zoneId, name = "") {
+  const saved = findClockFriend(name);
+  state.editingFriendKey = saved?.name.toLowerCase() ?? null;
   state.friendZoneChanged = false;
   el.friendName.value = name;
-  el.friendZone.value = findClockFriend(name)?.zoneId ?? zoneId ?? "";
+  el.friendZone.value = saved?.zoneId ?? zoneId ?? "";
   el.friendWorld.value = state.classicRankWorld;
   updateFriendDialog();
   el.friendDialog.showModal();
@@ -3160,11 +3190,12 @@ function saveClockFriends(friends, assignedZones = []) {
 
 function submitFriend(event) {
   event.preventDefault();
+  if (state.editingFriendKey && !updateFriendDialog()) return;
   const zoneId = el.friendZone.value;
   const name = cleanFriendName(el.friendName.value);
   setClassicRankWorld(el.friendWorld.value);
   // Replace the record so an explicit move to Unsorted is not a partial duplicate.
-  const existing = findClockFriend(name);
+  const existing = findClockFriend(state.editingFriendKey || name);
   const friends = existing
     ? state.clockFriends.map(friend => friend === existing ? { ...friend, name, zoneId } : friend)
     : [...state.clockFriends, { name, zoneId }];
@@ -3180,10 +3211,15 @@ function initFriendDialog() {
   });
   el.friendForm.addEventListener("submit", submitFriend);
   el.friendCancel.addEventListener("click", () => el.friendDialog.close());
+  el.friendDialog.addEventListener("close", () => {
+    if (!el.friendDialog.open) state.editingFriendKey = null;
+  });
 }
 
 function refreshSeenFriends() {
-  for (const container of [el.clockGrid, el.clockUnsorted]) {
+  const map = state.clockView === "map";
+  if (map) refreshMapHeadliners();
+  for (const container of [map ? el.mapRegionRoster : el.clockGrid, el.clockUnsorted]) {
     for (const dot of container.querySelectorAll(".clock-friend-seen")) {
       dot.hidden = !state.seenSenders.has(dot.dataset.sender);
     }
@@ -3322,7 +3358,7 @@ function bindFriendHover(link, name, worldLabel) {
   link.addEventListener("focusout", leave);
 }
 
-function createFriendPill(friend, focusAfterRemove) {
+function createFriendPill(friend, focusAfterRemove, roster = false) {
   const world = state.classicRankWorld;
   const worldLabel = world === "zenith" ? "Zenith" : "Windia";
   const pill = document.createElement("span");
@@ -3332,7 +3368,9 @@ function createFriendPill(friend, focusAfterRemove) {
   link.href = buildClassicRankProfileUrl(friend.name, world);
   link.target = "_blank";
   link.rel = "noopener noreferrer";
-  if (state.classicRankSprites) {
+  if (roster) {
+    link.append(mapAvatar(friend));
+  } else if (state.classicRankSprites) {
     if (friend.zoneId) pill.classList.add("with-avatar");
     link.append(getFriendSprite(friend.name, world).inline);
     link.title = ""; // Suppress the clock row's native tooltip.
@@ -3346,6 +3384,7 @@ function createFriendPill(friend, focusAfterRemove) {
   dot.className = "clock-friend-seen";
   dot.title = "Seen in chat";
   dot.dataset.sender = friend.name.toLowerCase();
+  if (roster) dot.hidden = !state.seenSenders.has(dot.dataset.sender);
   label.append(dot, friend.name);
   link.append(label);
   const remove = document.createElement("button");
@@ -3357,10 +3396,11 @@ function createFriendPill(friend, focusAfterRemove) {
     saveClockFriends(state.clockFriends.filter((item) => item !== friend));
     if (!state.clockFriends.length) document.getElementById("clockImportBtn").focus();
     else if (state.clockFriendQuery || (!friend.zoneId && el.clockUnsorted.hidden)) el.clockFriendSearch.focus();
+    else if (roster && el.mapRegionRoster.hidden) el.clockFriendSearch.focus();
     else focusAfterRemove.focus();
   });
   pill.append(link);
-  if (!friend.zoneId) {
+  if (roster || !friend.zoneId) {
     if (friend.tag) {
       const tag = document.createElement("span");
       tag.className = "unsorted-tag";
@@ -3370,9 +3410,10 @@ function createFriendPill(friend, focusAfterRemove) {
     const assign = document.createElement("button");
     assign.type = "button";
     assign.className = "clock-action-btn";
-    assign.textContent = "Assign";
-    assign.setAttribute("aria-label", `Assign ${friend.name} to a time zone`);
-    assign.addEventListener("click", () => openFriendDialog("", friend.name));
+    assign.textContent = roster ? "Edit" : "Assign";
+    assign.setAttribute("aria-label", roster ? `Edit ${friend.name}` : `Assign ${friend.name} to a time zone`);
+    assign.addEventListener("click", () => openFriendDialog(friend.zoneId, friend.name));
+    if (!roster && state.clockView === "map") enableFriendPlacement(pill, link, friend);
     pill.append(assign);
   }
   pill.append(remove);
@@ -3488,7 +3529,7 @@ function initUnsorted() {
     saveClockFriends(state.clockFriends.map(friend => moving.has(friend) ? { ...friend, zoneId } : friend), [zoneId]);
     resetUnsortedMove();
     showFriendConfirmation(`Moved ${moving.size} to ${label}.`
-      + (state.clockIds.includes(zoneId) ? "" : " Use Customize to show this hidden zone."));
+      + (state.clockView === "map" || state.clockIds.includes(zoneId) ? "" : " Use Customize to show this hidden zone."));
     (el.clockUnsorted.hidden ? el.clockFriendSearch : el.unsortedZoneSelect).focus();
   });
 }
@@ -3498,6 +3539,10 @@ function initClockSearch() {
   function search() {
     state.unsortedTag = "";
     state.unsortedExpanded = false;
+    if (state.clockView === "map") {
+      state.mapExpanded = false;
+      el.mapRegionFilter.value = "";
+    }
     resetUnsortedMove();
     state.clockFriendQuery = input.value.trim().toLowerCase();
     renderWorldClocks({ refreshFriends: true });
@@ -3558,13 +3603,25 @@ function renderWorldClocks({ refreshFriends = false } = {}) {
 
   const customizing = el.clockCustomizeModal?.open;
   const { ids, friends } = getClockView();
-  const clocks = WORLD_CLOCK_ZONES.filter((z) => customizing || ids.includes(z.id))
+  const map = state.clockView === "map";
+  const clocks = WORLD_CLOCK_ZONES.filter((z) => customizing || map || ids.includes(z.id))
     .map((z) => ({ ...z, ...getZoneClockParts(now, z.tz) }));
   for (const clock of clocks) {
     const hours = (clock.offset - local.offset) / 60;
     clock.relative = hours ? `${hours > 0 ? "+" : ""}${hours}h` : "Same";
   }
   if (customizing) renderClockPicker(clocks, now);
+  if (map) {
+    if (state.pendingClockFriendRefresh) {
+      state.pendingClockFriendRefresh = false;
+      hideFriendHover();
+      renderUnsorted(friends);
+      renderMapFriends();
+      refreshSeenFriends();
+    } else updateFriendHover();
+    updateMapTimes(clocks, now);
+    return;
+  }
   const selected = ids.map(id => clocks.find(clock => clock.id === id));
   // Keep interactive elements mounted on minute ticks and visibility changes.
   for (const row of [...el.clockGrid.children]) {
@@ -3607,6 +3664,370 @@ function renderWorldClocks({ refreshFriends = false } = {}) {
     state.pendingClockFriendRefresh = false;
     renderClockFriends(null, friends);
   } else updateFriendHover();
+}
+
+// [city code, x, y, optional spread-out x, y] at the bottom of each pill.
+// Use the roomier layout when every visible zone has spread-out coordinates.
+const MAP_LABELS = {
+  "us-hawaii": ["HI", 55, 188], "us-alaska": ["AK", 55, 30],
+  "us-west": ["LA", 67, 106, 84, 108], "us-mountain": ["DEN", 160, 33],
+  "us-central": ["CHI", 169, 108], mx: ["MX", 161, 181],
+  "us-east": ["NYC", 271, 92, 241, 94], "co-pe": ["CO", 210, 253],
+  br: ["BR", 313, 232, 241, 227], utc: ["UTC", 87, 317, 87, 317],
+  uk: ["UK", 309, 23], "eu-central": ["EU", 373, 97, 406, 78],
+  "eu-east": ["EET", 414, 25], il: ["IL", 375, 168],
+  "msk-tr": ["TR", 475, 97], ir: ["IR", 478, 168],
+  "sea-west": ["BKK", 493, 240], "sea-east": ["SG", 604, 181, 535, 202],
+  "kr-jp": ["KR", 628, 99, 625, 91], au: ["SYD", 556, 317, 625, 313], nz: ["NZ", 662, 265],
+};
+const MAP_ROSTER_LIMIT = 18;
+const mapRegions = new Map();
+
+function loadClockView() {
+  return safeStorageGet(STORAGE_KEYS.clockView) === "list" ? "list" : "map";
+}
+
+function setClockView(view) {
+  if (view !== state.clockView) {
+    hideFriendHover();
+    state.placingFriend = null;
+    selectMapRegion(null);
+    el.mapRegionFriends.replaceChildren();
+    for (const region of mapRegions.values()) {
+      region.party.replaceChildren();
+      region.partyKey = null;
+    }
+  }
+  state.clockView = view;
+  el.worldClockBar.dataset.view = view;
+  for (const button of el.clockViews) {
+    button.setAttribute("aria-pressed", button.dataset.clockView === view);
+  }
+}
+
+function mapAvatar(friend) {
+  const avatar = document.createElement("span");
+  avatar.className = "map-avatar";
+  avatar.title = friend.name;
+  avatar.setAttribute("aria-hidden", "true");
+  avatar.textContent = Array.from(friend.name)[0].toUpperCase();
+  if (!state.classicRankSprites) return avatar;
+
+  const { image } = getFriendSprite(friend.name, state.classicRankWorld);
+  function draw() {
+    if (!image.naturalWidth || !image.naturalHeight) return;
+    const canvas = document.createElement("canvas");
+    canvas.width = image.naturalWidth;
+    canvas.height = image.naturalHeight;
+    const context = canvas.getContext("2d");
+    if (!context) return;
+    context.drawImage(image, 0, 0);
+    avatar.replaceChildren(canvas);
+  }
+  if (image.complete) draw();
+  else image.decode().then(draw, () => {}); // Keep the initial on failed loads.
+  return avatar;
+}
+
+function mapFriendCount(count) {
+  return `${count} friend${count === 1 ? "" : "s"}`;
+}
+
+function renderMapFriends() {
+  const active = state.placingFriend && findClockFriend(state.placingFriend);
+  if (!active || active.zoneId) state.placingFriend = null;
+  for (const region of mapRegions.values()) region.friends = [];
+  for (const friend of state.clockFriends) mapRegions.get(friend.zoneId)?.friends.push(friend);
+  for (const { friends } of mapRegions.values()) friends.sort((a, b) => a.name.localeCompare(b.name));
+  renderMapTargets();
+}
+
+function isSeenFriend(friend) {
+  return state.seenSenders.has(friend.name.toLowerCase());
+}
+
+function seenFirst(friends) {
+  return [...friends.filter(isSeenFriend), ...friends.filter(friend => !isSeenFriend(friend))];
+}
+
+function refreshMapHeadliners() {
+  for (const region of mapRegions.values()) {
+    const { friends, party, button } = region;
+    // Chat can discover many unrelated senders. Keep unchanged canvases mounted.
+    const first = seenFirst(friends).slice(0, 3);
+    const key = JSON.stringify([state.classicRankWorld, state.classicRankSprites, friends.length,
+      first.map(friend => [friend.name, isSeenFriend(friend)])]);
+    if (region.partyKey === key) continue;
+    region.partyKey = key;
+    button.classList.toggle("empty", !friends.length);
+    party.replaceChildren();
+    for (const friend of first) {
+      const avatar = mapAvatar(friend);
+      avatar.dataset.name = friend.name;
+      if (isSeenFriend(friend)) {
+        avatar.classList.add("seen");
+        avatar.title += " · Seen in chat";
+      }
+      party.append(avatar);
+    }
+    if (friends.length > 3) {
+      const more = document.createElement("span");
+      more.className = "map-extra";
+      more.textContent = `+${friends.length - 3}`;
+      party.append(more);
+    }
+  }
+}
+
+function renderMapTargets() {
+  const placing = state.placingFriend;
+  el.mapPlacement.hidden = !placing;
+  el.mapPlacementText.textContent = placing ? `Click any region on the map to place ${placing}` : "";
+  el.clockFriendsMap.classList.toggle("placing", !!placing);
+  let count = 0, total = 0;
+  const matches = [];
+  const dense = !!placing || [...mapRegions.values()].some(({ zone, friends }) =>
+    MAP_LABELS[zone.id].length === 3 && (friends.length || state.clockIds.includes(zone.id)));
+  for (const [id, { zone, button, leader, friends }] of mapRegions) {
+    const show = placing || friends.length || state.clockIds.includes(id);
+    button.hidden = !show;
+    leader.classList.toggle("hidden", !show);
+    button.classList.remove("over");
+    if (!show) continue;
+    count++;
+    total += friends.length;
+    if (zone.pin) {
+      const [x, y] = zone.pin;
+      const [, dx, dy, sx, sy] = MAP_LABELS[id];
+      const left = dense ? dx : sx, top = dense ? dy : sy;
+      leader.setAttribute("d", `M${left} ${top - 5}L${x} ${y}m-3 0a3 3 0 1 0 6 0a3 3 0 1 0 -6 0`);
+    }
+    const query = !placing && state.clockFriendQuery;
+    const match = query && friends.some(friend => friend.name.toLowerCase().includes(query));
+    if (match) matches.push(id);
+    button.classList.toggle("found", !!match);
+    button.classList.toggle("dim", !!query && !match);
+  }
+  el.clockFriendsMap.classList.toggle("dense", dense);
+  if (state.clockFriendQuery && !placing) {
+    if (matches.length === 1) {
+      selectMapRegion(matches[0]);
+      const viewport = el.clockFriendsMap.parentElement;
+      if (dense && viewport.scrollWidth > viewport.clientWidth) {
+        // The pin's left edge before its translateX(-50%) is its visual center.
+        viewport.scrollLeft = mapRegions.get(state.mapRegion).button.offsetLeft - viewport.clientWidth / 2;
+      }
+    } else if (!matches.includes(state.mapRegion)) selectMapRegion(null);
+  }
+  el.mapCount.textContent = `${mapFriendCount(total)} · ${count} region${count === 1 ? "" : "s"}`;
+  if (state.mapRegion && mapRegions.get(state.mapRegion).button.hidden) selectMapRegion(null);
+  renderMapRoster();
+}
+
+function selectMapRegion(id) {
+  if (state.mapRegion === id) return;
+  state.mapRegion = id;
+  state.mapExpanded = false;
+  el.mapRegionFilter.value = "";
+}
+
+function renderMapRoster() {
+  const region = mapRegions.get(state.mapRegion);
+  for (const item of mapRegions.values()) {
+    item.button.setAttribute("aria-expanded", item === region && !state.placingFriend);
+  }
+  el.mapRegionRoster.hidden = !region || !!state.placingFriend;
+  el.mapRegionFriends.replaceChildren();
+  if (el.mapRegionRoster.hidden) return;
+  const { zone, friends, reading } = region;
+  el.mapRegionName.textContent = zone.label;
+  el.mapRegionCities.textContent = zone.cities;
+  el.mapRegionTime.textContent = reading;
+  el.mapRegionCount.textContent = mapFriendCount(friends.length);
+  const filter = el.mapRegionFilter;
+  filter.hidden = friends.length <= 12;
+  if (filter.hidden) filter.value = "";
+  const query = filter.value.trim().toLowerCase();
+  const matches = seenFirst(friends).filter(({ name }) => name.toLowerCase().includes(state.clockFriendQuery)
+    && name.toLowerCase().includes(query));
+  for (const friend of state.mapExpanded ? matches : matches.slice(0, MAP_ROSTER_LIMIT)) {
+    el.mapRegionFriends.append(createFriendPill(friend, el.mapRegionAdd, true));
+  }
+  if (!matches.length) el.mapRegionFriends.textContent = friends.length ? "No matching friends" : "No friends here yet";
+  const extra = matches.length - MAP_ROSTER_LIMIT;
+  el.mapRegionMore.hidden = extra <= 0;
+  el.mapRegionMore.textContent = extra <= 0 ? "" : state.mapExpanded ? "Show less" : `+${extra} more`;
+  el.mapRegionMore.setAttribute("aria-expanded", state.mapExpanded);
+}
+
+function updateMapTimes(clocks, now) {
+  renderTwilight(now, "fm-");
+  for (const clock of clocks) {
+    const region = mapRegions.get(clock.id);
+    region.time.textContent = clock.time;
+    region.button.classList.toggle("night", !clock.isDay);
+    region.reading = `${clock.time} · ${clock.tag} · ${clock.relative}`;
+    region.button.title = `${clock.label} · ${clock.cities} · ${region.reading} · ${mapFriendCount(region.friends.length)}`;
+    region.button.setAttribute("aria-label", region.button.title);
+    if (state.mapRegion === clock.id) el.mapRegionTime.textContent = region.reading;
+  }
+}
+
+function cancelMapPlacement(restoreFocus = true) {
+  const name = state.placingFriend;
+  if (!name) return;
+  state.placingFriend = null;
+  renderMapTargets();
+  if (restoreFocus) {
+    const buttons = el.unsortedFriends.querySelectorAll(".map-place");
+    const place = [...buttons].find(button => button.dataset.name === name);
+    (place ?? el.unsortedZoneSelect).focus();
+  }
+}
+
+function placeMapFriend(id) {
+  const active = findClockFriend(state.placingFriend);
+  if (!active || active.zoneId) return cancelMapPlacement();
+  state.placingFriend = null;
+  if (state.mapRegion !== id) selectMapRegion(null);
+  saveClockFriends(state.clockFriends.map(friend => friend === active ? { ...friend, zoneId: id } : friend), [id]);
+  const { button, party } = mapRegions.get(id);
+  const arrival = [...party.children].find(child => child.dataset.name === active.name);
+  (arrival || party.children[3])?.classList.add("placed");
+  button.focus({ preventScroll: true });
+  button.scrollIntoView({ block: "nearest", inline: "nearest" });
+}
+
+function enableFriendPlacement(pill, link, friend) {
+  const place = document.createElement("button");
+  place.type = "button";
+  place.className = "clock-action-btn map-place";
+  place.dataset.name = friend.name;
+  place.textContent = "Place";
+  place.setAttribute("aria-label", `Place ${friend.name} on map`);
+  function start() {
+    hideFriendHover();
+    state.placingFriend = friend.name;
+  }
+  place.addEventListener("click", () => {
+    start();
+    renderMapTargets();
+    el.mapCancel.focus({ preventScroll: true });
+    el.mapPlacement.scrollIntoView({ block: "nearest" });
+  });
+  pill.append(place);
+  pill.draggable = true;
+  link.draggable = false;
+  pill.addEventListener("dragstart", event => {
+    event.dataTransfer.effectAllowed = "move";
+    event.dataTransfer.setData("text/plain", friend.name);
+    start();
+    requestAnimationFrame(() => {
+      if (state.placingFriend === friend.name) renderMapTargets();
+    });
+  });
+  pill.addEventListener("dragend", () => cancelMapPlacement(false));
+}
+
+function initMapRegion(zone, atlas, sheet) {
+  const { id } = zone;
+  const [label, left, top, wideLeft, wideTop] = MAP_LABELS[id];
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "map-region";
+  button.dataset.zoneId = id;
+  button.setAttribute("aria-controls", "mapRegionRoster");
+  const party = document.createElement("span");
+  party.className = "map-party";
+  const pill = document.createElement("span");
+  pill.className = "map-time";
+  const city = document.createElement("b");
+  city.textContent = label;
+  const time = document.createElement("time");
+  pill.append(el.clockCard.content.querySelector("svg").cloneNode(true), city, time);
+  button.append(party, pill);
+  const leader = document.createElementNS(atlas.namespaceURI, "path");
+  leader.setAttribute("class", "map-leader");
+  if (zone.pin) {
+    const [x, y, tx, ty] = zone.pin;
+    // Both maps share the same atlas coordinates. Keep styles off the DOM nodes.
+    sheet.insertRule(`.map-pin[data-zone-id="${id}"] {
+      left: ${x / 7.2}%; top: ${y / 3.42}%;
+      --dx: ${(tx - x) / 7.2}cqw; --dy: ${(ty - y) / 7.2}cqw;
+    }`);
+  }
+  sheet.insertRule(`.map-region[data-zone-id="${id}"] { left: ${left / 7.2}%; top: ${top / 3.42}%; }`);
+  if (wideLeft) sheet.insertRule(`#clockFriendsMap:not(.dense) [data-zone-id="${id}"] {
+    left: ${wideLeft / 7.2}%; top: ${wideTop / 3.42}%;
+  }`);
+  atlas.append(leader);
+  button.addEventListener("click", event => {
+    if (state.placingFriend) return placeMapFriend(id);
+    selectMapRegion(state.mapRegion === id ? null : id);
+    renderMapRoster();
+    if (state.mapRegion) {
+      if (event.detail === 0) el.mapRegionName.focus({ preventScroll: true });
+      el.mapRegionRoster.scrollIntoView({ block: "nearest" });
+    }
+  });
+  button.addEventListener("dragover", event => {
+    if (!state.placingFriend) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "move";
+    button.classList.add("over");
+  });
+  button.addEventListener("dragleave", () => button.classList.remove("over"));
+  button.addEventListener("drop", event => {
+    if (!state.placingFriend) return;
+    event.preventDefault();
+    placeMapFriend(id);
+  });
+  el.clockFriendsMap.append(button);
+  mapRegions.set(id, { zone, button, party, time, leader, friends: [] });
+}
+
+function initFriendsMap() {
+  const atlas = el.clockMap.querySelector(".clock-atlas").cloneNode(true);
+  for (const node of atlas.querySelectorAll("[id]")) node.id = "fm-" + node.id;
+  for (const node of atlas.querySelectorAll("[fill], [filter], [clip-path]")) {
+    for (const attr of node.attributes) {
+      if (attr.value.startsWith("url(#")) attr.value = attr.value.replace("url(#", "url(#fm-");
+    }
+  }
+  el.clockFriendsMap.append(atlas);
+  const sheet = new CSSStyleSheet();
+  for (const zone of WORLD_CLOCK_ZONES) initMapRegion(zone, atlas, sheet);
+  document.adoptedStyleSheets.push(sheet);
+  setClockView(state.clockView);
+  for (const button of el.clockViews) {
+    button.addEventListener("click", () => {
+      setClockView(button.dataset.clockView);
+      safeStorageSet(STORAGE_KEYS.clockView, state.clockView);
+      renderWorldClocks({ refreshFriends: true });
+    });
+  }
+  el.mapRegionAdd.addEventListener("click", () => openFriendDialog(state.mapRegion));
+  el.mapRegionClose.addEventListener("click", () => {
+    mapRegions.get(state.mapRegion).button.focus();
+    selectMapRegion(null);
+    renderMapRoster();
+  });
+  el.mapRegionFilter.addEventListener("input", () => {
+    state.mapExpanded = false;
+    renderMapRoster();
+  });
+  el.mapRegionMore.addEventListener("click", () => {
+    state.mapExpanded = !state.mapExpanded;
+    renderMapRoster();
+  });
+  el.mapCancel.addEventListener("click", () => cancelMapPlacement());
+  document.addEventListener("keydown", event => {
+    if (event.key === "Escape" && state.placingFriend && !document.querySelector("dialog[open]")) {
+      event.preventDefault();
+      event.stopPropagation();
+      cancelMapPlacement();
+    }
+  }, true);
 }
 
 function renderClockPicker(clocks, now) {
@@ -3676,12 +4097,7 @@ function initClockControl(zone) {
   pin.type = "button";
   pin.dataset.zoneId = id;
   if (zone.pin) {
-    const [x, y, tx, ty] = zone.pin;
     pin.className = "map-pin";
-    pin.style.left = `${x / 7.2}%`;
-    pin.style.top = `${y / 3.42}%`;
-    pin.style.setProperty("--dx", `${(tx - x) / 7.2}cqw`);
-    pin.style.setProperty("--dy", `${(ty - y) / 7.2}cqw`);
     pin.append(document.createElement("span"));
   } else {
     pin.className = "map-utc";
@@ -3716,8 +4132,8 @@ function initClockControl(zone) {
 }
 
 // Trace the night hemisphere in horizontal slices, wrapping at the date line.
-function renderTwilight(now) {
-  const layer = document.getElementById("twilight");
+function renderTwilight(now, prefix = "") {
+  const layer = document.getElementById(prefix + "twilight");
   const minute = String(Math.floor(now.getTime() / 60000));
   if (layer.dataset.minute === minute) return;
   layer.dataset.minute = minute;
@@ -3742,14 +4158,14 @@ function renderTwilight(now) {
     path.setAttribute("d", d);
     path.setAttribute("opacity", ".029");
     layer.append(path);
-    if (i === 8) document.getElementById("shade").setAttribute("d", d);
+    if (i === 8) document.getElementById(prefix + "shade").setAttribute("d", d);
   }
 }
 
 function setClockIds(ids) {
   state.clockIds = ids;
   saveClockIds();
-  renderWorldClocks();
+  renderWorldClocks({ refreshFriends: state.clockView === "map" });
 }
 
 function reorderClockIds(ids, fromId, toId, placeAfter) {
@@ -4991,7 +5407,7 @@ function initBuddyImporter() {
     const unsorted = friends.length - assignedZones.length;
     showFriendConfirmation(`Imported ${friends.length} friend${friends.length === 1 ? "" : "s"}`
       + (unsorted ? ` (${unsorted} unsorted — assign anytime in Unsorted).` : " to World Clock.")
-      + (hidden ? ` ${hidden} saved in hidden zones. Use Customize to show them.` : ""));
+      + (hidden && state.clockView !== "map" ? ` ${hidden} saved in hidden zones. Use Customize to show them.` : ""));
   });
   opener.addEventListener("click", () => {
     hideFriendHover();
@@ -5037,7 +5453,7 @@ function refreshClockFriends() {
 
 function syncClockStorage({ key }) {
   const keys = STORAGE_KEYS;
-  const watched = [keys.clocks, keys.clock24h, keys.clockFriends, keys.classicRankWorld, keys.classicRankSprites];
+  const watched = [keys.clocks, keys.clockView, keys.clock24h, keys.clockFriends, keys.classicRankWorld, keys.classicRankSprites];
   if (key !== null && !watched.includes(key)) return;
   // Read the latest avatar preference before any render can request a sprite.
   state.classicRankSprites = safeStorageGet(keys.classicRankSprites, "1") !== "0";
@@ -5045,10 +5461,11 @@ function syncClockStorage({ key }) {
   if (world !== state.classicRankWorld) setClassicRankWorld(world, false);
   state.clockFriends = loadClockFriends();
   state.clockIds = loadClockIds();
+  if (key === keys.clockView || key === null) setClockView(loadClockView());
   state.clock24h = safeStorageGet(keys.clock24h, "0") === "1";
   refreshClockFriends();
   if (el.friendDialog.open) {
-    const saved = findClockFriend(cleanFriendName(el.friendName.value));
+    const saved = findClockFriend(state.editingFriendKey || cleanFriendName(el.friendName.value));
     if (saved && !state.friendZoneChanged) el.friendZone.value = saved.zoneId;
     updateFriendDialog();
   }
@@ -5056,6 +5473,7 @@ function syncClockStorage({ key }) {
 
 function initWorldClock() {
   if (!el.clockGrid) return;
+  initFriendsMap();
   initClockReorder();
   initClockSearch();
   initUnsorted();
@@ -5112,7 +5530,7 @@ function initWorldClock() {
     if (event.key === "Escape") hideFriendHover();
   });
   el.clockResetBtn.addEventListener("click", () => setClockIds([...DEFAULT_CLOCK_IDS]));
-  renderWorldClocks();
+  renderWorldClocks({ refreshFriends: true });
   scheduleWorldClockTick();
 }
 

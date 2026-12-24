@@ -401,7 +401,7 @@
           </div>
         </section>
 
-        <section class="world-clock-bar" id="worldClockBar" aria-label="World Clock">
+        <section class="world-clock-bar" id="worldClockBar" data-view="map" aria-label="World Clock">
           <div class="world-clock-head">
             <div class="world-clock-title">
               <svg class="ico" viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -413,6 +413,10 @@
               <span id="clockLocalZone"></span>
             </div>
             <div class="world-clock-actions">
+              <div class="map-segment" role="group" aria-label="World Clock view">
+                <button type="button" data-clock-view="map" aria-pressed="true">Map</button>
+                <button type="button" data-clock-view="list" aria-pressed="false">List</button>
+              </div>
               <div class="clock-formats" role="group" aria-label="Time format">
                 <button data-clock-format="12" class="clock-action-btn" type="button" aria-pressed="true">12h</button>
                 <button data-clock-format="24" class="clock-action-btn" type="button" aria-pressed="false">24h</button>
@@ -450,11 +454,37 @@
             </div>
           </template>
           <div id="clockSearchBar" hidden>
-            <input id="clockFriendSearch" type="search" placeholder="Search saved friends…" autocomplete="off" aria-label="Search saved friends" aria-controls="clockGrid clockUnsorted" />
+            <input id="clockFriendSearch" type="search" placeholder="Search saved friends…" autocomplete="off" aria-label="Search saved friends" aria-controls="clockGrid clockFriendsMap mapRegionRoster clockUnsorted" />
             <button id="clockSearchClear" type="button" class="clock-action-btn" hidden>Clear</button>
             <span id="clockSearchMeta" role="status"></span>
           </div>
           <div class="clock-grid" id="clockGrid"></div>
+          <div id="clockMapView">
+            <div id="mapPlacement" hidden>
+              <strong role="status" id="mapPlacementText"></strong>
+              <button type="button" class="clock-action-btn" id="mapCancel">Cancel</button>
+            </div>
+            <div class="friends-atlas-frame">
+              <div class="friends-atlas-scroll">
+                <div id="clockFriendsMap" role="group" aria-label="Friends by region"></div>
+              </div>
+              <div class="map-legend">
+                <span><i class="clock-friend-seen"></i>Seen in chat · ☀ Day · ☾ Night</span>
+                <strong id="mapCount"></strong>
+              </div>
+            </div>
+            <section id="mapRegionRoster" hidden aria-labelledby="mapRegionName">
+              <header>
+                <div><h3 id="mapRegionName" tabindex="-1"></h3><small id="mapRegionCities"></small></div>
+                <div><strong id="mapRegionTime"></strong><small id="mapRegionCount"></small></div>
+                <button type="button" class="clock-action-btn" id="mapRegionAdd">+ Add</button>
+                <button type="button" class="clock-action-btn" id="mapRegionClose" aria-label="Close region roster">×</button>
+              </header>
+              <input type="search" hidden id="mapRegionFilter" placeholder="Filter this region…" autocomplete="off" aria-label="Filter this region" />
+              <div id="mapRegionFriends"></div>
+              <button type="button" class="clock-friend-more" id="mapRegionMore" aria-controls="mapRegionFriends" hidden></button>
+            </section>
+          </div>
           <section id="clockUnsorted" hidden aria-label="Unsorted friends">
             <div class="unsorted-head">
               <strong id="unsortedCount"></strong>
@@ -796,7 +826,7 @@
           <div class="guide-footnotes">
             <span>Sharing starts in <strong>Manual</strong> with 0 API calls until you click <strong>Scan Chat</strong> or the preview. <strong>Auto</strong> translates new player chat as it arrives and uses API quota. Switch to Manual to keep previewing, or click <strong>Stop</strong> to end sharing.</span>
             <span><strong>Reply:</strong> Type in your language in the reply bar and press Enter for ASCII Pinyin, unaccented Vietnamese, Hangul, or other languages. Click any line to reply in that language.</span>
-            <span><strong>World Clock &amp; Friends:</strong> Compare <strong>Your Time</strong> with other regions in 12h or 24h format. Use <strong>Customize</strong> to pick up to 10 of 21 zones on the world map. Search saved friends across all zones, including hidden ones. Click <strong>+</strong> on a zone or <strong>+ Friend</strong> beside a chat sender to save their IGN locally by time zone. A green dot marks friends seen in chat. Click a saved name to open their ClassicRank profile (Windia or Zenith).</span>
+            <span><strong>World Clock &amp; Friends:</strong> Compare <strong>Your Time</strong> with other regions in 12h or 24h format. Use <strong>Customize</strong> to pick up to 10 of 21 zones on the world map. On the map, click a region for its roster, or use <strong>Place</strong> to sort friends. Search saved friends across all zones, including hidden ones. Click <strong>+</strong> on a zone or <strong>+ Friend</strong> beside a chat sender to save their IGN locally by time zone. A green dot marks friends seen in chat. Click a saved name to open their ClassicRank profile (Windia or Zenith).</span>
             <span>By default, MapleChat loads saved and preview sprites from classicrank.com using each IGN and the selected world. Hover or focus to see a larger view. Closing the importer clears unsaved previews. MapleChat makes no avatar requests if you turn off <strong>Show ClassicRank avatars</strong> in World Clock → <strong>Customize</strong>.</span>
             <span><strong>Quota:</strong> Requires a free Google Gemini API key (30s setup in <strong>Settings</strong>, ~500 free scans/day). Previewing your chat box uses 0 API calls.</span>
           </div>
