@@ -1761,6 +1761,10 @@ async function scanFrame({ force = false, allowUpdate = false, settled = false }
         }
       }
       if (state.live) {
+        if (data.code === "GEMINI_OVERLOADED") {
+          scheduleLiveBackoff(gen, "Gemini is busy", true, data.retryAfterMs || 5000);
+          return;
+        }
         const isRl =
           data.status === 429 ||
           data.code === "RATE_LIMITED" ||
@@ -3864,7 +3868,7 @@ function initBuddyImporter() {
   }
 
   function showBackoff(ms) {
-    phase("rate-limited", `Rate limited — retrying in ${Math.ceil(ms / 1000)}s. Hold this page.`,
+    phase("rate-limited", `${recording.retryReason} — retrying in ${Math.ceil(ms / 1000)}s. Hold this page.`,
       monitor.dataset.scanState !== "rate-limited");
   }
 
@@ -4166,11 +4170,13 @@ function initBuddyImporter() {
       if (signal.aborted || !modal.open) return;
       if (recording) recording.lastScan = performance.now();
       if (!result.ok) {
-        if (recording && result.code === "GEMINI_RATE_LIMITED_RPM") {
+        const overloaded = result.code === "GEMINI_OVERLOADED";
+        if (recording && (overloaded || result.code === "GEMINI_RATE_LIMITED_RPM")) {
           const reason = recordingStopReason(recording);
           if (reason) return stopRecording(reason);
-          const wait = Math.max(RECORDING_COOLDOWN_MS, result.retryAfterMs || 8000);
+          const wait = Math.max(RECORDING_COOLDOWN_MS, result.retryAfterMs || (overloaded ? 5000 : 8000));
           recording.retryAt = recording.lastScan + wait;
+          recording.retryReason = overloaded ? "Gemini is busy" : "Rate limited";
           return showBackoff(wait);
         }
         stopRecording();
