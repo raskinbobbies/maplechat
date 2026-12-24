@@ -3357,7 +3357,7 @@ test("Storage updates follow the saved zone in an open dialog until the player c
   const el = {
     friendName: { ...createElement(), setCustomValidity() {}, select() {} },
     friendZone: createElement(), friendWorld: {}, friendTitle: {}, friendZoneNote: {},
-    friendDialog: { showModal() { this.open = true; } }, friendForm: createElement(), friendCancel: createElement(),
+    friendDialog: { ...createElement(), showModal() { this.open = true; } }, friendForm: createElement(), friendCancel: createElement(),
   };
   let zoneId;
   const { open, sync } = runInNewContext([
@@ -3390,9 +3390,10 @@ test("Storage updates follow the saved zone in an open dialog until the player c
   assert.match(el.friendZoneNote.textContent, /Saved in Unsorted/);
 });
 
-function friendsMapFixture(friends, { view, sprites = true } = {}) {
+function friendsMapFixture(friends, { view, sprites = true, atlas } = {}) {
   const storage = new Map([["mc_translator_clock_view_v1", view]]);
   const requests = [];
+  const frames = [];
   let now = Date.UTC(2026, 0, 1, 5, 59);
   function element(tag) {
     const classes = new Set();
@@ -3406,12 +3407,16 @@ function friendsMapFixture(friends, { view, sprites = true } = {}) {
       append(...items) { this.children.push(...items); },
       replaceChildren(...items) { this.children = items; },
       insertBefore(item) { this.children.push(item); },
-      addEventListener(type, handler) { this[type] = handler; },
+      addEventListener(type, handler) {
+        if (type === "close") this.onclose = handler;
+        else this[type] = (event = { detail: 1 }) => handler(event);
+      },
       setAttribute(key, value) { this[key] = String(value); },
       getContext: () => ({ drawImage() {} }), cloneNode: () => element(tag),
       querySelector: () => element(), querySelectorAll: () => [],
-      focus() {}, scrollIntoView() {}, select() {}, setCustomValidity() {},
-      showModal() { this.open = true; }, close() { this.open = false; },
+      focus() { document.activeElement = this; }, scrollIntoView() {}, select() {},
+      setCustomValidity(message) { this.validationMessage = message; },
+      showModal() { this.open = true; }, close() { this.open = false; this.onclose?.(); },
     };
   }
   const document = { ...element(), createElement: element, createElementNS: (_, tag) => element(tag),
@@ -3423,7 +3428,11 @@ function friendsMapFixture(friends, { view, sprites = true } = {}) {
     "clockSpritesToggle", "mapCount", "mapPlacement", "mapPlacementText", "mapCancel", "mapRegionRoster",
     "mapRegionName", "mapRegionCities", "mapRegionTime", "mapRegionCount", "mapRegionFilter", "mapRegionFriends",
     "mapRegionMore", "mapRegionAdd", "mapRegionClose", "friendName", "friendDialog", "friendZone", "friendWorld",
-    "friendTitle", "friendZoneNote"]) el[key] = element();
+    "friendTitle", "friendZoneNote", "friendForm", "friendCancel", "unsortedZoneSelect", "clockFriendSearch"]) el[key] = element();
+  if (atlas) el.clockMap.querySelector = () => atlas;
+  el.clockFriendsMap.parentElement = { scrollWidth: 610, clientWidth: 322, scrollLeft: 0 };
+  el.unsortedFriends.querySelectorAll = selector => el.unsortedFriends.children.flatMap(row =>
+    row.children.filter(child => child.className?.split(" ").includes(selector.slice(1))));
   el.clockGrid.querySelector = selector => el.clockGrid.children.find(row => selector.includes(row.dataset.zoneId));
   const state = {
     clockIds: ["utc"], clockFriends: friends, clockFriendQuery: "", seenSenders: new Set(), expandedClockZones: new Set(),
@@ -3434,10 +3443,11 @@ function friendsMapFixture(friends, { view, sprites = true } = {}) {
     APP_JS.match(/function normalizeClassicRankWorld[\s\S]*?\n\}/)[0],
     APP_JS.match(/const CLOCK_TAGS = [\s\S]*?(?=function renderClockPicker)/)[0],
     APP_JS.match(/function refreshClockFriends[\s\S]*?(?=function initWorldClock)/)[0],
-    "state.clockView = loadClockView(); initFriendsMap(); initClockSearch(); renderWorldClocks({ refreshFriends: true });",
+    "state.clockView = loadClockView(); initFriendsMap(); initFriendDialog(); initClockSearch(); renderWorldClocks({ refreshFriends: true });",
     "({ keys: STORAGE_KEYS, mapRegions, refreshSeenFriends, submitFriend, syncClockStorage, renderWorldClocks })",
   ].join("\n"), {
     ...clockFixture(), state, el, document, CSSStyleSheet: class { insertRule() {} },
+    requestAnimationFrame: callback => frames.push(callback),
     Date: class extends Date { constructor() { super(now); } },
     Image: class {
       complete = true;
@@ -3452,8 +3462,40 @@ function friendsMapFixture(friends, { view, sprites = true } = {}) {
     renderTwilight(date, prefix) { assert.equal(prefix, "fm-"); assert.equal(date.getTime(), now); },
   });
   return { ...api, state, el, document, storage, requests, region: id => api.mapRegions.get(id),
+    frame() { frames.shift()(); },
     tick() { now += 60000; api.renderWorldClocks(); } };
 }
+
+test("The friend atlas gives every SVG ID and paint, filter and clip reference its own namespace", () => {
+  const svg = HTML.match(/<svg class="clock-atlas"[\s\S]*?<\/svg>/)[0];
+  const ids = [...svg.matchAll(/\bid="([^"]+)"/g)].map(match => match[1]);
+  const refs = [...svg.matchAll(/([\w-]+)="url\(#([^)]+)\)"/g)].map(([, name, id]) => ({ name, id }));
+  const atlas = {
+    cloneNode(deep) {
+      assert.equal(deep, true);
+      const nodes = ids.map(id => ({ id }));
+      const attributes = refs.map(({ name, id }) => ({ name, value: "url(#" + id + ")" }));
+      return {
+        nodes, attributes, append() {},
+        querySelectorAll(selector) {
+          if (selector === "[id]") return nodes;
+          return attributes.filter(attr => selector.includes("[" + attr.name + "]"))
+            .map(attr => ({ attributes: [attr] }));
+        },
+      };
+    },
+  };
+  const { el } = friendsMapFixture([], { atlas });
+  const clone = el.clockFriendsMap.children[0];
+  const clonedIds = clone.nodes.map(node => node.id);
+  assert.ok(ids.includes("shade") && ids.includes("twilight") && refs.length > 0);
+  assert.deepEqual(clonedIds, ids.map(id => "fm-" + id));
+  assert.equal(new Set([...ids, ...clonedIds]).size, ids.length * 2);
+  for (const [index, { id }] of refs.entries()) {
+    assert.equal(clone.attributes[index].value, "url(#fm-" + id + ")");
+    assert.ok(clonedIds.includes("fm-" + id));
+  }
+});
 
 test("Map is the default clock view and the toggle persists both layouts", () => {
   const { keys, el, storage } = friendsMapFixture([]);
@@ -3527,8 +3569,75 @@ test("Region roster loads 18 friends lazily, filters, expands and supports addin
   assert.equal(rows.children.length, 11);
 });
 
+test("Roster Edit and Unsorted Assign rename the original record and reject another friend's IGN", () => {
+  for (const zoneId of ["utc", ""]) {
+    const original = { name: "BabyMilo", zoneId, tag: "MapleRaiders" };
+    const other = { name: "Oak", zoneId: "br", tag: "Leaves" };
+    const { el, state, region, submitFriend } = friendsMapFixture([original, other]);
+    if (zoneId) region(zoneId).button.click();
+    const rows = zoneId ? el.mapRegionFriends : el.unsortedFriends;
+    const open = () => rows.children[0].children.find(node => node.textContent === (zoneId ? "Edit" : "Assign")).click();
+    open();
+    assert.equal(state.editingFriendKey, "babymilo");
+    el.friendName.value = " oAK ";
+    el.friendName.input();
+    assert.equal(el.friendName.validationMessage, "That IGN is already saved.");
+    submitFriend({ preventDefault() {} });
+    assert.ok(el.friendDialog.open);
+    assert.deepEqual(state.clockFriends, [original, other]);
+    el.friendName.value = "BABYMILO";
+    el.friendName.input();
+    assert.equal(el.friendName.validationMessage, "");
+    el.friendCancel.click();
+    assert.equal(state.editingFriendKey, null);
+    open();
+    el.friendName.value = "NewMilo";
+    el.friendName.input();
+    assert.equal(el.friendTitle.textContent, "Edit friend");
+    el.friendZone.value = "nz";
+    submitFriend({ preventDefault() {} });
+    assert.equal(state.editingFriendKey, null);
+    assert.deepEqual(Array.from(state.clockFriends, f => ({ ...f })), [
+      { ...original, name: "NewMilo", zoneId: "nz" }, other,
+    ]);
+  }
+});
+
+test("A pending rename follows the original friend's cross-tab changes and cannot revive a deleted record", () => {
+  const friend = { name: "Milo", zoneId: "utc" };
+  const { el, keys, state, region, storage, syncClockStorage, submitFriend } = friendsMapFixture([friend]);
+  region("utc").button.click();
+  el.mapRegionFriends.children[0].children.find(node => node.textContent === "Edit").click();
+  el.friendName.value = "NewMilo";
+  el.friendName.input();
+  storage.set(keys.clockFriends, JSON.stringify([{ ...friend, zoneId: "nz" }]));
+  syncClockStorage({ key: keys.clockFriends });
+  assert.equal(el.friendZone.value, "nz");
+  storage.set(keys.clockFriends, "[]");
+  syncClockStorage({ key: keys.clockFriends });
+  assert.match(el.friendName.validationMessage, /no longer saved/);
+  submitFriend({ preventDefault() {} });
+  assert.equal(state.clockFriends.length, 0);
+});
+
+test("Keyboard roster activation focuses the heading and cancelling placement restores the trigger or fallback", () => {
+  const { el, region, document } = friendsMapFixture([{ name: "Milo", zoneId: "" }]);
+  assert.match(HTML, /id="mapRegionName" tabindex="-1"/);
+  region("utc").button.click({ detail: 0 });
+  assert.equal(document.activeElement, el.mapRegionName);
+  const [place] = el.unsortedFriends.querySelectorAll(".map-place");
+  place.click();
+  assert.equal(document.activeElement, el.mapCancel);
+  el.mapCancel.click();
+  assert.equal(document.activeElement, place);
+  place.click();
+  el.unsortedFriends.replaceChildren();
+  el.mapCancel.click();
+  assert.equal(document.activeElement, el.unsortedZoneSelect);
+});
+
 test("Map click and drag placement preserve tags, expose 21 zones and support Escape", () => {
-  const { el, state, region, document, mapRegions } = friendsMapFixture([
+  const { el, state, region, document, mapRegions, frame } = friendsMapFixture([
     { name: "BabyMilo", zoneId: "", tag: "Raiders" }, { name: "Zed", zoneId: "", tag: "Night" },
   ]);
   const [first] = el.unsortedFriends.children;
@@ -3538,9 +3647,14 @@ test("Map click and drag placement preserve tags, expose 21 zones and support Es
   assert.equal([...mapRegions.values()].filter(r => !r.button.hidden).length, 21);
   document.keydown({ key: "Escape", preventDefault() {}, stopPropagation() {} });
   assert.equal(state.placingFriend, null);
+  assert.equal(document.activeElement, place);
   assert.ok(region("nz").button.hidden);
+  region("utc").button.click();
+  assert.equal(state.mapRegion, "utc");
   place.click();
   region("nz").button.click();
+  assert.equal(state.mapRegion, null);
+  assert.ok(el.mapRegionRoster.hidden);
   assert.deepEqual({ ...state.clockFriends[0] }, { name: "BabyMilo", zoneId: "nz", tag: "Raiders" });
   assert.ok(region("nz").party.children[0].classList.contains("placed"));
   const [next] = el.unsortedFriends.children;
@@ -3548,6 +3662,15 @@ test("Map click and drag placement preserve tags, expose 21 zones and support Es
   const event = { dataTransfer: { setData() {} }, preventDefault() {} };
   next.dragstart(event);
   const target = region("uk").button;
+  assert.equal(state.placingFriend, "Zed");
+  assert.ok(target.hidden);
+  next.dragend();
+  frame();
+  assert.ok(target.hidden);
+  assert.equal(document.activeElement, region("nz").button);
+  next.dragstart(event);
+  frame();
+  assert.ok(!target.hidden);
   target.dragover(event);
   assert.ok(target.classList.contains("over"));
   target.drop(event);
@@ -3570,7 +3693,7 @@ test("Cross-tab deletion or assignment ends stale placement and refreshes the ma
 });
 
 test("Buddy Search highlights multiple regions and opens a single filtered roster without pinning", () => {
-  const { el, state, region } = friendsMapFixture([
+  const { el, state, region, document } = friendsMapFixture([
     { name: "Elm", zoneId: "br" }, { name: "ElmLeaf", zoneId: "uk" }, { name: "Oak", zoneId: "uk" },
   ]);
   const ids = Object.freeze(state.clockIds);
@@ -3582,9 +3705,13 @@ test("Buddy Search highlights multiple regions and opens a single filtered roste
   assert.ok(el.mapRegionRoster.hidden);
   region("br").button.click();
   assert.equal(state.mapRegion, "br");
+  el.clockFriendSearch.focus();
+  region("uk").button.offsetLeft = 310;
   el.clockFriendSearch.value = "LEAF";
   el.clockFriendSearch.input();
   assert.equal(state.mapRegion, "uk");
+  assert.equal(el.clockFriendsMap.parentElement.scrollLeft, 149);
+  assert.equal(document.activeElement, el.clockFriendSearch);
   assert.equal(el.mapRegionFriends.children.length, 1);
   el.clockSearchClear.click();
   assert.equal(el.mapRegionFriends.children.length, 2);

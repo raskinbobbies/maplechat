@@ -171,6 +171,7 @@ const state = {
   draggedClock: null,
   pendingClockFriendRefresh: false,
   friendZoneChanged: false,
+  editingFriendKey: null,
   clockFriends: loadClockFriends(),
   clockFriendQuery: "",
   unsortedTag: "",
@@ -3135,26 +3136,33 @@ function findClockFriend(name) {
 
 function updateFriendDialog() {
   const name = cleanFriendName(el.friendName.value);
-  const existing = findClockFriend(name);
-  el.friendTitle.textContent = existing ? "Edit friend" : "Add friend";
-  const full = !existing && state.clockFriends.length >= MAX_CLOCK_FRIENDS;
-  el.friendName.setCustomValidity(full
-    ? `Remove a friend first. You can save up to ${MAX_CLOCK_FRIENDS}.`
-    : name ? "" : "Enter a valid IGN.");
+  const match = findClockFriend(name);
+  const existing = state.editingFriendKey ? findClockFriend(state.editingFriendKey) : match;
+  el.friendTitle.textContent = state.editingFriendKey || existing ? "Edit friend" : "Add friend";
+  let error = "";
+  if (state.editingFriendKey && !existing) error = "This friend is no longer saved.";
+  else if (match && match !== existing) error = "That IGN is already saved.";
+  else if (!existing && state.clockFriends.length >= MAX_CLOCK_FRIENDS) {
+    error = `Remove a friend first. You can save up to ${MAX_CLOCK_FRIENDS}.`;
+  } else if (!name) error = "Enter a valid IGN.";
+  el.friendName.setCustomValidity(error);
   const zoneId = el.friendZone.value;
   if (!zoneId) {
     el.friendZoneNote.textContent = "Saved in Unsorted until you pick a time zone.";
   } else if (state.clockView !== "map" && !state.clockIds.includes(zoneId) && state.clockIds.length >= MAX_CLOCK_ZONES) {
     el.friendZoneNote.textContent = "Your friend will be saved. Swap out a time zone in Customize to see them.";
   } else {
-    el.friendZoneNote.textContent = existing ? "Saving updates this friend's time zone." : "";
+    el.friendZoneNote.textContent = existing ? "Saving updates this friend." : "";
   }
+  return !error;
 }
 
 function openFriendDialog(zoneId, name = "") {
+  const saved = findClockFriend(name);
+  state.editingFriendKey = saved?.name.toLowerCase() ?? null;
   state.friendZoneChanged = false;
   el.friendName.value = name;
-  el.friendZone.value = findClockFriend(name)?.zoneId ?? zoneId ?? "";
+  el.friendZone.value = saved?.zoneId ?? zoneId ?? "";
   el.friendWorld.value = state.classicRankWorld;
   updateFriendDialog();
   el.friendDialog.showModal();
@@ -3182,11 +3190,12 @@ function saveClockFriends(friends, assignedZones = []) {
 
 function submitFriend(event) {
   event.preventDefault();
+  if (state.editingFriendKey && !updateFriendDialog()) return;
   const zoneId = el.friendZone.value;
   const name = cleanFriendName(el.friendName.value);
   setClassicRankWorld(el.friendWorld.value);
   // Replace the record so an explicit move to Unsorted is not a partial duplicate.
-  const existing = findClockFriend(name);
+  const existing = findClockFriend(state.editingFriendKey || name);
   const friends = existing
     ? state.clockFriends.map(friend => friend === existing ? { ...friend, name, zoneId } : friend)
     : [...state.clockFriends, { name, zoneId }];
@@ -3202,6 +3211,9 @@ function initFriendDialog() {
   });
   el.friendForm.addEventListener("submit", submitFriend);
   el.friendCancel.addEventListener("click", () => el.friendDialog.close());
+  el.friendDialog.addEventListener("close", () => {
+    if (!el.friendDialog.open) state.editingFriendKey = null;
+  });
 }
 
 function refreshSeenFriends() {
@@ -3798,8 +3810,14 @@ function renderMapTargets() {
   }
   el.clockFriendsMap.classList.toggle("dense", dense);
   if (state.clockFriendQuery && !placing) {
-    if (matches.length === 1) selectMapRegion(matches[0]);
-    else if (!matches.includes(state.mapRegion)) selectMapRegion(null);
+    if (matches.length === 1) {
+      selectMapRegion(matches[0]);
+      const viewport = el.clockFriendsMap.parentElement;
+      if (dense && viewport.scrollWidth > viewport.clientWidth) {
+        // The pin's left edge before its translateX(-50%) is its visual center.
+        viewport.scrollLeft = mapRegions.get(state.mapRegion).button.offsetLeft - viewport.clientWidth / 2;
+      }
+    } else if (!matches.includes(state.mapRegion)) selectMapRegion(null);
   }
   el.mapCount.textContent = `${mapFriendCount(total)} · ${count} region${count === 1 ? "" : "s"}`;
   if (state.mapRegion && mapRegions.get(state.mapRegion).button.hidden) selectMapRegion(null);
@@ -3855,16 +3873,23 @@ function updateMapTimes(clocks, now) {
   }
 }
 
-function cancelMapPlacement() {
-  if (!state.placingFriend) return;
+function cancelMapPlacement(restoreFocus = true) {
+  const name = state.placingFriend;
+  if (!name) return;
   state.placingFriend = null;
   renderMapTargets();
+  if (restoreFocus) {
+    const buttons = el.unsortedFriends.querySelectorAll(".map-place");
+    const place = [...buttons].find(button => button.dataset.name === name);
+    (place ?? el.unsortedZoneSelect).focus();
+  }
 }
 
 function placeMapFriend(id) {
   const active = findClockFriend(state.placingFriend);
   if (!active || active.zoneId) return cancelMapPlacement();
   state.placingFriend = null;
+  if (state.mapRegion !== id) selectMapRegion(null);
   saveClockFriends(state.clockFriends.map(friend => friend === active ? { ...friend, zoneId: id } : friend), [id]);
   const { button, party } = mapRegions.get(id);
   const arrival = [...party.children].find(child => child.dataset.name === active.name);
@@ -3877,15 +3902,16 @@ function enableFriendPlacement(pill, link, friend) {
   const place = document.createElement("button");
   place.type = "button";
   place.className = "clock-action-btn map-place";
+  place.dataset.name = friend.name;
   place.textContent = "Place";
   place.setAttribute("aria-label", `Place ${friend.name} on map`);
   function start() {
     hideFriendHover();
     state.placingFriend = friend.name;
-    renderMapTargets();
   }
   place.addEventListener("click", () => {
     start();
+    renderMapTargets();
     el.mapCancel.focus({ preventScroll: true });
     el.mapPlacement.scrollIntoView({ block: "nearest" });
   });
@@ -3896,8 +3922,11 @@ function enableFriendPlacement(pill, link, friend) {
     event.dataTransfer.effectAllowed = "move";
     event.dataTransfer.setData("text/plain", friend.name);
     start();
+    requestAnimationFrame(() => {
+      if (state.placingFriend === friend.name) renderMapTargets();
+    });
   });
-  pill.addEventListener("dragend", cancelMapPlacement);
+  pill.addEventListener("dragend", () => cancelMapPlacement(false));
 }
 
 function initMapRegion(zone, atlas, sheet) {
@@ -3932,11 +3961,14 @@ function initMapRegion(zone, atlas, sheet) {
     left: ${wideLeft / 7.2}%; top: ${wideTop / 3.42}%;
   }`);
   atlas.append(leader);
-  button.addEventListener("click", () => {
+  button.addEventListener("click", event => {
     if (state.placingFriend) return placeMapFriend(id);
     selectMapRegion(state.mapRegion === id ? null : id);
     renderMapRoster();
-    if (state.mapRegion) el.mapRegionRoster.scrollIntoView({ block: "nearest" });
+    if (state.mapRegion) {
+      if (event.detail === 0) el.mapRegionName.focus({ preventScroll: true });
+      el.mapRegionRoster.scrollIntoView({ block: "nearest" });
+    }
   });
   button.addEventListener("dragover", event => {
     if (!state.placingFriend) return;
@@ -3988,7 +4020,7 @@ function initFriendsMap() {
     state.mapExpanded = !state.mapExpanded;
     renderMapRoster();
   });
-  el.mapCancel.addEventListener("click", cancelMapPlacement);
+  el.mapCancel.addEventListener("click", () => cancelMapPlacement());
   document.addEventListener("keydown", event => {
     if (event.key === "Escape" && state.placingFriend && !document.querySelector("dialog[open]")) {
       event.preventDefault();
@@ -5433,7 +5465,7 @@ function syncClockStorage({ key }) {
   state.clock24h = safeStorageGet(keys.clock24h, "0") === "1";
   refreshClockFriends();
   if (el.friendDialog.open) {
-    const saved = findClockFriend(cleanFriendName(el.friendName.value));
+    const saved = findClockFriend(state.editingFriendKey || cleanFriendName(el.friendName.value));
     if (saved && !state.friendZoneChanged) el.friendZone.value = saved.zoneId;
     updateFriendDialog();
   }
