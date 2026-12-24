@@ -347,7 +347,7 @@ function buildClassicRankProfileUrl(name, world) {
 }
 
 function buildClassicRankAvatarUrl(name, world) {
-  return `https://classicrank.com/api/v1/characters/${encodeURIComponent(name)}/photo?world=${normalizeClassicRankWorld(world)}`;
+  return `https://classicrank.com/api/avatar/${normalizeClassicRankWorld(world)}/${encodeURIComponent(name)}`;
 }
 
 function suggestClockZone(lang, fallback) {
@@ -3050,7 +3050,9 @@ function initWorldClock() {
   });
   document.addEventListener("keydown", (event) => {
     if (event.key !== "Escape") return;
-    if (state.friendHover) return hideFriendHover();
+    const wasVisible = !el.friendHoverCard.classList.contains("hidden");
+    hideFriendHover();
+    if (wasVisible) return;
     if (el.clockPicker.classList.contains("hidden")) return;
     if (event.isComposing || el.settingsDrawer?.open || el.privacyModal?.open || el.friendDialog.open) return;
     const returnFocus = el.clockPicker.contains(document.activeElement) || document.activeElement === el.clockCustomizeBtn;

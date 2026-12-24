@@ -782,10 +782,9 @@ test("ClassicRank links encode one profile segment and restrict the world", () =
 
 test("ClassicRank avatars encode one character segment and restrict the world", () => {
   const { buildClassicRankAvatarUrl: url } = clockFixture();
-  const base = "https://classicrank.com/api/v1/characters/";
-  assert.equal(url("Maple"), base + "Maple/photo?world=windia");
-  assert.equal(url("A /?#雪", "zenith"), base + "A%20%2F%3F%23%E9%9B%AA/photo?world=zenith");
-  assert.equal(url("IGN", "zenith&extra=1"), base + "IGN/photo?world=windia");
+  assert.equal(url("Maple"), "https://classicrank.com/api/avatar/windia/Maple");
+  assert.equal(url("A /?#雪", "zenith"), "https://classicrank.com/api/avatar/zenith/A%20%2F%3F%23%E9%9B%AA");
+  assert.equal(url("IGN", "zenith&extra=1"), "https://classicrank.com/api/avatar/windia/IGN");
 });
 
 test("Chat suggests the first matching clock zone or the first visible clock", () => {
