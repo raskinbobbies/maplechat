@@ -3799,8 +3799,8 @@ function decideAutoScrollStep({ scanned, previous, lastMotion, lastScan }, frame
   // At 160×90, even a page of similar names can change just 40 pixels.
   const motionThreshold = Math.min(0.01, Math.max(0.001, change * 0.2));
   if (frameDiff(frame, previous) > motionThreshold) return "moving";
-  if (change >= 0.002 && now - lastMotion >= 700 && now - lastScan >= RECORDING_COOLDOWN_MS) return "scan";
-  return "wait";
+  if (change < 0.002) return "waiting";
+  return now - lastMotion >= 700 && now - lastScan >= RECORDING_COOLDOWN_MS ? "scan" : "settling";
 }
 
 function initBuddyImporter() {
@@ -3810,6 +3810,14 @@ function initBuddyImporter() {
   const upload = modal.querySelector("#buddyUpload");
   const file = modal.querySelector("#buddyFile");
   const status = modal.querySelector("#buddyStatus");
+  const announcement = modal.querySelector("#buddyAnnouncement");
+  const monitor = modal.querySelector(".buddy-monitor");
+  const canvas = modal.querySelector("#buddyPreviewCanvas");
+  const previewContext = canvas.getContext("2d");
+  const placeholder = modal.querySelector("#buddyPlaceholder");
+  const liveBadge = modal.querySelector("#buddyLiveBadge");
+  const detected = modal.querySelector("#buddyDetectedBadge");
+  const stats = modal.querySelector("#buddyStats");
   const discard = modal.querySelector("#buddyDiscard");
   const confirmation = document.getElementById("buddyConfirmation");
   const list = modal.querySelector("#buddyRows");
@@ -3819,6 +3827,7 @@ function initBuddyImporter() {
   const save = modal.querySelector("#buddySave");
   const rows = new Set();
   let pendingFile, controller, confirmationTimer, recording;
+  let previewTimer, flashTimer, pages = 0;
   const sample = document.createElement("canvas");
   sample.width = 160;
   sample.height = 90;
@@ -3829,9 +3838,69 @@ function initBuddyImporter() {
     template.querySelector("select").add(new Option(zone.label, zone.id));
   }
 
-  function report(message, error = false) {
+  function clearFeedback() {
+    clearTimeout(flashTimer);
+    flashTimer = null;
+  }
+
+  function phase(name, message, announce = false) {
+    if (monitor.dataset.scanState === name && status.textContent === message) return;
+    clearFeedback();
+    monitor.dataset.scanState = name;
     status.textContent = message;
-    status.classList.toggle("error", error);
+    status.classList.toggle("error", name === "warning");
+    if (announce || name === "warning" || name === "captured") announcement.textContent = message;
+  }
+
+  function showResult(message, added) {
+    const captured = added !== undefined;
+    if (captured) modal.querySelector("#buddyFlash").textContent = `+${added} new`;
+    phase(captured ? "captured" : "warning", message);
+    if (!captured && !recording) return;
+    flashTimer = setTimeout(() => {
+      flashTimer = null;
+      if (captured) monitor.dataset.scanState = recording ? "waiting" : pendingFile ? "staged" : "ready";
+    }, 1400);
+  }
+
+  function showBackoff(ms) {
+    phase("rate-limited", `Rate limited — retrying in ${Math.ceil(ms / 1000)}s. Hold this page.`,
+      monitor.dataset.scanState !== "rate-limited");
+  }
+
+  function detection(type = "none", title, empty = false) {
+    monitor.dataset.detected = type;
+    detected.textContent = {
+      none: "Open Buddy (R) or Guild (G)", buddy: "Buddy List detected",
+      guild: title ? `Guild detected: ${title}` : "Guild List detected",
+      unknown: "No Buddy or Guild list found",
+    }[type] + (empty && type !== "unknown" ? " — no complete rows" : "");
+    detected.title = detected.textContent;
+  }
+
+  function drawPreview(source) {
+    const w = source.videoWidth || source.width, h = source.videoHeight || source.height;
+    const scale = Math.min(canvas.width / w, canvas.height / h);
+    previewContext.clearRect(0, 0, canvas.width, canvas.height);
+    previewContext.drawImage(source, (canvas.width - w * scale) / 2, (canvas.height - h * scale) / 2, w * scale, h * scale);
+  }
+
+  function stopPreview() {
+    clearInterval(previewTimer);
+    previewTimer = null;
+    previewContext.clearRect(0, 0, canvas.width, canvas.height);
+  }
+
+  async function previewFile(image) {
+    let bitmap;
+    try {
+      bitmap = await createImageBitmap(image);
+      if (modal.open && pendingFile === image) drawPreview(bitmap);
+    } catch {
+      if (modal.open && pendingFile === image) phase("warning", "Could not preview this image. Try another screenshot.");
+    } finally {
+      bitmap?.close();
+    }
   }
 
   // Prefer an assigned row over an earlier unassigned duplicate after IGN edits.
@@ -3846,8 +3915,14 @@ function initBuddyImporter() {
     return byName;
   }
 
+  function updateStats(count = uniqueRows().size) {
+    const progress = !pendingFile && (recording || pages) ? `Pages: ${pages}/15 · ` : "";
+    stats.textContent = `${progress}${count} unique`;
+  }
+
   function summarize() {
     const byName = uniqueRows();
+    updateStats(byName.size);
     const ready = [];
     let unassigned = 0, full = 0, invalid = 0;
     let space = MAX_CLOCK_FRIENDS - state.clockFriends.length;
@@ -3955,7 +4030,8 @@ function initBuddyImporter() {
     stopRecording();
     rows.clear();
     list.replaceChildren();
-    if (!controller) report(pendingFile ? "Image ready." : "");
+    pages = 0;
+    if (!controller && modal.open) resetMonitor();
     summarize();
   }
 
@@ -3964,20 +4040,44 @@ function initBuddyImporter() {
   }
 
   function syncControls() {
-    const live = canScanWindow();
-    modal.querySelector("#buddyPaused").hidden = !state.stream || state.captureMode !== "paused" || !!pendingFile;
+    const live = !!canScanWindow() && !pendingFile;
+    const paused = state.stream && state.captureMode === "paused";
+    liveBadge.dataset.live = String(live);
+    liveBadge.dataset.recording = String(!!recording);
+    const page = controller || recording?.retryAt ? pages + 1 : Math.max(1, pages);
+    liveBadge.textContent = recording ? `REC · Page ${page}/15`
+      : pendingFile ? "IMAGE" : live ? "LIVE" : paused ? "PAUSED" : "OFFLINE";
+    placeholder.hidden = live || !!pendingFile;
+    canvas.hidden = !placeholder.hidden;
+    canvas.setAttribute("aria-label", pendingFile ? "Screenshot preview" : "Live MapleStory window preview");
     record.hidden = !live;
-    record.disabled = !!pendingFile || (!!controller && !recording);
+    record.disabled = !live;
     record.setAttribute("aria-pressed", String(!!recording));
     record.textContent = recording ? "Stop recording" : "Record while scrolling";
-    scan.textContent = pendingFile ? "Scan uploaded image" : "Scan once";
-    scan.disabled = !!controller || (!pendingFile && !live);
+    scan.hidden = !pendingFile && !recording;
+    scan.classList.toggle("btn-primary", !!pendingFile);
+    scan.classList.toggle("btn-ghost", !pendingFile);
+    scan.textContent = pendingFile ? "Scan image" : "Capture now";
+    scan.disabled = !!controller || scan.hidden || !!recording?.retryAt;
     scan.setAttribute("aria-busy", String(!!controller));
     upload.disabled = !!controller && !recording;
-    discard.hidden = !pendingFile || !!controller;
+    discard.hidden = !pendingFile;
+    discard.disabled = !!controller;
   }
 
-  function stopRecording(message = "Recording stopped") {
+  function resetMonitor() {
+    updateStats();
+    detection();
+    if (pendingFile) return phase("staged", "Image ready to scan");
+    if (canScanWindow()) return phase("ready", "Ready — pause after each scroll to capture names");
+    const paused = state.stream && state.captureMode === "paused";
+    placeholder.textContent = paused
+      ? "Capture is paused — resume Live or Auto to record from your window, or upload/paste an image."
+      : "Share your MapleStory window with Watch Window to record while scrolling, or upload/paste a screenshot.";
+    phase(paused ? "paused" : "disconnected", paused ? "Capture paused" : "No window shared");
+  }
+
+  function stopRecording(message = "Recording stopped", added) {
     if (!recording) return;
     clearInterval(recording.timer);
     recording = null;
@@ -3985,19 +4085,24 @@ function initBuddyImporter() {
     controller = null;
     syncControls();
     if (modal.open) summarize();
-    report(`${message} · ${uniqueRows().size} unique`);
+    const total = `${uniqueRows().size} unique`;
+    if (added) return showResult(`${message} · +${added} new · ${total}`, added);
+    phase(added === 0 ? "warning" : "ready", `${message} · ${total}`, true);
   }
 
   function syncCapture() {
-    if (!canScanWindow() && !pendingFile) {
-      stopRecording(state.stream ? "Recording stopped" : "Sharing ended");
-      if (controller) {
-        controller.abort();
-        controller = null;
-        report("Window scan stopped.");
-        summarize();
-      }
-    }
+    if (!modal.open || pendingFile) return;
+    if (!canScanWindow()) {
+      stopRecording();
+      stopPreview();
+    } else if (!previewTimer) {
+      const draw = () => {
+        if (modal.open && !pendingFile && canScanWindow()) drawPreview(el.video);
+      };
+      draw();
+      previewTimer = setInterval(draw, 250);
+    } else return;
+    resetMonitor();
     syncControls();
   }
 
@@ -4006,7 +4111,11 @@ function initBuddyImporter() {
     if (!modal.open || !canScanWindow()) return stopRecording();
     if (controller) return;
     const now = performance.now();
-    if (now < recording.retryAt || state.inFlight) return;
+    if (now < recording.retryAt) return showBackoff(recording.retryAt - now);
+    if (state.inFlight) {
+      if (!flashTimer) phase("waiting", "Waiting for the current chat scan…");
+      return;
+    }
     try {
       const { width, height } = sample;
       context.drawImage(el.video, 0, 0, width, height);
@@ -4016,9 +4125,16 @@ function initBuddyImporter() {
         frame[i] = (data[j] + 2 * data[j + 1] + data[j + 2]) >> 2;
       }
       const step = manual || recording.retryAt ? "scan" : decideAutoScrollStep(recording, frame, now);
-      if (step === "idle") return stopRecording("No scan for 90 seconds. Try Scan once if the map keeps moving");
+      if (step === "idle") return stopRecording("No scan for 90 seconds. Try Capture now during recording on busy maps");
       recording.previous = frame;
       if (step === "moving") recording.lastMotion = now;
+      // Track motion even while the last result is still on screen.
+      if (flashTimer && step !== "scan") return;
+      if (step === "moving") return phase(step, "Scroll detected — pause scrolling to scan");
+      if (step === "settling") return phase(step, "Holding steady…");
+      if (step === "waiting" && monitor.dataset.scanState !== "warning") {
+        return phase(step, "Waiting — scroll down or use Capture now");
+      }
       if (step === "scan") {
         recording.retryAt = 0;
         recording.scanned = frame;
@@ -4031,17 +4147,17 @@ function initBuddyImporter() {
   }
 
   async function scanPage() {
-    if (controller || !modal.open || (!pendingFile && !canScanWindow())) return;
+    if (controller || !modal.open || (!pendingFile && (!recording || !canScanWindow()))) return;
     controller = new AbortController();
     const { signal } = controller;
     syncControls();
     if (!recording) save.disabled = true;
-    report(recording ? `Recording · Scanning page ${recording.pages + 1}…` : "Scanning…");
+    phase("scanning", recording ? `Scanning page ${pages + 1}…` : "Scanning image…");
     let bitmap;
     try {
       if (pendingFile) bitmap = await createImageBitmap(pendingFile);
       if (signal.aborted || !modal.open) return;
-      const image = encodeScreenshot(bitmap || el.video);
+      const image = encodeScreenshot(recording ? el.video : bitmap);
       if (recording) recording.attempts++;
       const result = await extractBuddyListFromImage({
         apiKey: state.customApiKey, image,
@@ -4055,15 +4171,16 @@ function initBuddyImporter() {
           if (reason) return stopRecording(reason);
           const wait = Math.max(RECORDING_COOLDOWN_MS, result.retryAfterMs || 8000);
           recording.retryAt = recording.lastScan + wait;
-          return report(`Rate limited. Hold this page, retrying in ${Math.ceil(wait / 1000)}s.`);
+          return showBackoff(wait);
         }
         stopRecording();
-        return report(result.error, true);
+        return phase("warning", result.error);
       }
       recordImageScan();
       const seen = new Set([...rows].flatMap(row => [row.original, row.name.toLowerCase()]));
       const guild = result.listType === "guild" ? (result.title ? `Guild: ${result.title}` : "Guild") : "";
-      const source = guild || (result.listType === "buddy" ? "Buddy" : "Unknown");
+      const type = result.listType ?? "unknown";
+      detection(type, result.title, !result.buddies.length);
       const before = rows.size;
       const quickZones = state.clockIds.slice(0, 6).map(id => {
         const zone = WORLD_CLOCK_ZONES.find(z => z.id === id);
@@ -4073,21 +4190,19 @@ function initBuddyImporter() {
         if (!seen.has(buddy.name.toLowerCase())) addRow(buddy, guild, quickZones);
       }
       const added = rows.size - before;
-      const total = `${uniqueRows().size} unique (+${added} new)`;
       if (recording) {
-        recording.pages++;
+        pages++;
         recording.empty = added ? 0 : recording.empty + 1;
         const reason = recordingStopReason(recording);
-        if (reason) return stopRecording(reason);
-        const pages = recording.pages;
-        report(`Recording (${source}) · ${pages} page${pages === 1 ? "" : "s"} · ${total} — scroll down or click Stop`);
-      } else {
-        report(result.buddies.length ? `${source} · ${total}` : "No complete Buddy or Guild rows found.");
+        if (reason) return stopRecording(reason, added);
       }
+      if (type === "unknown") return showResult("No Buddy or Guild rows found — open Buddy (R) or Guild (G)");
+      if (!result.buddies.length) return showResult("No complete rows — make sure the full names are visible");
+      showResult(`Captured +${added} new · ${uniqueRows().size} unique` + (recording ? " — scroll down" : ""), added);
     } catch (error) {
       if (signal.aborted) return;
       stopRecording();
-      report(error.name === "TimeoutError" ? "Scan timed out. Try again." : "Scan failed. Check the image and connection.", true);
+      phase("warning", error.name === "TimeoutError" ? "Scan timed out. Try again." : "Scan failed. Check the image and connection.");
     } finally {
       bitmap?.close();
       if (!signal.aborted) {
@@ -4103,17 +4218,26 @@ function initBuddyImporter() {
     stopRecording();
     if (controller) return;
     pendingFile = image;
+    stopPreview();
+    resetMonitor();
     syncControls();
-    report("Image ready.");
+    previewFile(image);
   }
-  discard.addEventListener("click", () => { pendingFile = null; syncControls(); report(""); });
+  discard.addEventListener("click", () => {
+    if (controller) return;
+    pendingFile = null;
+    syncCapture();
+  });
   scan.addEventListener("click", () => recording ? poll(true) : scanPage());
   record.addEventListener("click", () => {
     if (recording) return stopRecording();
     if (pendingFile || controller || !canScanWindow()) return;
-    recording = { pages: 0, attempts: 0, empty: 0, retryAt: 0, lastScan: performance.now(), timer: setInterval(poll, 450) };
+    clearFeedback();
+    pages = 0;
+    detection();
+    recording = { attempts: 0, empty: 0, retryAt: 0, lastScan: performance.now(), timer: setInterval(poll, 450) };
     syncControls();
-    if (state.inFlight) report("Waiting for the current chat scan…");
+    summarize();
     poll();
   });
   upload.addEventListener("click", () => { stopRecording(); file.click(); });
@@ -4131,7 +4255,10 @@ function initBuddyImporter() {
   modal.querySelector(".modal-close").addEventListener("click", () => modal.close());
   modal.querySelector("#buddyCancel").addEventListener("click", () => modal.close());
   modal.addEventListener("close", () => {
+    stopPreview();
+    clearFeedback();
     stopRecording();
+    announcement.textContent = "";
     controller?.abort();
     pendingFile = controller = null;
     syncControls();
@@ -4160,8 +4287,10 @@ function initBuddyImporter() {
     hideFriendHover();
     bulk.value = state.clockIds[0];
     modal.querySelector("#buddyPrivacy").hidden = !state.classicRankSprites;
+    summarize();
     syncControls();
     modal.showModal();
+    syncCapture();
   });
   el.video.addEventListener("resize", syncCapture);
   function refreshFriends() {

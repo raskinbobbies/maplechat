@@ -482,18 +482,29 @@
               <button class="modal-close" type="button" aria-label="Close importer">×</button>
             </header>
             <div class="buddy-capture">
-              Open Buddy or Guild in Maple Social. MapleChat detects the tab automatically. When recording, pause after each scroll until the page count updates.
-              <div class="map-row">
-                <button class="btn btn-primary btn-sm" id="buddyScanBtn" type="button" autofocus>Scan once</button>
-                <button class="btn btn-ghost btn-sm" id="buddyRecordBtn" type="button" aria-pressed="false" hidden>Record while scrolling</button>
-                <button class="btn btn-ghost btn-sm" id="buddyUpload" type="button">Upload image</button>
-                <input id="buddyFile" type="file" accept="image/*" hidden />
-                <span>or paste with Ctrl+V</span>
-                <span id="buddyPaused" hidden>Resume Live or Auto to scan window, or upload/paste an image</span>
-                <span id="buddyStatus" role="status"></span>
-                <button id="buddyDiscard" type="button" class="footer-link" hidden>Discard image</button>
+              <div class="buddy-monitor" data-scan-state="disconnected" data-detected="none">
+                <canvas id="buddyPreviewCanvas" width="768" height="432" role="img" aria-label="Live MapleStory window preview"></canvas>
+                <span id="buddyPlaceholder"></span>
+                <span id="buddyLiveBadge"></span>
+                <span id="buddyDetectedBadge"></span>
+                <span id="buddyFlash"></span>
               </div>
-              <span class="hint">Each scan sends the entire image to Gemini. Recording scans now and after screen changes (up to 15 scans). <span id="buddyPrivacy">Previews send names and world to ClassicRank.</span></span>
+              <div class="buddy-hud">
+                <strong id="buddyStatus"></strong>
+                <span id="buddyAnnouncement" class="sr-only" role="status"></span>
+                <span id="buddyStats"></span>
+                <div class="map-row">
+                  <button class="btn btn-primary btn-sm" id="buddyRecordBtn" type="button" aria-pressed="false" autofocus>Record while scrolling</button>
+                  <button class="btn btn-ghost btn-sm" id="buddyScanBtn" type="button" hidden>Capture now</button>
+                  <button id="buddyDiscard" type="button" class="footer-link" hidden>Discard image</button>
+                </div>
+                <div class="map-row">
+                  <button class="btn btn-ghost btn-sm" id="buddyUpload" type="button">Upload image</button>
+                  <input id="buddyFile" type="file" accept="image/*" hidden />
+                  <span>or paste with Ctrl+V</span>
+                </div>
+                <span class="hint">Preview stays local. Each scan sends the full image to Gemini (up to 15 per recording). <span id="buddyPrivacy">Avatar previews send names and world to ClassicRank.</span></span>
+              </div>
             </div>
             <div id="buddyBar" class="map-row" hidden>
               <strong id="buddySummary" role="status"></strong>
@@ -802,7 +813,7 @@
               <li><strong>World Clock</strong> saves friend names and time zones in your browser's <code>localStorage</code>. By default, it sends each saved or previewed IGN and the selected world to classicrank.com to load that friend's sprite. There are no avatar requests if you turn off <strong>Show ClassicRank avatars</strong> in World Clock → <strong>Customize</strong>. Clicking a friend still opens their ClassicRank profile in a new tab.</li>
               <li><strong>100% browser-only, no backend server:</strong> Screen capture, cropping, change detection, and live preview all run locally in your browser. Raw video is never recorded or streamed to any server.</li>
               <li><strong>Direct to Google Gemini:</strong> Previewing your chat box is 100% local (0 requests). Chat scans run only when you click the preview or Scan Chat, or when Auto is on (which scans once and then watches for new player chat), sending the cropped chat-box image (WebP/JPEG) and recent chat lines directly from your browser over HTTPS to Google's Gemini API. Independently, clicking Translate in the reply bar sends your reply text and recent chat context directly to Google's Gemini API.</li>
-              <li><strong>Translate full screen</strong>, <strong>Scan once</strong> and <strong>Scan uploaded image</strong> send the entire image directly to Google Gemini. <strong>Record while scrolling</strong> checks for changes locally and sends a full image for each scan, including the first page and retries (up to 15 per recording).</li>
+              <li><strong>Translate full screen</strong> and <strong>Scan image</strong> send the entire image directly to Google Gemini. In Import, check the local preview, then choose <strong>Record while scrolling</strong>. Pause after each scroll until the monitor confirms capture. Each scan sends a full image, including the first page, retries and <strong>Capture now</strong> (up to 15 per recording).</li>
               <li><strong>No server, storage, or tracking:</strong> MapleChat is a static website with no backend proxy, no database, no chat logs, no analytics, and no tracking cookies. Your API key and chat screenshots never touch any server of ours.</li>
               <li>Your browser stores your crop box, language preferences, last 8 translated replies and Gemini API key in <code>localStorage</code>. Only the API key goes in the <code>x-goog-api-key</code> header sent to <code>generativelanguage.googleapis.com</code>.</li>
               <li>Google Fonts loads styles from <code>fonts.googleapis.com</code> and font files from <code>fonts.gstatic.com</code>.</li>
