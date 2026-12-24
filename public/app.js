@@ -68,15 +68,16 @@ function normalizeChatTheme(value) {
 }
 
 // Pin and tag centers [x, y, tagX, tagY] in the 720 × 342 atlas.
+// pickerPin separates crowded Customize targets without moving the map leaders.
 const WORLD_CLOCK_ZONES = [
   { id: "us-hawaii", label: "US Hawaii", tz: "Pacific/Honolulu", fullName: "Hawaii-Aleutian Standard Time", cities: "Honolulu", langs: ["EN"], pin: [43, 150, 43, 116] },
   { id: "us-alaska", label: "US Alaska", tz: "America/Anchorage", fullName: "Alaska Time", cities: "Anchorage", langs: ["EN"], pin: [60, 58, 60, 24], mapTag: "AKT" },
-  { id: "us-west", label: "US West", tz: "America/Los_Angeles", fullName: "Pacific Time", cities: "LA · SF · Vancouver", langs: ["EN"], pin: [121, 115, 90, 87], mapTag: "PT" },
-  { id: "us-mountain", label: "US Mountain", tz: "America/Denver", fullName: "Mountain Time", cities: "Denver · Salt Lake · Calgary", langs: ["EN"], pin: [148, 99, 137, 65], mapTag: "MT" },
-  { id: "us-central", label: "US Central", tz: "America/Chicago", fullName: "Central Time", cities: "Chicago · Dallas · Houston", langs: ["EN"], pin: [182, 110, 183, 76], mapTag: "CT" },
-  { id: "mx", label: "Mexico", tz: "America/Mexico_City", fullName: "Central Standard Time", cities: "Mexico City · Monterrey", langs: ["ES"], pin: [162, 151, 145, 185] },
+  { id: "us-west", label: "US West", tz: "America/Los_Angeles", fullName: "Pacific Time", cities: "LA · SF · Vancouver", langs: ["EN"], pin: [117, 115, 90, 87], mapTag: "PT" },
+  { id: "us-mountain", label: "US Mountain", tz: "America/Denver", fullName: "Mountain Time", cities: "Denver · Salt Lake · Calgary", langs: ["EN"], pin: [148, 99, 137, 65], pickerPin: [148, 90], mapTag: "MT" },
+  { id: "us-central", label: "US Central", tz: "America/Chicago", fullName: "Central Time", cities: "Chicago · Dallas · Houston", langs: ["EN"], pin: [183, 110, 183, 76], mapTag: "CT" },
+  { id: "mx", label: "Mexico", tz: "America/Mexico_City", fullName: "Central Standard Time", cities: "Mexico City · Monterrey", langs: ["ES"], pin: [162, 146, 145, 185], pickerPin: [162, 154] },
   { id: "us-east", label: "US East", tz: "America/New_York", fullName: "Eastern Time", cities: "NYC · Toronto · Miami", langs: ["EN"], pin: [211, 104, 230, 70], mapTag: "ET" },
-  { id: "us-any", label: "US (Any)", tz: "US_RANGE", fullName: "Pacific to Eastern Time", cities: "West to East · Coast unknown", langs: ["EN"], pin: [146, 118, 123, 143], mapTag: "PT–ET" },
+  { id: "us-any", label: "US (Any)", tz: "US_RANGE", fullName: "Pacific to Eastern Time", cities: "West to East · Coast unknown", langs: ["EN"], pin: [146, 118, 123, 143], pickerPin: [152, 121], mapTag: "PT–ET" },
   { id: "co-pe", label: "Colombia / Peru", tz: "America/Bogota", fullName: "Colombia Time", cities: "Bogota · Lima", langs: ["ES"], pin: [211, 184, 204, 218] },
   { id: "br", label: "Brazil / Arg", regionName: "Brazil / Argentina", tz: "America/Sao_Paulo", fullName: "Brasilia Time", cities: "Sao Paulo · Buenos Aires", langs: ["PT"], pin: [262, 242, 273, 208] },
   { id: "utc", label: "UTC (Server)", tz: "UTC", fullName: "Coordinated Universal Time", cities: "Server Time", langs: [] },
@@ -265,6 +266,7 @@ const el = {
   mapPlacement: document.getElementById("mapPlacement"),
   mapPlacementText: document.getElementById("mapPlacementText"),
   mapPlaceSelect: document.getElementById("mapPlaceSelect"),
+  mapPlaceConfirm: document.getElementById("mapPlaceConfirm"),
   mapRegionHint: document.getElementById("mapRegionHint"),
   mapCancel: document.getElementById("mapCancel"),
   mapCount: document.getElementById("mapCount"),
@@ -470,14 +472,24 @@ function suggestZoneFromBuddyGroup(group) {
   const exactOnly = ["my", "pt", "use", "hi", "it", "id", "de", "la", "es", "et"];
   const label = group.trim().toLowerCase();
   const tokens = label.match(/(?:sea-west|sea-east|eu-east|co-pe)\b|utc[+-]\d+|[\p{L}\d]+/gu) ?? [];
-  const genericUS = tokens.some(token => ["us", "usa", "america", "na"].includes(token));
-  for (const token of tokens) {
-    if (token !== label && exactOnly.includes(token) && !(genericUS && ["la", "pt", "et"].includes(token))) continue;
+  const social = ["guild", "friends", "friend", "bl", "buddy", "buddies", "party", "crew", "clan", "squad", "team", "maplers", "players"];
+  const qualified = tokens.some(token => ["us", "na", "usa"].includes(token));
+  const genericUS = tokens.includes("usa") || (qualified && (tokens.length === 1 || tokens.some(token => social.includes(token))));
+  let america = false;
+  for (let i = 0; i < tokens.length; i++) {
+    const token = tokens[i];
+    // Skip the pair so "Central America" doesn't match US Central either.
+    if (["south", "latin", "central"].includes(token) && tokens[i + 1] === "america") {
+      i++;
+      continue;
+    }
+    if (token === "america") america = true;
+    if (token !== label && exactOnly.includes(token) && !(qualified && ["la", "pt", "et", "hi"].includes(token))) continue;
     for (const [id, aliases] of Object.entries(hints)) {
       if (aliases.split(" ").includes(token)) return id;
     }
   }
-  return genericUS ? "us-any" : "";
+  return genericUS || america ? "us-any" : "";
 }
 
 function getPacificDateKey() {
@@ -3636,7 +3648,6 @@ function renderWorldClocks({ refreshFriends = false } = {}) {
       hideFriendHover();
       renderUnsorted(friends);
       renderMapFriends();
-      refreshSeenFriends();
     } else updateFriendHover();
     updateMapTimes(clocks, now);
     return;
@@ -3687,49 +3698,68 @@ function renderWorldClocks({ refreshFriends = false } = {}) {
 
 // [label, x, y, optional roomy x, y] at the bottom center of each pill.
 const MAP_LABELS = {
-  "us-hawaii": ["Hawaii", 47, 181], "us-alaska": ["Alaska", 60, 57],
-  "us-west": ["US West", 78, 131, 91, 108], "us-mountain": ["US Mtn", 133, 83],
-  "us-central": ["US Ctrl", 197, 83], mx: ["Mexico", 151, 187],
-  "us-east": ["US East", 243, 131, 238, 97], "us-any": ["US (Any)", 160, 134],
-  "co-pe": ["CO/PE", 220, 216], br: ["Brazil", 277, 264, 266, 234],
+  "us-hawaii": ["Hawaii", 33, 225], "us-alaska": ["Alaska", 34, 95],
+  "us-west": ["US West", 96, 105, 86, 91], "us-mountain": ["US Mtn", 158, 92],
+  "us-central": ["US Ctrl", 220, 78], mx: ["Mexico", 199, 178],
+  "us-east": ["US East", 261, 152, 239, 91], "us-any": ["US (Any)", 116, 187, 133, 205],
+  "co-pe": ["CO/PE", 210, 259], br: ["Brazil", 277, 230, 287, 230],
   utc: ["UTC", 87, 317, 87, 317],
-  uk: ["UK", 316, 91], "eu-central": ["EU", 380, 78, 386, 94],
-  "eu-east": ["E. EU", 444, 55], il: ["Israel", 402, 137],
-  "msk-tr": ["TR/RU", 464, 103], ir: ["Iran", 469, 151],
-  "sea-west": ["TH/VN", 536, 173], "sea-east": ["SG/CN", 602, 185, 575, 201],
-  "kr-jp": ["KR/JP", 641, 108, 627, 96], au: ["AU", 620, 271], nz: ["NZ", 685, 284],
+  uk: ["UK", 311, 81], "eu-central": ["EU", 373, 71, 386, 76],
+  "eu-east": ["E. EU", 441, 66], il: ["Israel", 390, 155],
+  "msk-tr": ["TR/RU", 503, 76], ir: ["Iran", 496, 146],
+  "sea-west": ["TH/VN", 559, 148], "sea-east": ["SG/CN", 622, 183, 575, 181],
+  "kr-jp": ["KR/JP", 640, 105, 627, 86], au: ["AU", 619, 271], nz: ["NZ", 684, 265],
 };
 const MAP_HEADLINERS = 5;
 const MAP_AVATAR_STEP = 0.68;
-const MAP_AVATAR_MIN = 14;
+const MAP_AVATAR_MIN = 28;
 const MAP_AVATAR_MAX = 42;
 const MAP_PILL_HEIGHT = 26;
 const MAP_PILL_WIDTH = 56;
-const MAP_RANGE_WIDTH = 94;
+const MAP_RANGE_WIDTH = 100;
 
-// Lay out the live buttons and PNG in atlas units. Only reduce party size
-// where the frame or a neighboring region would cut into the group.
+// All positions are in atlas units. Reserve room for the badge and focus ring
+// above a party, separately from the fixed pill underneath it.
 function mapLayout(regions, dense) {
   const items = regions.map(({ zone, friends }) => {
     const [label, dx, dy, sx, sy] = MAP_LABELS[zone.id];
     const x = dense ? dx : sx, y = dense ? dy : sy;
+    const width = zone.id === "us-any" ? (dense ? MAP_RANGE_WIDTH : 178) : (dense ? MAP_PILL_WIDTH : 112);
     const count = Math.min(friends.length, MAP_HEADLINERS);
-    const width = dense ? (zone.id === "us-any" ? MAP_RANGE_WIDTH : MAP_PILL_WIDTH) : 112;
-    const span = count ? 1 + (count - 1) * MAP_AVATAR_STEP : 0;
-    return { zone, friends, label, x, y, width, span, size: count ? MAP_AVATAR_MAX : 0 };
+    return { zone, friends, label, x, y, width, count, size: count ? MAP_AVATAR_MAX : 0 };
   });
-  const half = item => Math.max(item.width, item.span * item.size) / 2;
-  const top = item => item.y - MAP_PILL_HEIGHT - item.size;
-  // Shrink colliding groups together so the result is independent of zone order.
+  const half = item => item.size * (1 + (item.count - 1) * MAP_AVATAR_STEP) / 2;
+  // Roomy pills stack on narrow screens. The frame adds 5% headroom there.
+  const height = dense ? MAP_PILL_HEIGHT : 46;
+  const top = item => item.y - height - item.size;
+  const halfTarget = item => Math.max(item.width / 2, half(item));
+  function crowded(item) {
+    if (!item.count || (item.size === MAP_AVATAR_MIN && item.count === 1)) return false;
+    const radius = half(item);
+    if ((dense && top(item) < 8) || item.x - radius < 4 || item.x + radius > 716) return true;
+    return items.some(other => {
+      if (other.zone.pin) {
+        const [px, py] = other.zone.pin;
+        if (Math.abs(px - item.x) < radius + 4 && py > top(item) - 5 && py < item.y - MAP_PILL_HEIGHT + 4) return true;
+      }
+      if (other === item || other.y + 8 <= top(item) || item.y + 8 <= top(other)) return false;
+      if (Math.abs(item.x - other.x) >= halfTarget(item) + halfTarget(other) + 5) return false;
+      // Only shrink a party if doing so can reduce the intersecting dimension.
+      return radius > item.width / 2 || item.y - other.y >= height + MAP_AVATAR_MIN + 8;
+    });
+  }
+  // Reduce colliding groups together. At the readable size floor, try one
+  // fewer headliner and give the remaining avatars their full size back.
   for (;;) {
-    const crowded = items.filter(item => item.size > MAP_AVATAR_MIN && (
-      top(item) < 9 || item.x - half(item) < 4 || item.x + half(item) > 716 ||
-      items.some(other => other !== item && other.y + 8 > top(item) && item.y + 8 > top(other)
-        && Math.abs(item.x - other.x) < half(item) + half(other) + 5
-        && (item.y > other.y || item.span * item.size > item.width))
-    ));
-    if (!crowded.length) break;
-    for (const item of crowded) item.size -= 2;
+    const conflicts = items.filter(crowded);
+    if (!conflicts.length) break;
+    for (const item of conflicts) {
+      if (item.size > MAP_AVATAR_MIN) item.size -= 2;
+      else {
+        item.count--;
+        item.size = MAP_AVATAR_MAX;
+      }
+    }
   }
   return items;
 }
@@ -3744,7 +3774,7 @@ function setClockView(view) {
   if (view !== state.clockView) {
     hideFriendHover();
     state.placingFriend = null;
-    hoveredRegion = focusedRegion = null;
+    mapHints.clear();
     selectMapRegion(null);
     el.mapRegionFriends.replaceChildren();
     for (const region of mapRegions.values()) {
@@ -3789,11 +3819,18 @@ function mapFriendCount(count) {
 
 function renderMapFriends() {
   const active = state.placingFriend && findClockFriend(state.placingFriend);
-  if (!active || active.zoneId) state.placingFriend = null;
+  const cancelled = state.placingFriend && (!active || active.zoneId);
+  const restoreFocus = cancelled && el.mapPlacement.contains(document.activeElement);
+  if (cancelled) state.placingFriend = null;
   for (const region of mapRegions.values()) region.friends = [];
   for (const friend of state.clockFriends) mapRegions.get(friend.zoneId)?.friends.push(friend);
   for (const { friends } of mapRegions.values()) friends.sort((a, b) => a.name.localeCompare(b.name));
   renderMapTargets();
+  if (restoreFocus) {
+    const destination = mapRegions.get(active?.zoneId)?.button;
+    if (destination && !destination.hidden) destination.focus();
+    else (el.clockSearchBar.hidden ? el.clockCustomizeBtn : el.clockFriendSearch).focus();
+  }
 }
 
 function isSeenFriend(friend) {
@@ -3808,7 +3845,7 @@ function refreshMapHeadliners() {
   for (const region of mapRegions.values()) {
     const { friends, party, button } = region;
     // Chat can discover many unrelated senders. Keep unchanged canvases mounted.
-    const first = seenFirst(friends).slice(0, MAP_HEADLINERS);
+    const first = seenFirst(friends).slice(0, region.count);
     const key = JSON.stringify([state.classicRankWorld, state.classicRankSprites, friends.length,
       first.map(friend => [friend.name, isSeenFriend(friend)])]);
     if (region.partyKey === key) continue;
@@ -3824,10 +3861,10 @@ function refreshMapHeadliners() {
       }
       party.append(avatar);
     }
-    if (friends.length > MAP_HEADLINERS) {
+    if (friends.length > first.length) {
       const more = document.createElement("span");
       more.className = "map-extra";
-      more.textContent = `+${friends.length - MAP_HEADLINERS}`;
+      more.textContent = `+${friends.length - first.length}`;
       party.append(more);
     }
   }
@@ -3837,7 +3874,8 @@ function renderMapTargets() {
   const placing = state.placingFriend;
   el.mapPlacement.hidden = !placing;
   el.mapPlacementText.textContent = placing ? `Click a region on the map to place ${placing} — or pick:` : "";
-  el.mapPlaceSelect.value = "";
+  if (!placing) el.mapPlaceSelect.value = "";
+  el.mapPlaceConfirm.disabled = !placing || !mapRegions.has(el.mapPlaceSelect.value);
   el.clockFriendsMap.classList.toggle("placing", !!placing);
   let total = 0;
   const matches = [], visible = [];
@@ -3857,8 +3895,10 @@ function renderMapTargets() {
   }
   const dense = visible.some(({ zone }) => MAP_LABELS[zone.id].length === 3);
   el.clockFriendsMap.classList.toggle("dense", dense);
-  for (const { zone, x, y, width, size } of mapLayout(visible, dense)) {
-    const { button, leader } = mapRegions.get(zone.id);
+  for (const { zone, x, y, width, size, count } of mapLayout(visible, dense)) {
+    const region = mapRegions.get(zone.id);
+    region.count = count;
+    const { button, leader } = region;
     button.dataset.size = size;
     button.dataset.width = width;
     if (zone.pin) {
@@ -3880,6 +3920,7 @@ function renderMapTargets() {
   el.mapCount.textContent = `${mapFriendCount(total)} · ${visible.length} region${visible.length === 1 ? "" : "s"}`;
   if (state.mapRegion && mapRegions.get(state.mapRegion).button.hidden) selectMapRegion(null);
   renderMapRoster();
+  refreshSeenFriends();
 }
 
 function selectMapRegion(id) {
@@ -3918,12 +3959,19 @@ function renderMapRoster() {
   el.mapRegionMore.setAttribute("aria-expanded", state.mapExpanded);
 }
 
-let hoveredRegion, focusedRegion;
+// Map insertion order gives the most recent pointer or keyboard interaction priority.
+const mapHints = new Map();
 
-function updateMapHint() {
-  if (hoveredRegion?.button.hidden) hoveredRegion = null;
-  if (focusedRegion?.button.hidden) focusedRegion = null;
-  const hint = (hoveredRegion || focusedRegion)?.hint || "";
+function updateMapHint(source, region) {
+  if (source) {
+    mapHints.delete(source);
+    if (region) mapHints.set(source, region);
+  }
+  let hint = "";
+  for (const [key, item] of mapHints) {
+    if (item.button.hidden) mapHints.delete(key);
+    else hint = item.hint || "";
+  }
   el.mapRegionHint.hidden = !hint;
   el.mapRegionHint.textContent = hint;
 }
@@ -3963,7 +4011,7 @@ function placeMapFriend(id) {
   saveClockFriends(state.clockFriends.map(friend => friend === active ? { ...friend, zoneId: id } : friend), [id]);
   const { button, party } = mapRegions.get(id);
   const arrival = [...party.children].find(child => child.dataset.name === active.name);
-  (arrival || party.children[MAP_HEADLINERS])?.classList.add("placed");
+  (arrival || party.lastElementChild)?.classList.add("placed");
   button.focus({ preventScroll: true });
   button.scrollIntoView({ block: "nearest", inline: "nearest" });
 }
@@ -3978,6 +4026,7 @@ function enableFriendPlacement(pill, link, friend) {
   function start() {
     hideFriendHover();
     state.placingFriend = friend.name;
+    el.mapPlaceSelect.value = "";
   }
   place.addEventListener("click", () => {
     start();
@@ -4001,9 +4050,12 @@ function enableFriendPlacement(pill, link, friend) {
 
 // Preserve the larger Customize hit targets wherever neighboring pins allow.
 function mapPinSize(zone) {
-  const [x, y] = zone.pin;
+  const [x, y] = zone.pickerPin ?? zone.pin;
   const spacing = WORLD_CLOCK_ZONES.filter(other => other.pin && other !== zone)
-    .map(({ pin }) => Math.max(Math.abs(x - pin[0]), Math.abs(y - pin[1])));
+    .map(other => {
+      const [px, py] = other.pickerPin ?? other.pin;
+      return Math.max(Math.abs(x - px), Math.abs(y - py));
+    });
   return Math.min(33, ...spacing);
 }
 
@@ -4027,7 +4079,8 @@ function initMapRegion(zone, atlas, sheet) {
   const leader = document.createElementNS(atlas.namespaceURI, "path");
   leader.setAttribute("class", "map-leader");
   if (zone.pin) {
-    const [x, y, tx, ty] = zone.pin;
+    const [x, y] = zone.pickerPin ?? zone.pin;
+    const [, , tx, ty] = zone.pin;
     const target = mapPinSize(zone) / 7.2;
     sheet.insertRule(`.map-pin[data-zone-id="${id}"] {
       left: ${x / 7.2}%; top: ${y / 3.42}%; width: ${target}cqw; height: ${target}cqw;
@@ -4054,7 +4107,9 @@ function initMapRegion(zone, atlas, sheet) {
     event.dataTransfer.dropEffect = "move";
     button.classList.add("over");
   });
-  button.addEventListener("dragleave", () => button.classList.remove("over"));
+  button.addEventListener("dragleave", event => {
+    if (!button.contains(event.relatedTarget)) button.classList.remove("over");
+  });
   button.addEventListener("drop", event => {
     if (!state.placingFriend) return;
     event.preventDefault();
@@ -4063,10 +4118,12 @@ function initMapRegion(zone, atlas, sheet) {
   el.clockFriendsMap.append(button);
   const region = { zone, button, party, time, leader, friends: [] };
   mapRegions.set(id, region);
-  button.addEventListener("pointerenter", () => { hoveredRegion = region; updateMapHint(); });
-  button.addEventListener("pointerleave", () => { hoveredRegion = null; updateMapHint(); });
-  button.addEventListener("focus", () => { focusedRegion = region; updateMapHint(); });
-  button.addEventListener("blur", () => { focusedRegion = null; updateMapHint(); });
+  button.addEventListener("pointerenter", () => updateMapHint("pointer", region));
+  button.addEventListener("pointerleave", () => updateMapHint("pointer"));
+  button.addEventListener("focus", () => {
+    if (button.matches(":focus-visible")) updateMapHint("keyboard", region);
+  });
+  button.addEventListener("blur", () => updateMapHint("keyboard"));
 }
 
 function initFriendsMap() {
@@ -4087,6 +4144,9 @@ function initFriendsMap() {
     el.mapPlaceSelect.append(option);
   }
   el.mapPlaceSelect.addEventListener("change", () => {
+    el.mapPlaceConfirm.disabled = !mapRegions.has(el.mapPlaceSelect.value);
+  });
+  el.mapPlaceConfirm.addEventListener("click", () => {
     const id = el.mapPlaceSelect.value;
     if (state.placingFriend && mapRegions.has(id)) placeMapFriend(id);
   });
@@ -4221,7 +4281,7 @@ function renderMapExportCanvas(canvas, atlas, { title, times, friends, showEmpty
     box(x - 6, y - 6, 12, 12, 6, "#fff");
     box(x - 4, y - 4, 8, 8, 4, orange);
   }
-  for (const { zone, friends: party, x, y, size, label: tag, width } of layout) {
+  for (const { zone, friends: party, x, y, size, count, label: tag, width } of layout) {
     const { time, isDay } = getZoneClockParts(now, zone.tz);
     const stacked = dense && times;
     const w = Math.round((times ? width : MAP_PILL_WIDTH) * scale);
@@ -4236,7 +4296,7 @@ function renderMapExportCanvas(canvas, atlas, { title, times, friends, showEmpty
       label(times ? `${tag}  ${time}` : tag, x, y - 17, 20, color, "center", w - 12);
     }
 
-    const first = party.slice(0, MAP_HEADLINERS);
+    const first = party.slice(0, count);
     const extra = party.length - first.length;
     const diameter = size * scale;
     const step = diameter * MAP_AVATAR_STEP;
@@ -4260,7 +4320,7 @@ function renderMapExportCanvas(canvas, atlas, { title, times, friends, showEmpty
     if (extra) {
       const badge = Math.min(46, diameter * 1.35);
       const right = x + (first.length - 1) * step / 2 + diameter / 2;
-      const top = bottom - diameter - 12;
+      const top = bottom - diameter - 5;
       box(right - badge, top, badge, badge * 0.55, 14, orange);
       label(`+${extra}`, right - badge / 2, top + badge * 0.28, 17, "#fff", "center", badge - 5);
     }
