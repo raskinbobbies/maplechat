@@ -160,80 +160,6 @@
           </div>
         </section>
 
-        <section class="buddy-import-panel" id="buddyImportPanel" hidden aria-labelledby="buddyTitle" data-stage="before">
-          <form>
-            <header class="modal-head">
-              <div class="buddy-heading">
-                <h2 id="buddyTitle">Import Buddies &amp; Guild</h2>
-                <span>Import now or pick time zones first. Sort friends anytime in World Clock.</span>
-              </div>
-              <div class="map-segment" role="group" aria-label="ClassicRank world">
-                <button type="button" data-clock-world="windia">Windia</button>
-                <button type="button" data-clock-world="zenith">Zenith</button>
-              </div>
-              <button id="buddyCloseBtn" class="modal-close" type="button" aria-label="Close importer">×</button>
-            </header>
-            <div class="buddy-scanner-body">
-              <div class="buddy-monitor" data-scan-state="disconnected" data-detected="none" data-zoomed="false">
-                <canvas id="buddyPreviewCanvas" width="768" height="432" role="img" aria-label="Live MapleStory window preview"></canvas>
-                <span id="buddyPlaceholder"></span>
-                <span id="buddyLiveBadge"></span>
-                <button id="buddyViewToggle" type="button" hidden>Full view</button>
-                <span id="buddyDetectedBadge"></span>
-                <span id="buddyFlash"></span>
-              </div>
-              <div class="buddy-hud">
-                <strong class="buddy-prompt">Open Buddy (R) or Guild (G)</strong>
-                <strong id="buddyStatus"></strong>
-                <span id="buddyAnnouncement" class="sr-only" role="status"></span>
-                <span id="buddyStats"></span>
-                <div class="map-row">
-                  <button class="btn btn-primary btn-sm" id="buddyRecordBtn" type="button" aria-pressed="false">Record while scrolling</button>
-                  <button class="btn btn-ghost btn-sm" id="buddyScanBtn" type="button" hidden>Capture now</button>
-                  <button id="buddyDiscard" type="button" class="footer-link" hidden>Discard image</button>
-                </div>
-                <div class="map-row">
-                  <button class="btn btn-ghost btn-sm" id="buddyUpload" type="button">Upload image</button>
-                  <input id="buddyFile" type="file" accept="image/*" hidden />
-                  <span>or paste with Ctrl+V</span>
-                </div>
-                <span class="hint">Preview stays local. Gemini reads full frames until the list is located, then just the list (up to 15 scans per recording). <span id="buddyPrivacy">Avatar previews send names and world to ClassicRank.</span></span>
-              </div>
-              <section id="buddyPlayers" aria-labelledby="buddyPlayersTitle">
-                <div class="map-row">
-                  <h3 id="buddyPlayersTitle">Captured players</h3>
-                  <span id="buddyCount">0</span>
-                  <button id="buddyReviewCount" type="button" aria-pressed="false" hidden></button>
-                  <button id="buddyClear" type="button" class="footer-link">Clear list</button>
-                </div>
-                <div id="buddyBar" class="map-row" hidden>
-                  <label for="buddyBulk">Assign unassigned to:</label>
-                  <select id="buddyBulk"></select>
-                  <button id="buddyApply" type="button" class="btn btn-ghost btn-sm">Apply</button>
-                </div>
-                <div id="buddyRows"></div>
-                <template id="buddyRow">
-                  <div class="buddy-row">
-                    <span class="buddy-avatar" aria-hidden="true"></span>
-                    <div>
-                      <input type="text" maxlength="32" aria-label="IGN" autocomplete="off" spellcheck="false" />
-                      <small></small>
-                    </div>
-                    <div class="buddy-pills"></div>
-                    <select aria-label="Time zone"><option value="">Unsorted</option></select>
-                    <button class="modal-close" type="button" aria-label="Remove player">×</button>
-                  </div>
-                </template>
-              </section>
-            </div>
-            <footer class="map-row">
-              <button id="buddyCancel" class="btn btn-ghost" type="button">← Back to World Clock</button>
-              <span id="buddySummary" role="status"></span>
-              <button id="buddySave" class="btn btn-primary" type="submit" disabled>Import 0 friends</button>
-            </footer>
-          </form>
-        </section>
-
         <div class="workspace-grid">
         <section class="ms-chat-shell" id="chatShell">
           <div class="ms-tabs-row">
@@ -421,7 +347,6 @@
                 <button data-clock-format="12" class="clock-action-btn" type="button" aria-pressed="true">12h</button>
                 <button data-clock-format="24" class="clock-action-btn" type="button" aria-pressed="false">24h</button>
               </div>
-              <button id="clockImportBtn" class="clock-action-btn" type="button" title="Import from MapleStory Buddy or Guild list" aria-expanded="false" aria-controls="buddyImportPanel">Import</button>
               <button id="mapExportBtn" class="clock-action-btn" type="button" aria-haspopup="dialog" aria-controls="mapExportModal">Export PNG</button>
               <button id="clockCustomizeBtn" class="clock-action-btn" type="button" aria-haspopup="dialog" aria-controls="clockCustomizeModal">Customize</button>
             </div>
@@ -491,6 +416,85 @@
               <button type="button" class="clock-friend-more" id="mapRegionMore" aria-controls="mapRegionFriends" hidden></button>
             </section>
           </div>
+          <div class="clock-import-actions">
+            <button id="clockImportBtn" class="btn btn-primary btn-sm" type="button" title="Scan or upload your MapleStory Buddy or Guild list" aria-expanded="false" aria-controls="buddyImportPanel">Import Buddies / Guild</button>
+          </div>
+          <section class="buddy-import-panel" id="buddyImportPanel" hidden aria-labelledby="buddyTitle" data-stage="before">
+            <form>
+              <header class="modal-head">
+                <div class="buddy-heading">
+                  <h2 id="buddyTitle">Import Buddies &amp; Guild</h2>
+                  <span>Import now or pick time zones first. Sort friends anytime in World Clock.</span>
+                </div>
+                <div class="map-segment" role="group" aria-label="ClassicRank world">
+                  <button type="button" data-clock-world="windia">Windia</button>
+                  <button type="button" data-clock-world="zenith">Zenith</button>
+                </div>
+                <button id="buddyCloseBtn" class="modal-close" type="button" aria-label="Close importer">×</button>
+              </header>
+              <div class="buddy-scanner-body">
+                <div class="buddy-monitor" data-scan-state="disconnected" data-detected="none" data-zoomed="false">
+                  <canvas id="buddyPreviewCanvas" width="768" height="432" role="img" aria-label="Live MapleStory window preview"></canvas>
+                  <span id="buddyPlaceholder"></span>
+                  <div class="buddy-monitor-tools">
+                    <span id="buddyLiveBadge"></span>
+                    <button id="buddyViewToggle" type="button" hidden>Full view</button>
+                    <button id="buddyRedetectBtn" type="button" hidden>Re-detect</button>
+                  </div>
+                  <span id="buddyDetectedBadge"></span>
+                  <span id="buddyFlash"></span>
+                </div>
+                <div class="buddy-hud">
+                  <strong class="buddy-prompt">Open Buddy (R) or Guild (G)</strong>
+                  <strong id="buddyStatus"></strong>
+                  <span id="buddyAnnouncement" class="sr-only" role="status"></span>
+                  <span id="buddyStats"></span>
+                  <div class="map-row">
+                    <button class="btn btn-primary btn-sm" id="buddyRecordBtn" type="button" aria-pressed="false">Record while scrolling</button>
+                    <button class="btn btn-ghost btn-sm" id="buddyScanBtn" type="button" hidden>Capture now</button>
+                    <button id="buddyDiscard" type="button" class="footer-link" hidden>Discard image</button>
+                  </div>
+                  <div class="map-row">
+                    <button class="btn btn-ghost btn-sm" id="buddyUpload" type="button">Upload image</button>
+                    <input id="buddyFile" type="file" accept="image/*" hidden />
+                    <span>or paste with Ctrl+V</span>
+                  </div>
+                  <span class="hint">Preview stays local. Gemini reads full frames until the list is located, then just the list (up to 15 scans per recording). <span id="buddyPrivacy">Avatar previews send names and world to ClassicRank.</span></span>
+                </div>
+                <section id="buddyPlayers" aria-labelledby="buddyPlayersTitle">
+                  <div class="map-row">
+                    <h3 id="buddyPlayersTitle">Captured players</h3>
+                    <span id="buddyCount">0</span>
+                    <button id="buddyReviewCount" type="button" aria-pressed="false" hidden></button>
+                    <button id="buddyClear" type="button" class="footer-link">Clear list</button>
+                  </div>
+                  <div id="buddyBar" class="map-row" hidden>
+                    <label for="buddyBulk">Assign unassigned to:</label>
+                    <select id="buddyBulk"></select>
+                    <button id="buddyApply" type="button" class="btn btn-ghost btn-sm">Apply</button>
+                  </div>
+                  <div id="buddyRows"></div>
+                  <template id="buddyRow">
+                    <div class="buddy-row">
+                      <span class="buddy-avatar" aria-hidden="true"></span>
+                      <div>
+                        <input type="text" maxlength="32" aria-label="IGN" autocomplete="off" spellcheck="false" />
+                        <small></small>
+                      </div>
+                      <div class="buddy-pills"></div>
+                      <select aria-label="Time zone"><option value="">Unsorted</option></select>
+                      <button class="modal-close" type="button" aria-label="Remove player">×</button>
+                    </div>
+                  </template>
+                </section>
+              </div>
+              <footer class="map-row">
+                <button id="buddyCancel" class="btn btn-ghost" type="button">Close</button>
+                <span id="buddySummary" role="status"></span>
+                <button id="buddySave" class="btn btn-primary" type="submit" disabled>Import 0 friends</button>
+              </footer>
+            </form>
+          </section>
           <section id="clockUnsorted" hidden aria-label="Unsorted friends">
             <div class="unsorted-head">
               <strong id="unsortedCount"></strong>
@@ -924,7 +928,7 @@
               <li><strong>World Clock</strong> saves friend names and time zones in your browser's <code>localStorage</code>. By default, it sends each saved or previewed IGN and the selected world to classicrank.com to load that friend's sprite. There are no avatar requests if you turn off <strong>Show ClassicRank avatars</strong> in World Clock → <strong>Customize</strong>. Clicking a friend still opens their ClassicRank profile in a new tab.</li>
               <li><strong>100% browser-only, no backend server:</strong> Screen capture, cropping, change detection, and live preview all run locally in your browser. Raw video is never recorded or streamed to any server.</li>
               <li><strong>Direct to Google Gemini:</strong> Previewing your chat box is 100% local (0 requests). In Manual, click the preview or Scan Chat to translate. Auto scans once and then watches for new player chat. Each scan sends the cropped chat-box image (WebP/JPEG) and recent chat lines directly from your browser over HTTPS to Google's Gemini API. Independently, clicking Translate in the reply bar sends your reply text and recent chat context directly to Google's Gemini API.</li>
-              <li><strong>Translate full screen</strong> and <strong>Scan image</strong> send the entire image directly to Google Gemini. In Import, check the local preview, then choose <strong>Record while scrolling</strong>. Pause after each scroll until the monitor confirms capture. Each scan sends a full image, including the first page, retries and <strong>Capture now</strong> (up to 15 per recording).</li>
+              <li><strong>Translate full screen</strong> and <strong>Scan image</strong> send the entire image directly to Google Gemini. In <strong>Import Buddies / Guild</strong>, check the local preview, then choose <strong>Record while scrolling</strong>. Pause after each scroll until the monitor confirms capture. Recording sends the full window until the list is located, then the padded list area. <strong>Re-detect</strong> returns to full-window scanning. The 15-scan limit includes retries and <strong>Capture now</strong>.</li>
               <li><strong>No server, storage, or tracking:</strong> MapleChat is a static website with no backend proxy, no database, no chat logs, no analytics, and no tracking cookies. Your API key and chat screenshots never touch any server of ours.</li>
               <li>Your browser stores your crop box, language preferences, last 8 translated replies and Gemini API key in <code>localStorage</code>. Only the API key goes in the <code>x-goog-api-key</code> header sent to <code>generativelanguage.googleapis.com</code>.</li>
               <li>Google Fonts loads styles from <code>fonts.googleapis.com</code> and font files from <code>fonts.gstatic.com</code>.</li>

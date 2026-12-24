@@ -299,6 +299,7 @@ test("Site cleanliness: static-only public/ with no test files or test UI", () =
   const files = fs.readdirSync(PUBLIC_DIR);
   assert.deepEqual(files.sort(), ["_headers", "app.js", "gemini.js", "index.html", "styles.css"]);
   for (const file of files) assert.ok(fs.lstatSync(path.join(PUBLIC_DIR, file)).isFile(), file);
+  assert.doesNotMatch(HTML, /<[^>]+\s(?:style|on[a-z]+)\s*=/i);
   assert.doesNotMatch(HTML, /test-sets|TEST_SETS|Test Sets/i);
   assert.doesNotMatch(APP_JS, /test-sets|TEST_SETS/i);
 });
@@ -601,7 +602,7 @@ test("Tight social crops request banner metadata and reject UI fragments without
 
 function socialHelpers(context = {}) {
   return runInNewContext(APP_JS.match(/function padSocialBox[\s\S]*?(?=function initBuddyImporter)/)[0]
-    + "({ encodeSocialCrop, isConfusableOcrVariant, reconcileSocialPage, checkIgnSuspect })", context);
+    + "({ padSocialBox, socialNameStrip, encodeSocialCrop, isConfusableOcrVariant, reconcileSocialPage, checkIgnSuspect })", context);
 }
 
 test("Locked crops use native PNG, doubling small bitmap text without smoothing and falling back only above the cap", () => {
@@ -620,15 +621,15 @@ test("Locked crops use native PNG, doubling small bitmap text without smoothing 
   const source = { width: 1000, height: 800 };
   assert.equal(encodeSocialCrop(source, null), "full");
   const box = { x: 0.2, y: 0.1, w: 0.3, h: 0.6 };
-  assert.deepEqual(encodeSocialCrop(source, box), { width: 700, height: 1040, length: 100 });
-  assert.deepEqual(draws[0], [false, source, 175, 60, 350, 520, 0, 0, 350, 520]);
-  assert.deepEqual(draws[1].slice(2), [0, 0, 700, 1040]);
+  assert.deepEqual(encodeSocialCrop(source, box), { width: 800, height: 1216, length: 100 });
+  assert.deepEqual(draws[0], [false, source, 150, 32, 400, 608, 0, 0, 400, 608]);
+  assert.deepEqual(draws[1].slice(2), [0, 0, 800, 1216]);
   assert.equal(draws[1][0], false);
   source.width = 2000;
   size = 2_500_000;
-  assert.deepEqual(encodeSocialCrop(source, box), { width: 700, height: 520, length: size });
+  assert.deepEqual(encodeSocialCrop(source, box), { width: 800, height: 608, length: size });
   size++;
-  assert.equal(encodeSocialCrop(source, box), 700);
+  assert.equal(encodeSocialCrop(source, box), 800);
 });
 
 test("Large PNG fallbacks shrink until below the payload cap and release all scratch canvases", () => {
@@ -719,7 +720,11 @@ test("Co-sightings override older spelling votes and edited aliases are reserved
 });
 
 test("Social boxes reject bad coordinates, clamp edges and pad only inside the image", () => {
-  const pad = runInNewContext(APP_JS.match(/function padSocialBox[\s\S]*?\n\}/)[0] + "\npadSocialBox");
+  const { padSocialBox: pad, socialNameStrip } = socialHelpers();
+  const box = { x: 0.25, y: 0.25, w: 0.5, h: 0.5 };
+  assert.deepEqual({ ...pad(box) }, { x: 0.2, y: 0.19, w: 0.8 - 0.2, h: 0.85 - 0.19 });
+  assert.deepEqual({ ...pad({ x: 0.01, y: 0.01, w: 0.97, h: 0.91 }) }, { x: 0, y: 0, w: 1, h: 1 });
+  assert.deepEqual({ ...socialNameStrip(box) }, { x: 0.27, y: 0.32, w: 0.22, h: 0.39 });
   for (const raw of [null, [], [10, 10, 20], [0, "0", 800, 900], [0, 0, NaN, 500],
     [Infinity, 0, 800, 900], [800, 0, 200, 400], [0, 500, 400, 500], [0, 0, 99, 900],
     [0, 0, 800, 59], [0, 0, 960, 960], [-1, -1, 1100, 1100]]) {
@@ -728,12 +733,12 @@ test("Social boxes reject bad coordinates, clamp edges and pad only inside the i
   assert.deepEqual(normalizeSocialBox([0, 0, 100, 60]), { x: 0, y: 0, w: 0.06, h: 0.10 });
   const edge = normalizeSocialBox([-10, 500, 500, 1050]);
   assert.deepEqual(edge, { x: 0.5, y: 0, w: 0.5, h: 0.5 });
-  assert.deepEqual({ ...pad(edge) }, { x: 0.485, y: 0, w: 0.515, h: 0.515 });
+  assert.deepEqual({ ...pad(edge) }, { x: 0.45, y: 0, w: 0.55, h: 0.6 });
   assert.deepEqual({ ...pad({ x: 0, y: 0.5, w: 0.5, h: 0.5 }, 0.25) }, { x: 0, y: 0.25, w: 0.75, h: 0.75 });
   assert.equal(pad(null), null);
 });
 
-test("Scroll recording waits for meaningful change, 320ms of settling, and limits repeat scans", () => {
+test("Scroll recording waits for meaningful change, 250ms of settling, and limits repeat scans", () => {
   const { step, stop } = runInNewContext(
     APP_JS.match(/function frameDiff[\s\S]*?(?=function initBuddyImporter)/)[0]
       + "({ step: decideAutoScrollStep, stop: recordingStopReason })",
@@ -749,11 +754,11 @@ test("Scroll recording waits for meaningful change, 320ms of settling, and limit
   assert.equal(step(session, next, 450), "moving");
   session.previous = next;
   session.lastMotion = 450;
-  assert.equal(step(session, next, 769), "settling");
-  assert.equal(step(session, next, 770), "scan");
+  assert.equal(step(session, next, 699), "settling");
+  assert.equal(step(session, next, 700), "scan");
   session.lastMotion = 4000;
-  assert.equal(step(session, next, 4319), "settling");
-  assert.equal(step(session, next, 4320), "scan");
+  assert.equal(step(session, next, 4249), "settling");
+  assert.equal(step(session, next, 4250), "scan");
   session.lastScan = 10_000;
   assert.equal(step(session, first, 99_999), "moving");
   assert.equal(step(session, first, 100_000), "idle");
@@ -770,9 +775,15 @@ function importerFixture(overrides = {}) {
     return {
       focus() { document.activeElement = this; },
       dataset: {}, children: [], append(child) { this.children.push(child); }, add() {}, querySelector: element,
+      scrollTop: 0, matches(selector) { return selector === ":hover" && this.hovered; },
+      prepend(...children) { this.children.unshift(...children); },
+      contains(target) { return this.children.some(node => node.querySelector("input") === target); },
       addEventListener(type, listener) { this[type] = listener; },
-      setAttribute(key, value) { this[key] = value; }, replaceChildren() {},
-      classes, classList: { toggle(key, active) { if (active) classes.add(key); else classes.delete(key); } },
+      setAttribute(key, value) { this[key] = value; }, replaceChildren() { this.children.length = 0; },
+      classes, classList: {
+        contains: key => classes.has(key), remove: key => classes.delete(key), add: key => classes.add(key),
+        toggle(key, active) { if (active) classes.add(key); else classes.delete(key); },
+      },
     };
   }
   function control(id) {
@@ -1299,7 +1310,7 @@ test("Rapid scrolls freeze pages before inference finishes, cap at four waiting 
     pixels.fill(i * 30);
     clock.now += 150;
     clock.tick();
-    clock.now += 320;
+    clock.now += 250;
     clock.tick();
     if (i === 1) assert.equal(control("#buddyStatus").textContent, "✓ Page 2 captured — keep scrolling");
   }
@@ -1314,7 +1325,7 @@ test("Rapid scrolls freeze pages before inference finishes, cap at four waiting 
   assert.ok(!scan.disabled);
   clock.tick();
   assert.equal(shots.length, 7);
-  assert.equal(shots[6].width, 240);
+  assert.equal(shots[6].width, 280);
   assert.equal(shots[6].pixels[0], 180);
   for (let i = 2; i <= 6; i++) {
     assert.equal(calls.length, i + 1);
@@ -1367,7 +1378,8 @@ test("Actual fallback and delayed retry HTTP starts share both pacing limits wit
     await nextTick();
   }
   for (let i = 1; i < 12; i++) {
-    await advance(1199);
+    // The delayed third attempt still honors Gemini’s independent overload backoff.
+    await advance(i % 3 === 2 ? 1199 : 799);
     assert.equal(http.length, i);
     await advance(1);
     assert.equal(http.length, i + 1);
@@ -1380,14 +1392,14 @@ test("Actual fallback and delayed retry HTTP starts share both pacing limits wit
   record.click();
 });
 
-test("Rolling pacer spaces starts by 1200ms and keeps the 13th page local until 60 seconds", async () => {
+test("Rolling pacer spaces starts by 800ms and keeps the 13th page local until 60 seconds", async () => {
   const { record, scan, calls, clock, monitor, shots } = importerFixture();
   record.click();
   for (let i = 0; i < 12; i++) {
     assert.equal(calls.length, i + 1);
     await resolveSocial(calls[i], [{ name: "Leaf" + i }]);
     scan.click();
-    clock.now += 1199;
+    clock.now += 799;
     clock.tick();
     assert.equal(calls.length, i + 1);
     clock.now++;
@@ -1583,7 +1595,8 @@ test("One complete page auto-stops unless an enabled ClassicRank preview fails",
 
 test("Opening Import previews a contained live frame locally and stays ready in Manual until disconnect or close", () => {
   const { importer, panel, document, state, video, clock, calls, draws, monitor, badge, scan, record, control } = importerFixture();
-  assert.match(HTML, /id="introBanner"[\s\S]*<section class="buddy-import-panel" id="buddyImportPanel" hidden[\s\S]*class="workspace-grid"/);
+  const bar = HTML.slice(HTML.indexOf('id="worldClockBar"'), HTML.indexOf('id="clockUnsorted"'));
+  assert.match(bar, /id="clockGrid".*id="clockMapView".*id="clockImportBtn".*title="Scan or upload your MapleStory Buddy or Guild list"[^>]*>Import Buddies \/ Guild<\/button>\s*<\/div>\s*<section class="buddy-import-panel" id="buddyImportPanel" hidden/s);
   assert.equal(panel.hidden, false);
   assert.equal(panel.dataset.stage, "before");
   assert.equal(document.activeElement, record);
@@ -1619,6 +1632,241 @@ test("Opening Import previews a contained live frame locally and stays ready in 
   clock.expectTimers();
 });
 
+test("Live and frozen list samples align across resolutions and detect a change in the bottom row", async () => {
+  const { padSocialBox } = socialHelpers();
+  for (const [width, w] of [[1280, .35], [1280, .4], [1280, .5], [1920, .4], [1920, .45], [1920, .5], [2560, .4]]) {
+    const { video, clock, record, calls, samples, pixels } = importerFixture();
+    const height = width * 9 / 16;
+    const box = { ...listBox, x: .237, y: .111, w };
+    Object.assign(video, { videoWidth: width, videoHeight: height });
+    record.click();
+    await resolveSocial(calls[0], [{ name: "Elm" }], 20, box);
+    const rect = samples.at(-1).slice(1, 5);
+    assert.ok(rect.every(Number.isInteger));
+    assert.ok(rect[2] < 320 && Math.abs(rect[2] - Math.min(320, w * .44 * width)) <= 1);
+    assert.ok(Math.abs(rect[3] - listBox.h * .78 * height) <= 1);
+    assert.ok(rect[2] % 2 && rect[3] % 2);
+    for (clock.now = 150; clock.now <= 10000; clock.now += 150) clock.tick();
+    assert.equal(calls.length, 1);
+    assert.deepEqual(samples.at(-1).slice(1, 5), rect);
+    pixels.fill(255, -40 * 4);
+    clock.tick();
+    clock.now += 300;
+    clock.tick();
+    assert.equal(calls.length, 2);
+    const [source, sx, sy, sw, sh] = samples.at(-1);
+    const crop = padSocialBox(box);
+    assert.equal(source.source, video);
+    assert.deepEqual([sx + Math.round(crop.x * width), sy + Math.round(crop.y * height), sw, sh], rect);
+    record.click();
+  }
+});
+
+test("Re-detect discards pre-lock full frames and returns focus to the recording button", async () => {
+  const { control, document, clock, record, scan, calls, shots } = importerFixture();
+  record.click();
+  scan.click();
+  await resolveSocial(calls[0], [{ name: "Leaf" }], 20, listBox);
+  const redetect = control("#buddyRedetectBtn");
+  redetect.focus();
+  redetect.click();
+  assert.equal(document.activeElement, record);
+  assert.equal(shots[1].width, 0);
+  clock.now = 800;
+  clock.tick();
+  assert.equal(calls[1].image, shots[2]);
+});
+
+test("Re-detect discards queued crops, preserves guild tags and queues a fresh full frame", async () => {
+  const { clock, calls, control, monitor, record, scan, shots, nodes } = importerFixture();
+  const redetect = control("#buddyRedetectBtn");
+  assert.ok(redetect.hidden);
+  record.click();
+  calls[0].resolve({ ok: true, listType: "guild", title: "Sprouts", box: listBox, buddies: [{ name: "Leaf" }] });
+  await nextTick();
+  assert.ok(!redetect.hidden);
+  clock.now = 800;
+  scan.click();
+  scan.click();
+  assert.ok(calls[1].cropped);
+  redetect.click();
+  assert.equal(control("#buddyStatus").textContent, "Re-detecting list…");
+  assert.equal(monitor.zoomed, "false");
+  assert.ok(redetect.hidden && control("#buddyViewToggle").hidden);
+  assert.equal(shots[2].width, 0);
+  assert.equal(shots[3].width, 800);
+  await resolveSocial(calls[1], [{ name: "Acorn" }], 0, listBox);
+  assert.ok(redetect.hidden);
+  clock.now += 800;
+  clock.tick();
+  assert.equal(calls[2].cropped, false);
+  calls[2].resolve({ ok: true, listType: "guild", box: listBox, buddies: [{ name: "Fern" }] });
+  await nextTick();
+  record.click();
+  assert.ok(!redetect.hidden);
+  redetect.click();
+  assert.ok(redetect.hidden);
+  assert.equal(calls.length, 3);
+  assert.equal(nodes.length, 3);
+  for (const node of [nodes[0], nodes[2]]) assert.match(node.querySelector("small").textContent, /Guild: Sprouts/);
+});
+
+test("Re-detect on a staged screenshot stays local and preserves upload order", async () => {
+  const { control, scan, calls, nodes, monitor, draws } = importerFixture();
+  const file = { type: "image/png" };
+  control("#buddyFile").files = [file];
+  control("#buddyFile").change();
+  scan.click();
+  await nextTick();
+  await resolveSocial(calls[0], [{ name: "Leaf" }, { name: "Elm" }], 20, listBox);
+  assert.equal(monitor.zoomed, "true");
+  control("#buddyRedetectBtn").click();
+  await nextTick();
+  assert.equal(monitor.zoomed, "false");
+  assert.equal(draws.at(-1)[0].file, file);
+  assert.equal(calls.length, 1);
+  assert.deepEqual(control("#buddyRows").children, nodes);
+  assert.ok(nodes.every(node => !node.classes.has("fresh")));
+  scan.click();
+  await nextTick();
+  assert.equal(calls[1].image, file);
+  await resolveSocial(calls[1], [{ name: "Elm" }], 20, listBox);
+  scan.click();
+  const redetect = control("#buddyRedetectBtn");
+  assert.ok(redetect.disabled);
+  redetect.click();
+  assert.equal(monitor.zoomed, "true");
+  await nextTick();
+  await resolveSocial(calls[2], [{ name: "Elm" }], 20, listBox);
+  assert.ok(!redetect.disabled);
+});
+
+test("A scroll gap on the final attempt stays visible with the stop reason", async () => {
+  const { clock, record, scan, calls, control, importer } = importerFixture();
+  record.click();
+  for (let i = 0; i < 15; i++) {
+    if (i) { clock.now += 5000; scan.click(); }
+    if (i === 14) {
+      const redetect = control("#buddyRedetectBtn");
+      assert.ok(redetect.disabled);
+      redetect.click();
+      assert.ok(!redetect.hidden);
+    }
+    const names = i === 14 ? ["Acorn"] : ["Leaf", "Oak", "Sprout" + i];
+    await resolveSocial(calls[i], names.map(name => ({ name })), 50, listBox);
+  }
+  assert.ok(!importer.isRecording());
+  assert.match(control("#buddyStatus").textContent, /Scan limit reached.*No overlap/);
+  assert.ok(control("#buddyStatus").classes.has("gap"));
+});
+
+test("Scroll gap requires a prior substantial page of the same incomplete roster", async () => {
+  for (const scenario of ["gap", "unknown count", "overlap", "short", "switch", "complete", "empty", "unknown", "restart"]) {
+    const { record, scan, calls, clock, control, nodes } = importerFixture();
+    const status = control("#buddyStatus");
+    const count = scenario === "unknown count" ? 0 : scenario === "complete" ? 4 : 10;
+    const first = [{ name: "Tree" }, { name: "Leaf" }, { name: "Fern" }];
+    if (scenario === "short") first.pop();
+    record.click();
+    await resolveSocial(calls[0], first, count, listBox);
+    assert.doesNotMatch(status.textContent, /No overlap/);
+    clock.now += 800;
+    if (scenario === "restart") { record.click(); record.click(); }
+    else scan.click();
+    const buddies = ["unknown", "empty"].includes(scenario) ? [] : [{ name: "Sprout" }];
+    if (scenario === "overlap") buddies.push({ name: "LEAF" });
+    const listType = scenario === "switch" ? "guild" : scenario === "unknown" ? "unknown" : "buddy";
+    calls[1].resolve({ ok: true, listType, buddies, count });
+    await nextTick();
+    assert.equal(nodes.length, first.length + Number(!!buddies.length), scenario);
+    if (scenario === "gap" || scenario === "unknown count") {
+      assert.equal(status.textContent, "No overlap with previous page — scroll up slightly so 1–2 names overlap");
+      assert.equal(control("#buddyAnnouncement").textContent, status.textContent);
+      clock.now += 800;
+      scan.click();
+      const rest = ["Oak", "Maple", "Pine", "Yew", "Palm", "Ash"].map(name => ({ name }));
+      calls[2].resolve({ ok: true, listType: count ? "buddy" : "guild", buddies: rest, count });
+      await nextTick();
+      assert.doesNotMatch(control("#buddyStats").textContent, /gap/);
+    } else assert.doesNotMatch(status.textContent, /No overlap/, scenario);
+  }
+});
+
+test("Gap warnings survive motion and capture until overlap with any seen roster page", async () => {
+  const { control, record, scan, clock, calls, pixels, nodes } = importerFixture();
+  const stats = control("#buddyStats"), status = control("#buddyStatus");
+  const finish = (...names) => resolveSocial(calls.at(-1), names.map(name => ({ name })), 50, listBox);
+  const capture = () => { clock.now += 800; scan.click(); };
+  record.click();
+  await finish("Oak", "Ash", "Elm");
+  capture();
+  await finish("Fern", "Birch", "Cedar");
+  clock.flash();
+  pixels.fill(240);
+  for (const delay of [150, 150, 150]) { clock.now += delay; clock.tick(); }
+  assert.match(status.textContent, /No overlap/);
+  assert.match(stats.textContent, /Possible scroll gap/);
+  clock.now += 800;
+  clock.tick();
+  await finish("Oak", "Ash", "Elm"); // scroll back
+  assert.doesNotMatch(stats.textContent, /gap/);
+  capture();
+  control("#buddyRedetectBtn").click();
+  await finish("Maple", "Leaf", "Plum"); // stale but retained
+  clock.now += 800;
+  clock.tick();
+  await finish("Leaf", "Pear", "Apple");
+  assert.doesNotMatch(stats.textContent, /gap/);
+  nodes[0].querySelector("button.modal-close").click();
+  capture();
+  await finish("OAK", "Pine", "Ivy");
+  assert.doesNotMatch(status.textContent, /No overlap/);
+  capture();
+  await finish("Oak"); // all dismissed
+  assert.doesNotMatch(stats.textContent, /gap/);
+});
+
+test("Live stats track the in-flight page separately from queued pages and respect review position", async () => {
+  const { clock, record, scan, calls, control, nodes } = importerFixture();
+  const stats = control("#buddyStats"), list = control("#buddyRows");
+  record.click();
+  assert.ok(stats.classes.has("reading"));
+  await resolveSocial(calls[0], [{ name: "Leaf" }], 12, listBox);
+  clock.now += 800;
+  scan.click();
+  scan.click();
+  assert.equal(stats.textContent, "1 / 12 captured · Reading page 2… · 1 queued");
+  await resolveSocial(calls[1], [{ name: "Sprout" }]);
+  assert.equal(list.children[0], nodes[1]);
+  assert.ok(nodes[1].classes.has("fresh"));
+  nodes[1].animationend();
+  assert.ok(!nodes[1].classes.has("fresh"));
+  nodes[0].querySelector("input").focus();
+  clock.now += 800;
+  clock.tick();
+  assert.match(stats.textContent, /Reading page 3…/);
+  await resolveSocial(calls[2], [{ name: "Elm" }]);
+  assert.equal(list.children.at(-1), nodes[2]);
+  record.focus();
+  list.scrollTop = 25;
+  clock.now += 800;
+  scan.click();
+  await resolveSocial(calls[3], [{ name: "Oak" }]);
+  assert.equal(list.children.at(-1), nodes[3]);
+  list.scrollTop = 0;
+  list.hovered = true;
+  clock.now += 800;
+  scan.click();
+  await resolveSocial(calls[4], [{ name: "Pear" }]);
+  assert.equal(list.children.at(-1), nodes[4]);
+  list.hovered = false;
+  clock.now += 800;
+  scan.click();
+  await resolveSocial(calls[5], Array.from({ length: 10 }, (_, i) => ({ name: "Player" + i })));
+  assert.deepEqual(list.children.slice(0, 10), nodes.slice(5));
+  assert.ok(!stats.classes.has("reading"));
+});
+
 test("Auto-zoom locks motion to the list even in Full view and re-baselines on relocation and unknown", async () => {
   const { panel, monitor, control, record, scan, calls, samples, draws, pixels, video, clock } = importerFixture();
   const toggle = control("#buddyViewToggle");
@@ -1639,8 +1887,8 @@ test("Auto-zoom locks motion to the list even in Full view and re-baselines on r
   assert.equal(monitor.zoomed, "true");
   assert.equal(toggle.textContent, "Full view");
   assert.ok(!toggle.hidden);
-  assert.deepEqual(crop(draws.at(-1)), [148, 51, 224, 378]);
-  assert.deepEqual(crop(samples.at(-1)), [160, 132, 92, 238]);
+  assert.deepEqual(crop(draws.at(-1)), [120, 24, 280, 456]);
+  assert.deepEqual(crop(samples.at(-1)), [168, 110, 89, 281]);
   toggle.click();
   assert.equal(monitor.zoomed, "false");
   assert.equal(toggle.textContent, "Zoom list");
@@ -1648,7 +1896,7 @@ test("Auto-zoom locks motion to the list even in Full view and re-baselines on r
   pixels.fill(255, 0, 160 * 4); // Map animation in the padding.
   clock.now = 5000;
   clock.tick();
-  assert.deepEqual(crop(samples.at(-1)), [160, 132, 92, 238]);
+  assert.deepEqual(crop(samples.at(-1)), [168, 110, 89, 281]);
   assert.deepEqual(samples.at(-1).slice(5), [0, 0, 160, 90]);
   assert.equal(monitor.scanState, "warning");
   clock.now += 900;
@@ -1663,7 +1911,7 @@ test("Auto-zoom locks motion to the list even in Full view and re-baselines on r
   assert.equal(calls.length, 2);
   await finish("guild", normalizeSocialBox([200, 600, 900, 800]));
   assert.equal(calls.at(-1).cropped, true);
-  assert.deepEqual(crop(draws.at(-1)), [148, 51, 224, 378]);
+  assert.deepEqual(crop(draws.at(-1)), [120, 24, 280, 456]);
   assert.equal(monitor.zoomed, "true");
   clock.now += 1200;
   scan.click();
@@ -1689,7 +1937,7 @@ test("Scrolls during the first scan and a jittered second scan capture all three
     assert.equal(calls.length, page + 1);
     const shot = calls[page].image;
     assert.equal(shot.source, video);
-    assert.deepEqual([shot.width, shot.height], page ? [0, 780] : [video.videoWidth, video.videoHeight]); // Upscale released after encoding.
+    assert.deepEqual([shot.width, shot.height], page ? [0, 912] : [video.videoWidth, video.videoHeight]); // Upscale released after encoding.
     assert.equal(shot.pixels[0], page * 100);
     // Move to the next page before Gemini replies with the submitted page's bounds.
     if (page < 2) pixels.fill((page + 1) * 100);
@@ -1710,10 +1958,10 @@ test("Scrolls during the first scan and a jittered second scan capture all three
   }
   assert.equal(calls.length, 3);
   assert.equal(control("#buddyCount").textContent, "3");
-  assert.equal(control("#buddyCancel").textContent, "Discard & back");
+  assert.equal(control("#buddyCancel").textContent, "Discard & close");
   control("#buddyClear").click();
   assert.equal(document.activeElement, record);
-  assert.equal(control("#buddyCancel").textContent, "← Back to World Clock");
+  assert.equal(control("#buddyCancel").textContent, "Close");
 });
 
 test("Animation outside a stationary first page never triggers another capture or releases the lock", async () => {
@@ -1752,7 +2000,7 @@ test("A resize releases the lock and ignores old geometry even if a scan is pend
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(monitor.zoomed, "false");
   assert.equal(control("#buddyCount").textContent, "2");
-  clock.now = 2399;
+  clock.now = 1999;
   clock.tick();
   assert.equal(calls.length, 2);
   clock.now++;
@@ -1788,7 +2036,7 @@ test("Sustained motion in a stale box releases it and scans the full window for 
   calls[1].resolve({ ...result, box: normalizeSocialBox([200, 600, 900, 800]) });
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(monitor.zoomed, "true");
-  assert.equal(Math.round(samples.at(-1)[1]), 480);
+  assert.equal(Math.round(samples.at(-1)[1]), 486);
   record.click();
 });
 
@@ -1863,7 +2111,7 @@ test("Recording shows page, detection, motion, capture and warning feedback", as
   }
   record.click();
   assert.equal(record.textContent, "Stop recording");
-  assert.equal(control("#buddyStats").textContent, "0 unique · 1 reading");
+  assert.equal(control("#buddyStats").textContent, "0 unique · Reading page 1…");
   assert.ok(!scan.hidden && scan.classes.has("btn-ghost"));
   assert.equal(scan.textContent, "Capture now");
   assert.equal(badge.textContent, "REC · Page 1/15");
@@ -1927,7 +2175,7 @@ test("Motion and settling cannot replace a capture or no-rows warning during fee
       assert.match(message, /No complete rows/);
     }
     pixels.fill(255 - pixels[0]);
-    for (const delay of [102, 100, 100]) {
+    for (const delay of [102, 70, 70]) {
       clock.now += delay;
       clock.tick();
       clock.expectTimers(100, 150, 1400);
