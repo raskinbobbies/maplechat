@@ -2285,6 +2285,53 @@ body.pip-mode .ms-reply-list { max-height: none; }
 #friendZoneNote:empty { display: none; }
 .friend-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
 
+/* Buddy List review */
+.buddy-import-modal { width: min(800px, calc(100vw - 28px)); font-size: 12.5px; }
+.buddy-import-modal > form { overflow: auto; min-height: 0; }
+.buddy-import-modal .modal-head { flex-wrap: wrap; padding: 12px 16px; }
+.buddy-import-modal .modal-close { font-size: 20px; }
+#buddyTitle { font-size: 18px; margin-right: auto; }
+.buddy-capture { padding: 14px 16px; }
+.buddy-capture .map-row { margin-top: 10px; color: var(--muted); }
+#buddyConfirmation:not(:empty) { font-size: 13px; color: var(--live); margin-bottom: 8px; }
+#buddyStatus { margin-left: auto; overflow-wrap: anywhere; }
+#buddyStatus:not(.error) { color: var(--accent); }
+#buddyScan:disabled::before {
+  content: ""; width: 10px; height: 10px; border-radius: 50%; border: 2px solid;
+  border-right-color: transparent; animation: buddy-spin 800ms linear infinite;
+}
+@keyframes buddy-spin { to { transform: rotate(1turn); } }
+.buddy-import-modal .error { color: var(--danger); }
+#buddyBar[hidden] { display: none; }
+#buddyBar, .buddy-import-modal footer { padding: 10px 16px; border-top: 1px solid var(--border); }
+#buddyBar { background: var(--bg); }
+#buddySummary { margin-right: auto; }
+#buddyRows { max-height: max(160px, 100dvh - 345px); overflow: auto; overscroll-behavior: contain; }
+.buddy-row {
+  display: grid; grid-template-columns: 40px minmax(120px, 1fr) minmax(180px, 2fr) 128px 30px;
+  align-items: center; gap: 10px; border-top: 1px solid var(--border); padding: 8px 12px 8px 16px;
+}
+.buddy-avatar {
+  display: grid; place-items: center; width: 40px; height: 40px; background: var(--bg);
+  border-radius: 8px; font-weight: 700; color: var(--muted);
+}
+.buddy-avatar canvas { width: 40px; height: 40px; object-fit: contain; image-rendering: pixelated; }
+.buddy-row small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
+.buddy-import-modal :is(input, select), .buddy-pills button {
+  font: inherit; color: inherit; padding: 5px 7px; border-radius: 7px; border: 1px solid var(--border-strong); background: var(--surface);
+}
+.buddy-row input { width: 100%; font-weight: 600; }
+.buddy-pills { display: flex; flex-wrap: wrap; gap: 4px; }
+.buddy-pills button { font-weight: 600; border-radius: 20px; font-size: 11px; cursor: pointer; }
+.buddy-pills button:hover { border-color: var(--accent); }
+.buddy-pills [aria-pressed=true] { background: var(--accent); color: white; border-color: var(--accent); }
+.buddy-import-modal footer { justify-content: flex-end; }
+@media (max-width: 640px) {
+  .buddy-row { grid-template-columns: 40px minmax(0, 1fr) 30px; gap: 6px; }
+  .buddy-row .modal-close { grid-area: 1 / 3; }
+  .buddy-row :is(.buddy-pills, select) { grid-column: 1 / -1; }
+}
+
 /* World Clock map — pin and label sizes scale with the atlas. */
 .clock-map-modal { container-type: inline-size; font-variant-numeric: tabular-nums; }
 .clock-map-modal > form { overflow: auto; min-height: 0; }
@@ -2299,7 +2346,7 @@ body.pip-mode .ms-reply-list { max-height: none; }
   color: var(--accent); background: var(--accent-soft); border: 1px solid #efc7b7;
   font-size: 11.5px; font-weight: 700; border-radius: 99px; padding: 3px 9px;
 }
-.clock-map-modal button:not(.btn, .footer-link, .modal-close) {
+.map-segment button, .clock-map-modal button:not(.btn, .footer-link, .modal-close) {
   font: inherit; cursor: pointer; padding: 0; background: none; border: none; color: inherit;
 }
 .clock-map-modal .modal-close { font-size: 22px; }
@@ -2309,8 +2356,8 @@ body.pip-mode .ms-reply-list { max-height: none; }
   gap: 0; background: var(--bg); border: 1px solid var(--border); padding: 2px;
   color: var(--muted); border-radius: 8px; font-size: 12px; font-weight: 600;
 }
-.clock-map-modal .map-segment button[type] { padding: 5px 10px; border-radius: 6px; }
-.clock-map-modal .map-segment button[aria-pressed=true] {
+.settings-modal .map-segment button[type] { padding: 5px 10px; border-radius: 6px; }
+.settings-modal .map-segment button[aria-pressed=true] {
   color: var(--accent); background: var(--surface); box-shadow: 0 1px 3px #65461724, 0 0 0 1px #e8dbc9;
 }
 .map-panel { margin-inline: 16px; border: 1px solid var(--border); border-radius: 10px; background: var(--bg); }
@@ -2356,7 +2403,7 @@ body.pip-mode .ms-reply-list { max-height: none; }
 #clockSelection b { color: var(--accent); margin-right: 5px; }
 #clockSelection button:first-child { padding: 7px; flex: 1; }
 #clockSelection button:last-child { font-size: 17px; color: var(--muted); width: 24px; }
-#clockSelection button:enabled:hover, .clock-map-modal .map-segment button:hover { color: var(--accent); }
+#clockSelection button:enabled:hover, .settings-modal .map-segment button:hover { color: var(--accent); }
 .clock-map-modal footer { border-top: 1px solid var(--border); font-size: 12.5px; font-weight: 600; }
 .clock-map-modal .inline-check { margin: 0 auto 0 0; }
 .clock-map-modal .btn { min-width: 84px; }

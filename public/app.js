@@ -1,4 +1,4 @@
-import { verifyGeminiKey, translateChatImage, translateReplyText } from "./gemini.js";
+import { extractBuddyListFromImage, verifyGeminiKey, translateChatImage, translateReplyText } from "./gemini.js";
 
 // Calibrated for MapleStory Classic 16:9 & 4:3 UI Size = Ideal Ratio.
 const PRESETS = {
@@ -96,7 +96,7 @@ const LEGACY_CLOCK_IDS = {
 };
 const DEFAULT_CLOCK_IDS = ["us-west", "us-east", "eu-central", "sea-east", "kr-jp"];
 const MAX_CLOCK_ZONES = 10;
-const MAX_CLOCK_FRIENDS = 50;
+const MAX_CLOCK_FRIENDS = 100;
 
 const MAX_REPLY_HISTORY = 8;
 const MAX_PINNED_REPLIES = 6;
@@ -240,6 +240,7 @@ const el = {
   clockFormats: document.querySelectorAll("[data-clock-format]"),
   clockCount: document.getElementById("clockCount"),
   clockCustomizeBtn: document.getElementById("clockCustomizeBtn"),
+  buddyImportModal: document.getElementById("buddyImportModal"),
   clockCustomizeModal: document.getElementById("clockCustomizeModal"),
   clockMap: document.getElementById("clockMap"),
   clockSelection: document.getElementById("clockSelection"),
@@ -385,6 +386,26 @@ function suggestClockZone(lang, fallback) {
   const code = detected === "ZH-Pinyin" ? "ZH" : detected;
   if (code === "EN") return "us-west";
   return WORLD_CLOCK_ZONES.find((zone) => zone.langs.includes(code))?.id ?? fallback;
+}
+
+function suggestZoneFromBuddyGroup(group) {
+  const hints = {
+    "sea-east": "sg singapore my malaysia ph cn china tw taiwan hk sgt utc+8 sea-east",
+    "sea-west": "th vn id wib sea-west", "kr-jp": "kr korea kst jp japan jst",
+    "us-west": "usw west pt pst pdt la sf cali", "us-mountain": "mt mst mdt mountain",
+    "us-central": "ct cst cdt central", "us-east": "use east et est edt ny nyc",
+    "us-hawaii": "hi hawaii hst", "us-alaska": "ak alaska akt",
+    "eu-central": "eu cet cest de fr es nl pl it", uk: "uk gmt bst london",
+    au: "au aus syd aest aedt", br: "br brazil brt", mx: "mx mexico", il: "il israel",
+    "msk-tr": "tr ru msk sa", ir: "ir iran", utc: "utc server",
+  };
+  const tokens = group.toLowerCase().match(/sea-(?:west|east)\b|utc[+-]\d+|[\p{L}\d]+/gu) ?? [];
+  for (const token of tokens) {
+    for (const [id, aliases] of Object.entries(hints)) {
+      if (aliases.split(" ").includes(token)) return id;
+    }
+  }
+  return "";
 }
 
 function getPacificDateKey() {
@@ -1354,9 +1375,11 @@ function drawScreenshot(canvas, frame, messages) {
 
 function encodeScreenshot(frame) {
   const input = document.createElement("canvas");
-  const scale = Math.min(1, 1600 / frame.width, 1600 / frame.height);
-  input.width = Math.max(1, Math.round(frame.width * scale));
-  input.height = Math.max(1, Math.round(frame.height * scale));
+  const width = frame.videoWidth || frame.width;
+  const height = frame.videoHeight || frame.height;
+  const scale = Math.min(1, 1600 / width, 1600 / height);
+  input.width = Math.max(1, Math.round(width * scale));
+  input.height = Math.max(1, Math.round(height * scale));
   const ctx = input.getContext("2d");
   ctx.imageSmoothingQuality = "high";
   ctx.drawImage(frame, 0, 0, input.width, input.height);
@@ -3138,9 +3161,9 @@ function getFriendSprite(name, world) {
   const detail = document.createElement("div");
   inline.className = detail.className = "friend-sprite";
   inline.setAttribute("aria-hidden", "true");
-  const sprite = { inline, detail };
-  state.spriteCache.set(key, sprite);
   const image = new Image();
+  const sprite = { inline, detail, image };
+  state.spriteCache.set(key, sprite);
   image.referrerPolicy = "no-referrer";
   image.decoding = "async";
   image.alt = "";
@@ -3504,6 +3527,232 @@ function scheduleWorldClockTick() {
   }, Math.max(1000, msToNextMin));
 }
 
+function initBuddyImporter() {
+  const modal = el.buddyImportModal;
+  const scan = modal.querySelector("#buddyScan");
+  const upload = modal.querySelector("#buddyUpload");
+  const file = modal.querySelector("#buddyFile");
+  const status = modal.querySelector("#buddyStatus");
+  const discard = modal.querySelector("#buddyDiscard");
+  const confirmation = document.getElementById("buddyConfirmation");
+  const list = modal.querySelector("#buddyRows");
+  const template = modal.querySelector("#buddyRow").content.firstElementChild;
+  const bulk = modal.querySelector("#buddyBulk");
+  const apply = modal.querySelector("#buddyApply");
+  const save = modal.querySelector("#buddySave");
+  const rows = new Set();
+  let pendingFile, controller, confirmationTimer;
+
+  for (const zone of WORLD_CLOCK_ZONES) {
+    bulk.add(new Option(zone.label, zone.id));
+    template.querySelector("select").add(new Option(zone.label, zone.id));
+  }
+
+  function report(message, error = false) {
+    status.textContent = message;
+    status.classList.toggle("error", error);
+    discard.hidden = !pendingFile || !!controller;
+  }
+
+  function summarize() {
+    const ready = new Map();
+    let unassigned = 0, full = 0, invalid = 0;
+    let space = MAX_CLOCK_FRIENDS - state.clockFriends.length;
+    for (const { name, select, badge, group } of rows) {
+      const key = name.toLowerCase();
+      const saved = findClockFriend(name);
+      let warning = "";
+      if (!name || ready.has(key)) {
+        warning = name ? "Duplicate" : "Check IGN";
+        invalid++;
+      } else if (!select.value) {
+        unassigned++;
+      } else if (!saved && !space) {
+        warning = "Limit reached";
+        full++;
+      } else {
+        ready.set(key, { name, zoneId: select.value });
+        if (!saved) space--;
+      }
+      badge.textContent = warning || (saved ? "Saved" : group ? `Group: ${group}` : "");
+      badge.classList.toggle("error", !!warning);
+    }
+    modal.querySelector("#buddyBar").hidden = !rows.size;
+    modal.querySelector("#buddySummary").textContent = `${ready.size} ready to import · ${unassigned} unassigned`
+      + (invalid ? ` · ${invalid} skipped` : "") + (full ? ` · ${full} over limit (${MAX_CLOCK_FRIENDS})` : "");
+    apply.disabled = !unassigned;
+    save.disabled = !ready.size || !!controller;
+    save.textContent = `Import ${ready.size} friend${ready.size === 1 ? "" : "s"}`;
+    return [...ready.values()];
+  }
+
+  function preview(row) {
+    clearTimeout(row.timer);
+    const { name, avatar } = row;
+    avatar.textContent = Array.from(name)[0]?.toUpperCase() || "?";
+    row.canvas = null;
+    if (!name || !state.classicRankSprites || !rows.has(row) || !modal.open) return;
+    const { image } = getFriendSprite(name, state.classicRankWorld);
+    // Reuse the cached image without moving it out of a saved friend's clock.
+    const canvas = document.createElement("canvas");
+    function draw() {
+      if (!image.naturalWidth || row.canvas !== canvas || !rows.has(row)) return;
+      canvas.width = image.naturalWidth;
+      canvas.height = image.naturalHeight;
+      canvas.getContext("2d").drawImage(image, 0, 0);
+      avatar.replaceChildren(canvas);
+    }
+    row.canvas = canvas;
+    if (image.complete) draw();
+    else image.decode().then(draw, () => {}); // Keep the initial for unindexed characters.
+  }
+
+  function assign(row, id) {
+    row.select.value = id;
+    for (const pill of row.pills.children) pill.setAttribute("aria-pressed", pill.value === id);
+  }
+
+  function addRow({ name, group }) {
+    const node = template.cloneNode(true);
+    const input = node.querySelector("input");
+    const row = {
+      name, group, original: name.toLowerCase(), avatar: node.querySelector(".buddy-avatar"),
+      select: node.querySelector("select"), badge: node.querySelector("small"), pills: node.querySelector(".buddy-pills"),
+    };
+    input.value = name;
+    input.addEventListener("input", () => {
+      row.name = cleanFriendName(input.value);
+      const saved = findClockFriend(row.name);
+      if (saved) assign(row, saved.zoneId);
+      clearTimeout(row.timer);
+      row.timer = setTimeout(() => preview(row), 350);
+      summarize();
+    });
+    for (const chip of [...el.clockGrid.children].slice(0, 6)) {
+      const zone = WORLD_CLOCK_ZONES.find(z => z.id === chip.dataset.zoneId);
+      const pill = document.createElement("button");
+      pill.type = "button";
+      pill.value = zone.id;
+      pill.title = zone.label;
+      pill.textContent = zone.mapTag || chip.querySelector(".clock-chip-tag").textContent;
+      pill.addEventListener("click", () => {
+        assign(row, row.select.value === zone.id ? "" : zone.id);
+        summarize();
+      });
+      row.pills.append(pill);
+    }
+    row.select.addEventListener("change", () => { assign(row, row.select.value); summarize(); });
+    node.querySelector("button.modal-close").addEventListener("click", () => {
+      rows.delete(row);
+      node.remove();
+      summarize();
+    });
+    assign(row, findClockFriend(name)?.zoneId ?? suggestZoneFromBuddyGroup(group));
+    rows.add(row);
+    list.append(node);
+    preview(row);
+  }
+
+  function clearRows() {
+    rows.clear();
+    list.replaceChildren();
+    if (!controller) report(pendingFile ? "Image ready. Click Scan Buddy List." : "");
+    summarize();
+  }
+
+  async function scanPage() {
+    if (controller) return;
+    if (!pendingFile && !(state.stream && el.video.videoWidth > 0)) {
+      return report("Connect a game window, upload or paste an image first.", true);
+    }
+    controller = new AbortController();
+    const { signal } = controller;
+    scan.disabled = upload.disabled = save.disabled = true;
+    report("Scanning…");
+    let bitmap;
+    try {
+      if (pendingFile) bitmap = await createImageBitmap(pendingFile);
+      if (signal.aborted || !modal.open) return;
+      const result = await extractBuddyListFromImage({
+        apiKey: state.customApiKey, image: encodeScreenshot(bitmap || el.video),
+        signal: AbortSignal.any([signal, AbortSignal.timeout(20_000)]),
+      });
+      if (signal.aborted || !modal.open) return;
+      if (!result.ok) return report(result.error, true);
+      updateQuotaUI(recordDailyUsage("scan"));
+      pendingFile = null;
+      const seen = new Set([...rows].flatMap(row => [row.original, row.name.toLowerCase()]));
+      for (const buddy of result.buddies) {
+        if (!seen.has(buddy.name.toLowerCase())) addRow(buddy);
+      }
+      const count = result.buddies.length;
+      report(count ? `Found ${count} ${count === 1 ? "buddy" : "buddies"} (${rows.size} total)` : "No complete buddy rows found.");
+    } catch (error) {
+      if (!signal.aborted) report(error.name === "TimeoutError" ? "Scan timed out. Try again." : "Scan failed. Check the image and connection.", true);
+    } finally {
+      bitmap?.close();
+      if (!signal.aborted) {
+        controller = null;
+        discard.hidden = !pendingFile;
+        scan.disabled = upload.disabled = false;
+        summarize();
+      }
+    }
+  }
+
+  function stage(image) {
+    if (!image || !modal.open || controller) return;
+    pendingFile = image;
+    report("Image ready. Click Scan Buddy List.");
+  }
+  discard.addEventListener("click", () => { pendingFile = null; report(""); });
+  scan.addEventListener("click", scanPage);
+  upload.addEventListener("click", () => file.click());
+  file.addEventListener("change", () => { stage(file.files[0]); file.value = ""; });
+  document.addEventListener("paste", event => {
+    if (!modal.open) return;
+    const image = [...event.clipboardData.files].find(item => item.type.startsWith("image/"));
+    if (image) { event.preventDefault(); stage(image); }
+  });
+  modal.addEventListener("click", event => {
+    if (event.target === modal) modal.close();
+    if (event.target.matches("[data-clock-world]")) rows.forEach(preview);
+  });
+  apply.addEventListener("click", () => {
+    for (const row of rows) if (!row.select.value) assign(row, bulk.value);
+    summarize();
+  });
+  modal.querySelector("#buddyClear").addEventListener("click", clearRows);
+  modal.querySelector(".modal-close").addEventListener("click", () => modal.close());
+  modal.querySelector("#buddyCancel").addEventListener("click", () => modal.close());
+  modal.addEventListener("close", () => {
+    controller?.abort();
+    pendingFile = controller = null;
+    scan.disabled = upload.disabled = false;
+    clearRows();
+  });
+  modal.querySelector("form").addEventListener("submit", event => {
+    event.preventDefault();
+    if (save.disabled) return;
+    const friends = summarize();
+    const ids = new Set([...state.clockIds, ...friends.map(f => f.zoneId)]);
+    setClockIds([...ids].slice(0, MAX_CLOCK_ZONES));
+    saveClockFriends([...state.clockFriends, ...friends]);
+    modal.close();
+    const hidden = friends.filter(friend => !state.clockIds.includes(friend.zoneId)).length;
+    confirmation.textContent = `Imported ${friends.length} friend${friends.length === 1 ? "" : "s"} to World Clock.`
+      + (hidden ? ` ${hidden} saved in hidden zones. Use Customize to show them.` : "");
+    clearTimeout(confirmationTimer);
+    confirmationTimer = setTimeout(() => { confirmation.textContent = ""; }, 8000);
+  });
+  document.getElementById("clockImportBtn").addEventListener("click", () => {
+    hideFriendHover();
+    bulk.value = state.clockIds[0];
+    modal.querySelector("#buddyPrivacy").hidden = !state.classicRankSprites;
+    modal.showModal();
+  });
+}
+
 function initWorldClock() {
   if (!el.clockGrid) return;
   el.clockSpritesToggle.checked = state.classicRankSprites;
@@ -3563,7 +3812,7 @@ function initWorldClock() {
     if (event.target === el.clockCustomizeModal) el.clockCustomizeModal.close();
   });
   document.addEventListener("keydown", (event) => {
-    if (event.key === "Escape") hideFriendHover();
+    if (event.key === "Escape" && !el.buddyImportModal?.open) hideFriendHover();
   });
   el.clockResetBtn.addEventListener("click", () => setClockIds([...DEFAULT_CLOCK_IDS]));
   renderWorldClocks();
@@ -3597,6 +3846,7 @@ initQuickGuide();
 initChatThemes();
 initScreenshot();
 initWorldClock();
+initBuddyImporter();
 renderReplyHistory();
 if (el.myLangSelect) el.myLangSelect.value = state.myLang;
 if (state.myLang !== "EN") {

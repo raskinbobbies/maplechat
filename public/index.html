@@ -346,9 +346,11 @@
                 <button data-clock-format="12" class="clock-action-btn" type="button" aria-pressed="true">12h</button>
                 <button data-clock-format="24" class="clock-action-btn" type="button" aria-pressed="false">24h</button>
               </div>
+              <button id="clockImportBtn" class="clock-action-btn" type="button" title="Import buddies from MapleStory Buddy List" aria-haspopup="dialog" aria-controls="buddyImportModal">Import</button>
               <button id="clockCustomizeBtn" class="clock-action-btn" type="button" aria-haspopup="dialog" aria-controls="clockCustomizeModal">Customize</button>
             </div>
           </div>
+          <div id="buddyConfirmation" role="status"></div>
           <template id="clockCard">
             <div class="clock-chip">
               <div class="clock-chip-top">
@@ -452,10 +454,59 @@
                   <button type="button" data-clock-world="zenith">Zenith</button>
                 </div>
               </div>
-              <label class="inline-check" title="Loads saved friends' sprites once per session from classicrank.com">
+              <label class="inline-check" title="Loads saved and preview sprites once per session from classicrank.com">
                 <input type="checkbox" id="clockSpritesToggle" /> Show ClassicRank avatars
               </label>
               <button class="btn btn-primary">Done</button>
+            </footer>
+          </form>
+        </dialog>
+
+        <dialog class="settings-modal buddy-import-modal" id="buddyImportModal" aria-labelledby="buddyTitle">
+          <form>
+            <header class="modal-head">
+              <strong id="buddyTitle">Import Buddy List</strong>
+              <div class="map-segment" role="group" aria-label="ClassicRank world">
+                <button type="button" data-clock-world="windia">Windia</button>
+                <button type="button" data-clock-world="zenith">Zenith</button>
+              </div>
+              <button class="modal-close" type="button" aria-label="Close importer">×</button>
+            </header>
+            <div class="buddy-capture">
+              Open your Buddy List (R) anywhere on screen, then click Scan. Scroll down and scan again to add more pages.
+              <div class="map-row">
+                <button class="btn btn-primary btn-sm" id="buddyScan" type="button" autofocus>Scan Buddy List</button>
+                <button class="btn btn-ghost btn-sm" id="buddyUpload" type="button">Upload image</button>
+                <input id="buddyFile" type="file" accept="image/*" hidden />
+                <span>or paste with Ctrl+V</span>
+                <span id="buddyStatus" role="status"></span>
+                <button id="buddyDiscard" type="button" class="footer-link" hidden>Discard image</button>
+              </div>
+              <span class="hint">Scan sends the entire image to Gemini. <span id="buddyPrivacy">Previews send names and world to ClassicRank.</span></span>
+            </div>
+            <div id="buddyBar" class="map-row" hidden>
+              <strong id="buddySummary" role="status"></strong>
+              <label for="buddyBulk">Assign unassigned to:</label>
+              <select id="buddyBulk"></select>
+              <button id="buddyApply" type="button" class="btn btn-ghost btn-sm">Apply</button>
+              <button id="buddyClear" type="button" class="footer-link">Clear list</button>
+            </div>
+            <div id="buddyRows"></div>
+            <template id="buddyRow">
+              <div class="buddy-row">
+                <span class="buddy-avatar" aria-hidden="true"></span>
+                <div>
+                  <input type="text" maxlength="32" aria-label="IGN" autocomplete="off" spellcheck="false" />
+                  <small></small>
+                </div>
+                <div class="buddy-pills"></div>
+                <select aria-label="Time zone"><option value="" title="Leave unassigned">More…</option></select>
+                <button class="modal-close" type="button" aria-label="Remove buddy">×</button>
+              </div>
+            </template>
+            <footer class="map-row">
+              <button id="buddyCancel" class="btn btn-ghost" type="button">Cancel</button>
+              <button id="buddySave" class="btn btn-primary" type="submit" disabled>Import 0 friends</button>
             </footer>
           </form>
         </dialog>
@@ -696,7 +747,7 @@
           <div class="guide-footnotes">
             <span><strong>Reply:</strong> Type in your language in the reply bar and press Enter for ASCII Pinyin, unaccented Vietnamese, Hangul, or other languages. Click any line to reply in that language.</span>
             <span><strong>World Clock &amp; Friends:</strong> Compare <strong>Your Time</strong> with other regions in 12h or 24h format. Use <strong>Customize</strong> to pick up to 10 of 18 zones on the world map. Click <strong>+</strong> on a zone or <strong>+ Friend</strong> beside a chat sender to save their IGN locally by time zone. A green dot marks friends seen in chat. Click a saved name to open their ClassicRank profile (Windia or Zenith).</span>
-            <span>By default, MapleChat loads each friend's sprite once per session from classicrank.com using their saved IGN and the selected world. Hover or focus to see a larger view. MapleChat makes no avatar requests if you have no saved friends or turn off <strong>Show ClassicRank avatars</strong> in World Clock → <strong>Customize</strong>.</span>
+            <span>By default, MapleChat loads saved and preview sprites once per session from classicrank.com using each IGN and the selected world. Hover or focus to see a larger view. MapleChat makes no avatar requests if you turn off <strong>Show ClassicRank avatars</strong> in World Clock → <strong>Customize</strong>.</span>
             <span><strong>Quota:</strong> Requires a free Google Gemini API key (30s setup in <strong>Settings</strong>, ~500 free scans/day). Previewing your chat box uses 0 API calls.</span>
           </div>
         </details>
@@ -732,10 +783,10 @@
 
             <h2>Privacy and data handling</h2>
             <ul>
-              <li><strong>World Clock</strong> saves friend names and time zones in your browser's <code>localStorage</code>. By default, it sends each saved IGN and the selected world to classicrank.com once per session to load that friend's sprite. There are no avatar requests if you have no saved friends or turn off <strong>Show ClassicRank avatars</strong> in World Clock → <strong>Customize</strong>. Clicking a friend still opens their ClassicRank profile in a new tab.</li>
+              <li><strong>World Clock</strong> saves friend names and time zones in your browser's <code>localStorage</code>. By default, it sends each saved or previewed IGN and the selected world to classicrank.com once per session to load that friend's sprite. There are no avatar requests if you turn off <strong>Show ClassicRank avatars</strong> in World Clock → <strong>Customize</strong>. Clicking a friend still opens their ClassicRank profile in a new tab.</li>
               <li><strong>100% browser-only, no backend server:</strong> Screen capture, cropping, change detection, and live preview all run locally in your browser. Raw video is never recorded or streamed to any server.</li>
               <li><strong>Direct to Google Gemini:</strong> Previewing your chat box is 100% local (0 requests). Chat scans run only when you click the preview or Scan Chat, or when Auto is on (which scans once and then watches for new player chat), sending the cropped chat-box image (WebP/JPEG) and recent chat lines directly from your browser over HTTPS to Google's Gemini API. Independently, clicking Translate in the reply bar sends your reply text and recent chat context directly to Google's Gemini API.</li>
-              <li><strong>Full-screen screenshots</strong> stay local unless you click <strong>Translate full screen</strong>, which sends a compressed copy of the entire image directly to Google Gemini.</li>
+              <li><strong>Full-screen screenshots</strong> stay local until you click <strong>Translate full screen</strong> or <strong>Scan Buddy List</strong>. Each sends a compressed copy of the entire image directly to Google Gemini.</li>
               <li><strong>No server, storage, or tracking:</strong> MapleChat is a static website with no backend proxy, no database, no chat logs, no analytics, and no tracking cookies. Your API key and chat screenshots never touch any server of ours.</li>
               <li><strong>API keys and local storage:</strong> Your crop box, language preferences, last 8 translated replies, and personal Gemini API key stay strictly in your browser's <code>localStorage</code> and are sent only in the <code>x-goog-api-key</code> header directly to <code>generativelanguage.googleapis.com</code>.</li>
               <li><strong>Google Gemini terms:</strong> Google's free-tier Gemini API may use submitted prompts and images to improve Google products and allow human reviewers to inspect them (paid API tiers do not train on your data). Avoid scanning private or sensitive chat, and check <a href="https://ai.google.dev/gemini-api/terms" target="_blank" rel="noopener noreferrer">Google's Gemini API Terms</a> for age and regional rules.</li>
