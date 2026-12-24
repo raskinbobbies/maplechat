@@ -2311,6 +2311,7 @@ body.pip-mode .ms-reply-list { max-height: none; }
   display: grid; grid-template-columns: 40px minmax(120px, 1fr) minmax(180px, 2fr) 128px 30px;
   align-items: center; gap: 10px; border-top: 1px solid var(--border); padding: 8px 12px 8px 16px;
 }
+.buddy-row > div { min-width: 0; }
 .buddy-avatar {
   display: grid; place-items: center; width: 40px; height: 40px; background: var(--bg);
   border-radius: 8px; font-weight: 700; color: var(--muted);

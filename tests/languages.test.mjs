@@ -1078,10 +1078,15 @@ test("Buddy group suggestions match region tokens without guessing generic group
   for (const [group, zone] of Object.entries({
     sg: "sea-east", "UTC+8": "sea-east", "sea-west": "sea-west", kr: "kr-jp", JP: "kr-jp",
     usw: "us-west", est: "us-east", "EU Guild": "eu-central", au: "au", uk: "uk", utc: "utc",
+    "USWest Guild": "us-west", USEast: "us-east", AKST: "us-alaska", AKDT: "us-alaska",
+    " PT ": "us-west", MY: "sea-east", "My SG Guild": "sea-east",
     hst: "us-hawaii", ak: "us-alaska", cst: "us-central", mountain: "us-mountain", brazil: "br",
     mx: "mx", il: "il", msk: "msk-tr", iran: "ir",
   })) assert.equal(suggest(group), zone, group);
-  for (const group of ["Default Group", "LPQ", "Friends", "Guild", "Boss", "Besties", ""]) assert.equal(suggest(group), "");
+  for (const group of [
+    "Default Group", "LPQ", "Friends", "Guild", "Boss", "Besties", "", "My Friends", "My Guild",
+    "Boss PT", "LPQ PT", "Use Mules", "Amigos de LPQ", "Hi Friends", "Do It", "Guild ID", "La Guild", "ES Guild", "ET Friends",
+  ]) assert.equal(suggest(group), "", group);
 });
 
 test("Chat suggests the first matching clock zone or the first visible clock", () => {

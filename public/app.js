@@ -392,15 +392,19 @@ function suggestZoneFromBuddyGroup(group) {
   const hints = {
     "sea-east": "sg singapore my malaysia ph cn china tw taiwan hk sgt utc+8 sea-east",
     "sea-west": "th vn id wib sea-west", "kr-jp": "kr korea kst jp japan jst",
-    "us-west": "usw west pt pst pdt la sf cali", "us-mountain": "mt mst mdt mountain",
-    "us-central": "ct cst cdt central", "us-east": "use east et est edt ny nyc",
-    "us-hawaii": "hi hawaii hst", "us-alaska": "ak alaska akt",
+    "us-west": "usw uswest west pt pst pdt la sf cali", "us-mountain": "mt mst mdt mountain",
+    "us-central": "ct cst cdt central", "us-east": "use useast east et est edt ny nyc",
+    "us-hawaii": "hi hawaii hst", "us-alaska": "ak alaska akt akst akdt",
     "eu-central": "eu cet cest de fr es nl pl it", uk: "uk gmt bst london",
     au: "au aus syd aest aedt", br: "br brazil brt", mx: "mx mexico", il: "il israel",
     "msk-tr": "tr ru msk sa", ir: "ir iran", utc: "utc server",
   };
-  const tokens = group.toLowerCase().match(/sea-(?:west|east)\b|utc[+-]\d+|[\p{L}\d]+/gu) ?? [];
+  // Short codes like MY and PT also occur in ordinary names like "My Guild" and "LPQ PT".
+  const exactOnly = ["my", "pt", "use", "hi", "it", "id", "de", "la", "es", "et"];
+  const label = group.trim().toLowerCase();
+  const tokens = label.match(/sea-(?:west|east)\b|utc[+-]\d+|[\p{L}\d]+/gu) ?? [];
   for (const token of tokens) {
+    if (token !== label && exactOnly.includes(token)) continue;
     for (const [id, aliases] of Object.entries(hints)) {
       if (aliases.split(" ").includes(token)) return id;
     }
@@ -3554,15 +3558,28 @@ function initBuddyImporter() {
     discard.hidden = !pendingFile || !!controller;
   }
 
+  // Prefer an assigned row over an earlier unassigned duplicate after IGN edits.
+  function uniqueRows() {
+    const byName = new Map();
+    for (const row of rows) {
+      if (!row.name) continue;
+      const key = row.name.toLowerCase();
+      const prior = byName.get(key);
+      if (!prior || (!prior.select.value && row.select.value)) byName.set(key, row);
+    }
+    return byName;
+  }
+
   function summarize() {
-    const ready = new Map();
+    const byName = uniqueRows();
+    const ready = [];
     let unassigned = 0, full = 0, invalid = 0;
     let space = MAX_CLOCK_FRIENDS - state.clockFriends.length;
-    for (const { name, select, badge, group } of rows) {
-      const key = name.toLowerCase();
+    for (const row of rows) {
+      const { name, select, badge, group } = row;
       const saved = findClockFriend(name);
       let warning = "";
-      if (!name || ready.has(key)) {
+      if (byName.get(name.toLowerCase()) !== row) {
         warning = name ? "Duplicate" : "Check IGN";
         invalid++;
       } else if (!select.value) {
@@ -3571,19 +3588,19 @@ function initBuddyImporter() {
         warning = "Limit reached";
         full++;
       } else {
-        ready.set(key, { name, zoneId: select.value });
+        ready.push({ name, zoneId: select.value });
         if (!saved) space--;
       }
       badge.textContent = warning || (saved ? "Saved" : group ? `Group: ${group}` : "");
       badge.classList.toggle("error", !!warning);
     }
     modal.querySelector("#buddyBar").hidden = !rows.size;
-    modal.querySelector("#buddySummary").textContent = `${ready.size} ready to import · ${unassigned} unassigned`
+    modal.querySelector("#buddySummary").textContent = `${ready.length} ready to import · ${unassigned} unassigned`
       + (invalid ? ` · ${invalid} skipped` : "") + (full ? ` · ${full} over limit (${MAX_CLOCK_FRIENDS})` : "");
     apply.disabled = !unassigned;
-    save.disabled = !ready.size || !!controller;
-    save.textContent = `Import ${ready.size} friend${ready.size === 1 ? "" : "s"}`;
-    return [...ready.values()];
+    save.disabled = !ready.length || !!controller;
+    save.textContent = `Import ${ready.length} friend${ready.length === 1 ? "" : "s"}`;
+    return ready;
   }
 
   function preview(row) {
@@ -3620,10 +3637,15 @@ function initBuddyImporter() {
       select: node.querySelector("select"), badge: node.querySelector("small"), pills: node.querySelector(".buddy-pills"),
     };
     input.value = name;
+    input.addEventListener("keydown", event => {
+      if (event.key !== "Enter" || event.isComposing) return;
+      event.preventDefault();
+      row.select.focus();
+    });
     input.addEventListener("input", () => {
       row.name = cleanFriendName(input.value);
       const saved = findClockFriend(row.name);
-      if (saved) assign(row, saved.zoneId);
+      if (saved && !row.select.value) assign(row, saved.zoneId);
       clearTimeout(row.timer);
       row.timer = setTimeout(() => preview(row), 350);
       summarize();
@@ -3711,7 +3733,9 @@ function initBuddyImporter() {
   file.addEventListener("change", () => { stage(file.files[0]); file.value = ""; });
   document.addEventListener("paste", event => {
     if (!modal.open) return;
-    const image = [...event.clipboardData.files].find(item => item.type.startsWith("image/"));
+    const data = event.clipboardData;
+    const image = [...(data?.files ?? [])].find(file => file.type.startsWith("image/"))
+      ?? [...(data?.items ?? [])].find(item => item.kind === "file" && item.type.startsWith("image/"))?.getAsFile();
     if (image) { event.preventDefault(); stage(image); }
   });
   modal.addEventListener("click", event => {
@@ -3719,7 +3743,7 @@ function initBuddyImporter() {
     if (event.target.matches("[data-clock-world]")) rows.forEach(preview);
   });
   apply.addEventListener("click", () => {
-    for (const row of rows) if (!row.select.value) assign(row, bulk.value);
+    for (const row of uniqueRows().values()) if (!row.select.value) assign(row, bulk.value);
     summarize();
   });
   modal.querySelector("#buddyClear").addEventListener("click", clearRows);
