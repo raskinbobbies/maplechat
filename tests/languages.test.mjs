@@ -442,18 +442,69 @@ test("Buddy List scans request only complete online and offline NAME rows with t
     assert.deepEqual(config.responseSchema.properties.buddies.items, {
       type: "OBJECT", required: ["n", "g"], properties: { n: { type: "STRING" }, g: { type: "STRING" } },
     });
-    return makeMockGeminiFetch({ buddies: [
+    assert.deepEqual(config.responseSchema.required, ["listType", "title", "buddies"]);
+    assert.deepEqual(config.responseSchema.properties.listType.enum, ["buddy", "guild", "unknown"]);
+    return makeMockGeminiFetch({ listType: "buddy", title: "", buddies: [
       { n: "  BabyMilo ", g: "[-] sg (3/12)" }, { n: "Ael\u0000le", g: " sg " },
       { n: "babymilo", g: "kr" }, { n: "Leaf" }, { n: " " }, { n: ".." }, null,
     ] })();
   });
-  assert.deepEqual(await extractBuddyListFromImage(args), { ok: true, buddies: [
+  assert.deepEqual(await extractBuddyListFromImage(args), { ok: true, listType: "buddy", title: "", buddies: [
     { name: "BabyMilo", group: "sg" }, { name: "Aelle", group: "sg" }, { name: "Leaf", group: "" },
   ] });
   globalThis.fetch.mock.mockImplementation(makeMockGeminiFetch({
     buddies: Array.from({ length: 101 }, (_, i) => ({ n: `Buddy${i}`, g: "" })),
   }));
   assert.equal((await extractBuddyListFromImage(args)).buddies.length, 100);
+});
+
+test("Guild scans separate the title from complete NAME rows and ignore ranks and clipped rows", async t => {
+  const args = { apiKey: "test", image: "AAAA" };
+  t.mock.method(globalThis, "fetch", async (_, options) => {
+    const prompt = JSON.parse(options.body).system_instruction.parts[0].text;
+    for (const phrase of ["Buddy tab", "Guild tab", "NAME | JOB | LV | RANK", "MANAGE", "half-cut row",
+      "Never treat guild name", "guild notice", "Gamba", "Unhinged", "Dreamer", "Cleric", "TRANSFER"]) {
+      assert.ok(prompt.includes(phrase), phrase);
+    }
+    return makeMockGeminiFetch({ listType: "guild", title: " Delulu ", buddies: [
+      { n: "Cipro", g: "Gamba" }, { n: "cipro", g: "" }, { n: "RANK" },
+      { n: "Aimie", g: "Unhinged" }, { n: "Clipped…" }, { n: "delulu" },
+    ] })();
+  });
+  assert.deepEqual(await extractBuddyListFromImage(args), {
+    ok: true, listType: "guild", title: "Delulu",
+    buddies: [{ name: "Cipro", group: "" }, { name: "Aimie", group: "" }],
+  });
+  globalThis.fetch.mock.mockImplementation(makeMockGeminiFetch({
+    listType: "unknown", title: "Party", buddies: [{ n: "Leaf" }],
+  }));
+  assert.deepEqual(await extractBuddyListFromImage(args), { ok: true, listType: "unknown", title: "", buddies: [] });
+});
+
+test("Scroll recording waits for meaningful change, settling and cooldown, and limits repeat scans", () => {
+  const { step, stop } = runInNewContext(
+    APP_JS.match(/function frameDiff[\s\S]*?(?=function initBuddyImporter)/)[0]
+      + "({ step: decideAutoScrollStep, stop: recordingStopReason })",
+  );
+  const first = new Uint8Array(160 * 90);
+  const next = first.slice();
+  next.fill(100, 0, 40);
+  const session = { scanned: first, previous: first, lastMotion: 0, lastScan: 0 };
+  assert.equal(step({}, first, 0), "scan");
+  assert.equal(step(session, first, 5000), "wait");
+  assert.equal(step(session, first.slice().fill(5), 5000), "wait");
+  assert.equal(step(session, first.slice().fill(100, 0, 10), 5000), "wait");
+  assert.equal(step(session, next, 450), "moving");
+  session.previous = next;
+  session.lastMotion = 450;
+  assert.equal(step(session, next, 1799), "wait");
+  assert.equal(step(session, next, 1800), "scan");
+  session.lastMotion = 2000;
+  assert.equal(step(session, next, 2699), "wait");
+  assert.equal(step(session, next, 2700), "scan");
+  assert.equal(stop({ pages: 14, empty: 2 }), "");
+  assert.match(stop({ pages: 15, empty: 0 }), /limit/);
+  assert.match(stop({ pages: 5, empty: 3 }), /No new/);
 });
 
 test("Buddy List scans reject invalid inputs and report key and quota errors", async t => {
@@ -827,7 +878,7 @@ function clockFixture(savedIds = [], clock24h = true) {
     APP_JS.match(/function normalizeDetectedLang[\s\S]*?\n\}/)[0],
     APP_JS.match(/const CLOCK_TAGS = [\s\S]*?function clockDayDiff[\s\S]*?\n\}/)[0],
     `({ WORLD_CLOCK_ZONES, DEFAULT_CLOCK_IDS, loadClockIds, getZoneClockParts, clockDayDiff,
-        MAX_CLOCK_FRIENDS, normalizeClockFriends, loadClockFriends, buildClassicRankProfileUrl,
+        CLOCK_ZONE_VISIBLE_FRIENDS, MAX_CLOCK_FRIENDS, normalizeClockFriends, loadClockFriends, buildClassicRankProfileUrl,
         buildClassicRankAvatarUrl, suggestClockZone, suggestZoneFromBuddyGroup })`,
   ].join("\n");
   let stored = typeof savedIds === "string" ? savedIds : JSON.stringify(savedIds);
@@ -949,7 +1000,7 @@ test("World Clock friends migrate, clean IGNs and move duplicates with the lates
 
 test("World Clock friends limit name length and allow moves even at capacity", () => {
   const { MAX_CLOCK_FRIENDS, normalizeClockFriends } = clockFixture();
-  assert.equal(MAX_CLOCK_FRIENDS, 100);
+  assert.equal(MAX_CLOCK_FRIENDS, 500);
   const items = Array.from({ length: MAX_CLOCK_FRIENDS + 1 }, (_, i) => ({ name: `IGN${i}`, zoneId: "br" }));
   items.push({ name: "ign0", zoneId: "mx" });
   const saved = normalizeClockFriends(items);
@@ -977,7 +1028,7 @@ test("ClassicRank avatars default to on and respect saved preferences", () => {
   }
 });
 
-test("World Clock skips disabled avatars and reuses each sprite across ticks and edits", () => {
+test("World Clock skips disabled avatars and reuses sprites across ticks, edits and eight-friend collapse", () => {
   const images = [];
   const draws = [];
   const requests = [];
@@ -990,7 +1041,8 @@ test("World Clock skips disabled avatars and reuses each sprite across ticks and
     return {
       dataset: {}, children: [],
       classList: { add() {}, toggle() {} },
-      setAttribute() {}, addEventListener() {},
+      setAttribute() {}, addEventListener(type, handler) { this[type] = handler; },
+      focus() { this.focused = true; },
       append(...nodes) { this.children.push(...nodes); },
       replaceChildren(...nodes) { this.children = nodes; },
       cloneNode() { return { ...this }; },
@@ -998,13 +1050,13 @@ test("World Clock skips disabled avatars and reuses each sprite across ticks and
     };
   }
   const add = element();
-  let tile;
+  const tiles = [];
   const strip = {
-    querySelector: () => add,
-    querySelectorAll: () => tile ? [tile] : [],
+    querySelector: selector => selector === ".clock-friend-add" ? add : tiles.at(-1),
+    querySelectorAll: () => tiles.slice(),
     insertBefore(node) {
-      tile = node;
-      node.remove = () => { tile = null; };
+      tiles.push(node);
+      node.remove = () => tiles.splice(tiles.indexOf(node), 1);
     },
   };
   const row = {
@@ -1014,7 +1066,7 @@ test("World Clock skips disabled avatars and reuses each sprite across ticks and
   const clockGrid = { children: [row], dataset: {}, querySelector: () => row, querySelectorAll: () => [] };
   const state = {
     classicRankSprites: true, classicRankWorld: "windia", spriteCache: new Map(),
-    clockIds: ["utc"], clockFriends: [],
+    clockIds: ["utc"], clockFriends: [], expandedClockZones: new Set(),
   };
   const { renderClockFriends: render, renderWorldClocks: tick } = runInNewContext(
     APP_JS.match(/function refreshSeenFriends[\s\S]*?(?=function renderClockPicker)/)[0] +
@@ -1032,11 +1084,11 @@ test("World Clock skips disabled avatars and reuses each sprite across ticks and
   tick();
   assert.equal(images.length, 0);
   assert.deepEqual(requests, []);
-  assert.equal(tile.children[0].href, "https://classicrank.com/user/windia/Maple");
+  assert.equal(tiles[0].children[0].href, "https://classicrank.com/user/windia/Maple");
 
   state.classicRankSprites = true;
   render();
-  const stage = tile.children[0].children[0];
+  const stage = tiles[0].children[0].children[0];
   render(); // Still loading.
   assert.equal(images[0].referrerPolicy, "no-referrer");
   assert.equal(images[0].decoding, "async");
@@ -1045,25 +1097,44 @@ test("World Clock skips disabled avatars and reuses each sprite across ticks and
   const canvas = state.spriteCache.get("windia:maple").detail.children[0];
   assert.deepEqual([canvas.width, canvas.height], [144, 192]);
   assert.deepEqual(draws, [[images[0], 0, 0]]);
-  const mounted = tile;
+  const mounted = tiles[0];
   tick();
   tick();
-  assert.equal(tile, mounted);
-  assert.equal(tile.children[0].children[0], stage);
+  assert.equal(tiles[0], mounted);
+  assert.equal(tiles[0].children[0].children[0], stage);
   assert.equal(stage.children[0], images[0]);
   state.classicRankWorld = "zenith";
   render();
   images[1].onerror();
   render();
-  assert.equal(tile.children[0].children[0].children[0].textContent, "M");
+  assert.equal(tiles[0].children[0].children[0].children[0].textContent, "M");
   state.classicRankWorld = "windia";
   state.clockFriends[0].name = "MAPLE";
   render();
-  assert.equal(tile.children[0].children[0], stage);
+  assert.equal(tiles[0].children[0].children[0], stage);
   assert.deepEqual(requests, [
     "https://classicrank.com/api/avatar/windia/Maple",
     "https://classicrank.com/api/avatar/zenith/Maple",
   ]);
+
+  state.clockFriends = Array.from({ length: 8 }, (_, i) => ({ name: `Leaf${i}`, zoneId: "utc" }));
+  render();
+  assert.equal(tiles.length, 8);
+  assert.ok(tiles.every(tile => tile.className === "clock-friend"));
+  state.clockFriends.push({ name: "Oak", zoneId: "utc" }, { name: "Ash", zoneId: "utc" });
+  render();
+  assert.equal(tiles.length, 9);
+  assert.equal(tiles[8].className, "clock-friend-more");
+  assert.equal(tiles[8].textContent, "+2 more");
+  assert.equal(requests.length, 10);
+  tiles[8].click();
+  assert.equal(tiles.length, 11);
+  assert.equal(tiles[10].textContent, "Show less");
+  assert.ok(tiles[10].focused);
+  tiles[10].click();
+  assert.equal(tiles.length, 9);
+  assert.ok(tiles[8].focused);
+  assert.equal(requests.length, 12);
 });
 
 test("ClassicRank avatars encode one character segment and restrict the world", () => {

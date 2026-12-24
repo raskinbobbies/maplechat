@@ -96,7 +96,8 @@ const LEGACY_CLOCK_IDS = {
 };
 const DEFAULT_CLOCK_IDS = ["us-west", "us-east", "eu-central", "sea-east", "kr-jp"];
 const MAX_CLOCK_ZONES = 10;
-const MAX_CLOCK_FRIENDS = 100;
+const CLOCK_ZONE_VISIBLE_FRIENDS = 8;
+const MAX_CLOCK_FRIENDS = 500;
 
 const MAX_REPLY_HISTORY = 8;
 const MAX_PINNED_REPLIES = 6;
@@ -155,6 +156,7 @@ const state = {
   replyHistory: loadReplyHistory(),
   clockIds: loadClockIds(),
   clockFriends: loadClockFriends(),
+  expandedClockZones: new Set(),
   classicRankWorld: normalizeClassicRankWorld(safeStorageGet(STORAGE_KEYS.classicRankWorld)),
   classicRankSprites: safeStorageGet(STORAGE_KEYS.classicRankSprites, "1") !== "0",
   spriteCache: new Map(),
@@ -976,6 +978,7 @@ function stopCapture() {
   }
   state.streamOwnerWin = null;
   el.video.srcObject = null;
+  syncBuddyCapture();
   clearLivePreview();
   updateControlsUI();
 }
@@ -3271,16 +3274,20 @@ function bindFriendHover(link, name, worldLabel) {
   link.addEventListener("focusout", leave);
 }
 
-function renderClockFriends() {
+function renderClockFriends(onlyRow) {
   hideFriendHover();
   const world = state.classicRankWorld;
   const worldLabel = world === "zenith" ? "Zenith" : "Windia";
-  for (const row of el.clockGrid.children) {
+  for (const row of onlyRow ? [onlyRow] : el.clockGrid.children) {
+    const { zoneId } = row.dataset;
     const strip = row.querySelector(".clock-friends");
     const add = strip.querySelector(".clock-friend-add");
-    for (const pill of strip.querySelectorAll(".clock-friend")) pill.remove();
-    for (const friend of state.clockFriends) {
-      if (friend.zoneId !== row.dataset.zoneId) continue;
+    for (const pill of strip.querySelectorAll(".clock-friend, .clock-friend-more")) pill.remove();
+    const friends = state.clockFriends.filter(friend => friend.zoneId === zoneId);
+    const extra = friends.length - CLOCK_ZONE_VISIBLE_FRIENDS;
+    const expanded = state.expandedClockZones.has(zoneId);
+    if (extra <= 0) state.expandedClockZones.delete(zoneId);
+    for (const friend of expanded ? friends : friends.slice(0, CLOCK_ZONE_VISIBLE_FRIENDS)) {
       const pill = document.createElement("span");
       pill.className = "clock-friend";
       const link = document.createElement("a");
@@ -3315,6 +3322,20 @@ function renderClockFriends() {
       });
       pill.append(link, remove);
       strip.insertBefore(pill, add);
+    }
+    if (extra > 0) {
+      const more = document.createElement("button");
+      more.type = "button";
+      more.className = "clock-friend-more";
+      more.setAttribute("aria-expanded", String(expanded));
+      more.textContent = expanded ? "Show less" : `+${extra} more`;
+      more.addEventListener("click", () => {
+        if (expanded) state.expandedClockZones.delete(zoneId);
+        else state.expandedClockZones.add(zoneId);
+        renderClockFriends(row);
+        strip.querySelector(".clock-friend-more").focus();
+      });
+      strip.insertBefore(more, add);
     }
   }
   refreshSeenFriends();
@@ -3531,9 +3552,35 @@ function scheduleWorldClockTick() {
   }, Math.max(1000, msToNextMin));
 }
 
+function frameDiff(a, b) {
+  // Count changed pixels so a small list can stand out on a large desktop.
+  let changed = 0;
+  for (let i = 0; i < a.length; i++) {
+    if (Math.abs(a[i] - b[i]) > 6) changed++;
+  }
+  return changed / a.length;
+}
+
+function recordingStopReason({ pages, empty }) {
+  if (pages >= 15) return "Page limit reached";
+  if (empty >= 3) return "No new names on three pages";
+  return "";
+}
+
+function decideAutoScrollStep({ scanned, previous, lastMotion, lastScan }, frame, now) {
+  if (!scanned) return "scan";
+  const change = frameDiff(frame, scanned);
+  // At 160×90, even a page of similar names can change just 40 pixels.
+  const motionThreshold = Math.min(0.01, Math.max(0.001, change * 0.2));
+  if (frameDiff(frame, previous) > motionThreshold) return "moving";
+  if (change >= 0.002 && now - lastMotion >= 700 && now - lastScan >= 1800) return "scan";
+  return "wait";
+}
+
 function initBuddyImporter() {
   const modal = el.buddyImportModal;
-  const scan = modal.querySelector("#buddyScan");
+  const scan = modal.querySelector("#buddyScanBtn");
+  const record = modal.querySelector("#buddyRecordBtn");
   const upload = modal.querySelector("#buddyUpload");
   const file = modal.querySelector("#buddyFile");
   const status = modal.querySelector("#buddyStatus");
@@ -3545,7 +3592,11 @@ function initBuddyImporter() {
   const apply = modal.querySelector("#buddyApply");
   const save = modal.querySelector("#buddySave");
   const rows = new Set();
-  let pendingFile, controller, confirmationTimer;
+  let pendingFile, controller, confirmationTimer, recording;
+  const sample = document.createElement("canvas");
+  sample.width = 160;
+  sample.height = 90;
+  const context = sample.getContext("2d", { willReadFrequently: true });
 
   for (const zone of WORLD_CLOCK_ZONES) {
     bulk.add(new Option(zone.label, zone.id));
@@ -3576,7 +3627,7 @@ function initBuddyImporter() {
     let unassigned = 0, full = 0, invalid = 0;
     let space = MAX_CLOCK_FRIENDS - state.clockFriends.length;
     for (const row of rows) {
-      const { name, select, badge, group } = row;
+      const { name, select, badge, source } = row;
       const saved = findClockFriend(name);
       let warning = "";
       if (byName.get(name.toLowerCase()) !== row) {
@@ -3591,14 +3642,14 @@ function initBuddyImporter() {
         ready.push({ name, zoneId: select.value });
         if (!saved) space--;
       }
-      badge.textContent = warning || (saved ? "Saved" : group ? `Group: ${group}` : "");
+      badge.textContent = warning || [saved && "Saved", source].filter(Boolean).join(" · ");
       badge.classList.toggle("error", !!warning);
     }
     modal.querySelector("#buddyBar").hidden = !rows.size;
     modal.querySelector("#buddySummary").textContent = `${ready.length} ready to import · ${unassigned} unassigned`
       + (invalid ? ` · ${invalid} skipped` : "") + (full ? ` · ${full} over limit (${MAX_CLOCK_FRIENDS})` : "");
     apply.disabled = !unassigned;
-    save.disabled = !ready.length || !!controller;
+    save.disabled = !ready.length || (!!controller && !recording);
     save.textContent = `Import ${ready.length} friend${ready.length === 1 ? "" : "s"}`;
     return ready;
   }
@@ -3629,11 +3680,12 @@ function initBuddyImporter() {
     for (const pill of row.pills.children) pill.setAttribute("aria-pressed", pill.value === id);
   }
 
-  function addRow({ name, group }) {
+  function addRow({ name, group }, guild) {
     const node = template.cloneNode(true);
     const input = node.querySelector("input");
     const row = {
-      name, group, original: name.toLowerCase(), avatar: node.querySelector(".buddy-avatar"),
+      name, original: name.toLowerCase(), avatar: node.querySelector(".buddy-avatar"),
+      source: guild || (group ? `Group: ${group}` : ""),
       select: node.querySelector("select"), badge: node.querySelector("small"), pills: node.querySelector(".buddy-pills"),
     };
     input.value = name;
@@ -3676,10 +3728,63 @@ function initBuddyImporter() {
   }
 
   function clearRows() {
+    stopRecording();
     rows.clear();
     list.replaceChildren();
-    if (!controller) report(pendingFile ? "Image ready. Click Scan Buddy List." : "");
+    if (!controller) report(pendingFile ? "Image ready. Click Scan once." : "");
     summarize();
+  }
+
+  function syncControls() {
+    record.hidden = !(state.stream && el.video.videoWidth > 0);
+    record.disabled = !!controller && !recording;
+    record.setAttribute("aria-pressed", String(!!recording));
+    record.textContent = recording ? "Stop recording" : "Record while scrolling";
+    scan.disabled = !!controller || !!recording;
+    scan.setAttribute("aria-busy", String(!!controller && !recording));
+    upload.disabled = !!controller && !recording;
+    discard.hidden = !pendingFile || !!controller;
+  }
+
+  function stopRecording(message = "Recording stopped") {
+    if (!recording) return;
+    clearInterval(recording.timer);
+    recording = null;
+    controller?.abort();
+    controller = null;
+    syncControls();
+    if (modal.open) summarize();
+    report(`${message} · ${uniqueRows().size} unique`);
+  }
+
+  function syncCapture() {
+    if (!state.stream || !el.video.videoWidth) stopRecording("Sharing ended");
+    syncControls();
+  }
+
+  function poll() {
+    if (!modal.open || !state.stream || !el.video.videoWidth) return stopRecording();
+    if (controller) return;
+    try {
+      const { width, height } = sample;
+      context.drawImage(el.video, 0, 0, width, height);
+      const { data } = context.getImageData(0, 0, width, height);
+      const frame = new Uint8Array(width * height);
+      for (let i = 0, j = 0; i < frame.length; i++, j += 4) {
+        frame[i] = (data[j] + 2 * data[j + 1] + data[j + 2]) >> 2;
+      }
+      const now = performance.now();
+      const step = decideAutoScrollStep(recording, frame, now);
+      recording.previous = frame;
+      if (step === "moving") recording.lastMotion = now;
+      if (step === "scan") {
+        recording.scanned = frame;
+        recording.lastMotion = now;
+        scanPage();
+      }
+    } catch {
+      stopRecording("Could not read the shared window");
+    }
   }
 
   async function scanPage() {
@@ -3689,47 +3794,75 @@ function initBuddyImporter() {
     }
     controller = new AbortController();
     const { signal } = controller;
-    scan.disabled = upload.disabled = save.disabled = true;
-    report("Scanning…");
+    syncControls();
+    if (!recording) save.disabled = true;
+    report(recording ? `Recording · Scanning page ${recording.pages + 1}…` : "Scanning…");
     let bitmap;
     try {
       if (pendingFile) bitmap = await createImageBitmap(pendingFile);
       if (signal.aborted || !modal.open) return;
+      const image = encodeScreenshot(bitmap || el.video);
+      if (recording) recording.lastScan = performance.now();
       const result = await extractBuddyListFromImage({
-        apiKey: state.customApiKey, image: encodeScreenshot(bitmap || el.video),
+        apiKey: state.customApiKey, image,
         signal: AbortSignal.any([signal, AbortSignal.timeout(20_000)]),
       });
       if (signal.aborted || !modal.open) return;
-      if (!result.ok) return report(result.error, true);
+      if (!result.ok) {
+        stopRecording();
+        return report(result.error, true);
+      }
       updateQuotaUI(recordDailyUsage("scan"));
       pendingFile = null;
       const seen = new Set([...rows].flatMap(row => [row.original, row.name.toLowerCase()]));
+      const guild = result.listType === "guild" ? (result.title ? `Guild: ${result.title}` : "Guild") : "";
+      const source = guild || (result.listType === "buddy" ? "Buddy" : "Unknown");
+      const before = rows.size;
       for (const buddy of result.buddies) {
-        if (!seen.has(buddy.name.toLowerCase())) addRow(buddy);
+        if (!seen.has(buddy.name.toLowerCase())) addRow(buddy, guild);
       }
-      const count = result.buddies.length;
-      report(count ? `Found ${count} ${count === 1 ? "buddy" : "buddies"} (${rows.size} total)` : "No complete buddy rows found.");
+      const added = rows.size - before;
+      const total = `${uniqueRows().size} unique (+${added} new)`;
+      if (recording) {
+        recording.pages++;
+        recording.empty = added ? 0 : recording.empty + 1;
+        const reason = recordingStopReason(recording);
+        if (reason) return stopRecording(reason);
+        const pages = recording.pages;
+        report(`Recording (${source}) · ${pages} page${pages === 1 ? "" : "s"} · ${total} — scroll down or click Stop`);
+      } else {
+        report(result.buddies.length ? `${source} · ${total}` : "No complete Buddy or Guild rows found.");
+      }
     } catch (error) {
-      if (!signal.aborted) report(error.name === "TimeoutError" ? "Scan timed out. Try again." : "Scan failed. Check the image and connection.", true);
+      if (signal.aborted) return;
+      stopRecording();
+      report(error.name === "TimeoutError" ? "Scan timed out. Try again." : "Scan failed. Check the image and connection.", true);
     } finally {
       bitmap?.close();
       if (!signal.aborted) {
         controller = null;
-        discard.hidden = !pendingFile;
-        scan.disabled = upload.disabled = false;
+        syncControls();
         summarize();
       }
     }
   }
 
   function stage(image) {
-    if (!image || !modal.open || controller) return;
+    if (!image || !modal.open) return;
+    stopRecording();
+    if (controller) return;
     pendingFile = image;
-    report("Image ready. Click Scan Buddy List.");
+    report("Image ready. Click Scan once.");
   }
   discard.addEventListener("click", () => { pendingFile = null; report(""); });
   scan.addEventListener("click", scanPage);
-  upload.addEventListener("click", () => file.click());
+  record.addEventListener("click", () => {
+    if (recording) return stopRecording();
+    pendingFile = null;
+    recording = { pages: 0, empty: 0, timer: setInterval(poll, 450) };
+    poll();
+  });
+  upload.addEventListener("click", () => { stopRecording(); file.click(); });
   file.addEventListener("change", () => { stage(file.files[0]); file.value = ""; });
   document.addEventListener("paste", event => {
     if (!modal.open) return;
@@ -3750,14 +3883,16 @@ function initBuddyImporter() {
   modal.querySelector(".modal-close").addEventListener("click", () => modal.close());
   modal.querySelector("#buddyCancel").addEventListener("click", () => modal.close());
   modal.addEventListener("close", () => {
+    stopRecording();
     controller?.abort();
     pendingFile = controller = null;
-    scan.disabled = upload.disabled = false;
+    syncControls();
     clearRows();
   });
   modal.querySelector("form").addEventListener("submit", event => {
     event.preventDefault();
     if (save.disabled) return;
+    stopRecording();
     const friends = summarize();
     const ids = new Set([...state.clockIds, ...friends.map(f => f.zoneId)]);
     setClockIds([...ids].slice(0, MAX_CLOCK_ZONES));
@@ -3773,8 +3908,11 @@ function initBuddyImporter() {
     hideFriendHover();
     bulk.value = state.clockIds[0];
     modal.querySelector("#buddyPrivacy").hidden = !state.classicRankSprites;
+    syncControls();
     modal.showModal();
   });
+  el.video.addEventListener("resize", syncCapture);
+  return syncCapture;
 }
 
 function initWorldClock() {
@@ -3870,7 +4008,7 @@ initQuickGuide();
 initChatThemes();
 initScreenshot();
 initWorldClock();
-initBuddyImporter();
+const syncBuddyCapture = initBuddyImporter();
 renderReplyHistory();
 if (el.myLangSelect) el.myLangSelect.value = state.myLang;
 if (state.myLang !== "EN") {
