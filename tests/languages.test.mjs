@@ -3418,6 +3418,7 @@ function friendsMapFixture(friends, { view, sprites = true, atlas, globals } = {
       getContext: () => ({ drawImage() {} }), cloneNode: () => element(tag),
       querySelector: () => element(), querySelectorAll: () => [],
       focus() { document.activeElement = this; this.onfocus?.(); }, scrollIntoView() {}, select() {},
+      isConnected: true,
       matches(selector) { return selector === ":focus-visible"; },
       contains(target) { return target === this || this.children.includes(target); },
       setCustomValidity(message) { this.validationMessage = message; },
@@ -3456,6 +3457,7 @@ function friendsMapFixture(friends, { view, sprites = true, atlas, globals } = {
     "   initMapExport, setAtlasLoader(load) { loadMapExportAtlas = load; } })",
   ].join("\n"), {
     ...clockFixture(), state, el, document, CSSStyleSheet: class { insertRule() {} },
+    ResizeObserver: class { observe() {} },
     requestAnimationFrame: callback => frames.push(callback),
     cancelAnimationFrame: id => frames.splice(id - 1, 1),
     Date: class extends Date { constructor() { super(now); } },
@@ -4072,6 +4074,36 @@ test("All 22 dense targets and parties fit without overlaps on desktop, narrow a
   }
 });
 
+test("Phone roomy map keeps readable avatars, badges and pins clear at 322px", () => {
+  const { mapRegions, mapLayout, MAP_AVATAR_STEP } = friendsMapFixture([]);
+  const ids = [...clockFixture().DEFAULT_CLOCK_IDS, "us-any", "br", "utc"];
+  for (const n of [1, 5, 6]) {
+    const regions = ids.map(id => ({ zone: mapRegions.get(id).zone, friends: Array(n) }));
+    const layout = mapLayout(regions, false, true);
+    if (n > 1) assert.ok(layout.some(item => item.count < 5));
+    const boxes = layout.map(({ zone, x, y, size, count, width }) => {
+      assert.ok(size >= 46 && size * 322 / 720 >= 20.5 && count >= 1, zone.id);
+      const party = size * (1 + (count - 1) * MAP_AVATAR_STEP);
+      const half = Math.max(width, party) / 2;
+      // Allow 50 units for stacked text, 4 for the badge, and 5% above the atlas.
+      const top = y - 50 - size - 4;
+      for (const { zone: other } of regions) {
+        if (!other.pin) continue;
+        const [px, py] = other.pin;
+        const radius = py < y - 50 - 3 ? party / 2 : half;
+        assert.ok(Math.abs(x - px) >= radius + 3 || py + 3 <= top || py - 3 >= y, zone.id + " covers " + other.id);
+      }
+      return { id: zone.id, left: x - half, right: x + half, top, bottom: y };
+    });
+    for (const [i, a] of boxes.entries()) {
+      assert.ok(a.left >= 0 && a.right <= 720 && a.top >= -36 && a.bottom <= 342, a.id);
+      for (const b of boxes.slice(i + 1)) {
+        assert.ok(a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top, a.id + " and " + b.id);
+      }
+    }
+  }
+});
+
 test("US (Any) keeps the default map roomy and uses the correct headliner count when placing", () => {
   const friends = Array.from({ length: 6 }, (_, i) => ({ name: "Milo" + i, zoneId: "us-any" }));
   const { el, state, region, renderWorldClocks } = friendsMapFixture([...friends, { name: "Sky", zoneId: "" }]);
@@ -4149,6 +4181,30 @@ test("Cross-tab deletion or assignment ends stale placement and refreshes the ma
     assert.equal(region("br").button.hidden, !assigned);
     assert.equal(document.activeElement, assigned ? region("br").button :
       friends.length ? el.clockFriendSearch : el.clockCustomizeBtn);
+  }
+});
+
+test("Cross-tab placement moves focus from a temporary region to the assigned region", () => {
+  const { document, el, keys, storage, syncClockStorage, region } = friendsMapFixture([{ name: "Zed", zoneId: "" }]);
+  el.unsortedFriends.querySelectorAll(".map-place")[0].click();
+  region("us-hawaii").button.focus();
+  storage.set(keys.clockFriends, JSON.stringify([{ name: "Zed", zoneId: "br" }]));
+  syncClockStorage({ key: keys.clockFriends });
+  assert.ok(region("us-hawaii").button.hidden);
+  assert.equal(document.activeElement, region("br").button);
+});
+
+test("Cross-tab List switch restores focus from either placement controls or the map", () => {
+  const friends = [{ name: "Zed", zoneId: "" }];
+  for (const onRegion of [false, true]) {
+    const { document, el, keys, storage, syncClockStorage, region } = friendsMapFixture(friends);
+    el.unsortedFriends.querySelectorAll(".map-place")[0].click();
+    if (onRegion) region("us-hawaii").button.focus();
+    storage.set(keys.clockFriends, JSON.stringify(friends));
+    storage.set(keys.clockView, "list");
+    syncClockStorage({ key: keys.clockView });
+    assert.equal(el.worldClockBar.dataset.view, "list");
+    assert.equal(document.activeElement, el.clockFriendSearch);
   }
 });
 

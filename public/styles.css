@@ -2849,7 +2849,7 @@ body.pip-mode .ms-reply-list { max-height: none; }
   font-weight: 800;
   font-size: min(2.3cqw, 22px);
 }
-.map-party .map-avatar { width: var(--avatar); font-size: calc(var(--avatar) * .45); }
+.map-party .map-avatar { overflow: hidden; width: var(--avatar); font-size: calc(var(--avatar) * .45); }
 .map-party .map-avatar + .map-avatar { margin-left: calc(var(--avatar) * var(--overlap)); }
 .map-party .map-avatar:hover { z-index: 1; }
 .map-avatar::before {
@@ -3043,6 +3043,10 @@ body.pip-mode .ms-reply-list { max-height: none; }
   .map-legend { min-height: 50px; font-size: 11px; padding: 7px; }
   .friends-atlas-frame:has(.dense) .map-legend { min-height: 73px; }
   #mapRegionHint { flex-basis: 100%; }
+}
+@container (width < 360px) {
+  .map-legend { min-height: 56px; }
+  .friends-atlas-frame:has(.dense) .map-legend { min-height: 79px; }
 }
 
 /* --- Visual Quick Guide below the chat box --- */

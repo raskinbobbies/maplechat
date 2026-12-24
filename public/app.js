@@ -3696,56 +3696,63 @@ function renderWorldClocks({ refreshFriends = false } = {}) {
   } else updateFriendHover();
 }
 
-// [label, x, y, optional roomy x, y] at the bottom center of each pill.
+// [label, x, y, optional roomy x, y, optional phone y] at the bottom center of each pill.
 const MAP_LABELS = {
   "us-hawaii": ["Hawaii", 33, 225], "us-alaska": ["Alaska", 34, 95],
   "us-west": ["US West", 96, 105, 86, 91], "us-mountain": ["US Mtn", 158, 92],
   "us-central": ["US Ctrl", 220, 78], mx: ["Mexico", 199, 178],
-  "us-east": ["US East", 261, 152, 239, 91], "us-any": ["US (Any)", 116, 187, 133, 205],
+  "us-east": ["US East", 261, 152, 239, 91], "us-any": ["US (Any)", 116, 187, 133, 205, 221],
   "co-pe": ["CO/PE", 210, 259], br: ["Brazil", 277, 230, 287, 230],
-  utc: ["UTC", 87, 317, 87, 317],
+  utc: ["UTC", 87, 317, 87, 317, 330],
   uk: ["UK", 311, 81], "eu-central": ["EU", 373, 71, 386, 76],
   "eu-east": ["E. EU", 441, 66], il: ["Israel", 390, 155],
   "msk-tr": ["TR/RU", 503, 76], ir: ["Iran", 496, 146],
-  "sea-west": ["TH/VN", 559, 148], "sea-east": ["SG/CN", 622, 183, 575, 181],
-  "kr-jp": ["KR/JP", 640, 105, 627, 86], au: ["AU", 619, 271], nz: ["NZ", 684, 265],
+  "sea-west": ["TH/VN", 559, 148], "sea-east": ["SG/CN", 622, 183, 575, 181, 183],
+  "kr-jp": ["KR/JP", 640, 105, 627, 86, 76], au: ["AU", 619, 271], nz: ["NZ", 684, 265],
 };
 const MAP_HEADLINERS = 5;
 const MAP_AVATAR_STEP = 0.68;
 const MAP_AVATAR_MIN = 28;
 const MAP_AVATAR_MAX = 42;
+const MAP_PHONE_AVATAR_MIN = 46;
+const MAP_PHONE_AVATAR_MAX = 54;
+const MAP_NARROW_WIDTH = 610;
 const MAP_PILL_HEIGHT = 26;
 const MAP_PILL_WIDTH = 56;
 const MAP_RANGE_WIDTH = 100;
 
 // All positions are in atlas units. Reserve room for the badge and focus ring
 // above a party, separately from the fixed pill underneath it.
-function mapLayout(regions, dense) {
+function mapLayout(regions, dense, narrow = false) {
+  const minSize = narrow ? MAP_PHONE_AVATAR_MIN : MAP_AVATAR_MIN;
+  const maxSize = narrow ? MAP_PHONE_AVATAR_MAX : MAP_AVATAR_MAX;
   const items = regions.map(({ zone, friends }) => {
-    const [label, dx, dy, sx, sy] = MAP_LABELS[zone.id];
-    const x = dense ? dx : sx, y = dense ? dy : sy;
+    const [label, dx, dy, sx, sy, phoneY = sy] = MAP_LABELS[zone.id];
+    const x = dense ? dx : sx, y = dense ? dy : narrow ? phoneY : sy;
     const width = zone.id === "us-any" ? (dense ? MAP_RANGE_WIDTH : 178) : (dense ? MAP_PILL_WIDTH : 112);
     const count = Math.min(friends.length, MAP_HEADLINERS);
-    return { zone, friends, label, x, y, width, count, size: count ? MAP_AVATAR_MAX : 0 };
+    return { zone, friends, label, x, y, width, count, size: count ? maxSize : 0 };
   });
   const half = item => item.size * (1 + (item.count - 1) * MAP_AVATAR_STEP) / 2;
   // Roomy pills stack on narrow screens. The frame adds 5% headroom there.
-  const height = dense ? MAP_PILL_HEIGHT : 46;
+  const height = dense ? MAP_PILL_HEIGHT : narrow ? 50 : 46;
+  const pinClearance = narrow ? 7 : 5;
   const top = item => item.y - height - item.size;
   const halfTarget = item => Math.max(item.width / 2, half(item));
   function crowded(item) {
-    if (!item.count || (item.size === MAP_AVATAR_MIN && item.count === 1)) return false;
+    if (!item.count || (item.size === minSize && item.count === 1)) return false;
     const radius = half(item);
-    if ((dense && top(item) < 8) || item.x - radius < 4 || item.x + radius > 716) return true;
+    if (item.x - radius < 4 || item.x + radius > 716) return true;
+    if ((dense && top(item) < 8) || (narrow && top(item) + 36 < 10)) return true;
     return items.some(other => {
       if (other.zone.pin) {
         const [px, py] = other.zone.pin;
-        if (Math.abs(px - item.x) < radius + 4 && py > top(item) - 5 && py < item.y - MAP_PILL_HEIGHT + 4) return true;
+        if (Math.abs(px - item.x) < radius + 4 && py > top(item) - pinClearance && py < item.y - MAP_PILL_HEIGHT + 4) return true;
       }
       if (other === item || other.y + 8 <= top(item) || item.y + 8 <= top(other)) return false;
       if (Math.abs(item.x - other.x) >= halfTarget(item) + halfTarget(other) + 5) return false;
       // Only shrink a party if doing so can reduce the intersecting dimension.
-      return radius > item.width / 2 || item.y - other.y >= height + MAP_AVATAR_MIN + 8;
+      return radius > item.width / 2 || item.y - other.y >= height + minSize + 8;
     });
   }
   // Reduce colliding groups together. At the readable size floor, try one
@@ -3754,10 +3761,10 @@ function mapLayout(regions, dense) {
     const conflicts = items.filter(crowded);
     if (!conflicts.length) break;
     for (const item of conflicts) {
-      if (item.size > MAP_AVATAR_MIN) item.size -= 2;
+      if (item.size > minSize) item.size -= 2;
       else {
         item.count--;
-        item.size = MAP_AVATAR_MAX;
+        item.size = maxSize;
       }
     }
   }
@@ -3819,18 +3826,11 @@ function mapFriendCount(count) {
 
 function renderMapFriends() {
   const active = state.placingFriend && findClockFriend(state.placingFriend);
-  const cancelled = state.placingFriend && (!active || active.zoneId);
-  const restoreFocus = cancelled && el.mapPlacement.contains(document.activeElement);
-  if (cancelled) state.placingFriend = null;
+  if (!active || active.zoneId) state.placingFriend = null;
   for (const region of mapRegions.values()) region.friends = [];
   for (const friend of state.clockFriends) mapRegions.get(friend.zoneId)?.friends.push(friend);
   for (const { friends } of mapRegions.values()) friends.sort((a, b) => a.name.localeCompare(b.name));
   renderMapTargets();
-  if (restoreFocus) {
-    const destination = mapRegions.get(active?.zoneId)?.button;
-    if (destination && !destination.hidden) destination.focus();
-    else (el.clockSearchBar.hidden ? el.clockCustomizeBtn : el.clockFriendSearch).focus();
-  }
 }
 
 function isSeenFriend(friend) {
@@ -3895,7 +3895,9 @@ function renderMapTargets() {
   }
   const dense = visible.some(({ zone }) => MAP_LABELS[zone.id].length === 3);
   el.clockFriendsMap.classList.toggle("dense", dense);
-  for (const { zone, x, y, width, size, count } of mapLayout(visible, dense)) {
+  const narrow = !dense && el.clockFriendsMap.clientWidth < MAP_NARROW_WIDTH;
+  el.clockFriendsMap.classList.toggle("narrow", narrow);
+  for (const { zone, x, y, width, size, count } of mapLayout(visible, dense, narrow)) {
     const region = mapRegions.get(zone.id);
     region.count = count;
     const { button, leader } = region;
@@ -4061,7 +4063,7 @@ function mapPinSize(zone) {
 
 function initMapRegion(zone, atlas, sheet) {
   const { id } = zone;
-  const [label, left, top, wideLeft, wideTop] = MAP_LABELS[id];
+  const [label, left, top, wideLeft, wideTop, phoneY] = MAP_LABELS[id];
   const button = document.createElement("button");
   button.type = "button";
   button.className = "map-region";
@@ -4091,6 +4093,7 @@ function initMapRegion(zone, atlas, sheet) {
   if (wideLeft) sheet.insertRule(`#clockFriendsMap:not(.dense) [data-zone-id="${id}"] {
     left: ${wideLeft / 7.2}%; top: ${wideTop / 3.42}%;
   }`);
+  if (phoneY) sheet.insertRule(`#clockFriendsMap.narrow .map-region[data-zone-id="${id}"] { top: ${phoneY / 3.42}%; }`);
   atlas.append(leader);
   button.addEventListener("click", event => {
     if (state.placingFriend) return placeMapFriend(id);
@@ -4154,11 +4157,16 @@ function initFriendsMap() {
   for (const width of [MAP_PILL_WIDTH, MAP_RANGE_WIDTH]) {
     sheet.insertRule(`.map-region[data-width="${width}"] { --pill-width: ${width / 7.2}cqw; }`);
   }
-  for (let size = MAP_AVATAR_MIN; size <= MAP_AVATAR_MAX; size += 2) {
+  for (let size = MAP_AVATAR_MIN; size <= MAP_PHONE_AVATAR_MAX; size += 2) {
     sheet.insertRule(`.map-region[data-size="${size}"] { --avatar: ${size / 7.2}cqw; }`);
   }
   document.adoptedStyleSheets.push(sheet);
   setClockView(state.clockView);
+  const map = el.clockFriendsMap;
+  new ResizeObserver(() => {
+    if (state.clockView !== "map" || map.classList.contains("dense")) return;
+    if ((map.clientWidth < MAP_NARROW_WIDTH) !== map.classList.contains("narrow")) renderMapTargets();
+  }).observe(map);
   for (const button of el.clockViews) {
     button.addEventListener("click", () => {
       setClockView(button.dataset.clockView);
@@ -5977,6 +5985,11 @@ function syncClockStorage({ key }) {
   const keys = STORAGE_KEYS;
   const watched = [keys.clocks, keys.clockView, keys.clock24h, keys.clockFriends, keys.classicRankWorld, keys.classicRankSprites];
   if (key !== null && !watched.includes(key)) return;
+  // A synchronized view switch clears placement before the map can restore focus.
+  const placing = state.placingFriend;
+  const focused = state.clockView === "map" && document.activeElement;
+  const inPlacement = focused && el.mapPlacement.contains(focused);
+  const inMap = inPlacement || (focused && el.clockFriendsMap.contains(focused));
   // Read the latest avatar preference before any render can request a sprite.
   state.classicRankSprites = safeStorageGet(keys.classicRankSprites, "1") !== "0";
   const world = normalizeClassicRankWorld(safeStorageGet(keys.classicRankWorld));
@@ -5987,6 +6000,11 @@ function syncClockStorage({ key }) {
   state.clock24h = safeStorageGet(keys.clock24h, "0") === "1";
   if (el.mapExportModal?.open) syncMapExport();
   refreshClockFriends();
+  if (inMap && (state.clockView !== "map" || !focused.isConnected || focused.hidden || (inPlacement && el.mapPlacement.hidden))) {
+    const destination = placing && mapRegions.get(findClockFriend(placing)?.zoneId)?.button;
+    if (state.clockView === "map" && destination && !destination.hidden) destination.focus();
+    else (el.clockSearchBar.hidden ? el.clockCustomizeBtn : el.clockFriendSearch).focus();
+  }
   if (el.friendDialog.open) {
     const saved = findClockFriend(state.editingFriendKey || cleanFriendName(el.friendName.value));
     if (saved && !state.friendZoneChanged) el.friendZone.value = saved.zoneId;
