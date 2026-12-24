@@ -3700,7 +3700,8 @@ function frameDiff(a, b) {
   return changed / a.length;
 }
 
-const RECORDING_COOLDOWN_MS = 3500;
+const MAX_SCANS_PER_MIN = 12;
+const MAX_QUEUED_PAGES = 4;
 
 function recordingStopReason({ attempts, empty }) {
   if (attempts >= 15) return "Scan limit reached";
@@ -3708,15 +3709,15 @@ function recordingStopReason({ attempts, empty }) {
   return "";
 }
 
-function decideAutoScrollStep({ scanned, previous, lastMotion, lastScan, attempts }, frame, now) {
+function decideAutoScrollStep({ scanned, previous, lastMotion, lastScan }, frame, now) {
   if (now - lastScan >= 90_000) return "idle";
-  if (!scanned) return attempts && now - lastScan < RECORDING_COOLDOWN_MS ? "settling" : "scan";
+  if (!scanned) return "scan";
   const change = frameDiff(frame, scanned);
   // At 160×90, even a page of similar names can change just 40 pixels.
   const motionThreshold = Math.min(0.01, Math.max(0.001, change * 0.2));
   if (frameDiff(frame, previous) > motionThreshold) return "moving";
   if (change < 0.002) return "waiting";
-  return now - lastMotion >= 700 && now - lastScan >= RECORDING_COOLDOWN_MS ? "scan" : "settling";
+  return now - lastMotion >= 320 ? "scan" : "settling";
 }
 
 function padSocialBox(box, pad = 0.015) {
@@ -3726,12 +3727,115 @@ function padSocialBox(box, pad = 0.015) {
   return { x, y, w: right - x, h: bottom - y };
 }
 
-function sameSocialBox(a, b) {
-  if (!a || !b) return a === b;
-  return Math.max(
-    Math.abs(a.x - b.x), Math.abs(a.y - b.y),
-    Math.abs(a.x + a.w - (b.x + b.w)), Math.abs(a.y + a.h - (b.y + b.h)),
-  ) < 0.015;
+function socialNameStrip(box) {
+  return { x: box.x, y: box.y + box.h * 0.20, w: box.w * 0.46, h: box.h * 0.66 };
+}
+
+function freezeSocialFrame(source, box) {
+  const w = source.videoWidth || source.width, h = source.videoHeight || source.height;
+  const crop = padSocialBox(box, 0.025);
+  const x = crop ? Math.round(crop.x * w) : 0, y = crop ? Math.round(crop.y * h) : 0;
+  const shot = document.createElement("canvas");
+  shot.width = crop ? Math.round((crop.x + crop.w) * w) - x : w;
+  shot.height = crop ? Math.round((crop.y + crop.h) * h) - y : h;
+  const ctx = shot.getContext("2d");
+  ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(source, x, y, shot.width, shot.height, 0, 0, shot.width, shot.height);
+  return { shot, cropped: !!box, boxSnapshot: box, x, y, w, h };
+}
+
+function encodeSocialCrop(source, box, frozen = false) {
+  if (!box) return encodeScreenshot(source);
+  const crop = frozen ? source : freezeSocialFrame(source, box).shot;
+  let canvas = crop;
+  if (crop.width < 480) {
+    canvas = document.createElement("canvas");
+    canvas.width = crop.width * 2;
+    canvas.height = crop.height * 2;
+    const ctx = canvas.getContext("2d");
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(crop, 0, 0, canvas.width, canvas.height);
+  }
+  const png = canvas.toDataURL("image/png");
+  return png.length > 2_500_000 ? encodeCrispImage(canvas) : png;
+}
+
+const OCR_PAIRS = ["il1", "o0", "s5", "ce", ["rn", "m"], ["vv", "w"]];
+
+function isConfusableOcrVariant(a, b) {
+  a = a.toLowerCase();
+  b = b.toLowerCase();
+  if (a === b || Math.min(a.length, b.length) < 4 || Math.abs(a.length - b.length) > 1) return false;
+  let i = 0;
+  while (a[i] === b[i]) i++;
+  for (const group of OCR_PAIRS) {
+    for (const from of group) {
+      if (!a.startsWith(from, i)) continue;
+      for (const to of group) {
+        if (b.startsWith(to, i) && a.slice(i + from.length) === b.slice(i + to.length)) return true;
+      }
+    }
+  }
+  // A doubled or missing stroke must resemble an adjacent character.
+  if (a.length === b.length) return false;
+  const longer = a.length > b.length ? a : b;
+  const shorter = longer === a ? b : a;
+  // Numbered siblings such as Maple1 and Maple11 can have identical stats.
+  if (/\d$/.test(shorter) && /^\d+$/.test(longer.slice(i))) return false;
+  return longer.slice(i + 1) === shorter.slice(i) && OCR_PAIRS.some(group =>
+    group.includes(longer[i]) && (group.includes(longer[i - 1]) || group.includes(longer[i + 1])));
+}
+
+const MAPLE_JOBS = new Set(("beginner warrior fighter page spearman crusader knight dragonknight hero paladin darkknight "
+  + "magician wizard cleric mage priest bishop archmage bowman hunter crossbowman ranger sniper bowmaster marksman "
+  + "thief assassin bandit hermit chiefbandit nightlord shadower pirate brawler gunslinger marauder outlaw buccaneer corsair").split(" "));
+
+function checkIgnSuspect(name, { group, job, edge }) {
+  if (!/^[A-Za-z0-9]{3,13}$/.test(name)) return "Check spelling";
+  const key = name.toLowerCase();
+  if (MAPLE_JOBS.has(key) || key === group?.toLowerCase() || key === job?.toLowerCase()) return "Looks like job/group?";
+  return edge ? "Near scroll edge" : "";
+}
+
+function reconcileSocialPage(entries, pageBuddies, { pageIndex, dismissed, avatarLoaded = () => false }) {
+  const page = new Map(pageBuddies.map(buddy => [buddy.name.toLowerCase(), buddy]));
+  const prior = [...entries];
+  // Reserve exact matches before fuzzy matching, regardless of order on this page.
+  const reserved = new Map(prior.map(entry => [entry.name.toLowerCase(), entry]));
+  for (const [key, buddy] of page) {
+    if (dismissed.has(key)) continue;
+    let entry = reserved.get(key);
+    if (!entry) {
+      const candidates = prior.filter(e => !page.has(e.name.toLowerCase()) && !e.pages.has(pageIndex)
+        && isConfusableOcrVariant(e.name, key));
+      const confirmed = candidates.filter(e => e.level > 0 && e.level === buddy.level
+        && (!e.job || !buddy.job || e.job.toLowerCase() === buddy.job.toLowerCase()));
+      if (confirmed.length === 1) entry = confirmed[0];
+      else {
+        entry = { name: buddy.name, votes: new Map(), pages: new Set(), edgeOnly: true,
+          similarTo: candidates[0]?.name || "" };
+        entries.add(entry);
+      }
+    }
+    // A later co-sighting can disprove an earlier merge. Never let an old
+    // spelling vote take over the separate row that now owns that spelling.
+    reserved.set(key, entry);
+    entry.pages.add(pageIndex);
+    entry.job ||= buddy.job || "";
+    entry.level ||= buddy.level || 0;
+    entry.group ||= buddy.group || "";
+    entry.edgeOnly &&= !!buddy.edge && entry.pages.size === 1;
+    entry.votes.set(buddy.name, (entry.votes.get(buddy.name) || 0) + 1);
+    for (const [name, votes] of entry.votes) {
+      const owner = reserved.get(name.toLowerCase());
+      if (owner && owner !== entry) continue;
+      const best = entry.votes.get(entry.name);
+      if (votes > best || (votes === best && avatarLoaded(name) && !avatarLoaded(entry.name))) entry.name = name;
+    }
+    entry.suspect = entry.similarTo ? `Similar to ${entry.similarTo}`
+      : checkIgnSuspect(entry.name, { ...entry, edge: entry.edgeOnly });
+  }
+  return entries;
 }
 
 function initBuddyImporter() {
@@ -3760,9 +3864,13 @@ function initBuddyImporter() {
   const cancel = panel.querySelector("#buddyCancel");
   const save = panel.querySelector("#buddySave");
   const rows = new Set();
+  const entries = new Set(), dismissed = new Set(), requestStarts = [];
+  const review = panel.querySelector("#buddyReviewCount");
+  const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
+  let pageIndex = 0, expectedCount = 0, reviewOnly = false;
   let pendingFile, controller, confirmationTimer, recording;
   let detectedBox = null, showFullView = false;
-  let previewTimer, flashTimer, pages = 0;
+  let previewTimer, flashTimer;
   const sample = document.createElement("canvas");
   sample.width = 160;
   sample.height = 90;
@@ -3782,14 +3890,15 @@ function initBuddyImporter() {
     if (monitor.dataset.scanState === name && status.textContent === message) return;
     clearFeedback();
     monitor.dataset.scanState = name;
+    if (recording) recording.motion = null;
     status.textContent = message;
     status.classList.toggle("error", name === "warning");
     if (announce || name === "warning" || name === "captured") announcement.textContent = message;
   }
 
-  function showResult(message, added) {
+  function showResult(message, added, flash) {
     const captured = added !== undefined;
-    if (captured) panel.querySelector("#buddyFlash").textContent = `+${added} new`;
+    if (captured) panel.querySelector("#buddyFlash").textContent = flash || `+${added} new`;
     phase(captured ? "captured" : "warning", message);
     if (!captured && !recording) return;
     flashTimer = setTimeout(() => {
@@ -3799,14 +3908,14 @@ function initBuddyImporter() {
   }
 
   function showBackoff(ms) {
-    phase("rate-limited", `${recording.retryReason} — retrying in ${Math.ceil(ms / 1000)}s. Hold this page.`,
+    phase("rate-limited", `${recording.retryReason} — retrying in ${Math.ceil(ms / 1000)}s. Page saved.`,
       monitor.dataset.scanState !== "rate-limited");
   }
 
   function scheduleRecordingRetry(reason, delayMs) {
     const stopReason = recordingStopReason(recording);
     if (stopReason) return stopRecording(stopReason);
-    const wait = Math.max(RECORDING_COOLDOWN_MS, delayMs);
+    const wait = Math.max(3500, delayMs);
     recording.lastScan = performance.now();
     recording.retryAt = recording.lastScan + wait;
     recording.retryReason = reason;
@@ -3848,6 +3957,38 @@ function initBuddyImporter() {
     previewContext.clearRect(0, 0, canvas.width, canvas.height);
     if (box) previewContext.drawImage(source, box.x * width, box.y * height, w, h, ...dest);
     else previewContext.drawImage(source, ...dest);
+    if (!recording && !detectedBox) return;
+
+    const ctx = previewContext;
+    const phase = recording?.motion || monitor.dataset.scanState;
+    const color = ["warning", "rate-limited", "queue-full"].includes(phase) ? "#fbbf24"
+      : phase === "captured" ? "#34ff99" : phase === "settling" ? "#2dd4bf" : "#60a5fa";
+    const area = detectedBox || { x: 0, y: 0, w: 1, h: 1 };
+    const x = dest[0] + (area.x - (box?.x || 0)) * width * scale;
+    const y = dest[1] + (area.y - (box?.y || 0)) * height * scale;
+    const sw = area.w * width * scale, sh = area.h * height * scale;
+    ctx.save();
+    ctx.strokeStyle = color;
+    if (phase === "settling" && !reducedMotion.matches) ctx.globalAlpha = 0.78 + 0.22 * Math.sin(performance.now() / 120);
+    ctx.lineWidth = box ? 7 : 4;
+    const arm = Math.min(box ? 44 : 24, sw / 5, sh / 5);
+    ctx.beginPath();
+    for (const dx of [1, -1]) for (const dy of [1, -1]) {
+      const left = Math.round(x + (dx === 1 ? 4 : sw - 4));
+      const top = Math.round(y + (dy === 1 ? 4 : sh - 4));
+      ctx.moveTo(left + dx * arm, top);
+      ctx.lineTo(left, top);
+      ctx.lineTo(left, top + dy * arm);
+    }
+    ctx.stroke();
+    if (detectedBox) {
+      const strip = socialNameStrip({ x, y, w: sw, h: sh });
+      ctx.lineWidth = box ? 3 : 1;
+      ctx.fillStyle = color + "16";
+      ctx.fillRect(strip.x, strip.y, strip.w, strip.h);
+      ctx.strokeRect(strip.x, strip.y, strip.w, strip.h);
+    }
+    ctx.restore();
   }
 
   function redrawPreview() {
@@ -3892,13 +4033,53 @@ function initBuddyImporter() {
   }
 
   function updateStats(count = uniqueRows().size) {
-    const progress = !pendingFile && (recording || pages) ? `Pages: ${pages}/15 · ` : "";
-    stats.textContent = `${progress}${count} unique`;
+    const total = expectedCount && !pendingFile && canScanWindow() ? `${count} / ${expectedCount} captured` : `${count} unique`;
+    const queued = recording?.captureQueue.length;
+    const activity = queued ? `${queued} queued` : recording && controller ? "1 reading" : recording?.result;
+    stats.textContent = activity ? `${total} · ${activity}` : total;
+    stats.classList.toggle("overflow", !!expectedCount && count > expectedCount);
+  }
+
+  review.addEventListener("click", () => {
+    reviewOnly = !reviewOnly;
+    summarize();
+    list.scrollTop = 0;
+  });
+
+  function updateReview(byName) {
+    let count = 0;
+    for (const row of rows) {
+      row.hint = row.edited ? checkIgnSuspect(row.name, {}) : row.entry.suspect;
+      if (!row.hint && state.classicRankSprites && row.avatarFailed) row.hint = "Avatar unavailable";
+      if (row.hint) count++;
+    }
+    // A banner mismatch alone cannot identify which names are extra.
+    if (expectedCount && byName.size > expectedCount && !count) {
+      for (const row of byName.values()) {
+        if (row.entry.pages.size === 1) {
+          row.hint = "Seen once · over count";
+          count++;
+        }
+      }
+    }
+    if (!count) reviewOnly = false;
+    review.hidden = !count;
+    review.textContent = reviewOnly ? "Show all" : `${count} to review`;
+    review.setAttribute("aria-pressed", String(reviewOnly));
+  }
+
+  function checkCompletion() {
+    if (!recording || controller || recording.active || recording.captureQueue.length || !expectedCount) return;
+    if (recording.counts.get(expectedCount) < 2 && !(recording.pages === 1 && recording.firstSize >= expectedCount)) return;
+    if (uniqueRows().size !== expectedCount || !review.hidden ||
+        [...rows].some(row => row.avatarPending || row.input === document.activeElement)) return;
+    stopRecording(`All ${expectedCount}/${expectedCount} captured!`, undefined, true);
   }
 
   function summarize() {
     const byName = uniqueRows();
     updateStats(byName.size);
+    updateReview(byName);
     const ready = [];
     let unassigned = 0, full = 0, invalid = 0;
     let space = MAX_CLOCK_FRIENDS - state.clockFriends.length;
@@ -3918,7 +4099,10 @@ function initBuddyImporter() {
         ready.push({ name, zoneId: select.value });
         if (!saved) space--;
       }
-      badge.textContent = warning || [saved && "Saved", source].filter(Boolean).join(" · ");
+      row.node.hidden = reviewOnly && !row.hint && document.activeElement !== row.input;
+      row.node.classList.toggle("suspect", !!row.hint);
+      badge.title = row.hint;
+      badge.textContent = warning || row.hint || [saved && "Saved", source].filter(Boolean).join(" · ");
       badge.classList.toggle("error", !!warning);
     }
     updateView();
@@ -3939,20 +4123,27 @@ function initBuddyImporter() {
     const { name, avatar } = row;
     avatar.textContent = Array.from(name)[0]?.toUpperCase() || "?";
     row.canvas = null;
+    row.avatarFailed = row.avatarPending = false;
     if (!name || !state.classicRankSprites || !rows.has(row) || panel.hidden) return;
     const { image } = getFriendSprite(name, state.classicRankWorld);
     // Reuse the cached image without moving it out of a saved friend's clock.
     const canvas = document.createElement("canvas");
     function draw() {
-      if (!image.naturalWidth || row.canvas !== canvas || !rows.has(row)) return;
+      if (row.canvas !== canvas || !rows.has(row) || row.name !== name) return;
+      row.avatarPending = false;
+      row.avatarFailed = !image.naturalWidth;
+      summarize();
+      checkCompletion();
+      if (row.avatarFailed) return;
       canvas.width = image.naturalWidth;
       canvas.height = image.naturalHeight;
       canvas.getContext("2d").drawImage(image, 0, 0);
       avatar.replaceChildren(canvas);
     }
     row.canvas = canvas;
+    row.avatarPending = true;
     if (image.complete) draw();
-    else image.decode().then(draw, () => {}); // Keep the initial for unindexed characters.
+    else image.decode().then(draw, draw);
   }
 
   function assign(row, id) {
@@ -3960,11 +4151,12 @@ function initBuddyImporter() {
     for (const pill of row.pills.children) pill.setAttribute("aria-pressed", pill.value === id);
   }
 
-  function addRow({ name, group }, guild, quickZones) {
+  function addRow(entry, guild, quickZones) {
+    const { name, group } = entry;
     const node = template.cloneNode(true);
     const input = node.querySelector("input");
     const row = {
-      name, original: name.toLowerCase(), avatar: node.querySelector(".buddy-avatar"),
+      name, node, input, entry, avatar: node.querySelector(".buddy-avatar"),
       source: guild || (group ? `Group: ${group}` : ""),
       select: node.querySelector("select"), badge: node.querySelector("small"), pills: node.querySelector(".buddy-pills"),
     };
@@ -3974,11 +4166,18 @@ function initBuddyImporter() {
       event.preventDefault();
       row.select.focus();
     });
+    input.addEventListener("blur", () => {
+      if (reviewOnly) summarize();
+      checkCompletion();
+    });
     input.addEventListener("input", () => {
+      row.edited = true;
+      row.avatarFailed = row.avatarPending = false;
       row.name = cleanFriendName(input.value);
       const saved = findClockFriend(row.name);
       if (saved && !row.select.value) assign(row, saved.zoneId);
       clearTimeout(row.timer);
+      row.avatarPending = !!row.name && state.classicRankSprites;
       row.timer = setTimeout(() => preview(row), 350);
       summarize();
     });
@@ -3996,9 +4195,17 @@ function initBuddyImporter() {
     }
     row.select.addEventListener("change", () => { assign(row, row.select.value); summarize(); });
     node.querySelector("button.modal-close").addEventListener("click", () => {
+      dismissed.add(row.name.toLowerCase());
+      for (const alias of entry.votes.keys()) {
+        const key = alias.toLowerCase();
+        if (![...entries].some(e => e !== entry && e.name.toLowerCase() === key)) dismissed.add(key);
+      }
+      entries.delete(entry);
+      clearTimeout(row.timer);
       rows.delete(row);
       node.remove();
       summarize();
+      checkCompletion();
     });
     assign(row, findClockFriend(name)?.zoneId ?? suggestZoneFromBuddyGroup(group));
     rows.add(row);
@@ -4011,7 +4218,10 @@ function initBuddyImporter() {
     for (const row of rows) clearTimeout(row.timer);
     rows.clear();
     list.replaceChildren();
-    pages = 0;
+    entries.clear();
+    dismissed.clear();
+    pageIndex = expectedCount = 0;
+    reviewOnly = false;
     if (!panel.hidden) {
       resetView();
       resetMonitor();
@@ -4024,11 +4234,16 @@ function initBuddyImporter() {
     return Boolean(state.stream && el.video.videoWidth > 0);
   }
 
+  function captureLimitReached() {
+    // Retries consume attempts too. Do not promise a page beyond the scan budget.
+    return recording.attempts + recording.captureQueue.length + Number(!!recording.retryAt) >= 15;
+  }
+
   function syncControls() {
     const live = canScanWindow() && !pendingFile;
     liveBadge.dataset.live = String(live);
     liveBadge.dataset.recording = String(!!recording);
-    const page = controller || recording?.retryAt ? pages + 1 : Math.max(1, pages);
+    const page = recording?.captured || 1;
     liveBadge.textContent = recording ? `REC · Page ${page}/15`
       : pendingFile ? "IMAGE" : live ? "LIVE" : "OFFLINE";
     placeholder.hidden = live || !!pendingFile;
@@ -4042,8 +4257,9 @@ function initBuddyImporter() {
     scan.classList.toggle("btn-primary", !!pendingFile);
     scan.classList.toggle("btn-ghost", !pendingFile);
     scan.textContent = pendingFile ? "Scan image" : "Capture now";
-    scan.disabled = !!controller || scan.hidden || !!recording?.retryAt;
-    scan.setAttribute("aria-busy", String(!!controller));
+    scan.disabled = scan.hidden || (recording
+      ? recording.captureQueue.length >= MAX_QUEUED_PAGES || captureLimitReached() : !!controller);
+    scan.setAttribute("aria-busy", String(!!controller && !recording));
     upload.disabled = !!controller && !recording;
     discard.hidden = !pendingFile;
     discard.disabled = !!controller;
@@ -4059,14 +4275,18 @@ function initBuddyImporter() {
     phase("disconnected", "No window shared");
   }
 
-  function stopRecording(message = "Recording stopped", added) {
+  function stopRecording(message = "Recording stopped", added, complete = false) {
     if (!recording) return;
     clearInterval(recording.timer);
+    for (const item of recording.captureQueue) item.shot.width = 0;
+    recording.captureQueue.length = 0;
+    if (recording.active) recording.active.shot.width = 0;
     recording = null;
     controller?.abort();
     controller = null;
     syncControls();
     if (!panel.hidden) summarize();
+    if (complete) return phase("ready", message, true);
     const total = `${uniqueRows().size} unique`;
     if (added) return showResult(`${message} · +${added} new · ${total}`, added);
     phase(added === 0 ? "warning" : "ready", `${message} · ${total}`, true);
@@ -4083,7 +4303,7 @@ function initBuddyImporter() {
         if (!panel.hidden && !pendingFile && canScanWindow()) drawPreview(el.video);
       };
       draw();
-      previewTimer = setInterval(draw, 250);
+      previewTimer = setInterval(draw, 100);
     } else return;
     resetMonitor();
     syncControls();
@@ -4093,108 +4313,189 @@ function initBuddyImporter() {
     resetView();
     detection();
     if (recording) {
+      recording.geometry++;
       recording.scanned = null;
       recording.movingSince = null;
     }
     redrawPreview();
   }
 
-  function sampleVideoFrame(box, source = el.video) {
+  function sampleVideoFrame(box, source = el.video, frozen) {
     const { width, height } = sample;
-    // Avoid changes in video interpolation showing up as moving text on a locked page.
     context.imageSmoothingEnabled = !box;
-    let left = 0, top = 0, right = width, bottom = height;
     if (box) {
-      const crop = padSocialBox(box);
-      const w = source.videoWidth || source.width, h = source.videoHeight || source.height;
-      context.drawImage(source, crop.x * w, crop.y * h, crop.w * w, crop.h * h, 0, 0, width, height);
-      // Ignore the preview padding plus one sample pixel where video scaling
-      // can blend in motion from the map just outside the window.
-      left = Math.ceil((box.x - crop.x) * width / crop.w) + 1;
-      top = Math.ceil((box.y - crop.y) * height / crop.h) + 1;
-      right = Math.floor((box.x + box.w - crop.x) * width / crop.w) - 1;
-      bottom = Math.floor((box.y + box.h - crop.y) * height / crop.h) - 1;
+      const strip = socialNameStrip(box);
+      const { x, y, w, h } = frozen || { x: 0, y: 0, w: source.videoWidth || source.width, h: source.videoHeight || source.height };
+      context.drawImage(source, strip.x * w - x, strip.y * h - y, strip.w * w, strip.h * h, 0, 0, width, height);
     } else {
       context.drawImage(source, 0, 0, width, height);
     }
     const { data } = context.getImageData(0, 0, width, height);
     const frame = new Uint8Array(width * height);
-    for (let y = top; y < bottom; y++) {
-      for (let x = left; x < right; x++) {
-        const i = y * width + x, j = i * 4;
-        frame[i] = (data[j] + 2 * data[j + 1] + data[j + 2]) >> 2;
-      }
+    for (let i = 0, j = 0; i < frame.length; i++, j += 4) {
+      frame[i] = (data[j] + 2 * data[j + 1] + data[j + 2]) >> 2;
     }
     return frame;
+  }
+
+  function setBaseline(item) {
+    const frame = sampleVideoFrame(detectedBox, item.shot, item);
+    recording.scanned = recording.previous = frame;
+  }
+
+  function enqueuePage(now) {
+    const item = freezeSocialFrame(el.video, detectedBox);
+    item.geometry = recording.geometry;
+    recording.captureQueue.push(item);
+    setBaseline(item);
+    recording.lastScan = recording.lastMotion = now;
+    recording.captured++;
+    recording.result = "";
+    const next = captureLimitReached() ? "finishing scans" : "keep scrolling";
+    showResult(`✓ Page ${recording.captured} captured — ${next}`, 0, `✓ Page ${recording.captured}`);
+    syncControls();
+    updateStats();
   }
 
   function poll(manual = false) {
     if (!recording) return;
     if (panel.hidden || !canScanWindow()) return stopRecording();
-    if (controller) return;
     const now = performance.now();
-    if (now < recording.retryAt) return showBackoff(recording.retryAt - now);
-    if (state.inFlight) {
-      if (!flashTimer) phase("waiting", "Waiting for the current chat scan…");
-      return;
-    }
     try {
+      drainQueue(now);
+      if (!recording) return;
       const frame = sampleVideoFrame(detectedBox);
-      const step = manual || recording.retryAt ? "scan" : decideAutoScrollStep(recording, frame, now);
-      if (step === "idle") return stopRecording("No scan for 90 seconds. Try Capture now during recording on busy maps");
+      const busy = recording.active || recording.captureQueue.length;
+      const step = manual ? "scan" : decideAutoScrollStep(recording, frame, now);
+      if (step === "idle" && !busy) return stopRecording("No scan for 90 seconds. Try Capture now during recording on busy maps");
       recording.previous = frame;
+      recording.motion = ["moving", "settling"].includes(step) && !recording.retryAt && !recording.pacing
+        && !["warning", "queue-full"].includes(monitor.dataset.scanState) ? step : null;
       if (step === "moving") {
         recording.lastMotion = now;
         recording.movingSince ??= now;
-        // The player may have dragged the list away, exposing the moving map.
         if (detectedBox && now - recording.movingSince >= 5400) {
           releaseLock();
           return phase("waiting", "Looking for the list again…");
         }
-      } else {
-        recording.movingSince = null;
+      } else recording.movingSince = null;
+
+      if (captureLimitReached()) {
+        if (!recording.retryAt && !recording.pacing) phase("waiting", "Finishing the last scans…");
+        return;
       }
-      // Track motion even while the last result is still on screen.
-      if (flashTimer && step !== "scan") return;
-      if (step === "moving") return phase(step, "Scroll detected — pause scrolling to scan");
-      if (step === "settling") return phase(step, "Holding steady…");
+      if (step === "scan" && recording.captureQueue.length < MAX_QUEUED_PAGES) {
+        enqueuePage(now);
+        drainQueue(now);
+      }
+      if (recording.captureQueue.length >= MAX_QUEUED_PAGES) {
+        return phase("queue-full", "Queue full (4) — pause scrolling a moment", true);
+      }
+      if (recording.retryAt || recording.pacing || flashTimer || (state.inFlight && busy)) return;
+      if (step === "moving") phase(step, "Scroll detected — pause scrolling to scan");
+      if (step === "settling") phase(step, "Hold steady…");
       if (step === "waiting" && monitor.dataset.scanState !== "warning") {
-        return phase(step, "Waiting — scroll down or use Capture now");
-      }
-      if (step === "scan") {
-        recording.retryAt = 0;
-        recording.scanned = frame;
-        recording.lastMotion = now;
-        scanPage();
+        phase(step, "Waiting — scroll down or use Capture now");
       }
     } catch {
       stopRecording("Could not read the shared window");
     }
   }
 
-  async function scanPage() {
-    if (controller || panel.hidden || (!pendingFile && (!recording || !canScanWindow()))) return;
+  // The active item stays frozen through retries. Only the worker consumes quota.
+  function drainQueue(now = performance.now()) {
+    if (controller || (!recording.active && !recording.captureQueue.length)) return;
+    const full = recording.captureQueue.length >= MAX_QUEUED_PAGES;
+    if (now < recording.retryAt) return !full && showBackoff(recording.retryAt - now);
+    if (state.inFlight) return !full && phase("waiting", "Waiting for the current chat scan…");
+    while (requestStarts.length && now - requestStarts[0] >= 60_000) requestStarts.shift();
+    recording.pacing = requestStarts.length >= MAX_SCANS_PER_MIN;
+    if (recording.pacing) {
+      const seconds = Math.ceil((requestStarts[0] + 60_000 - now) / 1000);
+      return !full && phase("rate-limited", `Pages saved — resuming in ${seconds}s`);
+    }
+    if (requestStarts.length && now - requestStarts.at(-1) < 1200) return;
+    recording.retryAt = 0;
+    recording.active ??= recording.captureQueue.shift();
+    recording.attempts++;
+    if (monitor.dataset.scanState === "queue-full" && recording.captureQueue.length < MAX_QUEUED_PAGES) {
+      phase("waiting", "Queue has room — keep scrolling");
+    }
+    scanPage(recording.active);
+  }
+
+  function acceptPage(result, item, bitmap) {
+    const { listType: type = "unknown", buddies, title, count } = result;
+    if (!item || item.geometry === recording.geometry) {
+      detection(type, title, !buddies.length);
+      if (type === "unknown" && detectedBox) {
+        releaseLock();
+        detection(type);
+      } else if (!detectedBox && type !== "unknown" && !item?.cropped && result.box) {
+        detectedBox = result.box;
+        updateView();
+        drawPreview(item ? el.video : bitmap);
+        // Pages captured before the first response are still full frames.
+        if (item) setBaseline(recording.captureQueue.at(-1) || item);
+      }
+    }
+    const guild = type === "guild" ? (title ? `Guild: ${title}` : "Guild") : "";
+    const edited = new Set([...rows].filter(row => row.edited).map(row => row.name.toLowerCase()));
+    reconcileSocialPage(entries, buddies.filter(b => !edited.has(b.name.toLowerCase())), {
+      pageIndex: ++pageIndex, dismissed,
+      avatarLoaded: name => state.classicRankSprites &&
+        state.spriteCache.get(`${state.classicRankWorld}:${name.toLowerCase()}`)?.image.naturalWidth > 0,
+    });
+    const before = rows.size;
+    const quickZones = state.clockIds.slice(0, 6).map(id => {
+      const zone = WORLD_CLOCK_ZONES.find(z => z.id === id);
+      return { id, label: zone.label, tag: zone.mapTag || getZoneClockParts(new Date(), zone.tz).tag };
+    });
+    const current = new Map([...rows].map(row => [row.entry, row]));
+    for (const entry of entries) {
+      const row = current.get(entry);
+      if (!row) addRow(entry, guild, quickZones);
+      else if (!row.edited && row.name !== entry.name) {
+        row.input.value = row.name = entry.name;
+        preview(row);
+      }
+    }
+    const added = rows.size - before;
+    if (recording) {
+      recording.pages++;
+      if (recording.pages === 1) recording.firstSize = buddies.length;
+      if (count > 0) {
+        const votes = recording.counts;
+        votes.set(count, (votes.get(count) || 0) + 1);
+        if (votes.get(count) > (votes.get(expectedCount) || 0)) expectedCount = count;
+      }
+      recording.result = `+${added} new`;
+      recording.empty = added ? 0 : recording.empty + 1;
+      recording.added = added;
+    }
+    if (type === "unknown") return showResult("No Buddy or Guild rows found — open Buddy (R) or Guild (G)");
+    if (!buddies.length) return showResult("No complete rows — make sure the full names are visible");
+    if (!recording) showResult(`Captured +${added} new · ${uniqueRows().size} unique`, added);
+  }
+
+  async function scanPage(item) {
+    if (controller || panel.hidden || (!pendingFile && !item)) return;
     controller = new AbortController();
     const { signal } = controller;
     syncControls();
-    if (!recording) save.disabled = true;
-    phase("scanning", recording ? `Scanning page ${pages + 1}…` : "Scanning image…");
-    let bitmap, shot;
+    updateStats();
+    if (!item) {
+      save.disabled = true;
+      phase("scanning", "Scanning image…");
+    }
+    let bitmap;
     try {
-      if (pendingFile) {
-        bitmap = await createImageBitmap(pendingFile);
-      } else {
-        // Freeze the page so a scroll during inference cannot become the new baseline.
-        shot = document.createElement("canvas");
-        shot.width = el.video.videoWidth;
-        shot.height = el.video.videoHeight;
-        shot.getContext("2d").drawImage(el.video, 0, 0);
-      }
+      if (!item) bitmap = await createImageBitmap(pendingFile);
       if (signal.aborted || panel.hidden) return;
-      const image = encodeScreenshot(shot ?? bitmap);
-      if (recording) recording.attempts++;
+      const image = item ? encodeSocialCrop(item.shot, item.boxSnapshot, true) : encodeScreenshot(bitmap);
+      if (item) requestStarts.push(performance.now());
       const result = await extractBuddyListFromImage({
-        apiKey: state.customApiKey, image,
+        apiKey: state.customApiKey, image, cropped: !!item?.cropped,
         signal: AbortSignal.any([signal, AbortSignal.timeout(20_000)]),
       });
       if (signal.aborted || panel.hidden) return;
@@ -4209,59 +4510,32 @@ function initBuddyImporter() {
         stopRecording();
         return phase("warning", result.error);
       }
-      if (recording) recording.lastScan = performance.now();
       recordImageScan();
-      const seen = new Set([...rows].flatMap(row => [row.original, row.name.toLowerCase()]));
-      const guild = result.listType === "guild" ? (result.title ? `Guild: ${result.title}` : "Guild") : "";
-      const type = result.listType ?? "unknown";
-      // A resize invalidates the old frame's geometry, but its names are still useful.
-      if (!recording || recording.scanned) {
-        detection(type, result.title, !result.buddies.length);
-        const box = type === "unknown" ? null : result.box ?? null;
-        if (!sameSocialBox(box, detectedBox)) {
-          detectedBox = box;
-          if (!box) showFullView = false;
-          updateView();
-          drawPreview(recording ? el.video : bitmap);
-          if (recording && canScanWindow()) {
-            const baseline = sampleVideoFrame(detectedBox, shot);
-            recording.scanned = baseline;
-            recording.previous = baseline;
-          }
-        }
-      }
-      const before = rows.size;
-      const quickZones = state.clockIds.slice(0, 6).map(id => {
-        const zone = WORLD_CLOCK_ZONES.find(z => z.id === id);
-        return { id, label: zone.label, tag: zone.mapTag || getZoneClockParts(new Date(), zone.tz).tag };
-      });
-      for (const buddy of result.buddies) {
-        if (!seen.has(buddy.name.toLowerCase())) addRow(buddy, guild, quickZones);
-      }
-      const added = rows.size - before;
-      if (recording) {
-        pages++;
-        recording.empty = added ? 0 : recording.empty + 1;
-        const reason = recordingStopReason(recording);
-        if (reason) return stopRecording(reason, added);
-      }
-      if (type === "unknown") return showResult("No Buddy or Guild rows found — open Buddy (R) or Guild (G)");
-      if (!result.buddies.length) return showResult("No complete rows — make sure the full names are visible");
-      showResult(`Captured +${added} new · ${uniqueRows().size} unique` + (recording ? " — scroll down" : ""), added);
+      acceptPage(result, item, bitmap);
     } catch (error) {
       if (signal.aborted) return;
-      if (recording && error.name === "TimeoutError") {
-        return scheduleRecordingRetry("Scan timed out", 5000);
-      }
+      if (recording && error.name === "TimeoutError") return scheduleRecordingRetry("Scan timed out", 5000);
       stopRecording();
       phase("warning", error.name === "TimeoutError" ? "Scan timed out. Try again." : "Scan failed. Check the image and connection.");
     } finally {
       bitmap?.close();
-      if (shot) shot.width = 0;
       if (!signal.aborted) {
         controller = null;
+        if (item && !recording.retryAt) {
+          item.shot.width = 0;
+          recording.active = null;
+          recording.lastScan = performance.now();
+        }
         syncControls();
         summarize();
+        if (recording) {
+          checkCompletion();
+          if (recording) {
+            const reason = recordingStopReason(recording);
+            if (reason) stopRecording(reason, recording.added);
+            else drainQueue();
+          }
+        }
       }
     }
   }
@@ -4271,6 +4545,7 @@ function initBuddyImporter() {
     stopRecording();
     if (controller) return;
     pendingFile = image;
+    expectedCount = 0;
     resetView();
     stopPreview();
     resetMonitor();
@@ -4288,9 +4563,12 @@ function initBuddyImporter() {
     if (recording) return stopRecording();
     if (pendingFile || controller || !canScanWindow()) return;
     clearFeedback();
-    pages = 0;
+    expectedCount = 0;
     detection();
-    recording = { attempts: 0, empty: 0, retryAt: 0, lastScan: performance.now(), timer: setInterval(poll, 450) };
+    recording = {
+      attempts: 0, empty: 0, retryAt: 0, lastScan: performance.now(), timer: setInterval(poll, 150),
+      captureQueue: [], active: null, geometry: 0, captured: 0, pages: 0, counts: new Map(),
+    };
     syncControls();
     summarize();
     poll();
@@ -4374,6 +4652,7 @@ function initBuddyImporter() {
     panel.querySelector("#buddyPrivacy").hidden = !state.classicRankSprites;
     rows.forEach(preview);
     summarize();
+    checkCompletion();
   }
   return { syncCapture, refreshFriends, isRecording: () => !!recording };
 }

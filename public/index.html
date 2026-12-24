@@ -197,12 +197,13 @@
                   <input id="buddyFile" type="file" accept="image/*" hidden />
                   <span>or paste with Ctrl+V</span>
                 </div>
-                <span class="hint">Preview stays local. Each scan sends the full image to Gemini (up to 15 per recording). <span id="buddyPrivacy">Avatar previews send names and world to ClassicRank.</span></span>
+                <span class="hint">Preview stays local. Gemini reads full frames until the list is located, then just the list (up to 15 scans per recording). <span id="buddyPrivacy">Avatar previews send names and world to ClassicRank.</span></span>
               </div>
               <section id="buddyPlayers" aria-labelledby="buddyPlayersTitle">
                 <div class="map-row">
                   <h3 id="buddyPlayersTitle">Captured players</h3>
                   <span id="buddyCount">0</span>
+                  <button id="buddyReviewCount" type="button" aria-pressed="false" hidden></button>
                   <button id="buddyClear" type="button" class="footer-link">Clear list</button>
                 </div>
                 <div id="buddyBar" class="map-row" hidden>
