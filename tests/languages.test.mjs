@@ -780,6 +780,18 @@ test("ClassicRank links encode one profile segment and restrict the world", () =
   assert.equal(url("IGN", "../other"), "https://classicrank.com/user/windia/IGN");
 });
 
+test("ClassicRank hover avatars default to on and respect saved preferences", () => {
+  const source = [
+    APP_JS.match(/const STORAGE_KEYS = [\s\S]*?\n\};/)[0],
+    APP_JS.match(/function safeStorageGet[\s\S]*?\n\}/)[0],
+    APP_JS.match(/classicRankSprites: (safeStorageGet[^\n]+),/)[1],
+  ].join("\n");
+  for (const [stored, enabled] of [[null, true], ["0", false], ["1", true]]) {
+    const localStorage = { getItem: (key) => key === "mc_translator_classicrank_sprites_v1" ? stored : null };
+    assert.equal(runInNewContext(source, { localStorage }), enabled);
+  }
+});
+
 test("ClassicRank avatars encode one character segment and restrict the world", () => {
   const { buildClassicRankAvatarUrl: url } = clockFixture();
   assert.equal(url("Maple"), "https://classicrank.com/api/avatar/windia/Maple");

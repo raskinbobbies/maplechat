@@ -24,7 +24,7 @@ MapleStory Classic only renders basic ASCII and Korean Hangul, so players type C
 - Uses standard browser screen capture (the same API as Discord screen share). It does not hook into, inject into, or read memory from the game client.
 - Previewing your chat box is 100% local (0 requests). Chat scans run only when you click the preview or Scan Chat, or when Auto is on (which scans once and then watches for new player chat), sending the cropped chat-box image (WebP/JPEG) and recent chat lines directly from your browser over HTTPS to Google's Gemini API. Independently, translating a reply sends your reply text and recent chat context directly to Google's Gemini API.
 - Your browser stores preferences, your last 8 translated replies, saved friend IGNs and time zones, and your Gemini API key in `localStorage`. Only the key goes in the `x-goog-api-key` header to `generativelanguage.googleapis.com`.
-- The friend list stays in your browser. Clicking a saved name opens ClassicRank in a new tab with that IGN and the selected world in the URL.
+- The friend list stays in your browser. Clicking a saved name opens ClassicRank in a new tab with that IGN and the selected world in the URL. By default, hovering over a saved name or focusing it with the keyboard sends the IGN and world to classicrank.com to load the character sprite on demand. Turn off **Hover avatars** anytime in **World Clock → Customize**.
 - Note: Google's free-tier Gemini API may use submitted prompts/images to improve Google products and allow human review — avoid scanning private or sensitive chat, and check [Google's Gemini API Terms](https://ai.google.dev/gemini-api/terms) for age and regional eligibility.
 
 ## Local development

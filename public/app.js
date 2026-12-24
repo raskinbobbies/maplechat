@@ -136,7 +136,7 @@ const state = {
   clockIds: loadClockIds(),
   clockFriends: loadClockFriends(),
   classicRankWorld: normalizeClassicRankWorld(safeStorageGet(STORAGE_KEYS.classicRankWorld)),
-  classicRankSprites: safeStorageGet(STORAGE_KEYS.classicRankSprites, "0") === "1",
+  classicRankSprites: safeStorageGet(STORAGE_KEYS.classicRankSprites, "1") !== "0",
   spriteCache: new Map(),
   friendHover: null,
   seenSenders: new Set(),
