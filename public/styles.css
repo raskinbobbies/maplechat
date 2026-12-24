@@ -28,6 +28,7 @@
   --ms-white: #ffffff;
   --ms-purple: #ff99cc;
   --ms-guild: #e1acfe;
+  --ms-cyan: #5eead4;
   --ms-orange: #ff9900;
   --ms-green: #00ff00;
   --ms-salmon: #ffafaf;
@@ -1200,7 +1201,7 @@ body:not(.pip-mode) .ms-chat-shell:not([data-chat-theme="classic"]) .ms-empty {
 .ms-line.ch-white { color: var(--ms-white); }
 .ms-line.ch-purple { color: var(--ms-purple); }
 .ms-line.ch-guild { color: var(--ms-guild); }
-.ms-line.ch-cyan { color: #5eead4; }
+.ms-line.ch-cyan { color: var(--ms-cyan); }
 .ms-line.ch-orange { color: var(--ms-orange); }
 .ms-line.ch-green { color: var(--ms-green); }
 .ms-line.ch-salmon { color: var(--ms-salmon); }
@@ -1545,6 +1546,42 @@ body.pip-mode .ms-reply-list { max-height: none; }
   display: flex;
   flex-direction: column;
 }
+
+.screenshot-modal {
+  width: min(960px, calc(100vw - 28px));
+}
+
+.screenshot-modal .modal-close { font-size: 22px; }
+.screenshot-modal .drawer-pane { display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr); }
+.screenshot-modal .hint, .screenshot-modal .inline-check { margin: 0; }
+.screenshot-modal .inline-check { margin-right: auto; font-size: 13px; }
+
+.screenshot-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+
+.screenshot-preview {
+  display: grid;
+  place-items: center;
+  min-height: 140px;
+  background: #10131a;
+  color: #c5cdda;
+  border-radius: 8px;
+  overflow: hidden;
+  text-align: center;
+}
+
+#screenshotCanvas {
+  max-width: 100%;
+  max-height: clamp(140px, 100vh - 300px, 64vh);
+  object-fit: contain;
+}
+
+#screenshotStatus { min-height: 1.5em; font-size: 13px; overflow-wrap: anywhere; }
+#screenshotStatus.error { color: var(--danger); }
 
 .modal-head {
   display: flex;

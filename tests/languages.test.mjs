@@ -5,6 +5,7 @@ import path from "node:path";
 import { runInNewContext } from "node:vm";
 import {
   USER_LANG_NAMES,
+  buildSystemPrompt,
   classifyGeminiRateLimit,
   sanitizeMaplePasteText,
   translateChatImage,
@@ -360,6 +361,66 @@ test("Language parity across gemini.js, HTML selectors, and app.js", () => {
       );
     }
   }
+});
+
+test("Full-screen instructions replace only the cropped image context", () => {
+  const cropped = buildSystemPrompt("EN", false, false);
+  assert.equal(buildSystemPrompt("EN", false, false, { fullScreen: false }), cropped);
+  assert.match(cropped, /cropped screenshot of the MapleStory Classic in-game chat box/);
+  assert.doesNotMatch(cropped, /full-screen|speech bubbles/);
+  const full = buildSystemPrompt("EN", false, false, { fullScreen: true });
+  assert.match(full, /full-screen MapleStory Classic screenshot/);
+  assert.match(full, /expanded chat box.*speech bubbles.*megaphones.*player dialogue/);
+  assert.match(full, /Ignore the HUD, minimap, UI chrome/);
+  assert.equal(full.replace(/^You will receive .*$/m, ""), cropped.replace(/^You will receive .*$/m, ""));
+});
+
+test("Full-screen scans use the dedicated prompt, larger bounded input and shared normalization", async (t) => {
+  const fetch = t.mock.method(globalThis, "fetch", async (url, opts) => {
+    const payload = JSON.parse(opts.body);
+    assert.equal(payload.system_instruction.parts[0].text, buildSystemPrompt("KO", true, true, { fullScreen: true }));
+    assert.match(payload.contents[0].parts[0].text, /full-screen/);
+    assert.equal(payload.contents[0].parts[1].inline_data.mime_type, "image/webp");
+    return makeMockGeminiFetch({ messages: [
+      { u: " Leaf ", ch: "PURPLE", o: " ni hao ", l: "ZH", tr: " 안녕 ", en: " Hi " },
+      { o: " " },
+    ] })();
+  });
+  const args = {
+    apiKey: "test", image: "data:image/webp;base64," + "A".repeat(900_004),
+    targetLang: "KO", alsoEnglish: true, includeNotices: true,
+  };
+  assert.equal((await translateChatImage(args)).status, 400);
+  assert.equal((await translateChatImage({ ...args, fullScreen: true, image: "A".repeat(4_000_004) })).status, 400);
+  const result = await translateChatImage({ ...args, fullScreen: true });
+  assert.equal(fetch.mock.callCount(), 1);
+  assert.deepEqual(result.messages, [{
+    timestamp: "", sender: "Leaf", channel: "purple", original: "ni hao", lang: "ZH",
+    translation: "안녕", englishTranslation: "Hi", isEnglish: false, isNotice: false,
+  }]);
+});
+
+test("Screenshot strip skips empty messages and wraps originals and indented translations", () => {
+  const { wrapScreenshotText, layoutScreenshotStrip } = runInNewContext(
+    APP_JS.match(/function wrapScreenshotText[\s\S]*?(?=function drawScreenshot)/)[0] +
+    "({ wrapScreenshotText, layoutScreenshotStrip })"
+  );
+  const measure = text => [...text].length;
+  assert.deepEqual([...wrapScreenshotText("one two three", 7, measure)], ["one two", "three"]);
+  assert.deepEqual([...wrapScreenshotText("你好世界", 2, measure)], ["你好", "世界"]);
+  assert.equal(layoutScreenshotStrip([], 40, 1, measure).height, 0);
+  assert.equal(layoutScreenshotStrip([{ original: " " }], 40, 1, measure).height, 0);
+  const { height, rows } = layoutScreenshotStrip([
+    { sender: "Leaf", channel: "purple", original: "ni hao", translation: "hello ".repeat(12), lang: "ZH" },
+    { original: "ty" },
+  ], 40, 1, measure);
+  assert.equal(rows[0].line, "Leaf: ni hao");
+  assert.equal(rows[0].channel, "purple");
+  assert.equal(rows[1].pill, "ZH");
+  assert.equal(rows[2].pill, "");
+  assert.ok(rows[2].x === rows[1].x && rows[1].x > rows[0].x);
+  assert.ok(rows.every(row => row.x + measure(row.line) <= 39 && row.y < height));
+  assert.equal(rows.at(-1).line, "ty");
 });
 
 test("Incoming translateChatImage works directly for all 21 languages (2 cases each)", async () => {
