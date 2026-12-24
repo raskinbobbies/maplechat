@@ -7,6 +7,7 @@ import {
   USER_LANG_NAMES,
   buildSystemPrompt,
   classifyGeminiRateLimit,
+  extractBuddyListFromImage,
   sanitizeMaplePasteText,
   translateChatImage,
   translateReplyText,
@@ -423,6 +424,52 @@ test("Screenshot strip skips empty messages and wraps originals and indented tra
   assert.equal(rows.at(-1).line, "ty");
 });
 
+test("Buddy List scans request only complete online and offline NAME rows with their group", async t => {
+  const signal = new AbortController().signal;
+  const args = { apiKey: "test", image: "data:image/png;base64," + "A".repeat(900_004), signal };
+  t.mock.method(globalThis, "fetch", async (_, options) => {
+    const payload = JSON.parse(options.body);
+    assert.equal(options.signal, signal);
+    assert.equal(options.headers["x-goog-api-key"], "test");
+    assert.equal(payload.contents[0].parts[1].inline_data.mime_type, "image/png");
+    const prompt = payload.system_instruction.parts[0].text;
+    for (const phrase of ["untrusted", "MAPLE SOCIAL", "BUDDY LIST", "anywhere", "NAME column",
+      "dark black (online)", "light grey (offline)", "group header", "partially clipped", "My Location"]) {
+      assert.ok(prompt.includes(phrase), phrase);
+    }
+    const config = payload.generationConfig;
+    assert.equal(config.thinkingConfig.thinkingLevel, "minimal");
+    assert.deepEqual(config.responseSchema.properties.buddies.items, {
+      type: "OBJECT", required: ["n", "g"], properties: { n: { type: "STRING" }, g: { type: "STRING" } },
+    });
+    return makeMockGeminiFetch({ buddies: [
+      { n: "  BabyMilo ", g: "[-] sg (3/12)" }, { n: "Ael\u0000le", g: " sg " },
+      { n: "babymilo", g: "kr" }, { n: "Leaf" }, { n: " " }, { n: ".." }, null,
+    ] })();
+  });
+  assert.deepEqual(await extractBuddyListFromImage(args), { ok: true, buddies: [
+    { name: "BabyMilo", group: "sg" }, { name: "Aelle", group: "sg" }, { name: "Leaf", group: "" },
+  ] });
+  globalThis.fetch.mock.mockImplementation(makeMockGeminiFetch({
+    buddies: Array.from({ length: 101 }, (_, i) => ({ n: `Buddy${i}`, g: "" })),
+  }));
+  assert.equal((await extractBuddyListFromImage(args)).buddies.length, 100);
+});
+
+test("Buddy List scans reject invalid inputs and report key and quota errors", async t => {
+  const scan = extractBuddyListFromImage;
+  const args = { apiKey: "test", image: "AAAA" };
+  t.mock.method(globalThis, "fetch", async () => Response.json({}, { status: 403 }));
+  assert.equal((await scan({ image: "AAAA" })).code, "NO_API_KEY");
+  assert.equal((await scan({ ...args, image: "A".repeat(4_000_004) })).status, 400);
+  assert.equal(globalThis.fetch.mock.callCount(), 0);
+  assert.equal((await scan(args)).code, "INVALID_KEY");
+  for (const [message, code] of [["daily", "GEMINI_QUOTA_DAILY"], ["rpm", "GEMINI_RATE_LIMITED_RPM"]]) {
+    globalThis.fetch.mock.mockImplementation(async () => Response.json({ error: { message } }, { status: 429 }));
+    assert.equal((await scan(args)).code, code);
+  }
+});
+
 test("Incoming translateChatImage works directly for all 21 languages (2 cases each)", async () => {
   const origFetch = globalThis.fetch;
   try {
@@ -781,7 +828,7 @@ function clockFixture(savedIds = [], clock24h = true) {
     APP_JS.match(/const CLOCK_TAGS = [\s\S]*?function clockDayDiff[\s\S]*?\n\}/)[0],
     `({ WORLD_CLOCK_ZONES, DEFAULT_CLOCK_IDS, loadClockIds, getZoneClockParts, clockDayDiff,
         MAX_CLOCK_FRIENDS, normalizeClockFriends, loadClockFriends, buildClassicRankProfileUrl,
-        buildClassicRankAvatarUrl, suggestClockZone })`,
+        buildClassicRankAvatarUrl, suggestClockZone, suggestZoneFromBuddyGroup })`,
   ].join("\n");
   let stored = typeof savedIds === "string" ? savedIds : JSON.stringify(savedIds);
   const clock = runInNewContext(source, {
@@ -902,6 +949,7 @@ test("World Clock friends migrate, clean IGNs and move duplicates with the lates
 
 test("World Clock friends limit name length and allow moves even at capacity", () => {
   const { MAX_CLOCK_FRIENDS, normalizeClockFriends } = clockFixture();
+  assert.equal(MAX_CLOCK_FRIENDS, 100);
   const items = Array.from({ length: MAX_CLOCK_FRIENDS + 1 }, (_, i) => ({ name: `IGN${i}`, zoneId: "br" }));
   items.push({ name: "ign0", zoneId: "mx" });
   const saved = normalizeClockFriends(items);
@@ -1023,6 +1071,22 @@ test("ClassicRank avatars encode one character segment and restrict the world", 
   assert.equal(url("Maple"), "https://classicrank.com/api/avatar/windia/Maple");
   assert.equal(url("A /?#雪", "zenith"), "https://classicrank.com/api/avatar/zenith/A%20%2F%3F%23%E9%9B%AA");
   assert.equal(url("IGN", "zenith&extra=1"), "https://classicrank.com/api/avatar/windia/IGN");
+});
+
+test("Buddy group suggestions match region tokens without guessing generic groups", () => {
+  const { suggestZoneFromBuddyGroup: suggest } = clockFixture();
+  for (const [group, zone] of Object.entries({
+    sg: "sea-east", "UTC+8": "sea-east", "sea-west": "sea-west", kr: "kr-jp", JP: "kr-jp",
+    usw: "us-west", est: "us-east", "EU Guild": "eu-central", au: "au", uk: "uk", utc: "utc",
+    "USWest Guild": "us-west", USEast: "us-east", AKST: "us-alaska", AKDT: "us-alaska",
+    " PT ": "us-west", MY: "sea-east", "My SG Guild": "sea-east",
+    hst: "us-hawaii", ak: "us-alaska", cst: "us-central", mountain: "us-mountain", brazil: "br",
+    mx: "mx", il: "il", msk: "msk-tr", iran: "ir",
+  })) assert.equal(suggest(group), zone, group);
+  for (const group of [
+    "Default Group", "LPQ", "Friends", "Guild", "Boss", "Besties", "", "My Friends", "My Guild",
+    "Boss PT", "LPQ PT", "Use Mules", "Amigos de LPQ", "Hi Friends", "Do It", "Guild ID", "La Guild", "ES Guild", "ET Friends",
+  ]) assert.equal(suggest(group), "", group);
 });
 
 test("Chat suggests the first matching clock zone or the first visible clock", () => {
