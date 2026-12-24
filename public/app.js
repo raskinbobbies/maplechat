@@ -40,6 +40,8 @@ const STORAGE_KEYS = {
   showNotices: "mc_translator_show_notices_v1",
   compactMode: "mc_translator_compact_v1",
   pipShowPreview: "mc_translator_pip_preview_v1",
+  desktopShowPreview: "mc_translator_desktop_preview_v1",
+  quickGuide: "mc_translator_quick_guide_v1",
   clocks: "mc_translator_clocks_v1",
   clock24h: "mc_translator_clock_24h_v1",
   replyHistory: "mc_translator_reply_history_v1",
@@ -107,6 +109,7 @@ const state = {
   customApiKey: safeStorageGet(STORAGE_KEYS.apiKey, ""),
   compactMode: safeStorageGet(STORAGE_KEYS.compactMode, "0") === "1",
   pipShowPreview: safeStorageGet(STORAGE_KEYS.pipShowPreview, "0") === "1",
+  desktopShowPreview: safeStorageGet(STORAGE_KEYS.desktopShowPreview, "1") === "1",
   showNotices: safeStorageGet(STORAGE_KEYS.showNotices, "0") === "1",
   messages: [],
   seenIndex: new Map(),
@@ -151,6 +154,8 @@ const el = {
   dismissIntroBtn: document.getElementById("dismissIntroBtn"),
   reopenIntroBtn: document.getElementById("reopenIntroBtn"),
   chatShell: document.getElementById("chatShell"),
+  quickGuideDetails: document.getElementById("quickGuideDetails"),
+  desktopPreviewToggleBtn: document.getElementById("desktopPreviewToggleBtn"),
   liveStatePill: document.getElementById("liveStatePill"),
   chatLog: document.getElementById("chatLog"),
   emptyState: document.getElementById("emptyState"),
@@ -215,6 +220,7 @@ const el = {
 function normalizeReplyHistory(items) {
   const pinned = [];
   const unpinned = [];
+  let latest;
   for (const x of items) {
     if (!x || typeof x.pasteText !== "string" || !x.pasteText.trim()) continue;
     const item = {
@@ -224,13 +230,21 @@ function normalizeReplyHistory(items) {
       sourceText: typeof x.sourceText === "string" ? x.sourceText : "",
       pinned: Boolean(x.pinned),
     };
+    if (item.pinned && pinned.length >= MAX_PINNED_REPLIES) continue;
+    // New translations are prepended. Keep the latest ahead of any recently unpinned replies.
+    if (!latest && x.latest === true) latest = item;
     if (item.pinned) {
-      if (pinned.length < MAX_PINNED_REPLIES) pinned.push(item);
+      pinned.push(item);
+    } else if (item === latest) {
+      unpinned.unshift(item);
     } else if (unpinned.length < MAX_REPLY_HISTORY) {
       unpinned.push(item);
     }
   }
-  return [...pinned, ...unpinned];
+  // Older saves grouped pins first and didn't record which translation was newest.
+  latest ??= unpinned[0] || pinned[0];
+  if (latest) latest.latest = true;
+  return [...pinned, ...unpinned.slice(0, MAX_REPLY_HISTORY)];
 }
 
 function loadReplyHistory() {
@@ -450,14 +464,14 @@ function updateEmptyMessage(shellRefs) {
       shellRefs.emptyMsg,
       shellRefs.isPip
         ? ["Connected (0 API calls) — click ", { strong: "Scan" }, " to translate."]
-        : ["Live preview (0 API calls) — click the preview or ", { strong: "Scan Chat" }, " to translate."]
+        : ["Connected (0 API calls) — click ", { strong: "Scan Chat" }, " to translate."]
     );
   } else if (state.staticImage) {
     setRichEmptyMessage(
       shellRefs.emptyMsg,
       shellRefs.isPip
         ? ["Test screenshot loaded — click ", { strong: "Scan" }, "."]
-        : ["Test screenshot loaded — click the preview or ", { strong: "Scan Chat" }, "."]
+        : ["Test screenshot loaded — click ", { strong: "Scan Chat" }, "."]
     );
   } else if (needsKey && !shellRefs.isPip) {
     setRichEmptyMessage(shellRefs.emptyMsg, [
@@ -483,6 +497,8 @@ function updateControlsUI() {
   const watching = Boolean(state.stream);
   const isPaused = watching && state.captureMode === "paused";
   const canScan = ready && !isPaused;
+  el.desktopPreviewToggleBtn.textContent = state.desktopShowPreview ? "Hide preview" : "Show preview";
+  el.desktopPreviewToggleBtn.setAttribute("aria-expanded", String(state.desktopShowPreview));
 
   // Topbar: Watch Window when disconnected; Scan Chat + [Paused|Live|Auto] + Stop Sharing when connected
   el.captureBtn.classList.toggle("hidden", watching);
@@ -576,6 +592,8 @@ function updateControlsUI() {
       s.chatLog.classList.toggle("hide-original", state.compactMode);
     }
     if (s.livePreviewBtn) {
+      // PiP clones the desktop DOM, including any hidden class on the scan button.
+      s.livePreviewBtn.classList.toggle("hidden", !s.isPip && !state.desktopShowPreview);
       s.livePreviewBtn.disabled = !canScan;
       s.livePreviewBtn.setAttribute("aria-disabled", String(!canScan || state.inFlight));
       s.livePreviewBtn.setAttribute("aria-busy", String(state.inFlight));
@@ -596,7 +614,9 @@ function updateControlsUI() {
           ? "Scanning…"
           : "Click to scan";
     }
-    if (s.livePreviewMetaText) {
+    if (!s.isPip && !state.desktopShowPreview) {
+      s.livePreviewMetaText.textContent = "Preview hidden";
+    } else if (s.livePreviewMetaText) {
       s.livePreviewMetaText.textContent = isPaused
         ? "Paused · window connected, 0 API calls"
         : state.captureMode === "auto"
@@ -893,6 +913,7 @@ function drawCroppedToCanvas(targetCanvas, maxWidth = 760, { readback = true, cr
 }
 
 function renderLivePreview({ useDraft = false } = {}) {
+  if (!state.desktopShowPreview && !(state.pipEls && state.pipShowPreview)) return;
   if (!hasSource()) return;
   const d = state.draftCrop;
   const validDraft = d && d.x1 - d.x0 >= 0.05 && d.y1 - d.y0 >= 0.03 ? d : null;
@@ -1916,7 +1937,7 @@ async function togglePopOutOverlay() {
       });
       pipWin.document.head.appendChild(link);
     });
-    pipWin.document.title = "MC Chat Translator";
+    pipWin.document.title = "MapleChat";
     pipWin.document.body.classList.add("pip-mode");
     pipWin.document.body.appendChild(clone);
 
@@ -1995,6 +2016,14 @@ el.pipBtn.addEventListener("click", togglePopOutOverlay);
 
 wireChatShellEvents(el);
 
+el.desktopPreviewToggleBtn.addEventListener("click", () => {
+  state.desktopShowPreview = !state.desktopShowPreview;
+  safeStorageSet(STORAGE_KEYS.desktopShowPreview, state.desktopShowPreview ? "1" : "0");
+  updateControlsUI();
+  if (state.desktopShowPreview) renderLivePreview();
+  pinToBottomIfSticky(el);
+});
+
 el.drawerBtn.addEventListener("click", () => {
   if (isSettingsOpen()) {
     closeSettings();
@@ -2022,6 +2051,21 @@ el.privacyModal.addEventListener("click", (evt) => {
 });
 
 // First-visit intro banner (dismissible, remembered in localStorage)
+function initQuickGuide() {
+  const guide = el.quickGuideDetails;
+  guide.open = !state.customApiKey;
+  try {
+    const saved = sessionStorage.getItem(STORAGE_KEYS.quickGuide);
+    if (saved !== null) guide.open = saved === "1";
+  } catch {}
+  guide.addEventListener("toggle", () => {
+    try {
+      if (guide.open === !state.customApiKey) sessionStorage.removeItem(STORAGE_KEYS.quickGuide);
+      else sessionStorage.setItem(STORAGE_KEYS.quickGuide, guide.open ? "1" : "0");
+    } catch {}
+  });
+}
+
 function initIntroBanner() {
   const seen = safeStorageGet(STORAGE_KEYS.introSeen, "0") === "1";
   el.introBanner.classList.toggle("hidden", seen);
@@ -2166,6 +2210,7 @@ async function saveAndVerifyKey() {
       return;
     }
 
+    if (!state.customApiKey) el.quickGuideDetails.open = false;
     state.customApiKey = candidate;
     safeStorageSet(STORAGE_KEYS.apiKey, candidate);
     updateKeyBadge();
@@ -2228,8 +2273,19 @@ function clearAllReplies() {
 }
 
 function renderReplyHistory() {
-  const hasUnpinned = state.replyHistory.some((item) => !item.pinned);
-  const hasPinned = state.replyHistory.some((item) => item.pinned);
+  const latest = state.replyHistory.find((item) => item.latest);
+  const pinned = state.replyHistory.filter((item) => item.pinned);
+  const recent = state.replyHistory.filter((item) => !item.pinned && item !== latest);
+
+  function togglePin(item) {
+    if (!item.pinned && pinned.length >= MAX_PINNED_REPLIES) {
+      setStatus(`Up to ${MAX_PINNED_REPLIES} pinned replies allowed`, false, true);
+      return;
+    }
+    item.pinned = !item.pinned;
+    saveReplyHistory();
+    renderReplyHistory();
+  }
 
   for (const s of getAllShells()) {
     if (!s.replyOutputRow || !s.replyHistoryList) continue;
@@ -2237,11 +2293,15 @@ function renderReplyHistory() {
     const win = doc.defaultView || window;
     s.replyHistoryList.innerHTML = "";
 
-    if (s.clearRepliesBtn) {
-      s.clearRepliesBtn.textContent = hasPinned && hasUnpinned ? "Clear unpinned" : "Clear all";
-      s.clearRepliesBtn.title =
-        hasPinned && hasUnpinned ? "Clear unpinned replies (keeps pinned)" : "Clear all saved replies";
-    }
+    const details = s.replyOutputRow.querySelector(".ms-recent");
+    const history = details.querySelector(".ms-reply-list");
+    history.replaceChildren();
+    details.querySelector("summary").textContent = `Recent history (${recent.length})`;
+    details.classList.toggle("hidden", !recent.length);
+    if (!recent.length) details.open = false;
+    const keepPins = pinned.length && pinned.length < state.replyHistory.length;
+    s.clearRepliesBtn.textContent = keepPins ? "Clear unpinned" : "Clear all";
+    s.clearRepliesBtn.title = keepPins ? "Clear unpinned replies (keeps pinned)" : "Clear all saved replies";
 
     if (!state.replyHistory.length) {
       s.replyOutputRow.classList.add("hidden");
@@ -2252,7 +2312,7 @@ function renderReplyHistory() {
     s.replyOutputRow.classList.remove("hidden");
     const frag = doc.createDocumentFragment();
 
-    state.replyHistory.forEach((item, idx) => {
+    function replyRow(item) {
       const row = doc.createElement("div");
       row.className = "ms-reply-item";
 
@@ -2271,6 +2331,7 @@ function renderReplyHistory() {
       nativeEl.textContent = item.sourceText
         ? `${item.nativeLabel} · "${item.sourceText}"`
         : item.nativeLabel;
+      if (s.isPip) textWrap.title = `${item.pasteText}\n${nativeEl.textContent}\nClick to copy`;
       textWrap.appendChild(nativeEl);
 
       const actions = doc.createElement("div");
@@ -2284,24 +2345,26 @@ function renderReplyHistory() {
       pinBtn.setAttribute("aria-pressed", String(Boolean(item.pinned)));
       pinBtn.innerHTML =
         '<svg viewBox="0 0 16 16" width="11" height="11" fill="currentColor" aria-hidden="true"><path d="M9.8 2.2 13.8 6.2 12.6 7.4 11.4 6.6 8.8 9.2 9.2 11.2 8.1 12.3 5.7 9.9 2.7 12.9 2.1 12.3 5.1 9.3 2.7 6.9 3.8 5.8 5.8 6.2 8.4 3.6 7.6 2.4 8.8 1.2Z"/></svg>';
-      pinBtn.addEventListener("click", () => {
-        if (!item.pinned) {
-          const pinnedCount = state.replyHistory.filter((x) => x.pinned).length;
-          if (pinnedCount >= MAX_PINNED_REPLIES) {
-            setStatus(`Up to ${MAX_PINNED_REPLIES} pinned replies allowed`, false, true);
-            return;
-          }
-        }
-        item.pinned = !item.pinned;
-        saveReplyHistory();
-        renderReplyHistory();
-      });
+      pinBtn.addEventListener("click", () => togglePin(item));
       actions.appendChild(pinBtn);
+
+      if (item !== latest && item.sourceText) {
+        const recall = doc.createElement("button");
+        recall.type = "button";
+        recall.className = "mini-btn";
+        recall.textContent = "Recall";
+        recall.addEventListener("click", () => {
+          cancelReplyInFlight();
+          selectReplyLanguage(item.targetLang);
+          for (const shell of getAllShells()) shell.replyInput.value = item.sourceText;
+          s.replyInput.focus();
+        });
+        actions.appendChild(recall);
+      }
 
       const copyBtn = doc.createElement("button");
       copyBtn.type = "button";
       copyBtn.className = "mini-btn ms-copy-btn";
-      copyBtn.dataset.pasteText = item.pasteText;
       copyBtn.textContent = "Copy";
       copyBtn.addEventListener("click", () => copyReplyText(copyBtn, item.pasteText));
       actions.appendChild(copyBtn);
@@ -2318,7 +2381,7 @@ function renderReplyHistory() {
       delBtn.setAttribute("aria-label", "Remove saved reply");
       delBtn.textContent = "×";
       delBtn.addEventListener("click", () => {
-        state.replyHistory.splice(idx, 1);
+        state.replyHistory = state.replyHistory.filter((entry) => entry !== item);
         saveReplyHistory();
         renderReplyHistory();
       });
@@ -2326,8 +2389,34 @@ function renderReplyHistory() {
 
       row.appendChild(textWrap);
       row.appendChild(actions);
-      frag.appendChild(row);
-    });
+      return row;
+    }
+
+    frag.appendChild(replyRow(latest));
+    if (pinned.length) {
+      const strip = doc.createElement("div");
+      strip.className = "ms-pins";
+      strip.setAttribute("role", "group");
+      strip.setAttribute("aria-label", "Pinned replies");
+      for (const item of pinned) {
+        const pill = doc.createElement("span");
+        const copy = doc.createElement("button");
+        copy.type = "button";
+        copy.textContent = `★ ${item.pasteText}`;
+        copy.title = [item.sourceText, item.nativeLabel, item.pasteText].filter(Boolean).join("\n");
+        copy.addEventListener("click", () => copyReplyText(copy, item.pasteText, `★ ${item.pasteText}`));
+        const unpin = doc.createElement("button");
+        unpin.type = "button";
+        unpin.textContent = "×";
+        unpin.title = "Unpin reply";
+        unpin.setAttribute("aria-label", `Unpin ${item.pasteText}`);
+        unpin.addEventListener("click", () => togglePin(item));
+        pill.append(copy, unpin);
+        strip.appendChild(pill);
+      }
+      frag.appendChild(strip);
+    }
+    for (const item of recent) history.appendChild(replyRow(item));
 
     s.replyHistoryList.appendChild(frag);
     pinToBottomIfSticky(s);
@@ -2398,6 +2487,7 @@ async function translateReply(evt) {
       targetLang,
       sourceText: text,
       pinned: Boolean(existing?.pinned),
+      latest: true,
     };
     state.replyHistory = [
       newItem,
@@ -2419,9 +2509,7 @@ async function translateReply(evt) {
     // Auto-copy pasteText if the triggering window still has focus
     if (sourceWin?.document?.hasFocus?.()) {
       const targetShell = sourceWin === state.pipWindow && state.pipEls ? state.pipEls : el;
-      const copyBtn = Array.from(targetShell.replyHistoryList?.querySelectorAll(".ms-copy-btn") || []).find(
-        (b) => b.dataset.pasteText === data.pasteText
-      );
+      const copyBtn = targetShell.replyHistoryList.querySelector(".ms-copy-btn");
       if (copyBtn) copyReplyText(copyBtn, data.pasteText);
     }
   } catch (err) {
@@ -2442,13 +2530,13 @@ async function translateReply(evt) {
   }
 }
 
-async function copyReplyText(btnEl, text) {
+async function copyReplyText(btnEl, text, label = "Copy") {
   if (!text) return;
   const copied = await copyPlainText(btnEl.ownerDocument, text);
   btnEl.textContent = copied ? "Copied!" : "Copy failed";
   clearTimeout(btnEl._copyTimer);
   btnEl._copyTimer = setTimeout(() => {
-    btnEl.textContent = "Copy";
+    btnEl.textContent = label;
   }, 1600);
 }
 
@@ -2654,6 +2742,7 @@ if (!("documentPictureInPicture" in window)) {
   el.pipBtn.classList.add("hidden");
 }
 initIntroBanner();
+initQuickGuide();
 initWorldClock();
 renderReplyHistory();
 if (el.myLangSelect) el.myLangSelect.value = state.myLang;
