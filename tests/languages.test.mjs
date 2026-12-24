@@ -724,7 +724,7 @@ test("Social boxes reject bad coordinates, clamp edges and pad only inside the i
   const box = { x: 0.25, y: 0.25, w: 0.5, h: 0.5 };
   assert.deepEqual({ ...pad(box) }, { x: 0.2, y: 0.19, w: 0.8 - 0.2, h: 0.85 - 0.19 });
   assert.deepEqual({ ...pad({ x: 0.01, y: 0.01, w: 0.97, h: 0.91 }) }, { x: 0, y: 0, w: 1, h: 1 });
-  assert.deepEqual({ ...socialNameStrip(box) }, { x: 0.27, y: 0.32, w: 0.42, h: 0.39 });
+  assert.deepEqual({ ...socialNameStrip(box) }, { x: 0.27, y: 0.32, w: 0.22, h: 0.39 });
   for (const raw of [null, [], [10, 10, 20], [0, "0", 800, 900], [0, 0, NaN, 500],
     [Infinity, 0, 800, 900], [800, 0, 200, 400], [0, 500, 400, 500], [0, 0, 99, 900],
     [0, 0, 800, 59], [0, 0, 960, 960], [-1, -1, 1100, 1100]]) {
@@ -775,11 +775,15 @@ function importerFixture(overrides = {}) {
     return {
       focus() { document.activeElement = this; },
       dataset: {}, children: [], append(child) { this.children.push(child); }, add() {}, querySelector: element,
-      prepend(child) { this.children.unshift(child); },
+      scrollTop: 0, matches(selector) { return selector === ":hover" && this.hovered; },
+      prepend(...children) { this.children.unshift(...children); },
       contains(target) { return this.children.some(node => node.querySelector("input") === target); },
       addEventListener(type, listener) { this[type] = listener; },
       setAttribute(key, value) { this[key] = value; }, replaceChildren() { this.children.length = 0; },
-      classes, classList: { contains: key => classes.has(key), add(key) { classes.add(key); }, toggle(key, active) { if (active) classes.add(key); else classes.delete(key); } },
+      classes, classList: {
+        contains: key => classes.has(key), remove: key => classes.delete(key), add: key => classes.add(key),
+        toggle(key, active) { if (active) classes.add(key); else classes.delete(key); },
+      },
     };
   }
   function control(id) {
@@ -1628,6 +1632,33 @@ test("Opening Import previews a contained live frame locally and stays ready in 
   clock.expectTimers();
 });
 
+test("Static 720p lists keep the motion sample below 2:1 horizontal downsampling without repeat captures", async () => {
+  for (const w of [0.35, 0.40, 0.50]) {
+    const { video, clock, record, calls, samples } = importerFixture();
+    Object.assign(video, { videoWidth: 1280, videoHeight: 720 });
+    record.click();
+    await resolveSocial(calls[0], [{ name: "Elm" }], 20, { ...listBox, w });
+    assert.ok(samples.at(-1)[3] < 2 * 160);
+    for (clock.now = 150; clock.now <= 10000; clock.now += 150) clock.tick();
+    assert.equal(calls.length, 1);
+  }
+});
+
+test("Re-detect discards pre-lock full frames and returns focus to the recording button", async () => {
+  const { control, document, clock, record, scan, calls, shots } = importerFixture();
+  record.click();
+  scan.click();
+  await resolveSocial(calls[0], [{ name: "Leaf" }], 20, listBox);
+  const redetect = control("#buddyRedetectBtn");
+  redetect.focus();
+  redetect.click();
+  assert.equal(document.activeElement, record);
+  assert.equal(shots[1].width, 0);
+  clock.now = 800;
+  clock.tick();
+  assert.equal(calls[1].image, shots[2]);
+});
+
 test("Re-detect discards queued crops, preserves guild tags and queues a fresh full frame", async () => {
   const { clock, calls, control, monitor, record, scan, shots, nodes } = importerFixture();
   const redetect = control("#buddyRedetectBtn");
@@ -1682,7 +1713,14 @@ test("Re-detect on a staged screenshot stays local and preserves upload order", 
   await nextTick();
   assert.equal(calls[1].image, file);
   await resolveSocial(calls[1], [{ name: "Elm" }], 20, listBox);
+  scan.click();
+  const redetect = control("#buddyRedetectBtn");
+  assert.ok(redetect.disabled);
+  redetect.click();
   assert.equal(monitor.zoomed, "true");
+  await nextTick();
+  await resolveSocial(calls[2], [{ name: "Elm" }], 20, listBox);
+  assert.ok(!redetect.disabled);
 });
 
 test("A scroll gap on the final attempt stays visible with the stop reason", async () => {
@@ -1690,6 +1728,12 @@ test("A scroll gap on the final attempt stays visible with the stop reason", asy
   record.click();
   for (let i = 0; i < 15; i++) {
     if (i) { clock.now += 5000; scan.click(); }
+    if (i === 14) {
+      const redetect = control("#buddyRedetectBtn");
+      assert.ok(redetect.disabled);
+      redetect.click();
+      assert.ok(!redetect.hidden);
+    }
     const names = i === 14 ? ["Acorn"] : ["Leaf", "Oak", "Sprout" + i];
     await resolveSocial(calls[i], names.map(name => ({ name })), 50, listBox);
   }
@@ -1698,7 +1742,7 @@ test("A scroll gap on the final attempt stays visible with the stop reason", asy
   assert.ok(control("#buddyStatus").classes.has("gap"));
 });
 
-test("Scroll gap compares only consecutive valid pages of an incomplete roster", async () => {
+test("Scroll gap requires a prior substantial page of the same incomplete roster", async () => {
   for (const scenario of ["gap", "unknown count", "overlap", "short", "switch", "complete", "empty", "unknown", "restart"]) {
     const { record, scan, calls, clock, control, nodes } = importerFixture();
     const status = control("#buddyStatus");
@@ -1720,8 +1764,48 @@ test("Scroll gap compares only consecutive valid pages of an incomplete roster",
     if (scenario === "gap" || scenario === "unknown count") {
       assert.equal(status.textContent, "No overlap with previous page — scroll up slightly so 1–2 names overlap");
       assert.equal(control("#buddyAnnouncement").textContent, status.textContent);
+      clock.now += 800;
+      scan.click();
+      const rest = ["Oak", "Maple", "Pine", "Yew", "Palm", "Ash"].map(name => ({ name }));
+      calls[2].resolve({ ok: true, listType: count ? "buddy" : "guild", buddies: rest, count });
+      await nextTick();
+      assert.doesNotMatch(control("#buddyStats").textContent, /gap/);
     } else assert.doesNotMatch(status.textContent, /No overlap/, scenario);
   }
+});
+
+test("Gap warnings survive motion and capture until overlap with any seen roster page", async () => {
+  const { control, record, scan, clock, calls, pixels, nodes } = importerFixture();
+  const stats = control("#buddyStats"), status = control("#buddyStatus");
+  const finish = (...names) => resolveSocial(calls.at(-1), names.map(name => ({ name })), 50, listBox);
+  const capture = () => { clock.now += 800; scan.click(); };
+  record.click();
+  await finish("Oak", "Ash", "Elm");
+  capture();
+  await finish("Fern", "Birch", "Cedar");
+  clock.flash();
+  pixels.fill(240);
+  for (const delay of [150, 150, 150]) { clock.now += delay; clock.tick(); }
+  assert.match(status.textContent, /No overlap/);
+  assert.match(stats.textContent, /Possible scroll gap/);
+  clock.now += 800;
+  clock.tick();
+  await finish("Oak", "Ash", "Elm"); // scroll back
+  assert.doesNotMatch(stats.textContent, /gap/);
+  capture();
+  control("#buddyRedetectBtn").click();
+  await finish("Maple", "Leaf", "Plum"); // stale but retained
+  clock.now += 800;
+  clock.tick();
+  await finish("Leaf", "Pear", "Apple");
+  assert.doesNotMatch(stats.textContent, /gap/);
+  nodes[0].querySelector("button.modal-close").click();
+  capture();
+  await finish("OAK", "Pine", "Ivy");
+  assert.doesNotMatch(status.textContent, /No overlap/);
+  capture();
+  await finish("Oak"); // all dismissed
+  assert.doesNotMatch(stats.textContent, /gap/);
 });
 
 test("Live stats track the in-flight page separately from queued pages and respect review position", async () => {
@@ -1737,6 +1821,8 @@ test("Live stats track the in-flight page separately from queued pages and respe
   await resolveSocial(calls[1], [{ name: "Sprout" }]);
   assert.equal(list.children[0], nodes[1]);
   assert.ok(nodes[1].classes.has("fresh"));
+  nodes[1].animationend();
+  assert.ok(!nodes[1].classes.has("fresh"));
   nodes[0].querySelector("input").focus();
   clock.now += 800;
   clock.tick();
@@ -1749,6 +1835,17 @@ test("Live stats track the in-flight page separately from queued pages and respe
   scan.click();
   await resolveSocial(calls[3], [{ name: "Oak" }]);
   assert.equal(list.children.at(-1), nodes[3]);
+  list.scrollTop = 0;
+  list.hovered = true;
+  clock.now += 800;
+  scan.click();
+  await resolveSocial(calls[4], [{ name: "Pear" }]);
+  assert.equal(list.children.at(-1), nodes[4]);
+  list.hovered = false;
+  clock.now += 800;
+  scan.click();
+  await resolveSocial(calls[5], Array.from({ length: 10 }, (_, i) => ({ name: "Player" + i })));
+  assert.deepEqual(list.children.slice(0, 10), nodes.slice(5));
   assert.ok(!stats.classes.has("reading"));
 });
 
@@ -1773,7 +1870,7 @@ test("Auto-zoom locks motion to the list even in Full view and re-baselines on r
   assert.equal(toggle.textContent, "Full view");
   assert.ok(!toggle.hidden);
   assert.deepEqual(crop(draws.at(-1)), [120, 24, 280, 456]);
-  assert.deepEqual(crop(samples.at(-1)), [168, 110, 168, 281]);
+  assert.deepEqual(crop(samples.at(-1)), [168, 110, 88, 281]);
   toggle.click();
   assert.equal(monitor.zoomed, "false");
   assert.equal(toggle.textContent, "Zoom list");
@@ -1781,7 +1878,7 @@ test("Auto-zoom locks motion to the list even in Full view and re-baselines on r
   pixels.fill(255, 0, 160 * 4); // Map animation in the padding.
   clock.now = 5000;
   clock.tick();
-  assert.deepEqual(crop(samples.at(-1)), [168, 110, 168, 281]);
+  assert.deepEqual(crop(samples.at(-1)), [168, 110, 88, 281]);
   assert.deepEqual(samples.at(-1).slice(5), [0, 0, 160, 90]);
   assert.equal(monitor.scanState, "warning");
   clock.now += 900;

@@ -2572,7 +2572,7 @@ body.pip-mode .ms-reply-list { max-height: none; }
 #buddyStatus { font-size: 14px; overflow-wrap: anywhere; }
 #buddyStatus:not(.error) { color: var(--text); }
 .buddy-import-panel .error { color: var(--danger); }
-#buddyStatus.gap { color: #92400e; }
+#buddyStatus.gap, #buddyStats.gap { color: #92400e; }
 #buddyPlayers > .map-row { padding: 9px 12px; }
 #buddyPlayersTitle { margin: 0; font-size: 15px; }
 #buddyCount { border-radius: 20px; padding: 1px 8px; background: var(--accent-soft); color: var(--accent); font-weight: 700; }

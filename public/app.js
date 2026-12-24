@@ -4833,7 +4833,8 @@ function padSocialBox(box, pad = { left: 0.05, right: 0.05, top: 0.06, bottom: 0
 }
 
 function socialNameStrip(box) {
-  return { x: box.x + box.w * 0.04, y: box.y + box.h * 0.14, w: box.w * 0.84, h: box.h * 0.78 };
+  // Limit horizontal downsampling differences between frozen canvases and live video.
+  return { x: box.x + box.w * 0.04, y: box.y + box.h * 0.14, w: box.w * 0.44, h: box.h * 0.78 };
 }
 
 function freezeSocialFrame(source, box) {
@@ -5019,7 +5020,7 @@ function initBuddyImporter() {
   const save = panel.querySelector("#buddySave");
   const rows = new Set();
   const entries = new Set(), dismissed = new Set(), tombstones = [], requestStarts = [];
-  const guildTags = new Map();
+  const guildTags = new Map(), rosterNames = new Map();
   let activeRoster = "";
   const review = panel.querySelector("#buddyReviewCount");
   const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
@@ -5205,7 +5206,8 @@ function initBuddyImporter() {
     const queued = recording?.captureQueue.length;
     const reading = recording && controller ? `Reading page ${recording.active.page}…` : "";
     const activity = queued ? `${queued} queued` : !reading && recording?.result;
-    stats.textContent = [total, reading, activity].filter(Boolean).join(" · ");
+    stats.classList.toggle("gap", !!recording?.gap);
+    stats.textContent = [total, reading, activity, recording?.gap && "Possible scroll gap"].filter(Boolean).join(" · ");
     stats.classList.toggle("reading", !!reading);
     stats.classList.toggle("overflow", !!expectedCount && count > expectedCount);
   }
@@ -5373,7 +5375,7 @@ function initBuddyImporter() {
     });
   }
 
-  function addRow(entry, guild, quickZones) {
+  function addRow(entry, guild, quickZones, fresh) {
     const { name } = entry;
     const node = template.cloneNode(true);
     const input = node.querySelector("input");
@@ -5437,9 +5439,14 @@ function initBuddyImporter() {
     });
     syncRow(row);
     rows.add(row);
-    if (recording && !list.scrollTop && !list.contains(document.activeElement)) {
-      node.classList.add("fresh");
-      list.prepend(node);
+    if (fresh) {
+      fresh.push(node);
+      if (!reducedMotion.matches && !reviewOnly) {
+        node.classList.add("fresh");
+        const clear = () => node.classList.remove("fresh");
+        node.addEventListener("animationend", clear, { once: true });
+        node.addEventListener("animationcancel", clear, { once: true });
+      }
     } else list.append(node);
     // Completion depends on avatar failures even for rows outside the viewport.
     preview(row);
@@ -5452,6 +5459,7 @@ function initBuddyImporter() {
     list.replaceChildren();
     entries.clear();
     guildTags.clear();
+    rosterNames.clear();
     dismissed.clear();
     tombstones.length = 0;
     activeRoster = "";
@@ -5496,6 +5504,7 @@ function initBuddyImporter() {
     scan.disabled = scan.hidden || (recording
       ? recording.captureQueue.length >= MAX_QUEUED_PAGES || captureLimitReached() : !!controller);
     scan.setAttribute("aria-busy", String(!!controller && !recording));
+    redetect.disabled = recording ? captureLimitReached() : !!controller;
     upload.disabled = !!controller && !recording;
     discard.hidden = !pendingFile;
     discard.disabled = !!controller;
@@ -5518,6 +5527,7 @@ function initBuddyImporter() {
 
   function stopRecording(message = "Recording stopped", added, complete = false) {
     if (!recording) return;
+    const { gap } = recording;
     clearInterval(recording.timer);
     discardQueue();
     if (recording.active) recording.active.shot.width = 0;
@@ -5528,7 +5538,7 @@ function initBuddyImporter() {
     if (!panel.hidden) summarize();
     if (complete) return phase("ready", message, true);
     const total = `${uniqueRows(activeRoster).size} unique`;
-    if (added !== undefined && status.classList.contains("gap")) return showGap(`${message} · ${total}. `);
+    if (added !== undefined && gap) return showGap(`${message} · ${total}. `);
     if (added) return showResult(`${message} · +${added} new · ${total}`, added);
     phase(added === 0 ? "warning" : "ready", `${message} · ${total}`, true);
   }
@@ -5579,12 +5589,15 @@ function initBuddyImporter() {
   }
 
   redetect.addEventListener("click", () => {
-    releaseLock();
+    if ((!recording && controller) || (recording && captureLimitReached())) return;
+    const refocus = document.activeElement === redetect;
+    releaseLock({ all: true });
     if (recording) {
       // Freeze the replacement now, even if a stale crop is still in flight.
-      if (!recording.captureQueue.length && !captureLimitReached()) poll(true);
+      poll(true);
       if (recording && !recording.retryAt && !recording.pacing) phase("waiting", "Re-detecting list…", true);
     } else resetMonitor();
+    if (refocus) focusPrimaryAction();
   });
 
   function sampleVideoFrame(box, source = el.video, frozen) {
@@ -5619,7 +5632,7 @@ function initBuddyImporter() {
     item.page = ++recording.captured;
     recording.result = "";
     const next = captureLimitReached() ? "finishing scans" : detectedBox ? "keep scrolling" : "locating list…";
-    showResult(`✓ Page ${recording.captured} captured — ${next}`, 0, `✓ Page ${recording.captured}`);
+    if (!recording.gap) showResult(`✓ Page ${recording.captured} captured — ${next}`, 0, `✓ Page ${recording.captured}`);
     syncControls();
     updateStats();
   }
@@ -5665,7 +5678,7 @@ function initBuddyImporter() {
       if (recording.captureQueue.length >= MAX_QUEUED_PAGES) {
         return phase("queue-full", "Queue full (4) — pause scrolling a moment", true);
       }
-      if (recording.retryAt || recording.pacing || flashTimer || (state.inFlight && busy)) return;
+      if (recording.gap || recording.retryAt || recording.pacing || flashTimer || (state.inFlight && busy)) return;
       if (step === "moving") phase(step, "Scroll detected — pause scrolling to scan");
       if (step === "settling") phase(step, "Hold steady…");
       if (step === "waiting" && monitor.dataset.scanState !== "warning") {
@@ -5744,13 +5757,21 @@ function initBuddyImporter() {
       activeRoster = roster;
       expectedCount = recording.pages = recording.empty = 0;
       recording.counts.clear();
-      recording.previousEntries = null;
+      recording.gap = recording.hadFullPage = false;
     }
     if (type === "guild" && rosterTitle && !guildTags.has(roster)) {
       guildTags.set(roster, `Guild: ${title.trim()}`);
     }
     const guild = type === "guild" ? guildTags.get(roster) || "Guild" : "";
     const before = uniqueRows(roster).size;
+    // Reconciliation mutates roster membership. Keep raw OCR history too, even for
+    // dismissed names and stale frames that cannot set the current list bounds.
+    const known = new Set([...entries].filter(entry => entry.rosters.has(roster)));
+    const seen = rosterNames.get(roster) || new Set();
+    const names = buddies.map(buddy => buddy.name.trim().toLowerCase());
+    const rawOverlap = names.some(name => seen.has(name));
+    for (const name of names) seen.add(name);
+    rosterNames.set(roster, seen);
     reconcileSocialPage(entries, buddies, {
       pageIndex: ++pageIndex, dismissed, tombstones, roster, avatarLoaded,
     });
@@ -5758,19 +5779,22 @@ function initBuddyImporter() {
       const zone = WORLD_CLOCK_ZONES.find(z => z.id === id);
       return { id, label: zone.label, tag: zone.mapTag || getZoneClockParts(new Date(), zone.tz).tag };
     });
+    const fresh = recording && list.scrollTop === 0 && !list.contains(document.activeElement)
+      && !list.matches(":hover") ? [] : null;
     const pageEntries = new Set();
     const current = new Map([...rows].map(row => [row.entry, row]));
     for (const entry of entries) {
       if (!entry.pages.has(pageIndex)) continue;
       pageEntries.add(entry);
       const row = current.get(entry);
-      if (!row) addRow(entry, guild, quickZones);
+      if (!row) addRow(entry, guild, quickZones, fresh);
       else {
         if (guild && (guild !== "Guild" || !row.guild)) row.guild = guild;
         syncRow(row);
         resolveAvatarTie(row);
       }
     }
+    if (fresh?.length) list.prepend(...fresh);
     if (stale) return;
     const total = uniqueRows(roster).size;
     const added = total - before;
@@ -5786,13 +5810,11 @@ function initBuddyImporter() {
       recording.result = `+${added} new`;
       recording.empty = added ? 0 : recording.empty + 1;
       recording.added = added;
-      if (buddies.length) {
-        const previous = recording.previousEntries;
-        recording.previousEntries = buddies.length >= 3 && pageEntries.size ? pageEntries : null;
-        if (previous && (!expectedCount || total < expectedCount) && ![...pageEntries].some(entry => previous.has(entry))) {
-          return showGap();
-        }
-      }
+      const overlap = rawOverlap || [...pageEntries].some(entry => known.has(entry));
+      if (overlap || (expectedCount && total >= expectedCount)) recording.gap = false;
+      else if (recording.hadFullPage && pageEntries.size && added > 0) recording.gap = true;
+      if (buddies.length >= 3) recording.hadFullPage = true;
+      if (recording.gap && buddies.length) return showGap();
     }
     if (recording && detectedBox && !item.cropped && buddies.length && !captureLimitReached()) {
       showResult(`✓ Page ${recording.captured} captured — keep scrolling`, added, `✓ Page ${recording.captured}`);
