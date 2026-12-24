@@ -581,9 +581,10 @@ test("Tight social crops request banner metadata and reject UI fragments without
   const labels = ["NAME", "job", "Lv", "Rank", "Add", "Delete", "Create Group", "Whisper", "Talk", "Journal",
     "Invite", "Leave", "Promote", "Demote", "Expel", "Transfer", "Manage", "Buddy", "Party", "Guild", "Blacklist",
     "Buddy List", "Maple Social", "My Location", "My Status", "ONLINE", "offline", "two names", "[-]Foo(3/12)",
-    "[50/50]", "Bad...", "Bad…", "---", "!?"];
+    "[50/50]", "Bad...", "Bad…", "...Name", "B...ad", "B…ad", "…Name", "---", "!?"];
   t.mock.method(globalThis, "fetch", async (_, options) => {
     const body = JSON.parse(options.body);
+    assert.match(body.system_instruction.parts[0].text, /edge=true ONLY for partially clipped.*Fully visible first and last rows have edge=false/);
     assert.match(body.contents[0].parts[0].text, /cropped tightly around the MAPLE SOCIAL window/);
     assert.equal(body.generationConfig.responseSchema.properties.count.type, "INTEGER");
     return makeMockGeminiFetch({ listType: "guild", title: "Sprouts", count: 65, box: [100, 100, 800, 400],
@@ -630,6 +631,26 @@ test("Locked crops use native PNG, doubling small bitmap text without smoothing 
   assert.equal(encodeSocialCrop(source, box), 700);
 });
 
+test("Large PNG fallbacks shrink until below the payload cap and release all scratch canvases", () => {
+  const canvases = [];
+  const { encodeSocialCrop } = socialHelpers({
+    document: { createElement() {
+      const canvas = {
+        getContext: () => ({ drawImage() {} }),
+        toDataURL: () => ({ length: 3_600_000 }),
+      };
+      canvases.push(canvas);
+      return canvas;
+    } },
+    encodeCrispImage: canvas => ({ length: canvas.width >= 500 ? 3_500_000 : 3_499_999 }),
+  });
+  const shot = { width: 400, height: 700 };
+  assert.equal(encodeSocialCrop(shot, {}, true).length, 3_499_999);
+  assert.equal(shot.width, 400);
+  assert.equal(canvases.length, 3);
+  assert.ok(canvases.every(canvas => canvas.width === 0));
+});
+
 test("Four OCR slips in overlapping pages reconcile to 51 players with metadata and spelling votes", () => {
   const { reconcileSocialPage, isConfusableOcrVariant } = socialHelpers();
   const entries = new Set(), dismissed = new Set();
@@ -647,10 +668,10 @@ test("Four OCR slips in overlapping pages reconcile to 51 players with metadata 
   assert.ok([...entries].every(e => !e.suspect));
   reconcileSocialPage(entries, sightings, { pageIndex: 5, dismissed });
   assert.deepEqual([...entries].slice(12, 16).map(e => e.name), slips);
-  for (const [a, b] of [["Leafs", "Leaf5"], ["Acee", "Acec"], ["Wisp", "VVisp"], ["Milli", "Mili"]]) {
+  for (const [a, b] of [["Leafs", "Leaf5"], ["Acee", "Acec"], ["Wisp", "VVisp"], ["Milli", "Mili"], ["Bella", "BeIIa"], ["solo", "501o"]]) {
     assert.ok(isConfusableOcrVariant(a, b) && isConfusableOcrVariant(b, a));
   }
-  for (const [a, b] of [["Same", "same"], ["Leaf1", "Leaf2"], ["Maple1", "Maple11"], ["foo", "f0o"], ["solo", "501o"]]) {
+  for (const [a, b] of [["Same", "same"], ["Leaf1", "Leaf2"], ["Maple1", "Maple11"], ["foo", "f0o"], ["Moose", "Mose"], ["Alice", "Alie"], ["Boss", "Bos"], ["Bossy", "Bosy"]]) {
     assert.ok(!isConfusableOcrVariant(a, b));
   }
 });
@@ -668,10 +689,30 @@ test("Same-page names stay distinct, missing evidence flags variants and dismiss
   assert.deepEqual([...entries].map(e => e.name), ["Leaf1", "Leaf2", "Moon", "M1nt", "Sage", "M0on"]);
   assert.equal([...entries][4].suspect, "");
   add(3, { name: "Leafi" }, { ...player("M00n"), job: "Wizard" }, { ...player("5age"), level: 20 });
-  assert.deepEqual([...entries].slice(-3).map(e => e.suspect), ["Similar to Leaf1", "Similar to M0on", "Similar to Sage"]);
+  assert.deepEqual([...entries].slice(-3).map(e => e.suspect), ["Similar to Leaf1", "Similar to Moon", "Similar to Sage"]);
   for (const name of ["aa", "LongerThanThirteen", "Non_ASCII", "古葉子"]) assert.equal(checkIgnSuspect(name, {}), "Check spelling");
   assert.equal(checkIgnSuspect("Assassin", {}), "Looks like job/group?");
   assert.equal(checkIgnSuspect("Friends", { group: "friends" }), "Looks like job/group?");
+});
+
+test("Co-sightings override older spelling votes and edited aliases are reserved before fuzzy matching", () => {
+  const { reconcileSocialPage } = socialHelpers();
+  const entries = new Set();
+  const add = (pageIndex, ...names) => reconcileSocialPage(entries, names.map(name => ({ name, level: 45 })),
+    { pageIndex, dismissed: new Set(), avatarLoaded: name => name === "BeIIa" && pageIndex >= 3 });
+  add(1, "Bella");
+  add(2, "BeIIa");
+  assert.equal(entries.size, 1);
+  add(3, "Be1la", "BeIIa");
+  assert.deepEqual([...entries].map(e => e.name), ["Bella", "BeIIa"]);
+  const [edited] = entries;
+  edited.name = "Ghostly";
+  edited.edited = true;
+  add(4, "Gh0stly", "Bella");
+  assert.ok(edited.pages.has(4));
+  assert.deepEqual([...entries].map(e => e.name), ["Ghostly", "BeIIa", "Gh0stly"]);
+  add(5, "Ghostly", "Gh0stly");
+  assert.equal(entries.size, 3);
 });
 
 test("Social boxes reject bad coordinates, clamp edges and pad only inside the image", () => {
@@ -715,10 +756,11 @@ test("Scroll recording waits for meaningful change, 320ms of settling, and limit
   assert.equal(step(session, first, 100_000), "idle");
   assert.equal(stop({ attempts: 14, empty: 2 }), "");
   assert.match(stop({ attempts: 15, empty: 0 }), /limit/);
+  assert.equal(stop({ attempts: 5, empty: 3, active: {} }), "");
   assert.match(stop({ attempts: 5, empty: 3 }), /No new/);
 });
 
-function importerFixture() {
+function importerFixture(overrides = {}) {
   const controls = new Map();
   function element() {
     const classes = new Set();
@@ -748,19 +790,20 @@ function importerFixture() {
   } } };
   const panel = { ...element(), hidden: true, contains: node => node !== control("clockImportBtn"), querySelector: control };
   const video = { ...element(), videoWidth: 800, videoHeight: 600 };
-  const draws = [], samples = [], closed = [], shots = [];
+  const draws = [], samples = [], closed = [], shots = [], strokes = [];
   Object.assign(control("#buddyPreviewCanvas"), {
     width: 768, height: 432, getContext: () => ({ drawImage(...args) { draws.push(args); }, clearRect() {},
-      save() {}, restore() {}, beginPath() {}, moveTo() {}, lineTo() {}, stroke() {}, fillRect() {}, strokeRect() {} }),
+      save() {}, restore() {}, beginPath() {}, moveTo() {}, lineTo() {}, stroke() { strokes.push(this.strokeStyle); }, fillRect() {}, strokeRect() {} }),
   });
   const pixels = new Uint8Array(160 * 90 * 4);
   const state = { stream: {}, captureMode: "auto", scanCount: 0, clockIds: [], clockFriends: [], spriteCache: new Map() };
   const document = {
     ...element(), getElementById: control, querySelector: selector => selector === "dialog[open]" && document.dialog,
     createElement() {
-      const canvas = { toDataURL(type) { this.type = type; return this; } };
+      const canvas = { toDataURL(type) { this.type = type; this.length = 100; return this; } };
       canvas.getContext = () => ({
         drawImage(source, ...args) {
+          if (args.length === 2 && source.naturalWidth) return; // ClassicRank preview
           if (args.length === 4 && this.imageSmoothingEnabled === false) {
             canvas.source = source.source;
             Object.defineProperty(canvas, "pixels", { value: source.pixels });
@@ -808,11 +851,15 @@ function importerFixture() {
     setTimeout: (fn, ms) => schedule(fn, ms, true), clearTimeout: id => timers.delete(id),
     createImageBitmap: async file => ({ file, width: 800, height: 600, close() { closed.push(file); } }),
     encodeScreenshot: source => source.file ?? source,
-    extractBuddyListFromImage: args => new Promise((resolve, reject) => calls.push({ ...args, resolve, reject })),
+    extractBuddyListFromImage: args => {
+      if (args.onRequest) assert.equal(args.onRequest(), 0);
+      return new Promise((resolve, reject) => calls.push({ ...args, resolve, reject }));
+    },
+    ...overrides,
     recordDailyUsage: () => state.scanCount, updateQuotaUI: count => { state.displayed = count; },
   });
   control("clockImportBtn").click();
-  return { importer, panel, samples, shots, nodes, video, state, document, clock, calls, control, draws, closed, pixels,
+  return { importer, panel, samples, shots, strokes, nodes, video, state, document, clock, calls, control, draws, closed, pixels,
     monitor: control(".buddy-monitor").dataset, badge: control("#buddyLiveBadge"),
     scan: control("#buddyScanBtn"), record: control("#buddyRecordBtn") };
 }
@@ -822,10 +869,179 @@ async function resolveSocial(call, buddies, count = 0, box = null) {
   await new Promise(resolve => setImmediate(resolve));
 }
 
+const listBox = normalizeSocialBox([100, 200, 700, 450]);
+const nextTick = () => new Promise(resolve => setImmediate(resolve));
+
+test("Idle map motion cannot queue full screens before lock, and restarting always reacquires the box", async () => {
+  const { record, calls, shots, pixels, clock, importer, monitor } = importerFixture();
+  record.click();
+  for (let i = 1; i <= 8; i++) {
+    pixels.fill(i * 20, 0, 160 * 2 * 4);
+    clock.now += 150;
+    clock.tick();
+    clock.now += 450;
+    clock.tick();
+  }
+  assert.equal(shots.length, 1);
+  await resolveSocial(calls[0], [{ name: "Leaf" }], 51, listBox);
+  clock.tick();
+  assert.equal(calls.length, 1);
+  assert.ok(importer.isRecording());
+  assert.equal(monitor.zoomed, "true");
+  record.click();
+  record.click();
+  assert.equal(monitor.zoomed, "false");
+  assert.equal(calls[1].cropped, false);
+  record.click();
+});
+
+test("Three overlapping pages do not discard a queued fourth with new names", async () => {
+  const { record, scan, calls, clock, importer, control } = importerFixture();
+  record.click();
+  await resolveSocial(calls[0], [{ name: "Leaf" }], 2, listBox);
+  for (let i = 0; i < 4; i++) scan.click();
+  for (let i = 1; i <= 4; i++) {
+    assert.ok(importer.isRecording());
+    clock.now += 1200;
+    clock.tick();
+    if (i === 4) {
+      calls[i].resolve({ ok: false, code: "GEMINI_OVERLOADED" });
+      await nextTick();
+      assert.ok(importer.isRecording());
+      clock.now += 5000;
+      clock.tick();
+    }
+    await resolveSocial(calls.at(-1), [{ name: i === 4 ? "NewLeaf" : "Leaf" }], 2);
+  }
+  assert.equal(control("#buddyAnnouncement").textContent, "All 2/2 captured!");
+});
+
+test("Unknown, empty cropped pages and resize free stale crops and reset the empty-page streak", async () => {
+  for (const action of ["unknown", "empty", "resize"]) {
+    const { record, scan, calls, clock, shots, importer, monitor, video, control } = importerFixture();
+    record.click();
+    await resolveSocial(calls[0], [{ name: "Leaf" }], 51, listBox);
+    for (let i = 1; i <= 2; i++) {
+      clock.now += 1200;
+      scan.click();
+      await resolveSocial(calls[i], [{ name: "Leaf" }], 51);
+    }
+    clock.now += 1200;
+    scan.click();
+    scan.click();
+    scan.click();
+    if (action === "resize") video.resize();
+    calls[3].resolve({ ok: true, listType: action === "unknown" ? "unknown" : "buddy",
+      buddies: action === "resize" ? [{ name: "Leaf" }] : [], count: 1, box: listBox });
+    await nextTick();
+    assert.ok(importer.isRecording());
+    assert.equal(monitor.zoomed, "false");
+    assert.ok(shots.every(shot => !shot.width));
+    assert.match(control("#buddyStats").textContent, /^1 \/ 51 captured/);
+    clock.now += 1200;
+    clock.tick();
+    assert.equal(calls[4].cropped, false);
+    await resolveSocial(calls[4], [{ name: "Leaf" }], 51, listBox);
+    assert.ok(importer.isRecording());
+    record.click();
+  }
+});
+
+test("Only the active roster contributes progress, overflow, count votes and completion", async () => {
+  const { record, calls, scan, clock, importer, control, nodes } = importerFixture();
+  record.click();
+  await resolveSocial(calls[0], [{ name: "Cleric" }, { name: "Fern" }, { name: "Sage" }], 51, listBox);
+  async function guild(title, names, count) {
+    clock.now += 1200;
+    scan.click();
+    calls.at(-1).resolve({ ok: true, listType: "guild", title, count, buddies: names.map(name => ({ name })) });
+    await nextTick();
+  }
+  await guild("Sprouts", ["Fern"], 3);
+  assert.equal(control("#buddyStats").textContent, "1 / 3 captured · +1 new");
+  assert.equal(control("#buddyStats").classes.has("overflow"), false);
+  assert.equal(nodes.length, 3);
+  assert.ok(importer.isRecording());
+  await guild("SPROUTS", ["Bud"], 3);
+  assert.match(control("#buddyStats").textContent, /^2 \/ 3/);
+  await guild("Petals", ["Mint"], 2);
+  assert.match(control("#buddyStats").textContent, /^1 \/ 2/);
+  assert.ok(importer.isRecording());
+  await guild(" petals ", ["Rose"], 2);
+  assert.equal(control("#buddyAnnouncement").textContent, "All 2/2 captured!");
+  assert.equal(nodes.length, 6);
+});
+
+test("Clipping alone permits exact banner completion but a job or failed avatar still blocks it", async () => {
+  for (const [name, avatars, complete] of [["Leaf", false, true], ["Thief", false, false], ["Leaf", true, false]]) {
+    const { record, calls, state, importer } = importerFixture();
+    state.classicRankSprites = avatars;
+    record.click();
+    await resolveSocial(calls[0], [{ name, edge: true }], 1, listBox);
+    assert.equal(importer.isRecording(), !complete);
+  }
+});
+
+test("Transient page failures warn and continue draining, while credential and quota failures stop", async () => {
+  for (const code of ["PARSE_ERROR", "BLOCKED", "GEMINI_ERROR", "fetch", "INVALID_KEY", "GEMINI_QUOTA_DAILY", "NO_API_KEY"]) {
+    const { record, scan, clock, importer, calls, shots, monitor } = importerFixture();
+    record.click();
+    scan.click();
+    if (code === "fetch") calls[0].reject(new TypeError("network"));
+    else calls[0].resolve({ ok: false, code, error: code });
+    await nextTick();
+    assert.equal(monitor.scanState, "warning");
+    if (["INVALID_KEY", "GEMINI_QUOTA_DAILY", "NO_API_KEY"].includes(code)) {
+      assert.ok(!importer.isRecording());
+      assert.equal(shots[1].width, 0);
+      continue;
+    }
+    assert.ok(importer.isRecording());
+    clock.now = 1200;
+    clock.tick();
+    assert.equal(calls[1].image, shots[1]);
+    await resolveSocial(calls[1], [{ name: "Leaf" }], 1);
+    assert.equal(importer.isRecording(), false);
+  }
+});
+
+test("Deleted spellings suppress confusable overlaps with compatible metadata until clear", async () => {
+  const { record, scan, calls, clock, nodes, control } = importerFixture();
+  record.click();
+  await resolveSocial(calls[0], [{ name: "Ghostly", job: "Hunter", level: 43 }], 51, listBox);
+  nodes[0].querySelector("button.modal-close").click();
+  clock.now += 1200;
+  scan.click();
+  await resolveSocial(calls[1], [{ name: "Gh0stly", level: 43 }], 51);
+  assert.equal(nodes.length, 0);
+  control("#buddyClear").click();
+  clock.now += 1200;
+  record.click();
+  await resolveSocial(calls[2], [{ name: "Gh0stly", level: 43 }], 51);
+  assert.equal(nodes.length, 1);
+  record.click();
+});
+
+test("Offline pointers use the finished capture or warning color", async () => {
+  const { scan, calls, control, strokes } = importerFixture();
+  control("#buddyFile").files = [{ type: "image/png" }];
+  control("#buddyFile").change();
+  for (const buddies of [[{ name: "Leaf" }], []]) {
+    const request = scan.click();
+    await nextTick();
+    await resolveSocial(calls.at(-1), buddies, 51, listBox);
+    await request;
+    assert.equal(strokes.at(-1), buddies.length ? "#34ff99" : "#fbbf24");
+  }
+});
+
 test("Rapid scrolls freeze pages before inference finishes, cap at four waiting and drain in order", async () => {
   const { record, calls, shots, pixels, clock, control, scan, monitor } = importerFixture();
   record.click();
-  for (let i = 1; i <= 5; i++) {
+  const box = normalizeSocialBox([100, 200, 700, 450]);
+  await resolveSocial(calls[0], [{ name: "Maple" }], 51, box);
+  clock.now += 1200;
+  for (let i = 1; i <= 6; i++) {
     pixels.fill(i * 30);
     clock.now += 150;
     clock.tick();
@@ -833,33 +1049,29 @@ test("Rapid scrolls freeze pages before inference finishes, cap at four waiting 
     clock.tick();
     if (i === 1) assert.equal(control("#buddyStatus").textContent, "✓ Page 2 captured — keep scrolling");
   }
-  assert.equal(calls.length, 1);
-  assert.equal(shots.length, 5);
+  assert.equal(calls.length, 2);
+  assert.equal(shots.length, 6);
   assert.ok(scan.disabled);
   assert.equal(control("#buddyStatus").textContent, "Queue full (4) — pause scrolling a moment");
   assert.equal(monitor.scanState, "queue-full");
-  assert.deepEqual(shots.map(s => s.pixels[0]), [0, 30, 60, 90, 120]);
-  const box = normalizeSocialBox([100, 200, 700, 450]);
-  await resolveSocial(calls[0], [{ name: "Maple" }], 51, box);
-  assert.equal(calls.length, 2);
-  assert.equal(calls[1].cropped, false);
+  assert.deepEqual(shots.map(s => s.pixels[0]), [0, 30, 60, 90, 120, 150]);
+  await resolveSocial(calls[1], [{ name: "Maple1" }], 51);
+  assert.equal(calls.length, 3);
   assert.ok(!scan.disabled);
   clock.tick();
-  clock.now += 450;
-  clock.tick();
-  assert.equal(shots.length, 6);
-  assert.equal(shots[5].width, 240);
-  assert.equal(shots[5].pixels[0], 150);
-  for (let i = 1; i <= 5; i++) {
+  assert.equal(shots.length, 7);
+  assert.equal(shots[6].width, 240);
+  assert.equal(shots[6].pixels[0], 180);
+  for (let i = 2; i <= 6; i++) {
     assert.equal(calls.length, i + 1);
     assert.equal(calls[i].image.pixels[0], i * 30);
-    assert.equal(calls[i].cropped, i === 5);
+    assert.equal(calls[i].cropped, true);
     await resolveSocial(calls[i], [{ name: "Maple" + i }], 51);
     clock.now += 1200;
     clock.tick();
   }
   assert.equal(monitor.zoomed, "true");
-  assert.equal(control("#buddyStats").textContent, "6 / 51 captured · +1 new");
+  assert.equal(control("#buddyStats").textContent, "7 / 51 captured · +1 new");
   assert.ok(shots.every(shot => !shot.width));
   record.click();
 });
@@ -880,6 +1092,38 @@ test("Stop, close and disconnect abort active OCR, discard queued canvases and i
     assert.equal(control("#buddyCount").textContent, "0");
     assert.equal(calls.length, 1);
   }
+});
+
+test("Actual fallback and delayed retry HTTP starts share both pacing limits with queued pages", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const responses = Array.from({ length: 5 }, (_, i) => [
+    highDemand, highDemand, makeMockGeminiFetch({ listType: "buddy", buddies: [{ n: "Player" + i }] }),
+  ]).flat();
+  const http = mockGeminiSequence(t, ...responses);
+  const { record, scan, clock, monitor } = importerFixture({
+    extractBuddyListFromImage: args => extractBuddyListFromImage({ ...args, ...imageArgs }),
+  });
+  record.click();
+  for (let i = 0; i < 4; i++) scan.click();
+  await nextTick();
+  async function advance(ms) {
+    clock.now += ms;
+    t.mock.timers.tick(ms);
+    clock.tick();
+    await nextTick();
+  }
+  for (let i = 1; i < 12; i++) {
+    await advance(1199);
+    assert.equal(http.length, i);
+    await advance(1);
+    assert.equal(http.length, i + 1);
+  }
+  assert.equal(monitor.scanState, "rate-limited");
+  await advance(59_999 - clock.now);
+  assert.equal(http.length, 12);
+  await advance(1);
+  assert.equal(http.length, 13);
+  record.click();
 });
 
 test("Rolling pacer spaces starts by 1200ms and keeps the 13th page local until 60 seconds", async () => {
@@ -981,9 +1225,93 @@ test("An edited review row keeps focus and its correction through a repeat readi
   assert.ok(nodes[0].hidden);
   clock.now = 1200;
   scan.click();
-  await resolveSocial(calls[1], [...page, { name: "Corrected" }], 51);
+  await resolveSocial(calls[1], page, 51);
   assert.equal(nodes.length, 2);
   assert.equal(input.value, "Corrected");
+  record.click();
+});
+
+test("ClassicRank fetches the competing spelling, updates its saved zone and ignores stale tie results", async () => {
+  for (const action of ["resolve", "edit", "remove", "close"]) {
+    let finish;
+    const pending = new Promise(resolve => { finish = resolve; });
+    const alternate = { complete: false, naturalWidth: 0, decode: () => pending };
+    const fetched = [];
+    const { record, scan, calls, state, nodes, clock, control } = importerFixture({
+      getFriendSprite(name, world) {
+        const key = world + ":" + name.toLowerCase();
+        if (!state.spriteCache.has(key)) {
+          fetched.push(name);
+          state.spriteCache.set(key, { image: name === "Bella" ? alternate : { complete: true, naturalWidth: 0 } });
+        }
+        return state.spriteCache.get(key);
+      },
+      findClockFriend: name => name === "Bella" ? { zoneId: "saved" } : undefined,
+    });
+    state.classicRankSprites = true;
+    state.classicRankWorld = "windia";
+    record.click();
+    await resolveSocial(calls[0], [{ name: "BeIIa", level: 60 }], 51, listBox);
+    clock.now += 1200;
+    scan.click();
+    await resolveSocial(calls[1], [{ name: "Bella", level: 60 }], 51);
+    assert.deepEqual(fetched, ["BeIIa", "Bella"]);
+    const node = nodes[0], input = node.querySelector("input");
+    assert.equal(input.value, "BeIIa");
+    if (action === "edit") { input.value = "NewName"; input.input(); }
+    if (action === "remove") node.querySelector("button.modal-close").click();
+    if (action === "close") control("#buddyCloseBtn").click();
+    Object.assign(alternate, { complete: true, naturalWidth: 32, naturalHeight: 32 });
+    finish();
+    await nextTick();
+    assert.equal(input.value, action === "edit" ? "NewName" : action === "resolve" ? "Bella" : "BeIIa");
+    if (action === "resolve") {
+      assert.equal(node.querySelector("select").value, "saved");
+      assert.equal(control("#buddyReviewCount").hidden, true);
+    }
+    control("#buddyCloseBtn").click();
+  }
+});
+
+test("Later group and spelling evidence refreshes automatic zones and source while preserving explicit choices", async () => {
+  const { record, scan, calls, nodes, clock } = importerFixture({
+    findClockFriend: name => name === "Moose" ? { zoneId: "saved" } : undefined,
+    suggestZoneFromBuddyGroup: group => group || "",
+  });
+  record.click();
+  await resolveSocial(calls[0], [{ name: "M0ose", level: 35 }, { name: "Leaf" }], 51);
+  const [first, second] = nodes;
+  const manual = second.querySelector("select");
+  manual.value = "manual";
+  manual.change();
+  for (let i = 1; i <= 2; i++) {
+    clock.now += 1200;
+    scan.click();
+    await resolveSocial(calls[i], [{ name: "Moose", level: 35, group: "SG" }, { name: "Leaf", group: "EU" }], 51);
+    assert.equal(first.querySelector("select").value, i === 1 ? "SG" : "saved");
+    assert.match(first.querySelector("small").textContent, /Group: SG/);
+    assert.equal(manual.value, "manual");
+    assert.equal(second.querySelector("small").textContent, "Group: EU");
+  }
+  record.click();
+});
+
+test("Manual correction reserves both the edited name and its original sighting against same-page siblings", async () => {
+  const { record, scan, calls, nodes, clock } = importerFixture();
+  record.click();
+  await resolveSocial(calls[0], [{ name: "BadRead", level: 50 }], 51);
+  const input = nodes[0].querySelector("input");
+  input.value = "Bella";
+  input.input();
+  clock.now += 1200;
+  scan.click();
+  await resolveSocial(calls[1], [{ name: "BeIIa", level: 50 }, { name: "BadRead", level: 50 }], 51);
+  assert.deepEqual(nodes.map(node => node.querySelector("input").value), ["Bella", "BeIIa"]);
+  clock.now += 1200;
+  scan.click();
+  await resolveSocial(calls[2], [{ name: "Be1la", level: 50 }, { name: "Bella", level: 50 }], 51);
+  assert.equal(nodes.length, 2);
+  assert.equal(input.value, "Bella");
   record.click();
 });
 
@@ -1107,7 +1435,7 @@ test("Scrolls during the first scan and a jittered second scan capture all three
     assert.equal(calls.length, page + 1);
     const shot = calls[page].image;
     assert.equal(shot.source, video);
-    assert.deepEqual([shot.width, shot.height], page ? [480, 780] : [video.videoWidth, video.videoHeight]);
+    assert.deepEqual([shot.width, shot.height], page ? [0, 780] : [video.videoWidth, video.videoHeight]); // Upscale released after encoding.
     assert.equal(shot.pixels[0], page * 100);
     // Move to the next page before Gemini replies with the submitted page's bounds.
     if (page < 2) pixels.fill((page + 1) * 100);
@@ -1307,7 +1635,7 @@ test("Recording shows page, detection, motion, capture and warning feedback", as
   assert.equal(monitor.scanState, "captured");
   assert.equal(monitor.detected, "guild");
   assert.equal(control("#buddyDetectedBadge").textContent, "Guild detected: Sprouts");
-  assert.equal(control("#buddyStats").textContent, "2 unique · +1 new");
+  assert.equal(control("#buddyStats").textContent, "1 unique · +1 new");
   clock.now += 1200;
   scan.click();
   clock.expectTimers(100, 150, 1400);
@@ -1364,7 +1692,7 @@ test("Motion and settling cannot replace a capture or no-rows warning during fee
   for (let i = 0; i < 2; i++) {
     clock.now += 1200;
     scan.click();
-    calls.at(-1).resolve({ ok: true, listType: "buddy", buddies: [] });
+    calls.at(-1).resolve({ ok: true, listType: "guild", title: "Sprouts", buddies: [] });
     await new Promise(resolve => setImmediate(resolve));
   }
   assert.equal(monitor.scanState, "warning");
@@ -1383,6 +1711,8 @@ test("The last allowed page shows its new names and stops polling", async () => 
       assert.ok(scan.disabled);
       scan.click();
       assert.equal(calls.length, 15);
+      assert.equal(monitor.scanState, "captured");
+      assert.match(control("#buddyStatus").textContent, /Page 15 captured/);
     }
     calls[i].resolve({ ok: true, listType: "buddy", buddies: [{ name: `Leaf${i}` }] });
     await new Promise(resolve => setImmediate(resolve));
@@ -1690,7 +2020,7 @@ test("Recording holds the current page during overload and automatically scans i
   assert.equal(badge.textContent, "REC · Page 2/15");
   calls[2].resolve({ ok: true, listType: "guild", buddies: [{ name: "Sprout" }] });
   await new Promise(resolve => setImmediate(resolve));
-  assert.equal(control("#buddyStats").textContent, "2 unique · +1 new");
+  assert.equal(control("#buddyStats").textContent, "1 unique · +1 new");
   assert.ok(importer.isRecording() && !scan.disabled);
   record.click();
 });

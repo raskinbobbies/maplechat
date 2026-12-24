@@ -411,7 +411,7 @@ export async function verifyGeminiKey(rawKey, { signal } = {}) {
   }
 }
 
-async function requestImageJson({ apiKey: rawKey, image, signal, fullScreen, prompt, contextText, responseSchema }) {
+async function requestImageJson({ apiKey: rawKey, image, signal, fullScreen, prompt, contextText, responseSchema, onRequest }) {
   const apiKey = typeof rawKey === "string" ? rawKey.trim() : "";
   if (!apiKey) {
     return {
@@ -455,7 +455,7 @@ async function requestImageJson({ apiKey: rawKey, image, signal, fullScreen, pro
     },
   };
 
-  return fetchGeminiJson({ apiKey, payload, signal });
+  return fetchGeminiJson({ apiKey, payload, signal, onRequest });
 }
 
 function waitForRetry(ms, signal) {
@@ -480,12 +480,19 @@ function isOverloaded({ status, ok, json }) {
     /high demand|overloaded|temporarily unavailable/i.test(json?.error?.message || "");
 }
 
-async function fetchGeminiJson({ apiKey, payload, signal, retryDelayMs = 1200, prefix = "Request" }) {
+async function fetchGeminiJson({ apiKey, payload, signal, onRequest, retryDelayMs = 1200, prefix = "Request" }) {
   // All attempts share the original deadline and the same input.
   signal ??= AbortSignal.timeout(20_000);
   const body = JSON.stringify(payload);
   async function request(model) {
     signal.throwIfAborted();
+    // Reserve a slot at the HTTP boundary, including fallback and primary retries.
+    while (onRequest) {
+      const delay = onRequest();
+      if (!delay) break;
+      await waitForRetry(delay, signal);
+      signal.throwIfAborted();
+    }
     const res = await fetch(`${GEMINI_BASE}/${encodeURIComponent(model)}:generateContent`, {
       method: "POST",
       headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
@@ -593,7 +600,7 @@ Locate MAPLE SOCIAL anywhere in a full-screen MapleStory Classic screenshot or c
 Return box as [ymin, xmin, ymax, xmax] using integers 0..1000 normalized to the image. Frame the entire visible MAPLE SOCIAL window from title bar to bottom buttons. Use [] for unknown lists or images already tightly cropped to the list.
 Read ONLY complete character IGNs from the NAME column, top to bottom, as n. Preserve exact case and digits. Include BOTH dark black (online) and light grey (offline) rows, even very faint names.
 Set count to the FIRST number in the roster banner [current/capacity], or 0 if hidden. Ignore group counts. Never infer missing names or fill to a count.
-For each row read j from the job column ("" if unreadable), lv from the level column (0 if unreadable), and edge=true for partially clipped rows or rows touching the top or bottom of the scrolling viewport. Skip any half-cut row whose IGN is incomplete.
+For each row read j from the job column ("" if unreadable), lv from the level column (0 if unreadable), and edge=true ONLY for partially clipped rows cut off at the scroll viewport border. Fully visible first and last rows have edge=false. Skip any half-cut row whose IGN is incomplete.
 Never treat guild name, guild notice bar, rank column, job column, level column, group headers, column labels, My Location, My Status or buttons as names. Return an empty buddies array if no complete names are visible.`;
 
 const SOCIAL_LABELS = new Set(["NAME", "JOB", "LV", "RANK", "ADD", "DELETE", "CREATE GROUP", "WHISPER", "TALK",
@@ -608,9 +615,9 @@ export function normalizeSocialBox(raw) {
   return { x: left / 1000, y: top / 1000, w, h };
 }
 
-export async function extractBuddyListFromImage({ apiKey, image, signal, cropped = false }) {
+export async function extractBuddyListFromImage({ apiKey, image, signal, cropped = false, onRequest }) {
   const result = await requestImageJson({
-    apiKey, image, signal, fullScreen: true, prompt: BUDDY_PROMPT,
+    apiKey, image, signal, onRequest, fullScreen: true, prompt: BUDDY_PROMPT,
     contextText: cropped ? "This image is cropped tightly around the MAPLE SOCIAL window. Return box as []."
       : "Extract the visible Buddy or Guild list.",
     responseSchema: {
@@ -649,7 +656,7 @@ export async function extractBuddyListFromImage({ apiKey, image, signal, cropped
     const name = cleanName(item?.n);
     const key = name.toLowerCase();
     if (!name || key === title.toLowerCase() || buddies.has(key)) continue;
-    if (SOCIAL_LABELS.has(name.toUpperCase()) || /\s|\d+\/\d+|(?:\.\.\.|…)$/.test(name) || !/[\p{L}\p{N}]/u.test(name)) continue;
+    if (SOCIAL_LABELS.has(name.toUpperCase()) || /\s|\d+\/\d+|\.{3}|…/.test(name) || !/[\p{L}\p{N}]/u.test(name)) continue;
     const group = listType === "guild" ? "" : clean(item.g).replace(/^\[[+-]\]\s*|\s*\(\d+\s*\/\s*\d+\)$/g, "").trim();
     buddies.set(key, { name, group, job: cleanName(item.j), level: positiveInt(item.lv), edge: item.edge === true });
     if (buddies.size === 100) break;

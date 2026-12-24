@@ -3703,9 +3703,9 @@ function frameDiff(a, b) {
 const MAX_SCANS_PER_MIN = 12;
 const MAX_QUEUED_PAGES = 4;
 
-function recordingStopReason({ attempts, empty }) {
+function recordingStopReason({ attempts, empty, captureQueue = [], active }) {
   if (attempts >= 15) return "Scan limit reached";
-  if (empty >= 3) return "No new names on three pages";
+  if (empty >= 3 && !active && !captureQueue.length) return "No new names on three pages";
   return "";
 }
 
@@ -3756,34 +3756,47 @@ function encodeSocialCrop(source, box, frozen = false) {
     ctx.imageSmoothingEnabled = false;
     ctx.drawImage(crop, 0, 0, canvas.width, canvas.height);
   }
-  const png = canvas.toDataURL("image/png");
-  return png.length > 2_500_000 ? encodeCrispImage(canvas) : png;
+  try {
+    const png = canvas.toDataURL("image/png");
+    if (png.length <= 2_500_000) return png;
+    let image = encodeCrispImage(canvas);
+    while (image.length >= 3_500_000) {
+      if (canvas.width <= 1 || canvas.height <= 1) throw new Error("Social crop too large");
+      const smaller = document.createElement("canvas");
+      smaller.width = Math.floor(canvas.width * 0.75);
+      smaller.height = Math.floor(canvas.height * 0.75);
+      smaller.getContext("2d").drawImage(canvas, 0, 0, smaller.width, smaller.height);
+      if (canvas !== crop) canvas.width = 0;
+      canvas = smaller;
+      image = encodeCrispImage(canvas);
+    }
+    return image;
+  } finally {
+    if (canvas !== crop) canvas.width = 0;
+    if (!frozen) crop.width = 0;
+  }
 }
 
-const OCR_PAIRS = ["il1", "o0", "s5", "ce", ["rn", "m"], ["vv", "w"]];
+function normalizeOcrName(name) {
+  return name.replace(/[l1]/g, "i").replace(/0/g, "o").replace(/5/g, "s")
+    .replace(/c/g, "e").replace(/rn/g, "m").replace(/vv/g, "w");
+}
 
 function isConfusableOcrVariant(a, b) {
   a = a.toLowerCase();
   b = b.toLowerCase();
-  if (a === b || Math.min(a.length, b.length) < 4 || Math.abs(a.length - b.length) > 1) return false;
+  if (a === b || Math.min(a.length, b.length) < 4) return false;
+  // Distinct numbered siblings can have identical jobs and levels.
+  const suffixA = a.match(/\d+$/)?.[0], suffixB = b.match(/\d+$/)?.[0];
+  if (suffixA && suffixB && suffixA !== suffixB) return false;
+  a = normalizeOcrName(a);
+  b = normalizeOcrName(b);
+  if (a === b) return true;
+  if (Math.abs(a.length - b.length) !== 1) return false;
+  const [longer, shorter] = a.length > b.length ? [a, b] : [b, a];
   let i = 0;
-  while (a[i] === b[i]) i++;
-  for (const group of OCR_PAIRS) {
-    for (const from of group) {
-      if (!a.startsWith(from, i)) continue;
-      for (const to of group) {
-        if (b.startsWith(to, i) && a.slice(i + from.length) === b.slice(i + to.length)) return true;
-      }
-    }
-  }
-  // A doubled or missing stroke must resemble an adjacent character.
-  if (a.length === b.length) return false;
-  const longer = a.length > b.length ? a : b;
-  const shorter = longer === a ? b : a;
-  // Numbered siblings such as Maple1 and Maple11 can have identical stats.
-  if (/\d$/.test(shorter) && /^\d+$/.test(longer.slice(i))) return false;
-  return longer.slice(i + 1) === shorter.slice(i) && OCR_PAIRS.some(group =>
-    group.includes(longer[i]) && (group.includes(longer[i - 1]) || group.includes(longer[i + 1])));
+  while (longer[i] === shorter[i]) i++;
+  return longer[i] === "i" && longer[i - 1] === "i" && longer.slice(i + 1) === shorter.slice(i);
 }
 
 const MAPLE_JOBS = new Set(("beginner warrior fighter page spearman crusader knight dragonknight hero paladin darkknight "
@@ -3797,43 +3810,69 @@ function checkIgnSuspect(name, { group, job, edge }) {
   return edge ? "Near scroll edge" : "";
 }
 
-function reconcileSocialPage(entries, pageBuddies, { pageIndex, dismissed, avatarLoaded = () => false }) {
+function chooseSocialSpelling(entry, reserved, avatarLoaded, dismissed, page, key) {
+  if (entry.edited) return;
+  for (const [name, votes] of entry.votes) {
+    const candidate = name.toLowerCase();
+    if (dismissed.has(candidate) || (page?.has(candidate) && candidate !== key)) continue;
+    const owner = reserved.get(candidate);
+    if (owner && owner !== entry) continue;
+    const best = entry.votes.get(entry.name);
+    if (votes > best || (votes === best && avatarLoaded(name) && !avatarLoaded(entry.name))) entry.name = name;
+  }
+  reserved.set(entry.name.toLowerCase(), entry);
+  entry.suspect = entry.similarTo ? `Similar to ${entry.similarTo}`
+    : checkIgnSuspect(entry.name, { ...entry, edge: entry.edgeOnly });
+}
+
+function compatibleJob(a, b) {
+  return !a.job || !b.job || a.job.toLowerCase() === b.job.toLowerCase();
+}
+
+function reconcileSocialPage(entries, pageBuddies, {
+  pageIndex, dismissed, tombstones = [], roster = "", avatarLoaded = () => false,
+}) {
   const page = new Map(pageBuddies.map(buddy => [buddy.name.toLowerCase(), buddy]));
   const prior = [...entries];
-  // Reserve exact matches before fuzzy matching, regardless of order on this page.
+  // Exact names take priority over old OCR aliases and fuzzy matches, in either page order.
   const reserved = new Map(prior.map(entry => [entry.name.toLowerCase(), entry]));
+  const matched = new Set();
+  for (const entry of prior) {
+    if (page.has(entry.name.toLowerCase())) matched.add(entry);
+    if (!entry.edited || matched.has(entry)) continue;
+    for (const name of entry.votes.keys()) {
+      const alias = name.toLowerCase();
+      if (!page.has(alias) || reserved.has(alias) || dismissed.has(alias)) continue;
+      reserved.set(alias, entry);
+      matched.add(entry);
+      break;
+    }
+  }
   for (const [key, buddy] of page) {
     if (dismissed.has(key)) continue;
     let entry = reserved.get(key);
     if (!entry) {
-      const candidates = prior.filter(e => !page.has(e.name.toLowerCase()) && !e.pages.has(pageIndex)
-        && isConfusableOcrVariant(e.name, key));
-      const confirmed = candidates.filter(e => e.level > 0 && e.level === buddy.level
-        && (!e.job || !buddy.job || e.job.toLowerCase() === buddy.job.toLowerCase()));
+      if (tombstones.some(t => compatibleJob(t, buddy) && (!t.level || !buddy.level || t.level === buddy.level)
+        && t.aliases.some(alias => isConfusableOcrVariant(alias, key)))) continue;
+      const candidates = prior.filter(e => e.rosters.has(roster) && !matched.has(e)
+        && !e.pages.has(pageIndex) && isConfusableOcrVariant(e.name, key));
+      const confirmed = candidates.filter(e => e.level > 0 && e.level === buddy.level && compatibleJob(e, buddy));
       if (confirmed.length === 1) entry = confirmed[0];
       else {
-        entry = { name: buddy.name, votes: new Map(), pages: new Set(), edgeOnly: true,
+        entry = { name: buddy.name, votes: new Map(), pages: new Set(), rosters: new Set(), edgeOnly: true,
           similarTo: candidates[0]?.name || "" };
         entries.add(entry);
       }
     }
-    // A later co-sighting can disprove an earlier merge. Never let an old
-    // spelling vote take over the separate row that now owns that spelling.
     reserved.set(key, entry);
+    entry.rosters.add(roster);
     entry.pages.add(pageIndex);
     entry.job ||= buddy.job || "";
     entry.level ||= buddy.level || 0;
     entry.group ||= buddy.group || "";
     entry.edgeOnly &&= !!buddy.edge && entry.pages.size === 1;
     entry.votes.set(buddy.name, (entry.votes.get(buddy.name) || 0) + 1);
-    for (const [name, votes] of entry.votes) {
-      const owner = reserved.get(name.toLowerCase());
-      if (owner && owner !== entry) continue;
-      const best = entry.votes.get(entry.name);
-      if (votes > best || (votes === best && avatarLoaded(name) && !avatarLoaded(entry.name))) entry.name = name;
-    }
-    entry.suspect = entry.similarTo ? `Similar to ${entry.similarTo}`
-      : checkIgnSuspect(entry.name, { ...entry, edge: entry.edgeOnly });
+    chooseSocialSpelling(entry, reserved, avatarLoaded, dismissed, page, key);
   }
   return entries;
 }
@@ -3864,7 +3903,8 @@ function initBuddyImporter() {
   const cancel = panel.querySelector("#buddyCancel");
   const save = panel.querySelector("#buddySave");
   const rows = new Set();
-  const entries = new Set(), dismissed = new Set(), requestStarts = [];
+  const entries = new Set(), dismissed = new Set(), tombstones = [], requestStarts = [];
+  let activeRoster = "";
   const review = panel.querySelector("#buddyReviewCount");
   const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
   let pageIndex = 0, expectedCount = 0, reviewOnly = false;
@@ -3897,6 +3937,7 @@ function initBuddyImporter() {
   }
 
   function showResult(message, added, flash) {
+    clearFeedback();
     const captured = added !== undefined;
     if (captured) panel.querySelector("#buddyFlash").textContent = flash || `+${added} new`;
     phase(captured ? "captured" : "warning", message);
@@ -4021,10 +4062,10 @@ function initBuddyImporter() {
   }
 
   // Prefer an assigned row over an earlier unassigned duplicate after IGN edits.
-  function uniqueRows() {
+  function uniqueRows(roster = "") {
     const byName = new Map();
     for (const row of rows) {
-      if (!row.name) continue;
+      if (!row.name || (roster && !row.entry.rosters.has(roster))) continue;
       const key = row.name.toLowerCase();
       const prior = byName.get(key);
       if (!prior || (!prior.select.value && row.select.value)) byName.set(key, row);
@@ -4032,7 +4073,7 @@ function initBuddyImporter() {
     return byName;
   }
 
-  function updateStats(count = uniqueRows().size) {
+  function updateStats(count = uniqueRows(activeRoster).size) {
     const total = expectedCount && !pendingFile && canScanWindow() ? `${count} / ${expectedCount} captured` : `${count} unique`;
     const queued = recording?.captureQueue.length;
     const activity = queued ? `${queued} queued` : recording && controller ? "1 reading" : recording?.result;
@@ -4054,7 +4095,7 @@ function initBuddyImporter() {
       if (row.hint) count++;
     }
     // A banner mismatch alone cannot identify which names are extra.
-    if (expectedCount && byName.size > expectedCount && !count) {
+    if (expectedCount && byName.size > expectedCount && ![...byName.values()].some(row => row.hint)) {
       for (const row of byName.values()) {
         if (row.entry.pages.size === 1) {
           row.hint = "Seen once · over count";
@@ -4069,17 +4110,23 @@ function initBuddyImporter() {
   }
 
   function checkCompletion() {
-    if (!recording || controller || recording.active || recording.captureQueue.length || !expectedCount) return;
+    if (!recording?.validPage || controller || recording.active || recording.captureQueue.length || !expectedCount) return;
     if (recording.counts.get(expectedCount) < 2 && !(recording.pages === 1 && recording.firstSize >= expectedCount)) return;
-    if (uniqueRows().size !== expectedCount || !review.hidden ||
-        [...rows].some(row => row.avatarPending || row.input === document.activeElement)) return;
+    const active = uniqueRows(activeRoster);
+    if (active.size !== expectedCount) return;
+    for (const row of active.values()) {
+      if (row.avatarPending || row.tiePending || row.input === document.activeElement) return;
+      if (row.hint && row.hint !== "Near scroll edge") return;
+      if (state.classicRankSprites && row.avatarFailed) return;
+    }
     stopRecording(`All ${expectedCount}/${expectedCount} captured!`, undefined, true);
   }
 
   function summarize() {
     const byName = uniqueRows();
-    updateStats(byName.size);
-    updateReview(byName);
+    const active = activeRoster ? uniqueRows(activeRoster) : byName;
+    updateStats(active.size);
+    updateReview(active);
     const ready = [];
     let unassigned = 0, full = 0, invalid = 0;
     let space = MAX_CLOCK_FRIENDS - state.clockFriends.length;
@@ -4151,13 +4198,50 @@ function initBuddyImporter() {
     for (const pill of row.pills.children) pill.setAttribute("aria-pressed", pill.value === id);
   }
 
+  function avatarLoaded(name) {
+    return state.classicRankSprites &&
+      state.spriteCache.get(`${state.classicRankWorld}:${name.toLowerCase()}`)?.image.naturalWidth > 0;
+  }
+
+  function syncRow(row) {
+    const { entry } = row;
+    const renamed = !row.edited && row.name !== entry.name;
+    if (renamed) row.input.value = row.name = entry.name;
+    row.source = entry.group ? `Group: ${entry.group}` : row.guild;
+    if (!row.manualZone) assign(row, findClockFriend(row.name)?.zoneId || suggestZoneFromBuddyGroup(entry.group));
+    if (renamed) preview(row);
+  }
+
+  function resolveAvatarTie(row) {
+    row.tiePending = null;
+    if (!state.classicRankSprites || row.edited) return;
+    const { entry } = row;
+    const best = entry.votes.get(entry.name);
+    const tied = [...entry.votes].filter(([name, votes]) => votes === best && !dismissed.has(name.toLowerCase()));
+    if (tied.length < 2) return;
+    const world = state.classicRankWorld;
+    const images = tied.map(([name]) => getFriendSprite(name, world).image);
+    const pending = Promise.allSettled(images.filter(image => !image.complete).map(image => image.decode()));
+    row.tiePending = pending;
+    pending.then(() => {
+      if (panel.hidden || !rows.has(row) || row.edited || row.tiePending !== pending ||
+          !state.classicRankSprites || state.classicRankWorld !== world) return;
+      row.tiePending = null;
+      const reserved = new Map([...entries].map(e => [e.name.toLowerCase(), e]));
+      chooseSocialSpelling(entry, reserved, avatarLoaded, dismissed);
+      syncRow(row);
+      summarize();
+      checkCompletion();
+    });
+  }
+
   function addRow(entry, guild, quickZones) {
-    const { name, group } = entry;
+    const { name } = entry;
     const node = template.cloneNode(true);
     const input = node.querySelector("input");
     const row = {
       name, node, input, entry, avatar: node.querySelector(".buddy-avatar"),
-      source: guild || (group ? `Group: ${group}` : ""),
+      guild,
       select: node.querySelector("select"), badge: node.querySelector("small"), pills: node.querySelector(".buddy-pills"),
     };
     input.value = name;
@@ -4171,11 +4255,11 @@ function initBuddyImporter() {
       checkCompletion();
     });
     input.addEventListener("input", () => {
-      row.edited = true;
+      row.edited = entry.edited = true;
+      row.tiePending = null;
       row.avatarFailed = row.avatarPending = false;
-      row.name = cleanFriendName(input.value);
-      const saved = findClockFriend(row.name);
-      if (saved && !row.select.value) assign(row, saved.zoneId);
+      entry.name = row.name = cleanFriendName(input.value);
+      syncRow(row);
       clearTimeout(row.timer);
       row.avatarPending = !!row.name && state.classicRankSprites;
       row.timer = setTimeout(() => preview(row), 350);
@@ -4188,13 +4272,19 @@ function initBuddyImporter() {
       pill.title = zone.label;
       pill.textContent = zone.tag;
       pill.addEventListener("click", () => {
+        row.manualZone = true;
         assign(row, row.select.value === zone.id ? "" : zone.id);
         summarize();
       });
       row.pills.append(pill);
     }
-    row.select.addEventListener("change", () => { assign(row, row.select.value); summarize(); });
+    row.select.addEventListener("change", () => {
+      row.manualZone = true;
+      assign(row, row.select.value);
+      summarize();
+    });
     node.querySelector("button.modal-close").addEventListener("click", () => {
+      tombstones.push({ aliases: [row.name, ...entry.votes.keys()], job: entry.job, level: entry.level });
       dismissed.add(row.name.toLowerCase());
       for (const alias of entry.votes.keys()) {
         const key = alias.toLowerCase();
@@ -4207,7 +4297,7 @@ function initBuddyImporter() {
       summarize();
       checkCompletion();
     });
-    assign(row, findClockFriend(name)?.zoneId ?? suggestZoneFromBuddyGroup(group));
+    syncRow(row);
     rows.add(row);
     list.append(node);
     preview(row);
@@ -4220,6 +4310,8 @@ function initBuddyImporter() {
     list.replaceChildren();
     entries.clear();
     dismissed.clear();
+    tombstones.length = 0;
+    activeRoster = "";
     pageIndex = expectedCount = 0;
     reviewOnly = false;
     if (!panel.hidden) {
@@ -4275,11 +4367,15 @@ function initBuddyImporter() {
     phase("disconnected", "No window shared");
   }
 
+  function discardQueue() {
+    for (const item of recording.captureQueue) item.shot.width = 0;
+    recording.captureQueue.length = 0;
+  }
+
   function stopRecording(message = "Recording stopped", added, complete = false) {
     if (!recording) return;
     clearInterval(recording.timer);
-    for (const item of recording.captureQueue) item.shot.width = 0;
-    recording.captureQueue.length = 0;
+    discardQueue();
     if (recording.active) recording.active.shot.width = 0;
     recording = null;
     controller?.abort();
@@ -4287,7 +4383,7 @@ function initBuddyImporter() {
     syncControls();
     if (!panel.hidden) summarize();
     if (complete) return phase("ready", message, true);
-    const total = `${uniqueRows().size} unique`;
+    const total = `${uniqueRows(activeRoster).size} unique`;
     if (added) return showResult(`${message} · +${added} new · ${total}`, added);
     phase(added === 0 ? "warning" : "ready", `${message} · ${total}`, true);
   }
@@ -4314,8 +4410,19 @@ function initBuddyImporter() {
     detection();
     if (recording) {
       recording.geometry++;
-      recording.scanned = null;
+      discardQueue();
+      recording.empty = 0;
+      recording.motion = null;
       recording.movingSince = null;
+      recording.validPage = false;
+      if (recording.retryAt) {
+        recording.active.shot.width = 0;
+        recording.active = null;
+        recording.retryAt = 0;
+      }
+      syncControls();
+      updateStats();
+      recording.scanned = null;
     }
     redrawPreview();
   }
@@ -4351,7 +4458,7 @@ function initBuddyImporter() {
     recording.lastScan = recording.lastMotion = now;
     recording.captured++;
     recording.result = "";
-    const next = captureLimitReached() ? "finishing scans" : "keep scrolling";
+    const next = captureLimitReached() ? "finishing scans" : detectedBox ? "keep scrolling" : "locating list…";
     showResult(`✓ Page ${recording.captured} captured — ${next}`, 0, `✓ Page ${recording.captured}`);
     syncControls();
     updateStats();
@@ -4364,8 +4471,13 @@ function initBuddyImporter() {
     try {
       drainQueue(now);
       if (!recording) return;
-      const frame = sampleVideoFrame(detectedBox);
       const busy = recording.active || recording.captureQueue.length;
+      // Map animation is not evidence of scrolling while we are locating the window.
+      if (!manual && !detectedBox && busy) {
+        if (!flashTimer && controller && monitor.dataset.scanState !== "warning") phase("waiting", "Locating the list…");
+        return;
+      }
+      const frame = sampleVideoFrame(detectedBox);
       const step = manual ? "scan" : decideAutoScrollStep(recording, frame, now);
       if (step === "idle" && !busy) return stopRecording("No scan for 90 seconds. Try Capture now during recording on busy maps");
       recording.previous = frame;
@@ -4381,7 +4493,9 @@ function initBuddyImporter() {
       } else recording.movingSince = null;
 
       if (captureLimitReached()) {
-        if (!recording.retryAt && !recording.pacing) phase("waiting", "Finishing the last scans…");
+        if (!recording.retryAt && !recording.pacing && !flashTimer && !state.inFlight && monitor.dataset.scanState !== "warning") {
+          phase("waiting", "Finishing the last scans…");
+        }
         return;
       }
       if (step === "scan" && recording.captureQueue.length < MAX_QUEUED_PAGES) {
@@ -4402,66 +4516,96 @@ function initBuddyImporter() {
     }
   }
 
+  function requestDelay(now) {
+    while (requestStarts.length && now - requestStarts[0] >= 60_000) requestStarts.shift();
+    if (requestStarts.length >= MAX_SCANS_PER_MIN) return requestStarts[0] + 60_000 - now;
+    return requestStarts.length ? Math.max(0, requestStarts.at(-1) + 1200 - now) : 0;
+  }
+
+  function reserveRequest() {
+    const now = performance.now();
+    if (state.inFlight) return 150;
+    const delay = requestDelay(now);
+    if (!delay) requestStarts.push(now);
+    return delay;
+  }
+
   // The active item stays frozen through retries. Only the worker consumes quota.
   function drainQueue(now = performance.now()) {
     if (controller || (!recording.active && !recording.captureQueue.length)) return;
     const full = recording.captureQueue.length >= MAX_QUEUED_PAGES;
     if (now < recording.retryAt) return !full && showBackoff(recording.retryAt - now);
     if (state.inFlight) return !full && phase("waiting", "Waiting for the current chat scan…");
-    while (requestStarts.length && now - requestStarts[0] >= 60_000) requestStarts.shift();
+    const delay = requestDelay(now);
     recording.pacing = requestStarts.length >= MAX_SCANS_PER_MIN;
     if (recording.pacing) {
       const seconds = Math.ceil((requestStarts[0] + 60_000 - now) / 1000);
       return !full && phase("rate-limited", `Pages saved — resuming in ${seconds}s`);
     }
-    if (requestStarts.length && now - requestStarts.at(-1) < 1200) return;
+    if (delay) return;
     recording.retryAt = 0;
     recording.active ??= recording.captureQueue.shift();
     recording.attempts++;
+    recording.validPage = false;
+    recording.added = 0;
     if (monitor.dataset.scanState === "queue-full" && recording.captureQueue.length < MAX_QUEUED_PAGES) {
       phase("waiting", "Queue has room — keep scrolling");
     }
     scanPage(recording.active);
   }
 
-  function acceptPage(result, item, bitmap) {
+  function acceptPage(result, item) {
     const { listType: type = "unknown", buddies, title, count } = result;
-    if (!item || item.geometry === recording.geometry) {
-      detection(type, title, !buddies.length);
-      if (type === "unknown" && detectedBox) {
+    const stale = item && item.geometry !== recording.geometry;
+    if (!stale) {
+      if (type === "unknown" || (item?.cropped && !buddies.length)) {
+        // Do not rescan an unchanged full screen indefinitely when nothing is open.
+        const baseline = recording?.scanned;
         releaseLock();
-        detection(type);
-      } else if (!detectedBox && type !== "unknown" && !item?.cropped && result.box) {
+        if (item && !item.cropped) recording.scanned = baseline;
+        detection(type, title, true);
+        return showResult(type === "unknown" ? "No Buddy or Guild rows found — open Buddy (R) or Guild (G)"
+          : "No complete rows — make sure the full names are visible");
+      }
+      detection(type, title, !buddies.length);
+      if (!detectedBox && !item?.cropped && result.box) {
         detectedBox = result.box;
         updateView();
-        drawPreview(item ? el.video : bitmap);
-        // Pages captured before the first response are still full frames.
-        if (item) setBaseline(recording.captureQueue.at(-1) || item);
+        if (item) {
+          drawPreview(el.video);
+          setBaseline(recording.captureQueue.at(-1) || item);
+        }
       }
     }
+    const roster = type + ":" + (title || "").trim().toLowerCase().replace(/\s+/g, " ");
+    if (recording && !stale && activeRoster !== roster) {
+      activeRoster = roster;
+      expectedCount = recording.pages = recording.empty = 0;
+      recording.counts.clear();
+    }
     const guild = type === "guild" ? (title ? `Guild: ${title}` : "Guild") : "";
-    const edited = new Set([...rows].filter(row => row.edited).map(row => row.name.toLowerCase()));
-    reconcileSocialPage(entries, buddies.filter(b => !edited.has(b.name.toLowerCase())), {
-      pageIndex: ++pageIndex, dismissed,
-      avatarLoaded: name => state.classicRankSprites &&
-        state.spriteCache.get(`${state.classicRankWorld}:${name.toLowerCase()}`)?.image.naturalWidth > 0,
+    const before = uniqueRows(roster).size;
+    reconcileSocialPage(entries, buddies, {
+      pageIndex: ++pageIndex, dismissed, tombstones, roster, avatarLoaded,
     });
-    const before = rows.size;
     const quickZones = state.clockIds.slice(0, 6).map(id => {
       const zone = WORLD_CLOCK_ZONES.find(z => z.id === id);
       return { id, label: zone.label, tag: zone.mapTag || getZoneClockParts(new Date(), zone.tz).tag };
     });
     const current = new Map([...rows].map(row => [row.entry, row]));
     for (const entry of entries) {
+      if (!entry.pages.has(pageIndex)) continue;
       const row = current.get(entry);
       if (!row) addRow(entry, guild, quickZones);
-      else if (!row.edited && row.name !== entry.name) {
-        row.input.value = row.name = entry.name;
-        preview(row);
+      else {
+        syncRow(row);
+        resolveAvatarTie(row);
       }
     }
-    const added = rows.size - before;
+    if (stale) return;
+    const added = uniqueRows(roster).size - before;
     if (recording) {
+      recording.validPage = true;
       recording.pages++;
       if (recording.pages === 1) recording.firstSize = buddies.length;
       if (count > 0) {
@@ -4473,7 +4617,9 @@ function initBuddyImporter() {
       recording.empty = added ? 0 : recording.empty + 1;
       recording.added = added;
     }
-    if (type === "unknown") return showResult("No Buddy or Guild rows found — open Buddy (R) or Guild (G)");
+    if (recording && detectedBox && !item.cropped && buddies.length && !captureLimitReached()) {
+      showResult(`✓ Page ${recording.captured} captured — keep scrolling`, added, `✓ Page ${recording.captured}`);
+    }
     if (!buddies.length) return showResult("No complete rows — make sure the full names are visible");
     if (!recording) showResult(`Captured +${added} new · ${uniqueRows().size} unique`, added);
   }
@@ -4493,35 +4639,46 @@ function initBuddyImporter() {
       if (!item) bitmap = await createImageBitmap(pendingFile);
       if (signal.aborted || panel.hidden) return;
       const image = item ? encodeSocialCrop(item.shot, item.boxSnapshot, true) : encodeScreenshot(bitmap);
-      if (item) requestStarts.push(performance.now());
       const result = await extractBuddyListFromImage({
-        apiKey: state.customApiKey, image, cropped: !!item?.cropped,
+        apiKey: state.customApiKey, image, cropped: !!item?.cropped, onRequest: item ? reserveRequest : undefined,
         signal: AbortSignal.any([signal, AbortSignal.timeout(20_000)]),
       });
       if (signal.aborted || panel.hidden) return;
       if (!result.ok) {
         if (state.live && result.code === "GEMINI_QUOTA_DAILY") setCaptureMode("manual");
+        if (["INVALID_KEY", "GEMINI_QUOTA_DAILY", "NO_API_KEY"].includes(result.code)) {
+          stopRecording();
+          return phase("warning", result.error);
+        }
+        if (item && item.geometry !== recording.geometry) return;
         if (recording && result.code === "GEMINI_OVERLOADED") {
           return scheduleRecordingRetry("Gemini is busy", result.retryAfterMs || 5000);
         }
         if (recording && result.code === "GEMINI_RATE_LIMITED_RPM") {
           return scheduleRecordingRetry("Rate limited", result.retryAfterMs || 8000);
         }
-        stopRecording();
-        return phase("warning", result.error);
+        return showResult(result.error || "Page could not be read. Try capturing it again.");
       }
       recordImageScan();
-      acceptPage(result, item, bitmap);
+      acceptPage(result, item);
     } catch (error) {
       if (signal.aborted) return;
+      if (item && item.geometry !== recording.geometry) return;
       if (recording && error.name === "TimeoutError") return scheduleRecordingRetry("Scan timed out", 5000);
-      stopRecording();
-      phase("warning", error.name === "TimeoutError" ? "Scan timed out. Try again." : "Scan failed. Check the image and connection.");
+      showResult(error.name === "TimeoutError" ? "Scan timed out. Try again." : "Scan failed. Check the image and connection.");
     } finally {
-      bitmap?.close();
+      if (bitmap) {
+        try {
+          if (!signal.aborted && !panel.hidden) drawPreview(bitmap);
+        } catch {
+          phase("warning", "Could not preview this image. Try another screenshot.");
+        } finally {
+          bitmap.close();
+        }
+      }
       if (!signal.aborted) {
         controller = null;
-        if (item && !recording.retryAt) {
+        if (item && recording && !recording.retryAt) {
           item.shot.width = 0;
           recording.active = null;
           recording.lastScan = performance.now();
@@ -4545,6 +4702,7 @@ function initBuddyImporter() {
     stopRecording();
     if (controller) return;
     pendingFile = image;
+    activeRoster = "";
     expectedCount = 0;
     resetView();
     stopPreview();
@@ -4563,6 +4721,8 @@ function initBuddyImporter() {
     if (recording) return stopRecording();
     if (pendingFile || controller || !canScanWindow()) return;
     clearFeedback();
+    resetView();
+    activeRoster = "";
     expectedCount = 0;
     detection();
     recording = {
@@ -4581,7 +4741,11 @@ function initBuddyImporter() {
     if (image) { event.preventDefault(); stage(image); }
   });
   apply.addEventListener("click", () => {
-    for (const row of uniqueRows().values()) if (!row.select.value) assign(row, bulk.value);
+    for (const row of uniqueRows().values()) {
+      if (row.select.value) continue;
+      row.manualZone = true;
+      assign(row, bulk.value);
+    }
     summarize();
   });
   function focusPrimaryAction() {
@@ -4650,7 +4814,7 @@ function initBuddyImporter() {
   function refreshFriends() {
     if (panel.hidden) return;
     panel.querySelector("#buddyPrivacy").hidden = !state.classicRankSprites;
-    rows.forEach(preview);
+    rows.forEach(row => { resolveAvatarTie(row); preview(row); });
     summarize();
     checkCompletion();
   }
