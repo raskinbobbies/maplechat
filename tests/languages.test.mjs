@@ -697,7 +697,7 @@ function importerFixture() {
     scan: control("#buddyScanBtn"), record: control("#buddyRecordBtn") };
 }
 
-test("Opening Import previews a contained live frame locally and stops on pause, disconnect or close", () => {
+test("Opening Import previews a contained live frame locally and stays ready in Manual until disconnect or close", () => {
   const { importer, panel, document, state, video, clock, calls, draws, monitor, badge, scan, record, control } = importerFixture();
   assert.match(HTML, /id="introBanner"[\s\S]*<section class="buddy-import-panel" id="buddyImportPanel" hidden[\s\S]*class="workspace-grid"/);
   assert.equal(panel.hidden, false);
@@ -713,18 +713,18 @@ test("Opening Import previews a contained live frame locally and stops on pause,
   clock.expectTimers(250);
   clock.preview();
   assert.deepEqual(draws[1], [video, 96, 0, 576, 432]);
-  state.captureMode = "paused";
+  state.captureMode = "manual";
   importer.syncCapture();
-  clock.expectTimers();
-  assert.equal(monitor.scanState, "paused");
-  assert.equal(badge.textContent, "PAUSED");
+  clock.expectTimers(250);
+  assert.equal(monitor.scanState, "ready");
+  assert.ok(!record.disabled);
   state.stream = null;
   importer.syncCapture();
+  clock.expectTimers();
   assert.equal(monitor.scanState, "disconnected");
   assert.equal(badge.textContent, "OFFLINE");
   assert.ok(control("#buddyPreviewCanvas").hidden);
   state.stream = {};
-  state.captureMode = "live";
   importer.syncCapture();
   clock.preview();
   assert.equal(calls.length, 0);
@@ -1130,9 +1130,9 @@ test("Offline uploads flag empty lists, keep their source on retry and cancel fe
   clock.expectTimers();
 });
 
-test("Paused importer accepts pasted images and never falls back to a window on repeat scans", async () => {
+test("Disconnected importer accepts pasted images and never falls back to a window on repeat scans", async () => {
   const { importer, state, document, control, calls, scan, record } = importerFixture();
-  state.captureMode = "paused";
+  state.stream = null;
   importer.syncCapture();
   assert.ok(scan.disabled && record.hidden && !control("#buddyPlaceholder").hidden);
   const file = { type: "image/png" };
@@ -1145,7 +1145,8 @@ test("Paused importer accepts pasted images and never falls back to a window on 
     assert.equal(calls[i].image, file);
     calls[i].resolve({ ok: true, buddies: [] });
     await pending;
-    state.captureMode = "live";
+    state.stream = {};
+    state.captureMode = "manual";
     importer.syncCapture();
   }
   assert.equal(state.displayed, 2);
@@ -1155,6 +1156,166 @@ test("Paused importer accepts pasted images and never falls back to a window on 
   state.spriteCache.set("windia:maple", {}).set("windia:preview", {});
   control("#buddyCloseBtn").click();
   assert.deepEqual([...state.spriteCache.keys()], ["windia:maple"]);
+});
+
+function captureFixture() {
+  const { importer, state, record, video } = importerFixture();
+  Object.assign(state, {
+    stream: { getVideoTracks: () => [{ readyState: "live" }] },
+    captureGen: 0, customApiKey: "test", messages: [], desktopShowPreview: true, pollMs: 700,
+  });
+  function element() {
+    const classes = new Set();
+    return {
+      classes, setAttribute(key, value) { this[key] = value; },
+      classList: {
+        add: key => classes.add(key),
+        remove: (...keys) => keys.forEach(key => classes.delete(key)),
+        toggle(key, on) { if (on) classes.add(key); else classes.delete(key); },
+      },
+    };
+  }
+  function modeSwitch() {
+    const buttons = ["manual", "auto"].map(mode => ({ ...element(), dataset: { mode } }));
+    return { ...element(), buttons, querySelectorAll: () => buttons };
+  }
+  const label = {};
+  const el = {
+    video, modeSwitch: modeSwitch(), pipModeSwitch: modeSwitch(), chatShell: element(),
+    captureBtn: element(), scanOnceBtn: element(), stopCaptureBtn: element(), retakeScreenshot: element(),
+    pipCaptureBtn: element(), pipScanOnceBtn: element(), pipStopBtn: element(), autoBanner: element(),
+    desktopPreviewToggleBtn: element(), livePreviewBtn: element(), livePreviewMetaText: {},
+    liveStatePill: { ...element(), querySelector: () => label },
+  };
+  const document = { hidden: false };
+  const timers = new Set(), calls = [], previews = [], results = [];
+  function schedule(fn, ms) {
+    const timer = { fn, ms };
+    timers.add(timer);
+    return timer;
+  }
+  const clear = timer => timers.delete(timer);
+  const api = runInNewContext([
+    APP_JS.match(/function hasSource[\s\S]*?\n\}/)[0],
+    APP_JS.match(/function updateControlsUI[\s\S]*?\n\}/)[0],
+    APP_JS.match(/function cancelChatScan[\s\S]*?(?=\/\/ --- Full-resolution)/)[0],
+    APP_JS.match(/function isTranslatorVisible[\s\S]*?function checkAutoVisibility[\s\S]*?\n\}/)[0],
+    APP_JS.match(/async function scanFrame[\s\S]*?\n\}/)[0],
+    "({ setCaptureMode, scanFrame, checkAutoVisibility, updateControlsUI })",
+  ].join("\n"), {
+    state, el, document, buddyImporter: importer, AbortController, MIN_LIVE_SCAN_GAP_MS: 4000,
+    setInterval: schedule, setTimeout: schedule, clearInterval: clear, clearTimeout: clear,
+    getAllShells: () => [el], updateQuotaUI() {}, updateEmptyMessage() {},
+    setStatus(text) { state.status = text; }, renderCroppedPreview() {},
+    renderLivePreview() { previews.push("draw"); }, startPreviewLoop() { previews.push("loop"); },
+    drawCroppedToCanvas: () => true, captureDiffSnapshot: () => ({}), encodeCrispImage: () => "AAAA",
+    translateChatImage: ({ signal }) => new Promise(resolve => calls.push({ signal, resolve })),
+    recordDailyUsage() {}, ingestMessages: messages => results.push(messages),
+  });
+  return { ...api, state, importer, record, el, label, calls, document, previews, timers, schedule, results };
+}
+
+test("Window sharing defaults to Manual and only a connected Auto selection enables polling", () => {
+  assert.match(APP_JS, /captureMode: "manual"/);
+  assert.match(APP_JS, /async function startCapture[\s\S]*?setCaptureMode\("manual"\);\s*\}/);
+  const { state, calls, setCaptureMode } = captureFixture();
+  for (const mode of [undefined, "manual", "paused", "live", "unknown"]) {
+    setCaptureMode(mode);
+    assert.equal(state.captureMode, "manual");
+    assert.equal(state.live, false);
+    assert.equal(state.timerId, null);
+  }
+  assert.equal(calls.length, 0);
+  setCaptureMode("auto");
+  assert.equal(state.captureMode, "auto");
+  assert.equal(state.live, true);
+  assert.equal(calls.length, 1);
+  state.stream = null;
+  setCaptureMode("auto");
+  assert.equal(state.captureMode, "manual");
+  assert.equal(state.live, false);
+  assert.equal(state.timerId, null);
+});
+
+test("Capture controls distinguish Manual and Auto and return to Manual after five seconds hidden", () => {
+  const { state, document, label, el, setCaptureMode, checkAutoVisibility, updateControlsUI } = captureFixture();
+  function verify(auto) {
+    assert.equal(label.textContent, auto ? "AUTO" : "MANUAL");
+    assert.equal(el.autoBanner.classes.has("hidden"), !auto);
+    assert.equal(el.scanOnceBtn.classes.has("btn-primary"), !auto);
+    assert.equal(el.scanOnceBtn.classes.has("btn-ghost"), auto);
+    assert.equal(el.pipScanOnceBtn.classes.has("mini-btn-accent"), !auto);
+    assert.match(el.livePreviewMetaText.textContent, auto ? /Auto-translating/ : /0 API calls until you scan/);
+    for (const control of [el.modeSwitch, el.pipModeSwitch]) {
+      assert.deepEqual(control.buttons.map(btn => btn["aria-pressed"]), [String(!auto), String(auto)]);
+    }
+  }
+  setCaptureMode("manual");
+  verify(false);
+  setCaptureMode("auto");
+  verify(true);
+  document.hidden = true;
+  state.pipWindow = { document: { hidden: false } };
+  checkAutoVisibility();
+  assert.equal(state.hiddenAutoTimerId, null);
+  state.pipWindow.closed = true;
+  checkAutoVisibility();
+  assert.equal(state.hiddenAutoTimerId.ms, 5000);
+  state.hiddenAutoTimerId.fn();
+  verify(false);
+  assert.equal(state.status, "Auto switched to Manual — tab hidden (0 API calls)");
+  state.stream = null;
+  state.staticImage = { naturalWidth: 800 };
+  updateControlsUI();
+  assert.equal(label.textContent, "TEST");
+  assert.ok(el.scanOnceBtn.classes.has("btn-primary") && el.pipScanOnceBtn.classes.has("mini-btn-accent"));
+});
+
+test("Manual clears Auto timers and stale scans while preserving the window, preview and next scan", async () => {
+  const { state, el, calls, previews, timers, schedule, results, setCaptureMode, scanFrame } = captureFixture();
+  const stream = state.stream;
+  setCaptureMode("auto");
+  state.retrying = true;
+  for (const name of ["backoffTimerId", "settleTimerId", "hiddenAutoTimerId"]) state[name] = schedule(() => {}, 50);
+  const pending = [state.timerId, state.backoffTimerId, state.settleTimerId, state.hiddenAutoTimerId];
+  setCaptureMode("manual");
+  assert.ok(pending.every(timer => !timers.has(timer)));
+  assert.ok(!state.inFlight && !state.retrying && calls[0].signal.aborted);
+  assert.equal(state.stream, stream);
+  assert.deepEqual(previews, ["draw", "loop", "draw", "loop"]);
+  assert.ok(!el.livePreviewBtn.disabled && !el.scanOnceBtn.disabled);
+  const manual = scanFrame({ force: true });
+  calls[0].resolve({ ok: true, messages: ["stale"] });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.ok(state.inFlight && !calls[1].signal.aborted);
+  calls[1].resolve({ ok: true, messages: ["fresh"] });
+  await manual;
+  assert.deepEqual(results, [["fresh"]]);
+});
+
+test("Daily quota exhaustion turns off Auto without disconnecting the shared window", async () => {
+  const { state, calls, timers, label, setCaptureMode } = captureFixture();
+  setCaptureMode("auto");
+  calls[0].resolve({ ok: false, code: "GEMINI_QUOTA_DAILY", error: "Quota reached" });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.ok(state.stream && !state.live && !state.inFlight);
+  assert.equal(label.textContent, "MANUAL");
+  assert.equal(timers.size, 0);
+  assert.equal(state.status, "Quota reached");
+});
+
+test("Switching modes during Buddy recording blocks even the initial Auto scan and preserves explicit scans", async () => {
+  const { record, importer, calls, setCaptureMode, scanFrame } = captureFixture();
+  setCaptureMode("manual");
+  record.click();
+  setCaptureMode("auto");
+  assert.ok(importer.isRecording());
+  assert.equal(calls.length, 0);
+  const manual = scanFrame({ force: true });
+  setCaptureMode("manual");
+  assert.ok(importer.isRecording() && !calls[0].signal.aborted);
+  calls[0].resolve({ ok: true, messages: [] });
+  await manual;
 });
 
 test("Recording pauses automatic chat scans but lets a manual scan read the frame", async () => {
@@ -1281,7 +1442,7 @@ test("Recording retries after eight seconds when RPM provides no delay", async (
   record.click();
 });
 
-test("Recording waits for chat, honors RPM backoff, supports manual scans and aborts on pause", async () => {
+test("Recording waits for chat, honors RPM backoff, supports manual scans and aborts on disconnect", async () => {
   const { importer, state, clock, calls, scan, record, video, monitor, control } = importerFixture();
   state.inFlight = true;
   record.click();
@@ -1304,7 +1465,7 @@ test("Recording waits for chat, honors RPM backoff, supports manual scans and ab
   await new Promise(resolve => setImmediate(resolve));
   assert.ok(importer.isRecording() && !scan.disabled);
   scan.click();
-  state.captureMode = "paused";
+  state.stream = null;
   importer.syncCapture();
   assert.ok(calls[2].signal.aborted);
   assert.equal(clock.tick, null);

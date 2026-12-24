@@ -243,7 +243,7 @@ a:focus-visible {
   border-color: #e89e95;
 }
 
-/* 3-way segmented capture mode control (Paused | Live | Auto) */
+/* Capture mode (Manual | Auto) */
 .mode-switch {
   display: inline-flex;
   align-items: center;
@@ -276,19 +276,16 @@ a:focus-visible {
   box-shadow: 0 1px 2px rgba(38, 30, 24, 0.1);
 }
 
-.mode-btn.active[data-mode="paused"] {
-  background: #fef3c7;
-  color: #92400e;
+.mode-btn.active[data-mode="manual"] {
+  background: var(--surface);
+  color: #334155;
 }
 
-.mode-btn.active[data-mode="live"] {
-  background: #e0f2fe;
-  color: #0369a1;
-}
-
-.mode-btn.active[data-mode="auto"] {
-  background: #dcfce7;
-  color: #15803d;
+.mode-btn.active[data-mode="auto"],
+.pip-mode-btn.active[data-mode="auto"] {
+  background: #34d399;
+  color: #022c22;
+  box-shadow: inset 0 0 0 1px #059669;
 }
 
 .pip-mode-switch {
@@ -318,19 +315,9 @@ a:focus-visible {
   color: #ffffff;
 }
 
-.pip-mode-btn.active[data-mode="paused"] {
-  background: rgba(245, 158, 11, 0.25);
-  color: #fcd34d;
-}
-
-.pip-mode-btn.active[data-mode="live"] {
-  background: rgba(56, 189, 248, 0.25);
-  color: #7dd3fc;
-}
-
-.pip-mode-btn.active[data-mode="auto"] {
-  background: rgba(22, 163, 74, 0.35);
-  color: #86efac;
+.pip-mode-btn.active[data-mode="manual"] {
+  background: #e2e8f0;
+  color: #1e293b;
 }
 
 /* --- First-Visit Visual Intro Banner (dismissible, remembered in localStorage) --- */
@@ -480,16 +467,15 @@ a:focus-visible {
 }
 
 .ms-chat-shell.state-ready::before {
-  background: #38bdf8;
+  background: #94a3b8;
 }
 
-.ms-chat-shell.state-paused::before,
 .ms-chat-shell.state-retrying::before {
   background: #f59e0b;
 }
 
 .ms-chat-shell.state-live::before {
-  background: #22c55e;
+  background: #34d399;
 }
 
 .ms-chat-shell.state-test::before {
@@ -567,39 +553,34 @@ a:focus-visible {
 }
 
 .live-state-pill.ready {
-  background: rgba(56, 189, 248, 0.14);
-  border-color: rgba(56, 189, 248, 0.45);
-  color: #7dd3fc;
+  background: #334155;
+  border-color: #64748b;
+  color: #e2e8f0;
 }
 
 .live-state-pill.ready .pill-dot {
-  background: #38bdf8;
+  background: #94a3b8;
 }
 
-.live-state-pill.paused,
 .live-state-pill.retrying {
   background: rgba(245, 158, 11, 0.14);
   border-color: rgba(245, 158, 11, 0.45);
   color: #fcd34d;
 }
 
-.live-state-pill.paused .pill-dot,
 .live-state-pill.retrying .pill-dot {
   background: #f59e0b;
-}
-
-.live-state-pill.retrying .pill-dot {
   animation: pulseDot 0.9s infinite;
 }
 
 .live-state-pill.live {
-  background: rgba(34, 197, 94, 0.16);
-  border-color: rgba(34, 197, 94, 0.5);
-  color: #86efac;
+  background: #34d399;
+  border-color: #6ee7b7;
+  color: #022c22;
 }
 
 .live-state-pill.live .pill-dot {
-  background: #22c55e;
+  background: #064e3b;
   animation: pulseDot 1.8s infinite;
 }
 
@@ -707,15 +688,16 @@ body:not(.pip-mode) .pip-only {
   justify-content: space-between;
   gap: 8px;
   padding: 5px 10px;
-  background: rgba(21, 128, 61, 0.28);
-  border-bottom: 1px solid rgba(74, 222, 128, 0.38);
-  color: #bbf7d0;
+  background: #064e3b;
+  border-bottom: 1px solid #059669;
+  color: #d1fae5;
   font-size: 11.5px;
   font-weight: 600;
   flex-shrink: 0;
 }
 
 .ms-auto-banner-text {
+  text-wrap: balance;
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -726,19 +708,20 @@ body:not(.pip-mode) .pip-only {
   width: 7px;
   height: 7px;
   border-radius: 50%;
-  background: #4ade80;
+  background: #34d399;
   flex-shrink: 0;
   animation: pulseDot 1.2s infinite;
 }
 
-.ms-auto-pause-btn {
+.ms-auto-manual-btn {
+  display: block;
   background: rgba(15, 23, 42, 0.55);
   border-color: rgba(134, 239, 172, 0.5);
   color: #dcfce7;
   flex-shrink: 0;
 }
 
-.ms-auto-pause-btn:hover {
+.ms-auto-manual-btn:hover {
   background: rgba(15, 23, 42, 0.85);
   color: #ffffff;
 }

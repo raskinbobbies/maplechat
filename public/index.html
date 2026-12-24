@@ -71,13 +71,10 @@
           </button>
 
           <div class="mode-switch hidden" id="modeSwitch" role="group" aria-label="Capture mode">
-            <button class="mode-btn" type="button" data-mode="paused" aria-pressed="false" title="Keep window connected without preview or scanning (0 API calls)">
-              Paused
+            <button class="mode-btn" type="button" data-mode="manual" aria-pressed="false" title="Manual only — click Scan Chat or the preview to translate (0 API calls until you scan)">
+              Manual
             </button>
-            <button class="mode-btn" type="button" data-mode="live" aria-pressed="false" title="Real-time preview, scan only when you click (0 API calls)">
-              Live
-            </button>
-            <button class="mode-btn" type="button" data-mode="auto" aria-pressed="false" title="Real-time preview + automatic translation on new player chat">
+            <button class="mode-btn" type="button" data-mode="auto" aria-pressed="false" title="Automatically translate new player chat as it arrives (uses API quota)">
               Auto
             </button>
           </div>
@@ -86,7 +83,7 @@
             id="stopCaptureBtn"
             class="btn btn-danger-ghost hidden"
             type="button"
-            title="Stop sharing window (switch to Paused instead to keep the window connected)"
+            title="Stop sharing window"
           >
             <svg class="ico" viewBox="0 0 16 16" width="12" height="12" fill="currentColor" aria-hidden="true">
               <rect x="3" y="3" width="10" height="10" rx="2" />
@@ -281,9 +278,8 @@
                 Scan
               </button>
               <div class="pip-mode-switch pip-only hidden" id="pipModeSwitch" role="group" aria-label="Capture mode">
-                <button class="pip-mode-btn" type="button" data-mode="paused" aria-pressed="false" title="Paused (no scan)">Pause</button>
-                <button class="pip-mode-btn" type="button" data-mode="live" aria-pressed="false" title="Live preview (manual scan)">Live</button>
-                <button class="pip-mode-btn" type="button" data-mode="auto" aria-pressed="false" title="Auto-translate new chat">Auto</button>
+                <button class="pip-mode-btn" type="button" data-mode="manual" aria-pressed="false" title="Click Scan or the preview to translate">Manual</button>
+                <button class="pip-mode-btn" type="button" data-mode="auto" aria-pressed="false" title="Automatically translate new player chat as it arrives (uses API quota)">Auto</button>
               </div>
               <button
                 id="pipPreviewToggleBtn"
@@ -321,9 +317,9 @@
           <div class="ms-auto-banner hidden" id="autoBanner" role="status">
             <span class="ms-auto-banner-text">
               <span class="auto-banner-dot" aria-hidden="true"></span>
-              <span>Auto ON — scanning new chat (uses API quota)</span>
+              <span>Auto ON — translating new chat (uses API quota)</span>
             </span>
-            <button id="pauseAutoBannerBtn" class="mini-btn ms-auto-pause-btn" type="button">Pause</button>
+            <button id="manualBannerBtn" class="mini-btn ms-auto-manual-btn" type="button" aria-label="Switch to Manual"><span class="desktop-only">Switch to </span>Manual</button>
           </div>
 
           <!-- Real-time local cropped preview (0 API calls until user clicks Scan or enables Auto) -->
@@ -341,7 +337,7 @@
               <span class="ms-live-preview-overlay" id="livePreviewBadge" aria-hidden="true">Click to scan</span>
             </button>
             <div class="ms-live-preview-meta">
-              <span id="livePreviewMetaText">Live preview · 0 API calls until you scan</span>
+              <span id="livePreviewMetaText">Manual · 0 API calls until you scan</span>
               <button id="desktopPreviewToggleBtn" class="ms-preview-crop-link desktop-only" type="button" aria-controls="livePreviewBtn" aria-expanded="true">Hide preview</button>
               <button id="adjustCropInlineBtn" class="ms-preview-crop-link desktop-only" type="button">Adjust crop</button>
             </div>
@@ -766,8 +762,8 @@
                   <path d="M24 8v3M24 21v3M16 16h3M29 16h3" stroke="var(--accent)" stroke-width="1.6" stroke-linecap="round" />
                 </svg>
               </div>
-              <span class="vstep-title">3. Click to Scan</span>
-              <span class="vstep-sub">Or toggle Auto</span>
+              <span class="vstep-title">3. Scan Chat</span>
+              <span class="vstep-sub">Manual or Auto</span>
             </div>
 
             <div class="vstep">
@@ -783,6 +779,7 @@
           </div>
 
           <div class="guide-footnotes">
+            <span>Sharing starts in <strong>Manual</strong> with 0 API calls until you click <strong>Scan Chat</strong> or the preview. <strong>Auto</strong> translates new player chat as it arrives and uses API quota. Switch to Manual to keep previewing, or click <strong>Stop</strong> to end sharing.</span>
             <span><strong>Reply:</strong> Type in your language in the reply bar and press Enter for ASCII Pinyin, unaccented Vietnamese, Hangul, or other languages. Click any line to reply in that language.</span>
             <span><strong>World Clock &amp; Friends:</strong> Compare <strong>Your Time</strong> with other regions in 12h or 24h format. Use <strong>Customize</strong> to pick up to 10 of 21 zones on the world map. Search saved friends across all zones, including hidden ones. Click <strong>+</strong> on a zone or <strong>+ Friend</strong> beside a chat sender to save their IGN locally by time zone. A green dot marks friends seen in chat. Click a saved name to open their ClassicRank profile (Windia or Zenith).</span>
             <span>By default, MapleChat loads saved and preview sprites from classicrank.com using each IGN and the selected world. Hover or focus to see a larger view. Closing the importer clears unsaved previews. MapleChat makes no avatar requests if you turn off <strong>Show ClassicRank avatars</strong> in World Clock → <strong>Customize</strong>.</span>
@@ -823,7 +820,7 @@
             <ul>
               <li><strong>World Clock</strong> saves friend names and time zones in your browser's <code>localStorage</code>. By default, it sends each saved or previewed IGN and the selected world to classicrank.com to load that friend's sprite. There are no avatar requests if you turn off <strong>Show ClassicRank avatars</strong> in World Clock → <strong>Customize</strong>. Clicking a friend still opens their ClassicRank profile in a new tab.</li>
               <li><strong>100% browser-only, no backend server:</strong> Screen capture, cropping, change detection, and live preview all run locally in your browser. Raw video is never recorded or streamed to any server.</li>
-              <li><strong>Direct to Google Gemini:</strong> Previewing your chat box is 100% local (0 requests). Chat scans run only when you click the preview or Scan Chat, or when Auto is on (which scans once and then watches for new player chat), sending the cropped chat-box image (WebP/JPEG) and recent chat lines directly from your browser over HTTPS to Google's Gemini API. Independently, clicking Translate in the reply bar sends your reply text and recent chat context directly to Google's Gemini API.</li>
+              <li><strong>Direct to Google Gemini:</strong> Previewing your chat box is 100% local (0 requests). In Manual, click the preview or Scan Chat to translate. Auto scans once and then watches for new player chat. Each scan sends the cropped chat-box image (WebP/JPEG) and recent chat lines directly from your browser over HTTPS to Google's Gemini API. Independently, clicking Translate in the reply bar sends your reply text and recent chat context directly to Google's Gemini API.</li>
               <li><strong>Translate full screen</strong> and <strong>Scan image</strong> send the entire image directly to Google Gemini. In Import, check the local preview, then choose <strong>Record while scrolling</strong>. Pause after each scroll until the monitor confirms capture. Each scan sends a full image, including the first page, retries and <strong>Capture now</strong> (up to 15 per recording).</li>
               <li><strong>No server, storage, or tracking:</strong> MapleChat is a static website with no backend proxy, no database, no chat logs, no analytics, and no tracking cookies. Your API key and chat screenshots never touch any server of ours.</li>
               <li>Your browser stores your crop box, language preferences, last 8 translated replies and Gemini API key in <code>localStorage</code>. Only the API key goes in the <code>x-goog-api-key</code> header sent to <code>generativelanguage.googleapis.com</code>.</li>
