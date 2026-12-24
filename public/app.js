@@ -3796,9 +3796,9 @@ function recordingStopReason({ attempts, empty }) {
   return "";
 }
 
-function decideAutoScrollStep({ scanned, previous, lastMotion, lastScan }, frame, now) {
+function decideAutoScrollStep({ scanned, previous, lastMotion, lastScan, attempts }, frame, now) {
   if (now - lastScan >= 90_000) return "idle";
-  if (!scanned) return "scan";
+  if (!scanned) return attempts && now - lastScan < RECORDING_COOLDOWN_MS ? "settling" : "scan";
   const change = frameDiff(frame, scanned);
   // At 160×90, even a page of similar names can change just 40 pixels.
   const motionThreshold = Math.min(0.01, Math.max(0.001, change * 0.2));
@@ -3812,6 +3812,14 @@ function padSocialBox(box, pad = 0.015) {
   const x = Math.max(0, box.x - pad), y = Math.max(0, box.y - pad);
   const right = Math.min(1, box.x + box.w + pad), bottom = Math.min(1, box.y + box.h + pad);
   return { x, y, w: right - x, h: bottom - y };
+}
+
+function sameSocialBox(a, b) {
+  if (!a || !b) return a === b;
+  return Math.max(
+    Math.abs(a.x - b.x), Math.abs(a.y - b.y),
+    Math.abs(a.x + a.w - (b.x + b.w)), Math.abs(a.y + a.h - (b.y + b.h)),
+  ) < 0.015;
 }
 
 function initBuddyImporter() {
@@ -3837,6 +3845,7 @@ function initBuddyImporter() {
   const template = panel.querySelector("#buddyRow").content.firstElementChild;
   const bulk = panel.querySelector("#buddyBulk");
   const apply = panel.querySelector("#buddyApply");
+  const cancel = panel.querySelector("#buddyCancel");
   const save = panel.querySelector("#buddySave");
   const rows = new Set();
   let pendingFile, controller, confirmationTimer, recording;
@@ -4003,6 +4012,7 @@ function initBuddyImporter() {
     updateView();
     panel.querySelector("#buddyCount").textContent = String(byName.size);
     panel.querySelector("#buddyClear").hidden = !rows.size;
+    cancel.textContent = rows.size ? "Discard & back" : "← Back to World Clock";
     panel.querySelector("#buddyBar").hidden = !rows.size;
     panel.querySelector("#buddySummary").textContent = `${ready.length} ready to import · ${unassigned} unassigned`
       + (invalid ? ` · ${invalid} skipped` : "") + (full ? ` · ${full} over limit (${MAX_CLOCK_FRIENDS})` : "");
@@ -4171,15 +4181,25 @@ function initBuddyImporter() {
     syncControls();
   }
 
-  function sampleVideoFrame(box) {
+  function releaseLock() {
+    resetView();
+    detection();
+    if (recording) {
+      recording.scanned = null;
+      recording.movingSince = null;
+    }
+    redrawPreview();
+  }
+
+  function sampleVideoFrame(box, source = el.video) {
     const { width, height } = sample;
     // Avoid changes in video interpolation showing up as moving text on a locked page.
     context.imageSmoothingEnabled = !box;
     let left = 0, top = 0, right = width, bottom = height;
     if (box) {
       const crop = padSocialBox(box);
-      const { videoWidth: w, videoHeight: h } = el.video;
-      context.drawImage(el.video, crop.x * w, crop.y * h, crop.w * w, crop.h * h, 0, 0, width, height);
+      const w = source.videoWidth || source.width, h = source.videoHeight || source.height;
+      context.drawImage(source, crop.x * w, crop.y * h, crop.w * w, crop.h * h, 0, 0, width, height);
       // Ignore the preview padding plus one sample pixel where video scaling
       // can blend in motion from the map just outside the window.
       left = Math.ceil((box.x - crop.x) * width / crop.w) + 1;
@@ -4187,7 +4207,7 @@ function initBuddyImporter() {
       right = Math.floor((box.x + box.w - crop.x) * width / crop.w) - 1;
       bottom = Math.floor((box.y + box.h - crop.y) * height / crop.h) - 1;
     } else {
-      context.drawImage(el.video, 0, 0, width, height);
+      context.drawImage(source, 0, 0, width, height);
     }
     const { data } = context.getImageData(0, 0, width, height);
     const frame = new Uint8Array(width * height);
@@ -4215,7 +4235,17 @@ function initBuddyImporter() {
       const step = manual || recording.retryAt ? "scan" : decideAutoScrollStep(recording, frame, now);
       if (step === "idle") return stopRecording("No scan for 90 seconds. Try Capture now during recording on busy maps");
       recording.previous = frame;
-      if (step === "moving") recording.lastMotion = now;
+      if (step === "moving") {
+        recording.lastMotion = now;
+        recording.movingSince ??= now;
+        // The player may have dragged the list away, exposing the moving map.
+        if (detectedBox && now - recording.movingSince >= 5400) {
+          releaseLock();
+          return phase("waiting", "Looking for the list again…");
+        }
+      } else {
+        recording.movingSince = null;
+      }
       // Track motion even while the last result is still on screen.
       if (flashTimer && step !== "scan") return;
       if (step === "moving") return phase(step, "Scroll detected — pause scrolling to scan");
@@ -4241,11 +4271,19 @@ function initBuddyImporter() {
     syncControls();
     if (!recording) save.disabled = true;
     phase("scanning", recording ? `Scanning page ${pages + 1}…` : "Scanning image…");
-    let bitmap;
+    let bitmap, shot;
     try {
-      if (pendingFile) bitmap = await createImageBitmap(pendingFile);
+      if (pendingFile) {
+        bitmap = await createImageBitmap(pendingFile);
+      } else {
+        // Freeze the page so a scroll during inference cannot become the new baseline.
+        shot = document.createElement("canvas");
+        shot.width = el.video.videoWidth;
+        shot.height = el.video.videoHeight;
+        shot.getContext("2d").drawImage(el.video, 0, 0);
+      }
       if (signal.aborted || panel.hidden) return;
-      const image = encodeScreenshot(recording ? el.video : bitmap);
+      const image = encodeScreenshot(shot ?? bitmap);
       if (recording) recording.attempts++;
       const result = await extractBuddyListFromImage({
         apiKey: state.customApiKey, image,
@@ -4267,18 +4305,20 @@ function initBuddyImporter() {
       const seen = new Set([...rows].flatMap(row => [row.original, row.name.toLowerCase()]));
       const guild = result.listType === "guild" ? (result.title ? `Guild: ${result.title}` : "Guild") : "";
       const type = result.listType ?? "unknown";
-      detection(type, result.title, !result.buddies.length);
-      const box = type === "unknown" ? null : result.box ?? null;
-      // Keep the sampled page if the player scrolls during a scan of the same region.
-      if (["x", "y", "w", "h"].some(key => box?.[key] !== detectedBox?.[key])) {
-        detectedBox = box;
-        if (!box) showFullView = false;
-        updateView();
-        drawPreview(recording ? el.video : bitmap);
-        if (recording && canScanWindow()) {
-          const baseline = sampleVideoFrame(detectedBox);
-          recording.scanned = baseline;
-          recording.previous = baseline;
+      // A resize invalidates the old frame's geometry, but its names are still useful.
+      if (!recording || recording.scanned) {
+        detection(type, result.title, !result.buddies.length);
+        const box = type === "unknown" ? null : result.box ?? null;
+        if (!sameSocialBox(box, detectedBox)) {
+          detectedBox = box;
+          if (!box) showFullView = false;
+          updateView();
+          drawPreview(recording ? el.video : bitmap);
+          if (recording && canScanWindow()) {
+            const baseline = sampleVideoFrame(detectedBox, shot);
+            recording.scanned = baseline;
+            recording.previous = baseline;
+          }
         }
       }
       const before = rows.size;
@@ -4308,6 +4348,7 @@ function initBuddyImporter() {
       phase("warning", error.name === "TimeoutError" ? "Scan timed out. Try again." : "Scan failed. Check the image and connection.");
     } finally {
       bitmap?.close();
+      if (shot) shot.width = 0;
       if (!signal.aborted) {
         controller = null;
         syncControls();
@@ -4356,9 +4397,16 @@ function initBuddyImporter() {
     for (const row of uniqueRows().values()) if (!row.select.value) assign(row, bulk.value);
     summarize();
   });
-  panel.querySelector("#buddyClear").addEventListener("click", clearRows);
+  function focusPrimaryAction() {
+    const action = record.hidden ? (scan.hidden ? upload : scan) : record;
+    action.focus({ preventScroll: true });
+  }
+  panel.querySelector("#buddyClear").addEventListener("click", () => {
+    clearRows();
+    focusPrimaryAction();
+  });
   panel.querySelector("#buddyCloseBtn").addEventListener("click", closeImporter);
-  panel.querySelector("#buddyCancel").addEventListener("click", closeImporter);
+  cancel.addEventListener("click", closeImporter);
   function closeImporter() {
     const restoreFocus = panel.contains(document.activeElement);
     panel.hidden = true;
@@ -4405,9 +4453,13 @@ function initBuddyImporter() {
       syncCapture();
     }
     panel.scrollIntoView?.({ behavior: "smooth", block: "nearest" });
-    (record.hidden ? upload : record).focus({ preventScroll: true });
+    focusPrimaryAction();
   });
-  el.video.addEventListener("resize", syncCapture);
+  el.video.addEventListener("resize", () => {
+    if (panel.hidden || pendingFile) return;
+    if (previewTimer && canScanWindow()) releaseLock();
+    else syncCapture();
+  });
   function refreshFriends() {
     if (panel.hidden) return;
     panel.querySelector("#buddyPrivacy").hidden = !state.classicRankSprites;

@@ -2417,6 +2417,11 @@ body.pip-mode .ms-reply-list { max-height: none; }
 [data-stage=split] .buddy-scanner-body {
   grid-template-columns: 248px minmax(0, 1fr); align-items: start; column-gap: 16px;
 }
+@media (width >= 960px) {
+  [data-stage=split] .buddy-scanner-body:has(.buddy-monitor[data-zoomed=false]) {
+    grid-template-columns: 340px minmax(0, 1fr);
+  }
+}
 .buddy-prompt { font-size: 18px; color: var(--text); }
 #buddyPlayers {
   container-type: inline-size; display: flex; flex-direction: column; min-width: 0;
