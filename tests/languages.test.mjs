@@ -845,6 +845,7 @@ function importerFixture(overrides = {}) {
   };
   const { importer, submitFriend } = runInNewContext([
     overrides.findClockFriend ? "" : APP_JS.match(/function findClockFriend[\s\S]*?\n\}/)[0],
+    APP_JS.match(/function resetUnsortedMove[\s\S]*?\n\}/)[0],
     APP_JS.match(/function saveClockFriends[\s\S]*?(?=function initFriendDialog)/)[0],
     APP_JS.match(/function getClipboardImage[\s\S]*?(?=function initScreenshot)/)[0],
     APP_JS.match(/function frameDiff[\s\S]*?(?=function initWorldClock)/)[0],
@@ -852,7 +853,8 @@ function importerFixture(overrides = {}) {
   ].join("\n"), {
     matchMedia: () => ({ matches: false }), document, state, AbortController, AbortSignal,
     el: { video, buddyImportPanel: panel, friendName: control("friendName"), friendZone: control("friendZone"),
-      friendWorld: {}, friendDialog: { close() {} } },
+      friendWorld: {}, friendDialog: { close() {} },
+      unsortedZoneSelect: control("unsortedZoneSelect"), unsortedMove: control("unsortedMove") },
     ...clockFixture(), Option: class {}, performance: { now: () => clock.now },
     STORAGE_KEYS: { clockFriends: "friends" }, safeStorageSet(key, value) { stored[key] = JSON.parse(value); },
     saveClockIds() { stored.ids = [...state.clockIds]; }, renderWorldClocks() {}, hideFriendHover() {},
@@ -931,6 +933,39 @@ test("A pending then failed avatar on row 13 blocks automatic completion without
   assert.equal(control("#buddySave").disabled, false);
   control("form").submit({ preventDefault() {} });
   assert.equal(stored.friends[12].tag, "Guild");
+});
+
+test("Untitled guild rescans preserve saved and previously scanned tags and label new members", async () => {
+  const { record, calls, clock, state, control, stored } = importerFixture();
+  state.clockFriends = [
+    { name: "Maple", zoneId: "", tag: "Guild: Delulu" },
+    { name: "Oak", zoneId: "", tag: "Raiders" },
+  ];
+  record.click();
+  calls[0].resolve({ ok: true, listType: "guild", title: "Sprouts", buddies: [{ name: "Ash" }], count: 1 });
+  await nextTick();
+  // A fresh recording has no current guild title, but the review still contains Ash.
+  clock.now += 1200;
+  record.click();
+  const buddies = ["Maple", "Oak", "Ash", "Birch"].map(name => ({ name }));
+  calls[1].resolve({ ok: true, listType: "guild", title: "", buddies, count: buddies.length });
+  await nextTick();
+  control("form").submit({ preventDefault() {} });
+  assert.deepEqual(stored.friends.map(friend => friend.tag), ["Guild: Delulu", "Raiders", "Guild: Sprouts", "Guild"]);
+});
+
+test("Submitting an import clears the previous group's bulk destination", async () => {
+  const { record, calls, state, control } = importerFixture();
+  state.clockFriends = [{ name: "Oak", zoneId: "", tag: "Raiders" }];
+  state.unsortedTag = "Raiders";
+  control("unsortedZoneSelect").value = "nz";
+  control("unsortedMove").disabled = false;
+  record.click();
+  await resolveSocial(calls[0], [{ name: "Birch", group: "Pals" }]);
+  control("form").submit({ preventDefault() {} });
+  assert.equal(state.unsortedTag, "");
+  assert.equal(control("unsortedZoneSelect").value, "");
+  assert.ok(control("unsortedMove").disabled);
 });
 
 test("Import keeps saved zones on blank rows, preserves or updates tags and suggests zones for unsorted friends", async () => {
@@ -3150,7 +3185,8 @@ test("Buddy Search finds collapsed and unpinned friends without changing saved c
   };
   state.clockFriends.push({ name: "RedLeaf42", zoneId: "nz" }, { name: "GoldLeaf42", zoneId: "" });
   const view = runInNewContext(
-    APP_JS.match(/function initClockSearch[\s\S]*?(?=function renderWorldClocks)/)[0] + "\ninitClockSearch(); getClockView",
+    APP_JS.match(/function resetUnsortedMove[\s\S]*?\n\}/)[0] + "\n" +
+      APP_JS.match(/function initClockSearch[\s\S]*?(?=function renderWorldClocks)/)[0] + "\ninitClockSearch(); getClockView",
     { el, state, renderWorldClocks({ refreshFriends }) { assert.ok(refreshFriends); } },
   );
   const input = el.clockFriendSearch;
@@ -3222,8 +3258,14 @@ test("Unsorted limits avatars, searches every match and moves the entire filtere
   assert.equal(tiles().length, 12);
   el.unsortedTags.children[2].click();
   assert.equal(tiles().length, 2);
+  el.unsortedZoneSelect.value = "utc";
+  el.unsortedZoneSelect.change();
+  assert.equal(el.unsortedMove.disabled, false);
   el.clockFriendSearch.value = "LEAF";
   el.clockFriendSearch.input();
+  assert.equal(state.unsortedTag, "");
+  assert.equal(el.unsortedZoneSelect.value, "");
+  assert.ok(el.unsortedMove.disabled);
   tick();
   assert.equal(el.clockGrid.dataset.count, 0);
   assert.equal(el.clockSearchMeta.textContent, "16 matches");

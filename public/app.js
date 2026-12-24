@@ -3498,6 +3498,7 @@ function initClockSearch() {
   function search() {
     state.unsortedTag = "";
     state.unsortedExpanded = false;
+    resetUnsortedMove();
     state.clockFriendQuery = input.value.trim().toLowerCase();
     renderWorldClocks({ refreshFriends: true });
   }
@@ -4322,7 +4323,8 @@ function initBuddyImporter() {
       } else {
         // An assignment saved during review takes priority over automatic suggestions.
         const zoneId = (row.manualZone && select.value) || saved?.zoneId || select.value || "";
-        const tag = cleanFriendText(row.entry.group || row.guild) || saved?.tag;
+        const namedGuild = row.guild === "Guild" ? "" : row.guild;
+        const tag = cleanFriendText(row.entry.group || namedGuild) || saved?.tag || row.guild;
         ready.push({ name, zoneId, tag });
         if (!zoneId) unassigned++;
         if (!saved) space--;
@@ -4794,7 +4796,7 @@ function initBuddyImporter() {
       const row = current.get(entry);
       if (!row) addRow(entry, guild, quickZones);
       else {
-        if (guild) row.guild = guild;
+        if (guild && (guild !== "Guild" || !row.guild)) row.guild = guild;
         syncRow(row);
         resolveAvatarTie(row);
       }
@@ -4982,6 +4984,7 @@ function initBuddyImporter() {
     const assignedZones = friends.map(friend => friend.zoneId).filter(Boolean);
     state.unsortedExpanded = false;
     state.unsortedTag = "";
+    resetUnsortedMove();
     saveClockFriends([...state.clockFriends, ...friends], assignedZones);
     closeImporter();
     const hidden = assignedZones.filter(id => !state.clockIds.includes(id)).length;
