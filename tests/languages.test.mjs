@@ -3289,6 +3289,9 @@ test("World Clock covers all 21 languages in 22 distinct zones with eight defaul
   assert.deepEqual(new Set(zones.flatMap((z) => z.langs)), new Set(Object.keys(USER_LANG_NAMES)));
   assert.equal(pins.size, 21);
   const byId = Object.fromEntries(zones.map(z => [z.id, z]));
+  assert.deepEqual([...byId.mx.pin], [161, 197, 143, 254]);
+  assert.deepEqual([...byId["eu-east"].pin], [410, 97, 439, 57]);
+  assert.deepEqual([...byId["msk-tr"].pickerPin], [418, 146]);
   assert.equal(byId["co-pe"].cities, "Bogota · Lima");
   assert.equal(byId["eu-east"].cities, "Helsinki · Athens · Bucharest");
   assert.equal(byId.nz.cities, "Auckland · Wellington");
@@ -3640,7 +3643,7 @@ test("Storage updates follow the saved zone in an open dialog until the player c
   assert.match(el.friendZoneNote.textContent, /Saved in Unsorted/);
 });
 
-function friendsMapFixture(friends, { view, sprites = true, atlas, globals } = {}) {
+function friendsMapFixture(friends, { view, sprites = true, atlas, artwork = [], globals } = {}) {
   const storage = new Map([["mc_translator_clock_view_v1", view]]);
   const requests = [];
   const frames = [];
@@ -3674,7 +3677,8 @@ function friendsMapFixture(friends, { view, sprites = true, atlas, globals } = {
     };
   }
   const document = { ...element(), createElement: element, createElementNS: (_, tag) => element(tag),
-    adoptedStyleSheets: [], querySelector: () => null };
+    adoptedStyleSheets: [], querySelector: () => null,
+    querySelectorAll: selector => selector === ".clock-atlas-art" ? artwork : [] };
   const el = { ...clockSearchControls(), clockFormats: [], clockWorlds: [],
     clockViews: ["map", "list"].map(clockView => ({ ...element(), dataset: { clockView } })),
     clockCard: { content: { ...element(), firstElementChild: element() } } };
@@ -3726,6 +3730,18 @@ function friendsMapFixture(friends, { view, sprites = true, atlas, globals } = {
     frame() { frames.shift()(); },
     tick() { now += 60000; api.renderWorldClocks(); } };
 }
+
+test("Map and Customize hide broken artwork whether the 404 arrives before or after initialization", () => {
+  const failed = { complete: true, naturalWidth: 0 };
+  const loading = new EventTarget();
+  const loaded = Object.assign(new EventTarget(), { complete: true, naturalWidth: 1344 });
+  friendsMapFixture([], { artwork: [failed, loading, loaded] });
+  assert.equal(failed.hidden, true);
+  assert.ok(!loading.hidden && !loaded.hidden);
+  loading.dispatchEvent(new Event("error"));
+  assert.equal(loading.hidden, true);
+  assert.ok(!loaded.hidden);
+});
 
 test("The friend atlas gives every SVG ID and paint, filter and clip reference its own namespace", () => {
   const svg = HTML.match(/<svg class="clock-atlas"[\s\S]*?<\/svg>/)[0];
@@ -3825,6 +3841,7 @@ test("Map PNG presets and search only filter assigned friends, with safe titles 
 
 async function mapExportFixture(friends, sprites = false, loadAtlas = async () => ({ overlay: "atlas" })) {
   const labels = [], images = [], writes = [], downloads = [], revoked = [], draws = [], boxes = [];
+  const strokes = [];
   const navigator = { clipboard: { write(items) { writes.push(items[0].data); return items[0].data["image/png"]; } } };
   const clock = friendsMapFixture(friends, { sprites: false, globals: {
     navigator,
@@ -3855,7 +3872,8 @@ async function mapExportFixture(friends, sprites = false, loadAtlas = async () =
       draws.push({ image, x, y, width, height, smoothing: this.imageSmoothingEnabled, quality: this.imageSmoothingQuality });
     },
     roundRect(x, y, width, height, radius) { boxes.push({ x, y, width, height, radius, color: this.fillStyle }); },
-    beginPath() {}, fill() {}, clip() {}, translate() {}, moveTo() {}, lineTo() {}, stroke() {},
+    beginPath() {}, fill() {}, clip() {}, translate() {}, moveTo() {}, lineTo() {},
+    stroke() { strokes.push([this.lineCap, this.lineWidth, this.strokeStyle]); },
   };
   controls.Canvas.getContext = () => context;
   controls.Canvas.toBlob = resolve => resolve("encoded");
@@ -3869,7 +3887,7 @@ async function mapExportFixture(friends, sprites = false, loadAtlas = async () =
   clock.initMapExport();
   controls.Btn.click();
   await new Promise(resolve => setImmediate(resolve));
-  return { ...clock, ...controls, labels, images, draws, boxes, navigator, writes, downloads, revoked };
+  return { ...clock, ...controls, labels, images, draws, boxes, strokes, navigator, writes, downloads, revoked };
 }
 
 test("Map PNG picker keeps individual edits across searches, respects custom titles and resets on close", async () => {
@@ -4019,10 +4037,29 @@ test("Map PNG leaves the initial atlas error visible when the selection changes"
   assert.equal(ui.Save.disabled, true);
 });
 
-test("PNG draws the same-origin art before the transparent 16:9 overlay and tolerates missing art", async () => {
+test("PNG shows loading until the first atlas is ready, including after selection changes", async () => {
+  let finish;
+  const ui = await mapExportFixture([], false, () => new Promise(resolve => { finish = resolve; }));
+  ui.Clear.click();
+  assert.equal(ui.Status.textContent, "Loading map…");
+  assert.ok(ui.Copy.disabled && ui.Save.disabled);
+  finish({ overlay: "sky", background: null });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(ui.Status.textContent, "");
+  assert.ok(!ui.Copy.disabled && !ui.Save.disabled);
+});
+
+test("PNG draws the art before the overlay and bounds missing or stalled art to three seconds", async () => {
   const revoked = [];
+  const timers = new Set();
   const { el, loadMapExportAtlas } = friendsMapFixture([], { globals: {
     Blob,
+    setTimeout(callback, delay) {
+      assert.equal(delay, 3000);
+      timers.add(callback);
+      return callback;
+    },
+    clearTimeout(timer) { assert.ok(timers.delete(timer)); },
     Image: class { async decode() { assert.equal(this.src, "blob:sky"); } },
     XMLSerializer: class {
       serializeToString(svg) {
@@ -4039,12 +4076,24 @@ test("PNG draws the same-origin art before the transparent 16:9 overlay and tole
   for (const present of [true, false]) {
     if (!present) art.decode = async () => { throw new Error("missing WebP"); };
     const atlas = await loadMapExportAtlas();
+    assert.equal(timers.size, 0);
     const ui = await mapExportFixture([], false, async () => atlas);
     assert.deepEqual(ui.images, present ? [art, atlas.overlay] : [atlas.overlay]);
     assert.ok(ui.draws.every(d => d.x === 0 && d.y === 0 && d.width === 1360 && d.height === 765));
     assert.deepEqual([ui.Canvas.width, ui.Canvas.height], [1440, 950]);
   }
-  assert.deepEqual(revoked, ["blob:sky", "blob:sky"]);
+  art.decode = () => new Promise(() => {});
+  const first = loadMapExportAtlas();
+  const tick = loadMapExportAtlas();
+  assert.equal(timers.size, 1, "a minute tick must not restart the timeout");
+  const [expire] = timers;
+  expire();
+  for (const atlas of await Promise.all([first, tick])) {
+    assert.equal(atlas.background, null);
+    assert.equal(atlas.overlay.src, "blob:sky");
+  }
+  assert.equal(timers.size, 0);
+  assert.deepEqual(revoked, Array(4).fill("blob:sky"));
 });
 
 test("All 22 exported parties keep their pills, badges and pins clear inside the atlas", async () => {
@@ -4053,8 +4102,11 @@ test("All 22 exported parties keep their pills, badges and pins clear inside the
   const ui = await mapExportFixture(friends);
   for (const times of [false, true]) {
     ui.boxes.length = 0;
+    ui.strokes.length = 0;
     ui.Times.checked = times;
     ui.Times.change();
+    assert.deepEqual(ui.strokes, Array.from({ length: 21 }, () =>
+      [["round", 5, "#fff4d7"], ["round", 2, "#673b25"]]).flat());
     const pills = ui.boxes.filter(box => box.radius === 17 && box.color === "#fff");
     const badges = ui.boxes.filter(box => box.radius === 14 && box.color === "#c94d1b");
     assert.equal(pills.length, 22);
@@ -4357,13 +4409,27 @@ test("All 22 dense targets and parties fit without overlaps on desktop, narrow a
   }
 });
 
+test("The map observer matches the fractional CSS breakpoint even when clientWidth rounds up", () => {
+  let resize;
+  const { el } = friendsMapFixture([], { globals: {
+    ResizeObserver: class { constructor(callback) { resize = callback; } observe() {} },
+  } });
+  const map = el.clockFriendsMap;
+  map.clientWidth = 610;
+  for (const width of [609.5, 610, 609.9]) {
+    map.getBoundingClientRect = () => ({ width });
+    resize();
+    assert.equal(map.classList.contains("narrow"), width < 610);
+  }
+});
+
 test("Eight defaults stay roomy with five readable avatars and a badge per zone on desktop and phone", () => {
   const ids = [...clockFixture().DEFAULT_CLOCK_IDS];
   const friends = ids.flatMap(zoneId => Array.from({ length: 6 }, (_, i) => ({ name: zoneId + i, zoneId })));
   const { state, el, renderWorldClocks, region } = friendsMapFixture(friends, { sprites: false });
   state.clockIds = ids;
   const map = el.clockFriendsMap;
-  for (const width of [1112, 610, 609, 322]) {
+  for (const width of [1112, 610, 609, 322, 316, 260]) {
     map.clientWidth = width;
     for (const clock24h of [false, true]) {
       state.clock24h = clock24h;
@@ -4372,7 +4438,8 @@ test("Eight defaults stay roomy with five readable avatars and a badge per zone 
       assert.equal(map.classList.contains("narrow"), width < 610);
       for (const id of ids) {
         const { button, party } = region(id);
-        assert.ok(!button.hidden && Number(button.dataset.size) * width / 720 >= 20.5, id);
+        const diameter = Number(button.dataset.size) * width / 720;
+        assert.ok(!button.hidden && diameter >= Math.min(20.5, 46 * width / 720), id);
         assert.equal(party.children.length, 6);
         assert.equal(party.children.at(-1).textContent, "+1");
       }

@@ -75,7 +75,7 @@ const WORLD_CLOCK_ZONES = [
   { id: "us-west", label: "US West", tz: "America/Los_Angeles", fullName: "Pacific Time", cities: "LA · SF · Vancouver", langs: ["EN"], pin: [119, 153, 76, 137], mapTag: "PT" },
   { id: "us-mountain", label: "US Mountain", tz: "America/Denver", fullName: "Mountain Time", cities: "Denver · Salt Lake · Calgary", langs: ["EN"], pin: [146, 142, 120, 86], pickerPin: [150, 130], mapTag: "MT" },
   { id: "us-central", label: "US Central", tz: "America/Chicago", fullName: "Central Time", cities: "Chicago · Dallas · Houston", langs: ["EN"], pin: [184, 138, 184, 86], pickerPin: [181, 133], mapTag: "CT" },
-  { id: "mx", label: "Mexico", tz: "America/Mexico_City", fullName: "Central Standard Time", cities: "Mexico City · Monterrey", langs: ["ES"], pin: [167, 198, 143, 254] },
+  { id: "mx", label: "Mexico", tz: "America/Mexico_City", fullName: "Central Standard Time", cities: "Mexico City · Monterrey", langs: ["ES"], pin: [161, 197, 143, 254] },
   { id: "us-east", label: "US East", tz: "America/New_York", fullName: "Eastern Time", cities: "NYC · Toronto · Miami", langs: ["EN"], pin: [213, 142, 251, 111], mapTag: "ET" },
   { id: "us-any", label: "US (Any)", tz: "US_RANGE", fullName: "Pacific to Eastern Time", cities: "West to East · Coast unknown", langs: ["EN"], pin: [165, 159, 103, 207], pickerPin: [150, 163], mapTag: "PT–ET" },
   { id: "co-pe", label: "Colombia / Peru", tz: "America/Bogota", fullName: "Colombia Time", cities: "Bogota · Lima", langs: ["ES"], pin: [219, 230, 205, 298] },
@@ -83,9 +83,9 @@ const WORLD_CLOCK_ZONES = [
   { id: "utc", label: "UTC (Server)", tz: "UTC", fullName: "Coordinated Universal Time", cities: "Server Time", langs: [] },
   { id: "uk", label: "UK", tz: "Europe/London", fullName: "United Kingdom Time", cities: "London · Dublin", langs: ["EN"], pin: [356, 120, 291, 154], pickerPin: [351, 115] },
   { id: "eu-central", label: "Central EU", tz: "Europe/Berlin", fullName: "Central European Time", cities: "Paris · Berlin · Madrid", langs: ["DE", "FR", "ES", "IT", "NL", "PL"], pin: [382, 118, 355, 58], pickerPin: [381, 123] },
-  { id: "eu-east", label: "Eastern EU", tz: "Europe/Helsinki", fullName: "Eastern European Time", cities: "Helsinki · Athens · Bucharest", langs: ["EN"], pin: [400, 100, 439, 57] },
+  { id: "eu-east", label: "Eastern EU", tz: "Europe/Helsinki", fullName: "Eastern European Time", cities: "Helsinki · Athens · Bucharest", langs: ["EN"], pin: [410, 97, 439, 57] },
   { id: "il", label: "Israel", tz: "Asia/Jerusalem", fullName: "Israel Time", cities: "Tel Aviv · Jerusalem", langs: ["HE"], pin: [430, 169, 377, 206] },
-  { id: "msk-tr", label: "Istanbul / MSK", regionName: "Turkey / Russia / Saudi Arabia", tz: "Europe/Istanbul", fullName: "Turkey Time", cities: "Istanbul · Moscow · Riyadh", langs: ["TR", "RU", "AR"], pin: [420, 149, 487, 108], pickerPin: [423, 141] },
+  { id: "msk-tr", label: "Istanbul / MSK", regionName: "Turkey / Russia / Saudi Arabia", tz: "Europe/Istanbul", fullName: "Turkey Time", cities: "Istanbul · Moscow · Riyadh", langs: ["TR", "RU", "AR"], pin: [420, 149, 487, 108], pickerPin: [418, 146] },
   { id: "ir", label: "Iran", tz: "Asia/Tehran", fullName: "Iran Standard Time", cities: "Tehran", langs: ["FA"], pin: [467, 157, 542, 155] },
   { id: "sea-west", label: "SEA West", regionName: "Thailand / Vietnam / Indonesia", tz: "Asia/Bangkok", fullName: "Indochina Time", cities: "Bangkok · Hanoi · Jakarta", langs: ["TH", "VI", "ID"], pin: [562, 211, 494, 213] },
   { id: "sea-east", label: "SEA / China", tz: "Asia/Singapore", fullName: "Singapore Standard Time", cities: "SG · Shanghai · Taipei", langs: ["EN", "ZH", "ZH-TW", "MS", "TL"], pin: [569, 239, 626, 237] },
@@ -3876,6 +3876,12 @@ function refreshMapHeadliners() {
   }
 }
 
+function isNarrowMap() {
+  const map = el.clockFriendsMap;
+  // clientWidth rounds fractional CSS pixels at the container breakpoint.
+  return (map.getBoundingClientRect?.().width || map.clientWidth) < MAP_NARROW_WIDTH;
+}
+
 function renderMapTargets() {
   const placing = state.placingFriend;
   el.mapPlacement.hidden = !placing;
@@ -3901,7 +3907,7 @@ function renderMapTargets() {
   }
   const dense = visible.some(({ zone }) => MAP_LABELS[zone.id].length === 3);
   el.clockFriendsMap.classList.toggle("dense", dense);
-  const narrow = !dense && el.clockFriendsMap.clientWidth < MAP_NARROW_WIDTH;
+  const narrow = !dense && isNarrowMap();
   el.clockFriendsMap.classList.toggle("narrow", narrow);
   for (const { zone, x, y, width, size, count } of mapLayout(visible, dense, narrow)) {
     const region = mapRegions.get(zone.id);
@@ -4135,6 +4141,10 @@ function initMapRegion(zone, atlas, sheet) {
 }
 
 function initFriendsMap() {
+  for (const art of document.querySelectorAll(".clock-atlas-art")) {
+    if (art.complete && !art.naturalWidth) art.hidden = true;
+    else art.addEventListener("error", () => { art.hidden = true; }, { once: true });
+  }
   const atlas = el.clockMap.querySelector(".clock-atlas").cloneNode(true);
   for (const node of atlas.querySelectorAll("[id]")) node.id = "fm-" + node.id;
   for (const node of atlas.querySelectorAll("[fill], [filter], [clip-path]")) {
@@ -4171,7 +4181,7 @@ function initFriendsMap() {
   const map = el.clockFriendsMap;
   new ResizeObserver(() => {
     if (state.clockView !== "map" || map.classList.contains("dense")) return;
-    if ((map.clientWidth < MAP_NARROW_WIDTH) !== map.classList.contains("narrow")) renderMapTargets();
+    if (isNarrowMap() !== map.classList.contains("narrow")) renderMapTargets();
   }).observe(map);
   for (const button of el.clockViews) {
     button.addEventListener("click", () => {
@@ -4220,6 +4230,23 @@ function mapExportFilename(title) {
   return `${slug || "maplechat-world-map"}.png`;
 }
 
+// Share one deadline if the clock ticks while the local artwork is loading.
+let pendingMapArt;
+function loadMapExportArt() {
+  if (pendingMapArt) return pendingMapArt;
+  const art = el.clockFriendsMap.querySelector(".clock-atlas-art");
+  if (!art || art.hidden) return null;
+  let timer;
+  pendingMapArt = Promise.race([
+    art.decode().then(() => art, () => null),
+    new Promise(resolve => { timer = setTimeout(() => resolve(null), 3000); }),
+  ]).finally(() => {
+    clearTimeout(timer);
+    pendingMapArt = null;
+  });
+  return pendingMapArt;
+}
+
 async function loadMapExportAtlas() {
   const atlas = el.clockFriendsMap.querySelector(".clock-atlas").cloneNode(true);
   // The live leader paths include unselected friends and rely on page CSS.
@@ -4232,12 +4259,9 @@ async function loadMapExportAtlas() {
   try {
     const overlay = new Image();
     overlay.src = url;
-    const art = el.clockFriendsMap.querySelector(".clock-atlas-art");
     // An SVG blob cannot fetch the illustration. Decode both layers separately
     // and leave the ocean background visible if the local artwork is unavailable.
-    const [, background] = await Promise.all([
-      overlay.decode(), art?.decode().then(() => art, () => null),
-    ]);
+    const [, background] = await Promise.all([overlay.decode(), loadMapExportArt()]);
     return { background, overlay };
   } finally {
     URL.revokeObjectURL(url);
@@ -4297,8 +4321,12 @@ function renderMapExportCanvas(canvas, atlas, { title, times, friends, showEmpty
     ctx.beginPath();
     ctx.moveTo(region.x, region.y - 16);
     ctx.lineTo(x, y);
+    ctx.lineCap = "round";
+    ctx.lineWidth = 5;
+    ctx.strokeStyle = "#fff4d7";
+    ctx.stroke();
     ctx.lineWidth = 2;
-    ctx.strokeStyle = "#9e5736";
+    ctx.strokeStyle = "#673b25";
     ctx.stroke();
     box(x - 9, y - 9, 18, 18, 9, ink);
     box(x - 7, y - 7, 14, 14, 7, "#fff4d7");
@@ -4410,11 +4438,15 @@ function initMapExport() {
     if (atlas && minute === current) return draw();
     const gen = ++renderGen;
     // Keep the last good atlas usable while this minute's twilight decodes.
-    if (!atlas) copy.disabled = save.disabled = true;
+    if (!atlas) {
+      copy.disabled = save.disabled = true;
+      status.textContent = "Loading map…";
+    }
     try {
       renderTwilight(now, "fm-");
       const image = await loadMapExportAtlas();
       if (gen !== renderGen || !modal.open) return;
+      if (!atlas) status.textContent = "";
       atlas = image;
       minute = current;
       draw();
