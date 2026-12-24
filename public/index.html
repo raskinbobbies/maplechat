@@ -165,7 +165,7 @@
             <header class="modal-head">
               <div class="buddy-heading">
                 <h2 id="buddyTitle">Import Buddies &amp; Guild</h2>
-                <span>Review names and assign time zones before importing.</span>
+                <span>Import now or pick time zones first. Sort friends anytime in World Clock.</span>
               </div>
               <div class="map-segment" role="group" aria-label="ClassicRank world">
                 <button type="button" data-clock-world="windia">Windia</button>
@@ -220,7 +220,7 @@
                       <small></small>
                     </div>
                     <div class="buddy-pills"></div>
-                    <select aria-label="Time zone"><option value="" title="Leave unassigned">More…</option></select>
+                    <select aria-label="Time zone"><option value="">Unsorted</option></select>
                     <button class="modal-close" type="button" aria-label="Remove player">×</button>
                   </div>
                 </template>
@@ -450,11 +450,25 @@
             </div>
           </template>
           <div id="clockSearchBar" hidden>
-            <input id="clockFriendSearch" type="search" placeholder="Search saved friends…" autocomplete="off" aria-label="Search saved friends" aria-controls="clockGrid" />
+            <input id="clockFriendSearch" type="search" placeholder="Search saved friends…" autocomplete="off" aria-label="Search saved friends" aria-controls="clockGrid clockUnsorted" />
             <button id="clockSearchClear" type="button" class="clock-action-btn" hidden>Clear</button>
             <span id="clockSearchMeta" role="status"></span>
           </div>
           <div class="clock-grid" id="clockGrid"></div>
+          <section id="clockUnsorted" hidden aria-label="Unsorted friends">
+            <div class="unsorted-head">
+              <strong id="unsortedCount"></strong>
+              <div class="unsorted-actions">
+                <select id="unsortedZoneSelect" aria-label="Time zone for filtered friends">
+                  <option value="">Pick a time zone</option>
+                </select>
+                <button id="unsortedMove" type="button" class="clock-action-btn" disabled>Move all</button>
+              </div>
+            </div>
+            <div id="unsortedTags" role="group" aria-label="Filter by group or guild"></div>
+            <div id="unsortedFriends"></div>
+            <button id="unsortedMore" type="button" class="clock-friend-more" aria-controls="unsortedFriends" hidden></button>
+          </section>
         </section>
         </div>
 
@@ -547,7 +561,7 @@
             <label for="friendName" class="field-sub-label">IGN</label>
             <input id="friendName" type="text" required maxlength="32" autocomplete="off" spellcheck="false" autofocus />
             <label for="friendZone" class="field-sub-label">Time zone</label>
-            <select id="friendZone"></select>
+            <select id="friendZone"><option value="">Unsorted (assign later)</option></select>
             <span id="friendZoneNote" class="hint" role="status"></span>
             <label for="friendWorld" class="field-sub-label">ClassicRank world</label>
             <select id="friendWorld">

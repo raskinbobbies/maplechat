@@ -2375,6 +2375,68 @@ body.pip-mode .ms-reply-list { max-height: none; }
   color: var(--accent);
 }
 
+#clockUnsorted {
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+  font-size: 13px;
+}
+
+.unsorted-head, .unsorted-actions, #unsortedTags {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.unsorted-head { justify-content: space-between; }
+.unsorted-actions { flex: 1 1 184px; max-width: 250px; flex-wrap: nowrap; }
+#unsortedZoneSelect {
+  flex: 1;
+  min-width: 0;
+  padding: 4px;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  font: inherit;
+  font-size: 12px;
+}
+
+#clockUnsorted .clock-action-btn { min-height: 26px; overflow-wrap: anywhere; }
+#unsortedMove:not(:disabled) { color: var(--accent); border-color: currentColor; }
+#unsortedMove:disabled { opacity: 0.65; cursor: default; }
+#unsortedTags:not(:empty) { margin-top: 8px; max-height: 124px; overflow: auto; }
+#unsortedTags button { border-radius: 16px; }
+#unsortedFriends {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 266px), 1fr));
+  gap: 5px 8px;
+  margin-top: 8px;
+}
+
+#unsortedFriends .clock-friend { gap: 4px; padding: 3px 4px; border-radius: 8px; }
+#unsortedFriends .clock-friend-link {
+  display: flex;
+  align-items: center;
+  flex: 1;
+  gap: 5px;
+  padding: 2px 0 2px 3px;
+}
+#unsortedFriends .clock-friend-name { white-space: normal; overflow-wrap: anywhere; }
+#unsortedFriends .friend-sprite { flex: none; width: 32px; height: 32px; }
+#unsortedFriends .friend-sprite img { height: 32px; }
+#unsortedFriends .friend-sprite b { font-size: 15px; }
+.unsorted-tag {
+  max-width: 30%;
+  padding: 2px 6px;
+  border-radius: 9px;
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+#unsortedMore { margin-top: 8px; }
+
 #friendDialog { width: min(360px, calc(100vw - 28px)); overflow: auto; }
 #friendForm { padding: 18px; }
 #friendTitle { font-size: 17px; }
@@ -2636,6 +2698,7 @@ body.pip-mode .ms-reply-list { max-height: none; }
 
 @media (min-width: 1120px) {
   .world-clock-bar { padding: 0; }
+  #clockUnsorted { padding: 12px 14px; }
   #clockSearchBar:not([hidden]) { margin: 8px 14px; }
   .world-clock-head {
     padding: 12px 15px;
