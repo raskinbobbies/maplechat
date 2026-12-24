@@ -2286,7 +2286,8 @@ body.pip-mode .ms-reply-list { max-height: none; }
 .friend-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
 
 /* World Clock map — pin and label sizes scale with the atlas. */
-.clock-map-modal { container-type: inline-size; overflow: auto; font-variant-numeric: tabular-nums; }
+.clock-map-modal { container-type: inline-size; font-variant-numeric: tabular-nums; }
+.clock-map-modal > form { overflow: auto; min-height: 0; }
 .clock-map-modal :is(header, footer), .map-row, .map-segment, #clockInspector {
   display: flex; align-items: center; gap: 10px;
 }
@@ -2326,8 +2327,10 @@ body.pip-mode .ms-reply-list { max-height: none; }
   box-shadow: 0 0 0 .42cqw #bf431728, 0 .2cqw .5cqw #71331954;
 }
 .map-pin[aria-current=true]::before { box-shadow: 0 0 0 .69cqw #53687a30; }
+.map-pin:is(:hover, :focus-visible, [aria-current="true"]) { z-index: 2; }
 .map-pin:is(:hover, :focus-visible)::before { transform: scale(1.17); box-shadow: 0 0 0 .6cqw #bf43172a; }
 .map-pin span {
+  pointer-events: none;
   position: absolute; transform: translate(var(--dx), var(--dy)); padding: .27cqw .91cqw; white-space: nowrap;
   background: var(--surface); color: var(--accent); border-radius: 99px; font-size: max(7px, 1.63cqw); font-weight: 800; line-height: 1.38;
   box-shadow: 0 .18cqw .5cqw #45261126, 0 0 0 1px #ac602c29;
