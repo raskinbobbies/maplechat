@@ -1988,49 +1988,27 @@ body.pip-mode .ms-reply-list { max-height: none; }
 }
 
 .clock-grid {
-  --columns: 5;
-  --fit: 5;
   display: grid;
-  grid-template-columns: repeat(min(var(--columns), var(--fit)), minmax(0, 1fr));
-  column-gap: 7px;
-}
-
-.clock-grid[data-count="1"] { --columns: 1; }
-.clock-grid[data-count="2"] { --columns: 2; }
-.clock-grid:is([data-count="3"], [data-count="6"]) { --columns: 3; }
-.clock-grid:is([data-count="4"], [data-count="7"], [data-count="8"]) { --columns: 4; }
-
-@container (width < 780px) {
-  .clock-grid { --fit: 4; }
-  .clock-grid:is([data-count="5"], [data-count="9"]) { --columns: 3; }
-}
-
-@container (width < 620px) {
-  .clock-grid { --fit: 3; }
-  .clock-grid[data-count="4"] { --columns: 2; }
-}
-
-@container (width < 460px) {
-  .clock-grid { --fit: 2; }
-}
-
-@container (width < 307px) {
-  .clock-grid { --fit: 1; }
+  grid-template-columns: minmax(0, 1fr);
 }
 
 .clock-chip {
   position: relative;
-  padding: 7px;
+  padding: 6px 4px 6px 13px;
   overflow: hidden;
   border-top: 1px solid var(--border);
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
+  display: grid;
+  grid-template-columns: 25px minmax(0, 1fr) auto auto auto;
+  grid-template-areas: "icon label time time time" ". cities tag offset day";
+  align-items: center;
+  gap: 0 5px;
   min-width: 0;
 }
 
 .clock-drag-handle {
-  flex: none;
+  position: absolute;
+  left: 0;
+  top: 1px;
   width: 22px;
   height: 28px;
   padding: 0;
@@ -2060,21 +2038,10 @@ body.pip-mode .ms-reply-list { max-height: none; }
 .clock-chip.drag-horizontal.drag-over-before { box-shadow: inset 3px 0 var(--accent); }
 .clock-chip.drag-horizontal.drag-over-after { box-shadow: inset -3px 0 var(--accent); }
 
-.clock-chip-top {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  font-size: 11.5px;
-  font-weight: 600;
-  color: var(--muted);
-}
-
-.clock-chip-label,
-.clock-cities {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
+.clock-chip-top, .clock-chip-bottom { display: contents; }
+.clock-chip-top { font-weight: 600; color: var(--muted); }
+.clock-chip-top .ico { grid-area: icon; justify-self: end; width: 16px; height: 16px; }
+.clock-chip-label { grid-area: label; color: var(--text); font-size: 13px; }
 
 .clock-sun { color: #bd6705; }
 .clock-moon { color: #536691; }
@@ -2083,7 +2050,8 @@ body.pip-mode .ms-reply-list { max-height: none; }
 .clock-day-diff:empty { display: none; }
 
 .clock-offset {
-  margin-left: auto;
+  grid-area: offset;
+  justify-self: end;
   padding: 1px 4px;
   border-radius: 5px;
   background: var(--surface-subtle);
@@ -2097,25 +2065,23 @@ body.pip-mode .ms-reply-list { max-height: none; }
 }
 
 .clock-cities {
+  grid-area: cities;
   color: var(--muted);
-  font-size: 10.5px;
+  font-size: 11px;
 }
 
 .clock-day-diff {
+  grid-area: day;
+  white-space: nowrap;
   font-size: 10px;
   font-weight: 700;
   color: var(--accent);
-  flex-shrink: 0;
-}
-
-.clock-chip-bottom {
-  display: flex;
-  align-items: baseline;
-  gap: 3px;
 }
 
 .clock-chip-time {
-  font-size: 14px;
+  grid-area: time;
+  justify-self: end;
+  font-size: 16px;
   font-weight: 700;
   color: var(--text);
   font-variant-numeric: tabular-nums;
@@ -2123,10 +2089,8 @@ body.pip-mode .ms-reply-list { max-height: none; }
 }
 
 .clock-chip-tag {
-  margin-left: auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  grid-area: tag;
+  justify-self: end;
   font-size: 10.5px;
   font-weight: 600;
   color: var(--muted);
@@ -2139,8 +2103,42 @@ body.pip-mode .ms-reply-list { max-height: none; }
   align-items: center;
   gap: 4px;
   min-width: 0;
-  grid-column: 2 / -1;
+  grid-column: 1 / -1;
   margin-top: 4px;
+}
+
+@media (width < 600px) or (width >= 1120px) {
+  .clock-chip:has(.clock-day-diff:empty) {
+    grid-template-columns: 25px minmax(0, 1fr) auto auto;
+    grid-template-areas: "icon label time time" ". cities tag offset";
+  }
+  .clock-friends:not(:has(.clock-friend)) {
+    grid-area: 2 / 1;
+    justify-self: center;
+    margin: 0;
+  }
+}
+
+@media (600px <= width < 1120px) {
+  /* Center the two header lines together, even beside several rows of friends. */
+  .clock-chip {
+    padding-left: 4px;
+    grid-template-columns: 22px 16px 119px 48px 46px 18px minmax(0, 1fr);
+    grid-template-rows: 1fr auto auto 1fr;
+    grid-template-areas:
+      "grip .      .      .   .      .   friends"
+      "grip icon   label  time time  .   friends"
+      "grip cities cities tag offset day friends"
+      "grip .      .      .   .      .   friends";
+    column-gap: 4px;
+  }
+  .clock-drag-handle { position: static; grid-area: grip; }
+  .clock-offset { justify-self: center; }
+  .clock-friends {
+    grid-area: friends;
+    margin: 0;
+  }
+  .clock-friends:not(:has(.clock-friend)) { justify-self: end; }
 }
 
 .clock-friend {
@@ -2169,35 +2167,24 @@ body.pip-mode .ms-reply-list { max-height: none; }
 
 .clock-friend-link:hover { color: var(--accent); text-decoration: underline; }
 
-.clock-friend-actions { display: contents; }
-@media (width < 1120px) {
-  .clock-chip:not(:has(.clock-friend)) .clock-cities { padding-right: 26px; }
-  .clock-friends:not(:has(.clock-friend)) { position: absolute; bottom: 4px; right: 7px; }
+/* Reserve the add button's width and gap so it never wraps by itself. */
+.clock-friends:has(.clock-friend) {
+  --add-space: 26px;
+  padding-right: var(--add-space);
 }
 
-.clock-chip:has(.with-avatar) { grid-column: 1 / -1; }
-.clock-friends:has(.with-avatar) {
-  display: grid;
-  grid-column: 1 / -1;
-  grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
-  align-items: stretch;
-  gap: 6px;
-}
-
-.clock-friends:has(.with-avatar) .clock-friend-actions {
+.clock-friend-actions {
   display: flex;
   align-items: center;
-  gap: 6px;
-  grid-column: 1 / -1;
+  gap: 4px;
+  white-space: nowrap;
+  margin-right: calc(-1 * var(--add-space, 0px));
 }
 
-@media (min-width: 1120px) {
-  .clock-friends:has(.with-avatar) {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-}
+.clock-friends:has(.with-avatar) { row-gap: 6px; }
 
 .clock-friend.with-avatar {
+  width: 92px;
   position: relative;
   align-items: stretch;
   min-width: 0;
@@ -2533,35 +2520,8 @@ body.pip-mode .ms-reply-list { max-height: none; }
   .world-clock-title strong { font-size: 21px; }
   .world-clock-title .ico { color: var(--accent); }
   .world-clock-actions { width: 100%; justify-content: space-between; }
-  .clock-grid { grid-template-columns: minmax(0, 1fr); }
-  .clock-chip {
-    display: grid;
-    grid-template-columns: 25px minmax(0, 1fr) auto auto auto;
-    grid-template-areas: "icon label time time time" ". cities tag offset day";
-    align-items: center;
-    gap: 0 5px;
-    padding: 10px 15px;
-  }
-  .clock-chip-top, .clock-chip-bottom { display: contents; }
-  .clock-drag-handle { position: absolute; left: 0; top: 5px; }
-  .clock-chip-top .ico { grid-area: icon; justify-self: end; width: 16px; height: 16px; }
-  .clock-chip-label { grid-area: label; color: var(--text); font-size: 13px; }
-  .clock-cities { grid-area: cities; font-size: 11px; }
-  .clock-friends:not(:has(.clock-friend)) {
-    grid-area: 2 / 1;
-    justify-self: center;
-    width: 22px;
-    justify-content: center;
-    margin: 0;
-  }
-  .clock-chip-time { grid-area: time; justify-self: end; font-size: 16px; }
-  .clock-chip-tag { grid-area: tag; }
-  .clock-offset { grid-area: offset; }
-  .clock-day-diff { grid-area: day; }
-  .clock-chip:has(.clock-day-diff:empty) {
-    grid-template-columns: 25px minmax(0, 1fr) auto auto;
-    grid-template-areas: "icon label time time" ". cities tag offset";
-  }
+  .clock-chip { padding: 10px 13px; }
+  .clock-drag-handle { top: 5px; }
 }
 
 /* --- Visual Quick Guide below the chat box --- */
