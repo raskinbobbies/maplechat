@@ -5538,7 +5538,7 @@ function initBuddyImporter() {
     if (!panel.hidden) summarize();
     if (complete) return phase("ready", message, true);
     const total = `${uniqueRows(activeRoster).size} unique`;
-    if (added !== undefined && gap) return showGap(`${message} · ${total}. `);
+    if (gap) return showGap(`${message} · ${total}. `);
     if (added) return showResult(`${message} · +${added} new · ${total}`, added);
     phase(added === 0 ? "warning" : "ready", `${message} · ${total}`, true);
   }
@@ -5606,7 +5606,12 @@ function initBuddyImporter() {
     if (box) {
       const strip = socialNameStrip(box);
       const { x, y, w, h } = frozen || { x: 0, y: 0, w: source.videoWidth || source.width, h: source.videoHeight || source.height };
-      context.drawImage(source, strip.x * w - x, strip.y * h - y, strip.w * w, strip.h * h, 0, 0, width, height);
+      // Align before subtracting the crop offset. Odd source sizes keep nearest-neighbor
+      // samples off pixel boundaries where video and canvas can round differently.
+      const sx = Math.round(strip.x * w), sy = Math.round(strip.y * h);
+      const sw = Math.min(Math.floor(strip.w * w) | 1, width * 2 - 1);
+      const sh = Math.floor(strip.h * h) | 1;
+      context.drawImage(source, sx - x, sy - y, sw, sh, 0, 0, width, height);
     } else {
       context.drawImage(source, 0, 0, width, height);
     }

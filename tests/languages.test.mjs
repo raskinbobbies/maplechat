@@ -1632,15 +1632,33 @@ test("Opening Import previews a contained live frame locally and stays ready in 
   clock.expectTimers();
 });
 
-test("Static 720p lists keep the motion sample below 2:1 horizontal downsampling without repeat captures", async () => {
-  for (const w of [0.35, 0.40, 0.50]) {
-    const { video, clock, record, calls, samples } = importerFixture();
-    Object.assign(video, { videoWidth: 1280, videoHeight: 720 });
+test("Live and frozen list samples align across resolutions and detect a change in the bottom row", async () => {
+  const { padSocialBox } = socialHelpers();
+  for (const [width, w] of [[1280, .35], [1280, .4], [1280, .5], [1920, .4], [1920, .45], [1920, .5], [2560, .4]]) {
+    const { video, clock, record, calls, samples, pixels } = importerFixture();
+    const height = width * 9 / 16;
+    const box = { ...listBox, x: .237, y: .111, w };
+    Object.assign(video, { videoWidth: width, videoHeight: height });
     record.click();
-    await resolveSocial(calls[0], [{ name: "Elm" }], 20, { ...listBox, w });
-    assert.ok(samples.at(-1)[3] < 2 * 160);
+    await resolveSocial(calls[0], [{ name: "Elm" }], 20, box);
+    const rect = samples.at(-1).slice(1, 5);
+    assert.ok(rect.every(Number.isInteger));
+    assert.ok(rect[2] < 320 && Math.abs(rect[2] - Math.min(320, w * .44 * width)) <= 1);
+    assert.ok(Math.abs(rect[3] - listBox.h * .78 * height) <= 1);
+    assert.ok(rect[2] % 2 && rect[3] % 2);
     for (clock.now = 150; clock.now <= 10000; clock.now += 150) clock.tick();
     assert.equal(calls.length, 1);
+    assert.deepEqual(samples.at(-1).slice(1, 5), rect);
+    pixels.fill(255, -40 * 4);
+    clock.tick();
+    clock.now += 300;
+    clock.tick();
+    assert.equal(calls.length, 2);
+    const [source, sx, sy, sw, sh] = samples.at(-1);
+    const crop = padSocialBox(box);
+    assert.equal(source.source, video);
+    assert.deepEqual([sx + Math.round(crop.x * width), sy + Math.round(crop.y * height), sw, sh], rect);
+    record.click();
   }
 });
 
@@ -1870,7 +1888,7 @@ test("Auto-zoom locks motion to the list even in Full view and re-baselines on r
   assert.equal(toggle.textContent, "Full view");
   assert.ok(!toggle.hidden);
   assert.deepEqual(crop(draws.at(-1)), [120, 24, 280, 456]);
-  assert.deepEqual(crop(samples.at(-1)), [168, 110, 88, 281]);
+  assert.deepEqual(crop(samples.at(-1)), [168, 110, 89, 281]);
   toggle.click();
   assert.equal(monitor.zoomed, "false");
   assert.equal(toggle.textContent, "Zoom list");
@@ -1878,7 +1896,7 @@ test("Auto-zoom locks motion to the list even in Full view and re-baselines on r
   pixels.fill(255, 0, 160 * 4); // Map animation in the padding.
   clock.now = 5000;
   clock.tick();
-  assert.deepEqual(crop(samples.at(-1)), [168, 110, 88, 281]);
+  assert.deepEqual(crop(samples.at(-1)), [168, 110, 89, 281]);
   assert.deepEqual(samples.at(-1).slice(5), [0, 0, 160, 90]);
   assert.equal(monitor.scanState, "warning");
   clock.now += 900;
