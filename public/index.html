@@ -227,6 +227,11 @@
                 <span>Stop</span>
               </button>
 
+              <button id="chatThemeBtn" class="mini-btn desktop-only" type="button" title="Chat box theme" aria-label="Chat box theme" aria-haspopup="dialog" aria-controls="settingsDrawer">
+                <svg viewBox="0 0 16 14" width="16" height="14" fill="currentColor" aria-hidden="true">
+                  <path fill-rule="evenodd" d="M0 0h16v14H0zM1 1v12h14V1zM3 3h3v3H3zM2 11l4-4 2 2 3-5 3 5v3H2z" />
+                </svg>
+              </button>
               <button id="clearChatBtn" class="mini-btn" type="button">Clear</button>
             </div>
           </div>
@@ -261,7 +266,7 @@
             </div>
           </div>
 
-          <div class="ms-chat-box" id="chatLog" aria-live="polite">
+          <div class="ms-chat-box is-empty" id="chatLog" aria-live="polite">
             <div class="ms-empty" id="emptyState">
               <p class="empty-msg" id="emptyMsg">Click <strong>Watch Window</strong> to pick MapleStory Classic (Windowed or Borderless).</p>
               <button id="emptyAddKeyBtn" class="mini-btn mini-btn-accent ms-empty-cta desktop-only hidden" type="button">
@@ -428,6 +433,8 @@
 
           <!-- Tab 1: General Settings -->
           <div class="drawer-pane" id="pane-general">
+            <h3 class="theme-heading" id="chatThemeHeading">Chat box theme</h3>
+            <div class="chat-themes" id="chatThemes" role="group" aria-labelledby="chatThemeHeading"></div>
             <div class="drawer-two-col">
               <div class="field">
                 <label for="pollIntervalSelect">Auto check speed</label>
