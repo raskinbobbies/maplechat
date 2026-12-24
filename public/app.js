@@ -2763,15 +2763,18 @@ function refreshSeenFriends() {
   }
 }
 
-// Cache the slot itself so pending loads and failures are reused too. A late
-// response only updates its own slot, even if another friend is now visible.
+// Each IGN belongs to one zone. Keep both views across edits, including
+// pending and failed loads, so a world switch never retries an old request.
 function getFriendSprite(name, world) {
   const key = `${world}:${name.toLowerCase()}`;
   if (state.spriteCache.has(key)) return state.spriteCache.get(key);
 
-  const slot = document.createElement("div");
-  slot.className = "friend-sprite";
-  state.spriteCache.set(key, slot);
+  const inline = document.createElement("span");
+  const detail = document.createElement("div");
+  inline.className = detail.className = "friend-sprite";
+  inline.setAttribute("aria-hidden", "true");
+  const sprite = { inline, detail };
+  state.spriteCache.set(key, sprite);
   const image = new Image();
   image.referrerPolicy = "no-referrer";
   image.decoding = "async";
@@ -2780,15 +2783,30 @@ function getFriendSprite(name, world) {
     const initial = document.createElement("b");
     initial.textContent = Array.from(name)[0].toUpperCase();
     initial.setAttribute("aria-hidden", "true");
-    slot.replaceChildren(initial, "Avatar unavailable");
+    inline.replaceChildren(initial);
+    detail.replaceChildren(initial.cloneNode(true), "Avatar unavailable");
   }
   image.onerror = unavailable;
   image.onload = () => {
-    if (image.complete && image.naturalWidth > 0) slot.replaceChildren(image);
-    else unavailable();
+    if (!image.naturalWidth || !image.naturalHeight) return unavailable();
+    inline.replaceChildren(image);
+    // A second <img> can re-request even an identical URL. Draw the loaded
+    // pixels directly, without moving the standing character out of its tile.
+    const canvas = document.createElement("canvas");
+    const scale = 68 / Math.max(image.naturalWidth, image.naturalHeight);
+    canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
+    canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
+    const context = canvas.getContext("2d");
+    if (!context) {
+      detail.textContent = "Preview unavailable";
+      return;
+    }
+    context.imageSmoothingEnabled = false;
+    context.drawImage(image, 0, 0, canvas.width, canvas.height);
+    detail.replaceChildren(canvas);
   };
   image.src = buildClassicRankAvatarUrl(name, world);
-  return slot;
+  return sprite;
 }
 
 function hideFriendHover() {
@@ -2837,7 +2855,7 @@ function showFriendHover(link, name, worldLabel) {
   info.append(ign, state.friendHover.localTime, attribution);
   const hint = document.createElement("small");
   hint.textContent = "Click to open ClassicRank profile";
-  card.replaceChildren(getFriendSprite(name, state.classicRankWorld), info, hint);
+  card.replaceChildren(getFriendSprite(name, state.classicRankWorld).detail, info, hint);
   card.classList.remove("hidden");
   link.setAttribute("aria-describedby", card.id);
   updateFriendHover();
@@ -2881,17 +2899,21 @@ function renderClockFriends() {
       link.target = "_blank";
       link.rel = "noopener noreferrer";
       if (state.classicRankSprites) {
+        pill.classList.add("with-avatar");
+        link.append(getFriendSprite(friend.name, world).inline);
         link.title = ""; // Suppress the clock row's native tooltip.
         bindFriendHover(link, friend.name, worldLabel);
       } else {
         link.title = `Open ${friend.name} on ClassicRank (${worldLabel})`;
       }
-      link.textContent = friend.name;
+      const label = document.createElement("span");
+      label.className = "clock-friend-name";
       const dot = document.createElement("span");
       dot.className = "clock-friend-seen";
       dot.title = "Seen in chat";
       dot.dataset.sender = friend.name.toLowerCase();
-      link.prepend(dot);
+      label.append(dot, friend.name);
+      link.append(label);
       const remove = document.createElement("button");
       remove.type = "button";
       remove.className = "clock-friend-remove";

@@ -376,9 +376,9 @@
               </select>
               <label class="inline-check">
                 <input type="checkbox" id="clockSpritesToggle" aria-describedby="clockSpritesHint" />
-                Hover avatars (ClassicRank)
+                Show ClassicRank avatars
               </label>
-              <span class="hint" id="clockSpritesHint">Hovering or focusing a friend sends their IGN to classicrank.com to load their avatar.</span>
+              <span class="hint" id="clockSpritesHint">Loads saved friends' sprites once per session from classicrank.com</span>
             </div>
           </div>
         </section>
@@ -397,7 +397,7 @@
               <option value="windia">Windia</option>
               <option value="zenith">Zenith</option>
             </select>
-            <span class="hint">Friends are saved in this browser. This world applies to all ClassicRank profile links.</span>
+            <span class="hint">Friends are saved in this browser. This world applies to all ClassicRank profile links and avatars.</span>
             <div class="friend-actions">
               <button id="friendCancel" class="btn btn-ghost" type="button">Cancel</button>
               <button type="submit" class="btn btn-primary">Save friend</button>
@@ -591,7 +591,7 @@
           <div class="guide-footnotes">
             <span><strong>Reply:</strong> Type in your language in the reply bar and press Enter for ASCII Pinyin, unaccented Vietnamese, Hangul, or other languages. Click any line to reply in that language.</span>
             <span><strong>World Clock &amp; Friends:</strong> Compare <strong>Your Time</strong> with other regions in 12h or 24h format. Use <strong>Customize</strong> to show up to 10 zones. Click <strong>+</strong> on a zone or <strong>+ Friend</strong> beside a chat sender to save their IGN locally by time zone. A green dot marks friends seen in chat. Click a saved name to open their ClassicRank profile (Windia or Zenith).</span>
-            <span>Hover over a saved name or focus it with the keyboard to load the character sprite from classicrank.com. You can turn off <strong>Hover avatars</strong> anytime in World Clock → <strong>Customize</strong>.</span>
+            <span>By default, MapleChat loads each friend's sprite once per session from classicrank.com using their saved IGN and the selected world. Hover or focus to see a larger view. MapleChat makes no avatar requests if you have no saved friends or turn off <strong>Show ClassicRank avatars</strong> in World Clock → <strong>Customize</strong>.</span>
             <span><strong>Quota:</strong> Requires a free Google Gemini API key (30s setup in <strong>Settings</strong>, ~500 free scans/day). Previewing your chat box uses 0 API calls.</span>
           </div>
         </details>
@@ -627,7 +627,7 @@
 
             <h2>Privacy and data handling</h2>
             <ul>
-              <li><strong>World Clock</strong> saves friend names and time zones in your browser's <code>localStorage</code>. Clicking a friend opens classicrank.com in a new tab. By default, hovering over a saved name or focusing it with the keyboard sends the IGN and selected world to classicrank.com to load the character sprite. Turn off <strong>Hover avatars</strong> anytime in World Clock → <strong>Customize</strong>.</li>
+              <li><strong>World Clock</strong> saves friend names and time zones in your browser's <code>localStorage</code>. By default, it sends each saved IGN and the selected world to classicrank.com once per session to load that friend's sprite. There are no avatar requests if you have no saved friends or turn off <strong>Show ClassicRank avatars</strong> in World Clock → <strong>Customize</strong>. Clicking a friend still opens their ClassicRank profile in a new tab.</li>
               <li><strong>100% browser-only, no backend server:</strong> Screen capture, cropping, change detection, and live preview all run locally in your browser. Raw video is never recorded or streamed to any server.</li>
               <li><strong>Direct to Google Gemini:</strong> Previewing your chat box is 100% local (0 requests). Chat scans run only when you click the preview or Scan Chat, or when Auto is on (which scans once and then watches for new player chat), sending the cropped chat-box image (WebP/JPEG) and recent chat lines directly from your browser over HTTPS to Google's Gemini API. Independently, clicking Translate in the reply bar sends your reply text and recent chat context directly to Google's Gemini API.</li>
               <li><strong>No server, storage, or tracking:</strong> MapleChat is a static website with no backend proxy, no database, no chat logs, no analytics, and no tracking cookies. Your API key and chat screenshots never touch any server of ours.</li>

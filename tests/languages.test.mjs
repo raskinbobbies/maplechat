@@ -780,7 +780,7 @@ test("ClassicRank links encode one profile segment and restrict the world", () =
   assert.equal(url("IGN", "../other"), "https://classicrank.com/user/windia/IGN");
 });
 
-test("ClassicRank hover avatars default to on and respect saved preferences", () => {
+test("ClassicRank avatars default to on and respect saved preferences", () => {
   const source = [
     APP_JS.match(/const STORAGE_KEYS = [\s\S]*?\n\};/)[0],
     APP_JS.match(/function safeStorageGet[\s\S]*?\n\}/)[0],
@@ -790,6 +790,91 @@ test("ClassicRank hover avatars default to on and respect saved preferences", ()
     const localStorage = { getItem: (key) => key === "mc_translator_classicrank_sprites_v1" ? stored : null };
     assert.equal(runInNewContext(source, { localStorage }), enabled);
   }
+});
+
+test("World Clock skips disabled avatars and reuses each sprite across ticks and edits", () => {
+  const images = [];
+  const requests = [];
+  class Image {
+    constructor() { images.push(this); }
+    set src(url) { requests.push(url); }
+  }
+  // A single mounted clock row, with the same add button across renders.
+  function element() {
+    return {
+      dataset: {}, children: [],
+      classList: { add() {}, toggle() {} },
+      setAttribute() {}, addEventListener() {},
+      append(...nodes) { this.children.push(...nodes); },
+      replaceChildren(...nodes) { this.children = nodes; },
+      cloneNode() { return { ...this }; },
+      getContext() { return { drawImage() {} }; },
+    };
+  }
+  const add = element();
+  let tile;
+  const strip = {
+    querySelector: () => add,
+    querySelectorAll: () => tile ? [tile] : [],
+    insertBefore(node) {
+      tile = node;
+      node.remove = () => { tile = null; };
+    },
+  };
+  const row = {
+    ...element(), dataset: { zoneId: "utc" },
+    querySelector: (selector) => selector === ".clock-friends" ? strip : element(),
+  };
+  const clockGrid = { children: [row], dataset: {}, querySelector: () => row, querySelectorAll: () => [] };
+  const state = {
+    classicRankSprites: true, classicRankWorld: "windia", spriteCache: new Map(),
+    clockIds: ["utc"], clockFriends: [],
+  };
+  const { renderClockFriends: render, renderWorldClocks: tick } = runInNewContext(
+    APP_JS.match(/function refreshSeenFriends[\s\S]*?(?=function renderClockPicker)/)[0] +
+      "({ renderClockFriends, renderWorldClocks })",
+    {
+      ...clockFixture(), state, Image, document: { createElement: element },
+      el: { clockGrid, clockLocalTime: {}, clockLocalZone: {}, clockFormats: [] },
+    },
+  );
+  render();
+  assert.equal(images.length, 0);
+  state.clockFriends.push({ name: "Maple", zoneId: "utc" });
+  state.classicRankSprites = false;
+  render();
+  tick();
+  assert.equal(images.length, 0);
+  assert.deepEqual(requests, []);
+  assert.equal(tile.children[0].href, "https://classicrank.com/user/windia/Maple");
+
+  state.classicRankSprites = true;
+  render();
+  const stage = tile.children[0].children[0];
+  render(); // Still loading.
+  assert.equal(images[0].referrerPolicy, "no-referrer");
+  assert.equal(images[0].decoding, "async");
+  Object.assign(images[0], { naturalWidth: 48, naturalHeight: 64 });
+  images[0].onload();
+  const mounted = tile;
+  tick();
+  tick();
+  assert.equal(tile, mounted);
+  assert.equal(tile.children[0].children[0], stage);
+  assert.equal(stage.children[0], images[0]);
+  state.classicRankWorld = "zenith";
+  render();
+  images[1].onerror();
+  render();
+  assert.equal(tile.children[0].children[0].children[0].textContent, "M");
+  state.classicRankWorld = "windia";
+  state.clockFriends[0].name = "MAPLE";
+  render();
+  assert.equal(tile.children[0].children[0], stage);
+  assert.deepEqual(requests, [
+    "https://classicrank.com/api/avatar/windia/Maple",
+    "https://classicrank.com/api/avatar/zenith/Maple",
+  ]);
 });
 
 test("ClassicRank avatars encode one character segment and restrict the world", () => {
