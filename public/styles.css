@@ -1965,8 +1965,7 @@ body.pip-mode .ms-reply-list { max-height: none; }
   border-color: #c5b69e;
 }
 
-.clock-action-btn[aria-pressed="true"],
-.clock-action-btn[aria-expanded="true"] {
+.clock-action-btn[aria-pressed="true"] {
   background: var(--accent-soft);
   border-color: rgba(191, 67, 23, 0.45);
   color: var(--accent);
@@ -2286,71 +2285,100 @@ body.pip-mode .ms-reply-list { max-height: none; }
 #friendZoneNote:empty { display: none; }
 .friend-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
 
-.clock-picker {
-  margin-top: 10px;
-  padding-top: 10px;
-  border-top: 1px solid var(--border);
+/* World Clock map — pin and label sizes scale with the atlas. */
+.clock-map-modal { container-type: inline-size; font-variant-numeric: tabular-nums; }
+.clock-map-modal > form { overflow: auto; min-height: 0; }
+.clock-map-modal :is(header, footer), .map-row, .map-segment, #clockInspector {
+  display: flex; align-items: center; gap: 10px;
 }
-
-.clock-picker-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  margin-bottom: 8px;
+.clock-map-modal :is(header, footer) { justify-content: space-between; flex-wrap: wrap; padding: 15px 16px; }
+.map-row { flex-wrap: wrap; }
+.globe, #clockResetBtn, #clockCue { color: var(--accent); }
+#clockMapTitle { margin: 0; font-size: 19px; letter-spacing: -.025em; }
+#clockCount {
+  color: var(--accent); background: var(--accent-soft); border: 1px solid #efc7b7;
+  font-size: 11.5px; font-weight: 700; border-radius: 99px; padding: 3px 9px;
 }
-
-.clock-picker-head .hint {
-  margin: 0;
+.clock-map-modal button:not(.btn, .footer-link, .modal-close) {
+  font: inherit; cursor: pointer; padding: 0; background: none; border: none; color: inherit;
 }
-
-.clock-picker-list {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
+.clock-map-modal .modal-close { font-size: 22px; }
+#clockResetBtn { font-size: 12px; text-decoration: none; }
+#clockResetBtn:hover { text-decoration: underline; }
+.map-segment {
+  gap: 0; background: var(--bg); border: 1px solid var(--border); padding: 2px;
+  color: var(--muted); border-radius: 8px; font-size: 12px; font-weight: 600;
 }
-
-.clock-opt-btn {
-  appearance: none;
-  font: inherit;
-  font-size: 11.5px;
-  font-weight: 600;
-  padding: 4px 9px;
-  border-radius: 999px;
-  border: 1px solid var(--border-strong);
-  background: var(--bg);
-  color: var(--muted);
-  cursor: pointer;
-  transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+.clock-map-modal .map-segment button[type] { padding: 5px 10px; border-radius: 6px; }
+.clock-map-modal .map-segment button[aria-pressed=true] {
+  color: var(--accent); background: var(--surface); box-shadow: 0 1px 3px #65461724, 0 0 0 1px #e8dbc9;
 }
-
-.clock-opt-btn:hover:enabled {
-  color: var(--text);
-  border-color: #c5b69e;
+.map-panel { margin-inline: 16px; border: 1px solid var(--border); border-radius: 10px; background: var(--bg); }
+#clockMap { position: relative; container-type: inline-size; aspect-ratio: 720/342; }
+.clock-atlas { position: absolute; width: 100%; height: 100%; border-radius: 9px 9px 0 0; }
+#clockMap button { position: absolute; display: grid; place-items: center; color: #596979; }
+.map-pin { width: 4.58cqw; height: 4.58cqw; border-radius: 50%; transform: translate(-50%, -50%); }
+.map-pin::before {
+  content: ""; box-sizing: border-box; width: max(7px, 1.75cqw); aspect-ratio: 1; border-radius: 50%;
+  border: max(1px, .31cqw) solid currentColor; background: var(--surface); box-shadow: 0 0 0 .23cqw #fffc, 0 .21cqw .45cqw #3c352943;
 }
-
-.clock-opt-btn:disabled {
-  opacity: 0.55;
-  cursor: not-allowed;
+.map-pin[aria-pressed=true]::before {
+  width: max(9px, 2.36cqw); border: max(1px, .39cqw) solid white; background: var(--accent);
+  box-shadow: 0 0 0 .42cqw #bf431728, 0 .2cqw .5cqw #71331954;
 }
-
-.clock-opt-btn::before {
-  content: "✓";
-  content: "✓" / "";
-  display: inline-block;
-  width: 14px;
-  visibility: hidden;
+.map-pin[aria-current=true]::before { box-shadow: 0 0 0 .69cqw #53687a30; }
+.map-pin:is(:hover, :focus-visible, [aria-current="true"]) { z-index: 2; }
+.map-pin:is(:hover, :focus-visible)::before { transform: scale(1.17); box-shadow: 0 0 0 .6cqw #bf43172a; }
+.map-pin span {
+  pointer-events: none;
+  position: absolute; transform: translate(var(--dx), var(--dy)); padding: .27cqw .91cqw; white-space: nowrap;
+  background: var(--surface); color: var(--accent); border-radius: 99px; font-size: max(7px, 1.63cqw); font-weight: 800; line-height: 1.38;
+  box-shadow: 0 .18cqw .5cqw #45261126, 0 0 0 1px #ac602c29;
 }
-
-.clock-opt-btn[aria-pressed="true"]::before {
-  visibility: visible;
+.map-pin[aria-pressed=false] span, #clockChoose, #clockInspector:not(.night) .clock-moon { display: none; }
+#clockMap .map-utc {
+  bottom: 3.8%; left: 1.9%; padding: 5px 10px; background: var(--surface); color: #405566;
+  border: 1px solid #97abb985; border-radius: 7px; font-size: clamp(10px, 1.7cqw, 12px); font-weight: 650;
 }
-
-.clock-opt-btn[aria-pressed="true"] {
-  background: var(--accent-soft);
-  border-color: rgba(191, 67, 23, 0.55);
-  color: var(--accent);
+#clockMap .map-utc[aria-pressed=true] { color: white; background: var(--accent); }
+#clockMap [aria-disabled=true], #clockSelection button:disabled { opacity: .58; cursor: not-allowed; }
+#clockInspector { border-top: 1px solid var(--border); padding: 9px 13px; font-size: 12px; color: var(--muted); }
+#clockInspector .ico { width: 18px; height: 18px; }
+#clockInspector strong { display: block; font-size: 13px; color: var(--text); }
+#clockInspector div:last-child { margin-left: auto; text-align: right; }
+#clockCue { font-weight: 600; }
+#clockSelection { display: flex; flex-wrap: wrap; gap: 6px; margin: 14px 16px; }
+#clockSelection > div {
+  display: flex; align-items: center; flex: 1 0 auto; border: 1px solid var(--border);
+  border-radius: 8px; font-size: 12px; font-weight: 600; white-space: nowrap;
+}
+#clockSelection > div:only-child { flex-grow: 0; }
+#clockSelection b { color: var(--accent); margin-right: 5px; }
+#clockSelection button:first-child { padding: 7px; flex: 1; }
+#clockSelection button:last-child { font-size: 17px; color: var(--muted); width: 24px; }
+#clockSelection button:enabled:hover, .clock-map-modal .map-segment button:hover { color: var(--accent); }
+.clock-map-modal footer { border-top: 1px solid var(--border); font-size: 12.5px; font-weight: 600; }
+.clock-map-modal .inline-check { margin: 0 auto 0 0; }
+.clock-map-modal .btn { min-width: 84px; }
+@container (min-width: 681px) {
+  #clockSelection > div { min-width: 17%; max-width: 195px; }
+  #clockSelection:has(> :nth-child(6)):not(:has(> :nth-child(7))) > div { flex-basis: 25%; }
+  #clockSelection:has(> :nth-child(7)):not(:has(> :nth-child(9))) > div { flex-basis: 21%; }
+}
+@container (max-width: 680px) {
+  .map-actions { width: 100%; justify-content: space-between; }
+  .clock-map-modal :is(header, footer) { padding: 12px; }
+  .map-panel, #clockSelection { margin-inline: 10px; }
+  #clockChoose { display: block; width: calc(100% - 20px); margin: 0 10px 12px; padding: 7px; font: inherit;
+    color: var(--text); border-radius: 6px; background: var(--surface); border: 1px solid var(--border); }
+}
+@container (max-width: 470px) {
+  #clockMapTitle { font-size: 16px; }
+  .map-row { gap: 6px; }
+  #clockCount { font-size: 10px; padding: 3px 6px; }
+  #clockInspector { display: grid; grid-template-columns: auto 1fr; gap: 4px; padding: 8px; }
+  #clockInspector div:last-child { margin: 0; grid-column: 2; text-align: left; }
+  #clockInspector strong { font-size: 12px; }
 }
 
 @media (min-width: 1120px) {
@@ -2392,7 +2420,6 @@ body.pip-mode .ms-reply-list { max-height: none; }
     grid-template-columns: 18px minmax(0, 1fr) auto auto;
     grid-template-areas: "icon label time time" ". cities tag offset";
   }
-  .clock-picker { margin: 0; padding: 12px 15px; }
 }
 
 /* --- Visual Quick Guide below the chat box --- */
