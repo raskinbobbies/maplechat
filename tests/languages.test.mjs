@@ -793,21 +793,58 @@ function clockFixture(savedIds = [], clock24h = true) {
   return { ...clock, storedIds: () => JSON.parse(stored) };
 }
 
-test("World Clock covers all 21 languages in 14 distinct zones with five defaults", () => {
+test("World Clock covers all 21 languages in 18 distinct zones with five defaults", () => {
   const { WORLD_CLOCK_ZONES: zones, DEFAULT_CLOCK_IDS: defaults } = clockFixture();
   const ids = new Set(zones.map((z) => z.id));
-  assert.equal(zones.length, 14);
+  assert.equal(zones.length, 18);
   assert.equal(ids.size, zones.length);
   assert.equal(new Set(zones.map((z) => z.tz)).size, zones.length);
   assert.ok(zones.some((z) => z.id === "utc" && z.tz === "UTC"));
+  const pins = new Set();
   for (const zone of zones) {
-    assert.ok(zone.id && zone.tz && zone.cities.trim());
+    assert.ok(zone.id && zone.tz && zone.cities.trim() && zone.fullName.trim());
+    if (zone.id !== "utc") {
+      assert.equal(zone.pin.length, 4);
+      assert.ok(zone.pin.every((n, i) => Number.isFinite(n) && n > 0 && n < (i % 2 ? 342 : 720)), zone.id);
+      pins.add(zone.pin.slice(0, 2).join(","));
+    }
     assert.doesNotThrow(() => new Intl.DateTimeFormat("en-US", { timeZone: zone.tz }));
   }
   assert.deepEqual(new Set(zones.flatMap((z) => z.langs)), new Set(Object.keys(USER_LANG_NAMES)));
+  assert.equal(pins.size, 17);
   assert.equal(defaults.length, 5);
   assert.equal(new Set(defaults).size, 5);
   assert.ok(defaults.every((id) => ids.has(id)));
+});
+
+test("World Clock pairs live tags with full names across both seasons and all six US zones", () => {
+  const { WORLD_CLOCK_ZONES: zones, getZoneClockParts } = clockFixture();
+  const us = {
+    "us-hawaii": ["Pacific/Honolulu", "HST", "HST", "Hawaii-Aleutian"],
+    "us-alaska": ["America/Anchorage", "AKST", "AKDT", "Alaska"],
+    "us-west": ["America/Los_Angeles", "PST", "PDT", "Pacific"],
+    "us-mountain": ["America/Denver", "MST", "MDT", "Mountain"],
+    "us-central": ["America/Chicago", "CST", "CDT", "Central"],
+    "us-east": ["America/New_York", "EST", "EDT", "Eastern"],
+  };
+  assert.deepEqual(Array.from(zones.filter((z) => z.id.startsWith("us-")), (z) => z.id), Object.keys(us));
+  for (const zone of zones) {
+    const winter = getZoneClockParts(new Date("2026-01-15T12:00Z"), zone.tz);
+    const summer = getZoneClockParts(new Date("2026-07-15T12:00Z"), zone.tz);
+    for (const parts of [winter, summer]) {
+      assert.match(parts.tag, /^(?:[A-Z]{2,5}|UTC[+-][0-9]+(:30)?)$/);
+      assert.match(parts.fullName, / Time$/, zone.id);
+    }
+    if (us[zone.id]) {
+      const [tz, standard, daylight, name] = us[zone.id];
+      assert.deepEqual([zone.tz, winter.tag, summer.tag], [tz, standard, daylight]);
+      assert.equal(winter.fullName, name + " Standard Time");
+      assert.equal(summer.fullName, standard === daylight ? winter.fullName : name + " Daylight Time");
+    }
+    if (zone.id === "utc") assert.deepEqual([winter.tag, winter.fullName], ["UTC", "Coordinated Universal Time"]);
+    if (zone.id === "kr-jp") assert.deepEqual([winter.tag, winter.fullName], ["KST", "Korea Standard Time"]);
+    if (zone.id === "eu-central") assert.deepEqual([winter.tag, summer.tag], ["CET", "CEST"]);
+  }
 });
 
 test("World Clock migrates, deduplicates and caps saved country selections", () => {
@@ -827,6 +864,16 @@ test("World Clock migrates, deduplicates and caps saved country selections", () 
   }
   const ids = ["us-west", "us-east", "mx", "br", "uk", "il", "ir", "au", "utc", "kr-jp"];
   assert.deepEqual([...clockFixture([...ids, "de"]).loadClockIds()], ids);
+});
+
+test("World Clock picker guards the last clock and the ten-clock limit", () => {
+  const state = { clockIds: clockFixture(["us-alaska"]).loadClockIds() };
+  const limit = runInNewContext(APP_JS.match(/function clockLimit[\s\S]*?\n\}/)[0] + "\nclockLimit", { state, MAX_CLOCK_ZONES: 10 });
+  assert.ok(limit("us-alaska"));
+  assert.equal(limit("utc"), "");
+  state.clockIds = Array.from(clockFixture().WORLD_CLOCK_ZONES.slice(0, 10), (z) => z.id);
+  assert.equal(limit("us-alaska"), "");
+  assert.ok(limit("au"));
 });
 
 test("World Clock restores the five defaults for empty, corrupt or invalid storage", () => {

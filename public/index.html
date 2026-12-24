@@ -346,7 +346,7 @@
                 <button data-clock-format="12" class="clock-action-btn" type="button" aria-pressed="true">12h</button>
                 <button data-clock-format="24" class="clock-action-btn" type="button" aria-pressed="false">24h</button>
               </div>
-              <button id="clockCustomizeBtn" class="clock-action-btn" type="button" aria-expanded="false" aria-controls="clockPicker">Customize</button>
+              <button id="clockCustomizeBtn" class="clock-action-btn" type="button" aria-haspopup="dialog" aria-controls="clockCustomizeModal">Customize</button>
             </div>
           </div>
           <template id="clockCard">
@@ -374,27 +374,91 @@
             </div>
           </template>
           <div class="clock-grid" id="clockGrid"></div>
-          <div class="clock-picker hidden" id="clockPicker">
-            <div class="clock-picker-head">
-              <span class="hint">Time zones · <span id="clockCount" role="status"></span></span>
-              <button id="clockResetBtn" class="footer-link" type="button">Reset defaults</button>
-            </div>
-            <div class="clock-picker-list" id="clockPickerList"></div>
-            <div class="field">
-              <label for="clockWorld" class="field-sub-label">ClassicRank world</label>
-              <select id="clockWorld">
-                <option value="windia">Windia</option>
-                <option value="zenith">Zenith</option>
-              </select>
-              <label class="inline-check">
-                <input type="checkbox" id="clockSpritesToggle" aria-describedby="clockSpritesHint" />
-                Show ClassicRank avatars
-              </label>
-              <span class="hint" id="clockSpritesHint">Loads saved friends' sprites once per session from classicrank.com</span>
-            </div>
-          </div>
         </section>
         </div>
+
+        <dialog class="settings-modal clock-map-modal" id="clockCustomizeModal" aria-labelledby="clockMapTitle">
+          <form method="dialog">
+            <header>
+              <div class="map-row">
+                <svg class="globe" width="24" height="24" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" fill="none" aria-hidden="true">
+                 <circle cx="11" cy="11" r="9.5"/><ellipse cx="11" cy="11" rx="4.2" ry="9.5"/><path d="M1.5 11h19"/><circle cx="17" cy="17" r="6.8" fill="var(--surface)" stroke="none"/><circle cx="17" cy="17" r="5.35" fill="var(--surface)"/><path d="M17 14.2v3l2 1"/>
+                </svg>
+                <h2 id="clockMapTitle">Customize World Clock</h2>
+                <span id="clockCount" role="status"></span>
+              </div>
+              <div class="map-row map-actions">
+                <div class="map-segment" role="group" aria-label="Time format">
+                  <button type="button" data-clock-format="12">12h</button>
+                  <button type="button" data-clock-format="24">24h</button>
+                </div>
+                <button type="button" id="clockResetBtn" class="footer-link">Reset defaults</button>
+                <button class="modal-close" aria-label="Close">×</button>
+              </div>
+            </header>
+            <div class="map-panel">
+              <div id="clockMap" role="group" aria-label="Choose 1 to 10 time zones">
+                <svg class="clock-atlas" viewBox="0 0 720 342" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+                  <defs>
+                   <pattern id="meridians" width="30" height="342" patternUnits="userSpaceOnUse"><path d="M.5 0V342" stroke="#6b97b4" opacity=".19" stroke-dasharray="3 4"/></pattern>
+                   <pattern id="sky" width="119" height="91" patternUnits="userSpaceOnUse">
+                    <g fill="white"><path d="M19 20l.9 3.1L23 24l-3.1.9L19 28l-.9-3.1L15 24l3.1-.9Z"/><circle cx="76" cy="49" r="1.2"/><circle cx="42" cy="76" r=".9"/><circle cx="105" cy="17" r=".85"/></g>
+                   </pattern>
+                   <filter id="softEdge" x="-10%" y="-10%" width="120%" height="120%"><feGaussianBlur stdDeviation="4"/></filter>
+                   <clipPath id="dark"><path id="shade"/></clipPath>
+                  </defs>
+                  <rect width="720" height="342" fill="#e8f1f6"/>
+                  <rect width="720" height="342" fill="url(#meridians)"/>
+                  <path d="M0 195H720" stroke="#85a4b6" opacity=".25" stroke-dasharray="4 6"/>
+                  <g fill="#e9dfd0" stroke="#d5c7b2" stroke-width="1.05" stroke-linejoin="round" stroke-linecap="round">
+                   <!-- Alaska, Canada, contiguous US and Central America -->
+                   <path d="M22 47 30 42 39 41 47 37 55 35 74 40 82 39 88 42 98 40 102 44 114 43 118 47 127 46 133 51 147 50 156 46 160 50 165 49 163 43 171 41 178 46 189 46 194 50 187 54 182 56 176 63 169 66 173 73 183 75 191 79 196 72 201 73 205 64 202 59 210 58 214 62 218 60 222 65 224 61 230 67 236 67 241 74 248 79 238 83 225 82 216 89 226 86 234 87 232 92 224 95 226 91 220 92 218 98 212 101 219 102 211 105 207 108 209 113 202 117 198 123 201 134 197 133 192 124 186 125 182 128 175 126 167 128 165 134 166 143 171 148 177 148 180 143 186 142 183 151 190 155 186 163 191 170 196 171 201 168 204 174 195 175 190 173 184 166 181 161 174 160 169 156 162 157 151 151 146 143 141 134 137 129 133 125 135 133 141 143 138 143 130 135 126 125 121 120 115 110 112 99 113 91 108 86 105 79 98 75 95 70 88 66 82 60 72 58 66 60 58 58 50 63 38 68 30 70 39 64 45 60 47 55 40 59 33 58 27 60 25 56 29 53 22 52 18 48Z"/>
+                   <path d="M14 72l9-2 4 1-8 2zm14-3 3-1 2 1-4 1zM10 75l3-1 1 1-4 1zM18 50l-6-3 2-2 6 2zM104 85l6 4 1 5-5-3zM242 85l5-5 6 2 1 6-6-2-5 2z"/>
+                   <!-- Canadian Arctic and Greenland -->
+                   <path d="M115 39l-5-4 8-5 8 3-2 6zm14 2 1-7 9 1 5 4-3 5-8-1zm19 1-2-6 6-4 7 4 1 6zm16-7 7-3 7 5-6 2zm-29-6-7-4 12-3 8 2-3 5zm18 0 7-4 8 2-3 5zm16-7 9-6 10 1 1 5 7 4-5 4-11-3-5-4zm16 13 10-4 7 3 4 6 9 1 5 5-3 6-8-1-8-6-4 3-6-5-1-5-7-1zm19 17-4 4-7-1 1-4zM196 18l4-6 14-4 9 1 2 5-10 4-1 6-9-1-5-3z"/>
+                   <path d="M220 19l10-5 16-3 5-4 20 1 10-2 18 2 12 4-4 5-9 3 3 5-5 3 1 6-6 3-2 6-11 3-7 5-6 2-4 7-6-2-6-8-1-6 3-6-6-2-4-9-8-2-3-5zM312 47l6-3 6 1 5-1-1 5-9 3-7-2z"/>
+                   <path fill="#e8f1f6" stroke-width=".65" d="M174 89l7-4 12 2-3 4-6-1-6 2zM186 94l3-3 1 8-3 5-2-3zM192 92l4-2 4 5-4 3zM196 100l9-3-3 3-7 2zm8-6 6-2 1 2-6 2z"/>
+                   <!-- Caribbean and Hawaii -->
+                   <path d="M190 144l6-1 9 3 6 4-7-1-6-3zm23 5 8 1 3 3-8 1-4-2zm14 3 5 1-4 1zm-22 3 5-1 1 2zM30 144l3 1-1 1zm6 2 3 1-1 2-3-1zm6 3 4 1 1 4-4 1-2-3z"/>
+                   <!-- South America -->
+                   <path d="M201 174l6-5 7-1 4 3 6-2 10 3 5 4 5 1 5 6 6 3 3 7 6 1 7 5 10 2 9 6-2 7-7 8-3 12-4 7-8 4-7 1-3 6-4 10-8 5-2 7-7 4 1 8-5 6 1 5-5 3-3 9 3 6-8-2-5-6 1-5-3-4 3-11-2-7 2-13 1-13 2-11-1-11-10-7-6-10-4-11 4-7-2-4 2-8-3-5zM221 317l7 1 5 3-7 1zM239 310l6-2-1 3-4 1z"/>
+                   <!-- Europe and Asia -->
+                   <path d="M343 114l1-12 9-1 5-5-1-5-5-3 8-1 6-4 5-6 5 1 2 3 7-2 5 1 6-3 4-8-8 1 5-5 5-6-6-3-5 4-3 9-7 5-2-5-6 2-3-6 7-6 4-7 10-8 11-6 13 2 8 5 7 1-3 4-10-1-4 3 8 4 8-5 5-8 11 1 7-4 10 1 9-6 13-3-2 6 8 1 1-6 9-4 13-1 7-6 19 1 5 6 12-1 1 4 14-2 12 5 15-2 9 5 6-3 15-1 9 2 8-3 11 2 11-3 10 4 17-2L703 39 712 38 719 43 712 48 699 47 693 54 683 53 678 60 668 66 659 78 655 75 657 66 667 58 653 58 643 63 633 62 630 69 637 73 642 83 637 91 629 97 624 96 620 102 623 110 620 117 615 116 613 108 609 104 603 111 599 108 595 112 602 114 604 120 598 121 604 127 602 135 597 141 585 144 579 148 574 145 571 150 577 157 578 165 572 171 567 169 563 164 561 160 559 163 560 173 567 189 565 192 556 181 555 169 551 164 549 153 543 157 539 146 535 148 531 144 525 152 519 156 516 160 514 172 510 178 505 171 500 159 498 151 494 152 490 147 491 143 481 140 475 141 468 137 460 135 456 130 451 129 453 135 461 141 467 141 471 136 473 142 479 145 473 154 462 160 449 165 445 160 441 149 435 141 428 128 427 123 430 115 424 113 415 115 411 112 406 112 404 105 399 104 402 113 398 112 395 105 390 101 386 97 386 101 395 109 393 114 389 110 386 109 380 102 375 99 366 103 362 103 360 111 353 115Z"/>
+                   <path d="M344 78l4-4-2-5 6-4 4 2-2 6 4 6-1 4-7-1-4 2 3-5zm-3-5 3 1-2 6-5 1-1-4zM377 79l-1-6 3-2 1 6zM377 107l2-2 1 5-3 3zm9 7 5 1-2 2zm12 3 7 1-3 2zM423 118l5-1-3 2zM388 20l5-5 12 2-5 6-5 2zM456 36l5-9 9-3 4 2-8 4-6 8zM547 20l-8-4 2-3 9 2 4 5zm46 10 7-6 8 2 1 4zm28-3 9-1 4 4-11 1z"/>
+                   <path fill="#e8f1f6" d="M414 100l3-5 6 1 4 2 6-2 5 4 1 3-9 1-8-2-6 2zM454 91l5 1 1 6-3 4 6 8-2 5-6-3-1-5-4-5zM573 76l6-5 1 3-5 7-5 1z"/>
+                   <!-- Africa and Madagascar -->
+                   <path d="M349 116l13-2 9-1 8 1 3 6 10 2 3-4 8 2 6 3 9-1 8 2 3 11 6 9 6 10 7 7 5 6 9-1-6 11-10 10-5 9-2 8 3 11-4 11-9 5-1 7 2 5-8 7-3 10-10 10-12 3-4-4-3-12-7-14-1-9 3-8-4-9-5-8 1-8-5-4-1-8-8-2-8-4-11 2-7-4-7-9-5-1-6-10-5-1 1-12 5-6 3-11 5-4 3-8zM460 222l-1 14-5 12-6 4-3-6 3-11 7-5z"/>
+                   <!-- East Asia and Pacific islands -->
+                   <path d="M640 80l3 6 1 9-3 3-2-9zM640 97l5 4 4-2-3 6-4-1-3 2zm-1 10 1 7-5 6-5 1-4 5-3-2 2-5 8-2zM604 137l-2 7-3-2 1-5zM598 152l5-1 1 6 4 4-3 2-4-4-2 1zm5 13 3-2 1 5-2 2zm7 0 3 1 1 4-3 1zm-2 9 6-2 1 6-3 4zm-9-7-5 7-2-1 4-6zM581 147l4-1-2 4-4 1zM520 173l2 6-3 4-2-6z"/>
+                   <path d="M549 182l7 4 12 12 3 10-5-2-6-8-6-4zm21 26 11 1 8 3 7-1 4 4-12 1-16-4zm8-14 9-5 7-8 5 7-3 6 1 5-6 6-9-2zm26-2 9-2-6 5 4 4-2 6-3-5-3 6-2-8zm14 1 5 2-1 4-5-2zm-16 21 9-1 4 2-10 2zm15 3 9-3-4 4-6 2zm7-18 8-1 5 4 6-1 12 5 8 9-5 1-7-5-7 1-6-3-5-5-6 1zM663 208l7 2-1 3-5-2zm10 9 7 4-2 2-5-3z"/>
+                   <!-- Australia and New Zealand -->
+                   <path d="M585 245l8-3 7-7 7 1 3-8 8-4 5 5 4-8 10 2-1 6-3 5 8 4 5-5 2-15 5 8 2 11 8 9 3 7 2 14-6 11-5 3-9-1-4 4-7-2-6-7-2-6-5 5-3-7-10-1-10 3-7 4-8-1 2-8-3-9zM648 287l9 1-4 7-4-2zM708 273l5 9 5 1-4 6-7 5-2-4 4-6zm-5 18 3 3-6 7-9 7-5-1 5-6 6-3z"/>
+                  </g>
+                  <g id="twilight" filter="url(#softEdge)" fill="#425f8c"></g>
+                  <rect width="720" height="342" clip-path="url(#dark)" fill="url(#sky)" opacity=".7"/>
+                 </svg>
+              </div>
+              <div id="clockInspector" aria-live="polite" aria-atomic="true">
+                <div><strong id="clockName"></strong><span id="clockCities"></span></div>
+                <div><strong id="clockReading" title="Offset from your local time"></strong><span id="clockCue"></span></div>
+              </div>
+            </div>
+            <div id="clockSelection" role="group" aria-label="Selected clocks, west to east"></div>
+            <select id="clockChoose" aria-label="Add or remove a time zone"><option value="">Choose a time zone…</option></select>
+            <footer>
+              <div class="map-row">ClassicRank world
+                <div class="map-segment" role="group" aria-label="ClassicRank world">
+                  <button type="button" data-clock-world="windia">Windia</button>
+                  <button type="button" data-clock-world="zenith">Zenith</button>
+                </div>
+              </div>
+              <label class="inline-check" title="Loads saved friends' sprites once per session from classicrank.com">
+                <input type="checkbox" id="clockSpritesToggle" /> Show ClassicRank avatars
+              </label>
+              <button class="btn btn-primary">Done</button>
+            </footer>
+          </form>
+        </dialog>
 
         <dialog id="friendDialog" class="settings-modal" aria-labelledby="friendTitle">
           <form id="friendForm" class="field">
@@ -631,7 +695,7 @@
 
           <div class="guide-footnotes">
             <span><strong>Reply:</strong> Type in your language in the reply bar and press Enter for ASCII Pinyin, unaccented Vietnamese, Hangul, or other languages. Click any line to reply in that language.</span>
-            <span><strong>World Clock &amp; Friends:</strong> Compare <strong>Your Time</strong> with other regions in 12h or 24h format. Use <strong>Customize</strong> to show up to 10 zones. Click <strong>+</strong> on a zone or <strong>+ Friend</strong> beside a chat sender to save their IGN locally by time zone. A green dot marks friends seen in chat. Click a saved name to open their ClassicRank profile (Windia or Zenith).</span>
+            <span><strong>World Clock &amp; Friends:</strong> Compare <strong>Your Time</strong> with other regions in 12h or 24h format. Use <strong>Customize</strong> to pick up to 10 of 18 zones on the world map. Click <strong>+</strong> on a zone or <strong>+ Friend</strong> beside a chat sender to save their IGN locally by time zone. A green dot marks friends seen in chat. Click a saved name to open their ClassicRank profile (Windia or Zenith).</span>
             <span>By default, MapleChat loads each friend's sprite once per session from classicrank.com using their saved IGN and the selected world. Hover or focus to see a larger view. MapleChat makes no avatar requests if you have no saved friends or turn off <strong>Show ClassicRank avatars</strong> in World Clock → <strong>Customize</strong>.</span>
             <span><strong>Quota:</strong> Requires a free Google Gemini API key (30s setup in <strong>Settings</strong>, ~500 free scans/day). Previewing your chat box uses 0 API calls.</span>
           </div>

@@ -65,21 +65,26 @@ function normalizeChatTheme(value) {
   return CHAT_THEMES.some(({ id }) => id === value) ? value : "henesys";
 }
 
+// Pin and tag centers [x, y, tagX, tagY] in the 720 × 342 atlas.
 const WORLD_CLOCK_ZONES = [
-  { id: "us-west", label: "US West", tz: "America/Los_Angeles", cities: "LA · SF · Vancouver", langs: ["EN"] },
-  { id: "mx", label: "Mexico", tz: "America/Mexico_City", cities: "Mexico City · Monterrey", langs: ["ES"] },
-  { id: "us-east", label: "US East", tz: "America/New_York", cities: "NYC · Toronto · Miami", langs: ["EN"] },
-  { id: "br", label: "Brazil", tz: "America/Sao_Paulo", cities: "Sao Paulo · Rio", langs: ["PT"] },
-  { id: "utc", label: "UTC (Server)", tz: "UTC", cities: "Server Time", langs: [] },
-  { id: "uk", label: "UK", tz: "Europe/London", cities: "London · Dublin", langs: ["EN"] },
-  { id: "eu-central", label: "Central EU", tz: "Europe/Berlin", cities: "Paris · Berlin · Madrid", langs: ["DE", "FR", "ES", "IT", "NL", "PL"] },
-  { id: "il", label: "Israel", tz: "Asia/Jerusalem", cities: "Tel Aviv · Jerusalem", langs: ["HE"] },
-  { id: "msk-tr", label: "Istanbul / MSK", tz: "Europe/Istanbul", cities: "Istanbul · Moscow · Riyadh", langs: ["TR", "RU", "AR"] },
-  { id: "ir", label: "Iran", tz: "Asia/Tehran", cities: "Tehran", langs: ["FA"] },
-  { id: "sea-west", label: "SEA West", tz: "Asia/Bangkok", cities: "Bangkok · Hanoi · Jakarta", langs: ["TH", "VI", "ID"] },
-  { id: "sea-east", label: "SEA / China", tz: "Asia/Singapore", cities: "SG · Taipei · Manila", langs: ["EN", "ZH", "MS", "TL"] },
-  { id: "kr-jp", label: "Korea / JP", tz: "Asia/Seoul", cities: "Seoul · Tokyo", langs: ["KO", "JA"] },
-  { id: "au", label: "Australia", tz: "Australia/Sydney", cities: "Sydney · Melbourne", langs: ["EN"] },
+  { id: "us-hawaii", label: "US Hawaii", tz: "Pacific/Honolulu", fullName: "Hawaii-Aleutian Standard Time", cities: "Honolulu", langs: ["EN"], pin: [43, 150, 43, 125] },
+  { id: "us-alaska", label: "US Alaska", tz: "America/Anchorage", fullName: "Alaska Time", cities: "Anchorage", langs: ["EN"], pin: [60, 58, 60, 33], mapTag: "AKT" },
+  { id: "us-west", label: "US West", tz: "America/Los_Angeles", fullName: "Pacific Time", cities: "LA · SF · Vancouver", langs: ["EN"], pin: [115, 118, 101, 95], mapTag: "PT" },
+  { id: "us-mountain", label: "US Mountain", tz: "America/Denver", fullName: "Mountain Time", cities: "Denver · Salt Lake · Calgary", langs: ["EN"], pin: [148, 99, 148, 74], mapTag: "MT" },
+  { id: "us-central", label: "US Central", tz: "America/Chicago", fullName: "Central Time", cities: "Chicago · Dallas · Houston", langs: ["EN"], pin: [182, 110, 182, 85], mapTag: "CT" },
+  { id: "mx", label: "Mexico", tz: "America/Mexico_City", fullName: "Central Standard Time", cities: "Mexico City · Monterrey", langs: ["ES"], pin: [162, 151, 162, 176] },
+  { id: "us-east", label: "US East", tz: "America/New_York", fullName: "Eastern Time", cities: "NYC · Toronto · Miami", langs: ["EN"], pin: [217, 101, 230, 78], mapTag: "ET" },
+  { id: "br", label: "Brazil", tz: "America/Sao_Paulo", fullName: "Brasilia Time", cities: "Sao Paulo · Rio", langs: ["PT"], pin: [267, 248, 268, 223] },
+  { id: "utc", label: "UTC (Server)", tz: "UTC", fullName: "Coordinated Universal Time", cities: "Server Time", langs: [] },
+  { id: "uk", label: "UK", tz: "Europe/London", fullName: "United Kingdom Time", cities: "London · Dublin", langs: ["EN"], pin: [350, 77, 337, 54] },
+  { id: "eu-central", label: "Central EU", tz: "Europe/Berlin", fullName: "Central European Time", cities: "Paris · Berlin · Madrid", langs: ["DE", "FR", "ES", "IT", "NL", "PL"], pin: [385, 83, 385, 58] },
+  { id: "il", label: "Israel", tz: "Asia/Jerusalem", fullName: "Israel Time", cities: "Tel Aviv · Jerusalem", langs: ["HE"], pin: [425, 126, 414, 150] },
+  { id: "msk-tr", label: "Istanbul / MSK", tz: "Europe/Istanbul", fullName: "Turkey Time", cities: "Istanbul · Moscow · Riyadh", langs: ["TR", "RU", "AR"], pin: [425, 88, 435, 64] },
+  { id: "ir", label: "Iran", tz: "Asia/Tehran", fullName: "Iran Standard Time", cities: "Tehran", langs: ["FA"], pin: [462, 115, 479, 140] },
+  { id: "sea-west", label: "SEA West", tz: "Asia/Bangkok", fullName: "Indochina Time", cities: "Bangkok · Hanoi · Jakarta", langs: ["TH", "VI", "ID"], pin: [555, 155, 539, 179] },
+  { id: "sea-east", label: "SEA / China", tz: "Asia/Singapore", fullName: "Singapore Standard Time", cities: "SG · Taipei · Manila", langs: ["EN", "ZH", "MS", "TL"], pin: [589, 189, 627, 204] },
+  { id: "kr-jp", label: "Korea / JP", tz: "Asia/Seoul", fullName: "Korea Standard Time", cities: "Seoul · Tokyo", langs: ["KO", "JA"], pin: [621, 113, 637, 90] },
+  { id: "au", label: "Australia", tz: "Australia/Sydney", fullName: "Australian Eastern Time", cities: "Sydney · Melbourne", langs: ["EN"], pin: [661, 272, 661, 247] },
 ];
 
 const LEGACY_CLOCK_IDS = {
@@ -235,10 +240,17 @@ const el = {
   clockFormats: document.querySelectorAll("[data-clock-format]"),
   clockCount: document.getElementById("clockCount"),
   clockCustomizeBtn: document.getElementById("clockCustomizeBtn"),
-  clockPicker: document.getElementById("clockPicker"),
-  clockPickerList: document.getElementById("clockPickerList"),
+  clockCustomizeModal: document.getElementById("clockCustomizeModal"),
+  clockMap: document.getElementById("clockMap"),
+  clockSelection: document.getElementById("clockSelection"),
+  clockChoose: document.getElementById("clockChoose"),
+  clockInspector: document.getElementById("clockInspector"),
+  clockName: document.getElementById("clockName"),
+  clockCities: document.getElementById("clockCities"),
+  clockReading: document.getElementById("clockReading"),
+  clockCue: document.getElementById("clockCue"),
   clockResetBtn: document.getElementById("clockResetBtn"),
-  clockWorld: document.getElementById("clockWorld"),
+  clockWorlds: document.querySelectorAll("[data-clock-world]"),
   clockSpritesToggle: document.getElementById("clockSpritesToggle"),
   friendHoverCard: document.getElementById("friendHoverCard"),
   friendDialog: document.getElementById("friendDialog"),
@@ -371,6 +383,7 @@ function suggestClockZone(lang, fallback) {
   // Reply detection suppresses EN when it is already the user's language.
   const detected = normalizeDetectedLang(lang) || lang?.toUpperCase();
   const code = detected === "ZH-Pinyin" ? "ZH" : detected;
+  if (code === "EN") return "us-west";
   return WORLD_CLOCK_ZONES.find((zone) => zone.langs.includes(code))?.id ?? fallback;
 }
 
@@ -3003,6 +3016,10 @@ function checkAutoVisibility() {
 // Some browsers report only a GMT offset for these zones. Match the live offset
 // instead of assuming which months observe daylight saving time.
 const CLOCK_TAGS = {
+  "Pacific/Honolulu": { "-600": "HST" },
+  "America/Anchorage": { "-540": "AKST", "-480": "AKDT" },
+  "America/Denver": { "-420": "MST", "-360": "MDT" },
+  "America/Chicago": { "-360": "CST", "-300": "CDT" },
   "America/Los_Angeles": { "-480": "PST", "-420": "PDT" },
   "America/Mexico_City": { "-360": "CST" },
   "America/New_York": { "-300": "EST", "-240": "EDT" },
@@ -3010,7 +3027,7 @@ const CLOCK_TAGS = {
   "Europe/London": { 0: "GMT", 60: "BST" },
   "Europe/Berlin": { 60: "CET", 120: "CEST" },
   "Asia/Jerusalem": { 120: "IST", 180: "IDT" },
-  "Asia/Singapore": { 480: "SGT" },
+  "Asia/Singapore": { 480: "UTC+8" },
   "Asia/Seoul": { 540: "KST" },
   "Australia/Sydney": { 600: "AEST", 660: "AEDT" },
 };
@@ -3028,7 +3045,7 @@ function clockTag(tz, offset, shortName) {
 
 function getZoneClockParts(now, tz) {
   const formatter = new Intl.DateTimeFormat("en-US", {
-    timeZone: tz, timeZoneName: "short", weekday: "short", year: "numeric", month: "numeric",
+    timeZone: tz, timeZoneName: tz ? "long" : "short", weekday: "short", year: "numeric", month: "numeric",
     day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
   });
   const parts = Object.fromEntries(formatter.formatToParts(now).map(({ type, value }) => [type, value]));
@@ -3040,7 +3057,11 @@ function getZoneClockParts(now, tz) {
     ? `${parts.hour}:${parts.minute}`
     : `${hour % 12 || 12}:${parts.minute} ${hour < 12 ? "AM" : "PM"}`;
   const tag = clockTag(tz ?? formatter.resolvedOptions().timeZone, offset, parts.timeZoneName);
-  return { time, day, offset, tag, weekday: parts.weekday, isDay: hour >= 6 && hour < 19 };
+  // Some locales return a bare offset or use "Korean" for Korea Standard Time.
+  const fullName = tz && tz !== "Asia/Seoul" && parts.timeZoneName.endsWith(" Time")
+    ? parts.timeZoneName
+    : WORLD_CLOCK_ZONES.find((zone) => zone.tz === tz)?.fullName ?? parts.timeZoneName;
+  return { time, day, offset, tag, fullName, weekday: parts.weekday, isDay: hour >= 6 && hour < 19 };
 }
 
 function clockDayDiff(zoneDay, localDay) {
@@ -3078,7 +3099,8 @@ function openFriendDialog(zoneId, name = "") {
 
 function setClassicRankWorld(world) {
   state.classicRankWorld = normalizeClassicRankWorld(world);
-  el.clockWorld.value = state.classicRankWorld;
+  el.friendWorld.value = state.classicRankWorld;
+  for (const btn of el.clockWorlds) btn.setAttribute("aria-pressed", btn.dataset.clockWorld === state.classicRankWorld);
   safeStorageSet(STORAGE_KEYS.classicRankWorld, state.classicRankWorld);
 }
 
@@ -3283,16 +3305,22 @@ function renderWorldClocks() {
   }
 
   // Stable sort keeps catalog order for equal offsets, including UK and UTC in winter.
-  const clocks = WORLD_CLOCK_ZONES.filter((z) => state.clockIds.includes(z.id))
+  const customizing = el.clockCustomizeModal?.open;
+  const clocks = WORLD_CLOCK_ZONES.filter((z) => customizing || state.clockIds.includes(z.id))
     .map((z) => ({ ...z, ...getZoneClockParts(now, z.tz) }))
     .sort((a, b) => a.offset - b.offset);
+  for (const clock of clocks) {
+    const hours = (clock.offset - local.offset) / 60;
+    clock.relative = hours ? `${hours > 0 ? "+" : ""}${hours}h` : "Same";
+  }
+  if (customizing) renderClockPicker(clocks, now);
+  const selected = customizing ? clocks.filter((clock) => state.clockIds.includes(clock.id)) : clocks;
   // Keep interactive elements mounted on minute ticks and visibility changes.
   for (const row of [...el.clockGrid.children]) {
     if (!state.clockIds.includes(row.dataset.zoneId)) row.remove();
   }
   let added = false;
-  for (const [index, clock] of clocks.entries()) {
-    const hours = (clock.offset - local.offset) / 60;
+  for (const [index, clock] of selected.entries()) {
     let chip = el.clockGrid.querySelector(`[data-zone-id="${clock.id}"]`);
     if (!chip) {
       chip = el.clockCard.content.firstElementChild.cloneNode(true);
@@ -3307,41 +3335,160 @@ function renderWorldClocks() {
     if (chip !== current && (!chip.isConnected || !el.clockGrid.contains(document.activeElement))) {
       el.clockGrid.insertBefore(chip, current ?? null);
     }
-    chip.classList.toggle("same", hours === 0);
+    chip.classList.toggle("same", clock.offset === local.offset);
     chip.classList.toggle("night", !clock.isDay);
-    chip.title = `${clock.label} (${clock.tz}) · ${clock.cities} · ${clock.isDay ? "Daytime" : "Nighttime"}`;
+    chip.title = `${clock.label} · ${clock.fullName} (${clock.tag}) · ${clock.cities} · ${clock.isDay ? "Daytime" : "Nighttime"}`;
     chip.querySelector(".clock-chip-label").textContent = clock.label;
-    chip.querySelector(".clock-offset").textContent = hours ? `${hours > 0 ? "+" : ""}${hours}h` : "Same";
+    chip.querySelector(".clock-offset").textContent = clock.relative;
     chip.querySelector(".clock-chip-time").textContent = clock.time;
     chip.querySelector(".clock-day-diff").textContent = clockDayDiff(clock.day, local.day);
     chip.querySelector(".clock-chip-tag").textContent = clock.tag;
     chip.querySelector(".clock-cities").textContent = clock.cities;
   }
-  el.clockGrid.dataset.count = clocks.length;
+  el.clockGrid.dataset.count = selected.length;
   if (added) renderClockFriends();
   else updateFriendHover();
 }
 
-function renderClockPicker() {
-  const count = state.clockIds.length;
-  el.clockCount.textContent = `${count}/${MAX_CLOCK_ZONES} selected`;
-  // Update buttons in place so keyboard focus survives a selection change.
-  WORLD_CLOCK_ZONES.forEach((zone, index) => {
-    const btn = el.clockPickerList.children[index];
-    const active = state.clockIds.includes(zone.id);
-    btn.setAttribute("aria-pressed", String(active));
-    btn.disabled = active ? count === 1 : count >= MAX_CLOCK_ZONES;
-    btn.title = btn.disabled
-      ? (active ? "Keep at least one time zone" : "Remove a time zone to add another")
-      : zone.cities;
+function renderClockPicker(clocks, now) {
+  el.clockCount.textContent = `${state.clockIds.length} / ${MAX_CLOCK_ZONES} selected`;
+  let index = 0;
+  for (const clock of clocks) {
+    const controls = clockControls.get(clock.id);
+    controls.clock = clock;
+    const { pin, chip, option } = controls;
+    const active = state.clockIds.includes(clock.id);
+    const limit = clockLimit(clock.id);
+    pin.setAttribute("aria-pressed", active);
+    pin.setAttribute("aria-disabled", Boolean(limit));
+    pin.setAttribute("aria-label", `${clock.label}, ${clock.fullName}, ${clock.cities}, ${clock.time} ${clock.tag}`);
+    pin.title = limit || `${clock.label} · ${clock.cities}`;
+    const tag = clock.mapTag ?? clock.tag;
+    if (clock.pin) pin.firstChild.textContent = tag;
+    option.disabled = Boolean(limit);
+    option.text = `${active ? "Remove" : "Add"} ${clock.label} · ${clock.cities}`;
+    if (!active) {
+      chip.remove();
+      continue;
+    }
+    controls.badge.textContent = tag;
+    controls.time.textContent = clock.time;
+    controls.remove.disabled = Boolean(limit);
+    chip.title = limit || pin.title;
+    const current = el.clockSelection.children[index++];
+    if (chip !== current) el.clockSelection.insertBefore(chip, current ?? null);
+  }
+  inspectClock(inspectedClock);
+  renderTwilight(now);
+}
+
+const clockControls = new Map();
+let inspectedClock;
+
+function clockLimit(id) {
+  if (state.clockIds.includes(id)) return state.clockIds.length === 1 ? "Keep at least one time zone" : "";
+  return state.clockIds.length >= MAX_CLOCK_ZONES ? "10 selected · Remove a clock first" : "";
+}
+
+function inspectClock(id) {
+  clockControls.get(inspectedClock)?.pin.removeAttribute("aria-current");
+  inspectedClock = id;
+  const { pin, clock } = clockControls.get(id);
+  pin.setAttribute("aria-current", "true");
+  el.clockInspector.classList.toggle("night", !clock.isDay);
+  el.clockName.textContent = `${clock.label} · ${clock.fullName} (${clock.tag})`;
+  el.clockCities.textContent = clock.cities;
+  el.clockReading.textContent = `${clock.time} · ${clock.tag} · ${clock.relative}`;
+  el.clockCue.textContent = clockLimit(id) || (state.clockIds.includes(id) ? "Selected · Click to remove" : "Click pin to add");
+}
+
+function toggleClock(id) {
+  inspectClock(id);
+  if (clockLimit(id)) return;
+  const ids = state.clockIds;
+  setClockIds(ids.includes(id) ? ids.filter((item) => item !== id) : [...ids, id]);
+}
+
+function initClockControl(zone) {
+  const { id, label } = zone;
+  const pin = document.createElement("button");
+  pin.type = "button";
+  pin.dataset.zoneId = id;
+  if (zone.pin) {
+    const [x, y, tx, ty] = zone.pin;
+    pin.className = "map-pin";
+    pin.style.left = `${x / 7.2}%`;
+    pin.style.top = `${y / 3.42}%`;
+    pin.style.setProperty("--dx", `${(tx - x) / 7.2}cqw`);
+    pin.style.setProperty("--dy", `${(ty - y) / 7.2}cqw`);
+    pin.append(document.createElement("span"));
+  } else {
+    pin.className = "map-utc";
+    pin.textContent = label;
+  }
+  pin.addEventListener("click", () => toggleClock(id));
+  el.clockMap.append(pin);
+  const option = new Option(label, id);
+  el.clockChoose.add(option);
+
+  const chip = document.createElement("div");
+  const preview = document.createElement("button");
+  const remove = document.createElement("button");
+  preview.type = remove.type = "button";
+  preview.setAttribute("aria-label", `Inspect ${label}`);
+  const badge = document.createElement("b");
+  const time = document.createElement("time");
+  preview.append(badge, time);
+  preview.addEventListener("click", () => inspectClock(id));
+  remove.textContent = "×";
+  remove.setAttribute("aria-label", `Remove ${label}`);
+  remove.addEventListener("click", () => {
+    pin.focus({ preventScroll: true });
+    toggleClock(id);
   });
+  chip.append(preview, remove);
+  for (const target of [pin, chip]) {
+    target.addEventListener("pointerenter", () => inspectClock(id));
+    target.addEventListener("focusin", () => inspectClock(id));
+  }
+  clockControls.set(id, { pin, chip, option, badge, time, remove });
+}
+
+// Trace the night hemisphere in horizontal slices, wrapping at the date line.
+function renderTwilight(now) {
+  const layer = document.getElementById("twilight");
+  const minute = String(Math.floor(now.getTime() / 60000));
+  if (layer.dataset.minute === minute) return;
+  layer.dataset.minute = minute;
+  const rad = Math.PI / 180;
+  const day = (now - Date.UTC(now.getUTCFullYear(), 0, 0)) / 86400000;
+  const tilt = 23.44 * rad * Math.sin(2 * Math.PI * (day - 81) / 365.24);
+  const midnight = 360 - 30 * (now.getUTCHours() + now.getUTCMinutes() / 60);
+  layer.replaceChildren();
+  for (let i = 0; i < 9; i++) {
+    const altitude = (6 - i * 2.2) * rad;
+    const left = [], right = [];
+    for (let y = -12; y <= 354; y += 2) {
+      const lat = Math.min(89, (195 - y) / 2.25) * rad;
+      const cosine = (Math.sin(lat) * Math.sin(tilt) - Math.sin(altitude)) / (Math.cos(lat) * Math.cos(tilt));
+      const width = 2 * Math.acos(Math.max(-1, Math.min(1, cosine))) / rad;
+      left.push([midnight - width, y]);
+      right.push([midnight + width, y]);
+    }
+    const points = left.concat(right.reverse());
+    const d = [-720, 0, 720].map(dx => "M" + points.map(([x, y]) => `${(x + dx).toFixed(1)},${y}`).join("L") + "Z").join("");
+    const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    path.setAttribute("d", d);
+    path.setAttribute("opacity", ".029");
+    layer.append(path);
+    if (i === 8) document.getElementById("shade").setAttribute("d", d);
+  }
 }
 
 function setClockIds(ids) {
   state.clockIds = ids;
   saveClockIds();
   renderWorldClocks();
-  renderClockPicker();
 }
 
 function scheduleWorldClockTick() {
@@ -3376,11 +3523,13 @@ function initWorldClock() {
   }, true);
   window.addEventListener("resize", hideFriendHover);
   window.addEventListener("blur", hideFriendHover);
-  el.clockWorld.value = state.classicRankWorld;
-  el.clockWorld.addEventListener("change", () => {
-    setClassicRankWorld(el.clockWorld.value);
-    renderClockFriends();
-  });
+  for (const btn of el.clockWorlds) {
+    btn.setAttribute("aria-pressed", btn.dataset.clockWorld === state.classicRankWorld);
+    btn.addEventListener("click", () => {
+      setClassicRankWorld(btn.dataset.clockWorld);
+      renderClockFriends();
+    });
+  }
   el.friendName.addEventListener("input", updateFriendDialog);
   el.friendZone.addEventListener("change", updateFriendDialog);
   el.friendForm.addEventListener("submit", submitFriend);
@@ -3397,34 +3546,26 @@ function initWorldClock() {
   }
   for (const zone of WORLD_CLOCK_ZONES) {
     el.friendZone.add(new Option(zone.label, zone.id));
-    const btn = document.createElement("button");
-    btn.type = "button";
-    btn.className = "clock-opt-btn";
-    btn.textContent = zone.label;
-    btn.addEventListener("click", () => {
-      const ids = state.clockIds;
-      setClockIds(ids.includes(zone.id) ? ids.filter((id) => id !== zone.id) : [...ids, zone.id]);
-    });
-    el.clockPickerList.appendChild(btn);
+    initClockControl(zone);
   }
+  el.clockInspector.prepend(el.clockCard.content.querySelector("svg").cloneNode(true));
+  el.clockChoose.addEventListener("change", () => {
+    if (el.clockChoose.value) toggleClock(el.clockChoose.value);
+    el.clockChoose.value = "";
+  });
   el.clockCustomizeBtn.addEventListener("click", () => {
-    const hidden = el.clockPicker.classList.toggle("hidden");
-    el.clockCustomizeBtn.setAttribute("aria-expanded", String(!hidden));
+    hideFriendHover();
+    el.clockCustomizeModal.showModal();
+    inspectedClock ??= state.clockIds[0];
+    renderWorldClocks();
+  });
+  el.clockCustomizeModal.addEventListener("click", (event) => {
+    if (event.target === el.clockCustomizeModal) el.clockCustomizeModal.close();
   });
   document.addEventListener("keydown", (event) => {
-    if (event.key !== "Escape") return;
-    const wasVisible = !el.friendHoverCard.classList.contains("hidden");
-    hideFriendHover();
-    if (wasVisible) return;
-    if (el.clockPicker.classList.contains("hidden")) return;
-    if (event.isComposing || el.settingsDrawer?.open || el.privacyModal?.open || el.screenshotModal.open || el.friendDialog.open) return;
-    const returnFocus = el.clockPicker.contains(document.activeElement) || document.activeElement === el.clockCustomizeBtn;
-    el.clockPicker.classList.add("hidden");
-    el.clockCustomizeBtn.setAttribute("aria-expanded", "false");
-    if (returnFocus) el.clockCustomizeBtn.focus();
+    if (event.key === "Escape") hideFriendHover();
   });
   el.clockResetBtn.addEventListener("click", () => setClockIds([...DEFAULT_CLOCK_IDS]));
-  renderClockPicker();
   renderWorldClocks();
   scheduleWorldClockTick();
 }
