@@ -374,6 +374,11 @@
                 <option value="windia">Windia</option>
                 <option value="zenith">Zenith</option>
               </select>
+              <label class="inline-check">
+                <input type="checkbox" id="clockSpritesToggle" aria-describedby="clockSpritesHint" />
+                Hover avatars (ClassicRank)
+              </label>
+              <span class="hint" id="clockSpritesHint">Hovering or focusing a friend sends their IGN to classicrank.com to load their avatar.</span>
             </div>
           </div>
         </section>
@@ -620,6 +625,7 @@
 
             <h2>Privacy and data handling</h2>
             <ul>
+              <li><strong>World Clock</strong> saves friend names and time zones in your browser's <code>localStorage</code>. Clicking a friend opens classicrank.com in a new tab. If you enable <strong>Hover avatars</strong> under World Clock → Customize (off by default), hovering or focusing a saved friend loads their character sprite directly from classicrank.com.</li>
               <li><strong>100% browser-only, no backend server:</strong> Screen capture, cropping, change detection, and live preview all run locally in your browser. Raw video is never recorded or streamed to any server.</li>
               <li><strong>Direct to Google Gemini:</strong> Previewing your chat box is 100% local (0 requests). Chat scans run only when you click the preview or Scan Chat, or when Auto is on (which scans once and then watches for new player chat), sending the cropped chat-box image (WebP/JPEG) and recent chat lines directly from your browser over HTTPS to Google's Gemini API. Independently, clicking Translate in the reply bar sends your reply text and recent chat context directly to Google's Gemini API.</li>
               <li><strong>No server, storage, or tracking:</strong> MapleChat is a static website with no backend proxy, no database, no chat logs, no analytics, and no tracking cookies. Your API key and chat screenshots never touch any server of ours.</li>
@@ -629,6 +635,7 @@
           </div>
         </dialog>
       </main>
+      <div id="friendHoverCard" class="friend-hover-card hidden" role="tooltip"></div>
     </div>
 
     <video id="captureVideo" autoplay playsinline muted hidden></video>

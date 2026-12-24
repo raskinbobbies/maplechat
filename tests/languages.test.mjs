@@ -293,8 +293,21 @@ function makeMockGeminiFetch(responseObj) {
 test("Site cleanliness: static-only public/ with no test files or test UI", () => {
   const files = fs.readdirSync(PUBLIC_DIR);
   assert.deepEqual(files.sort(), ["_headers", "app.js", "gemini.js", "index.html", "styles.css"]);
+  for (const file of files) assert.ok(fs.lstatSync(path.join(PUBLIC_DIR, file)).isFile(), file);
   assert.doesNotMatch(HTML, /test-sets|TEST_SETS|Test Sets/i);
   assert.doesNotMatch(APP_JS, /test-sets|TEST_SETS/i);
+});
+
+test("CSP allows ClassicRank only for images and keeps connections limited to Gemini", () => {
+  const headers = fs.readFileSync(path.join(PUBLIC_DIR, "_headers"), "utf8");
+  const csp = headers.match(/Content-Security-Policy: (.+)/)[1];
+  const directives = csp.split(";").map((directive) => directive.trim());
+  assert.deepEqual(directives.filter((d) => d.startsWith("connect-src")), [
+    "connect-src https://generativelanguage.googleapis.com",
+  ]);
+  assert.deepEqual(directives.filter((d) => d.includes("classicrank.com")), [
+    "img-src 'self' blob: data: https://classicrank.com",
+  ]);
 });
 
 test("Language parity across gemini.js, HTML selectors, and app.js", () => {
@@ -677,7 +690,8 @@ function clockFixture(savedIds = [], clock24h = true) {
     APP_JS.match(/function normalizeDetectedLang[\s\S]*?\n\}/)[0],
     APP_JS.match(/const CLOCK_TAGS = [\s\S]*?function clockDayDiff[\s\S]*?\n\}/)[0],
     `({ WORLD_CLOCK_ZONES, DEFAULT_CLOCK_IDS, loadClockIds, getZoneClockParts, clockDayDiff,
-        MAX_CLOCK_FRIENDS, normalizeClockFriends, loadClockFriends, buildClassicRankProfileUrl, suggestClockZone })`,
+        MAX_CLOCK_FRIENDS, normalizeClockFriends, loadClockFriends, buildClassicRankProfileUrl,
+        buildClassicRankAvatarUrl, suggestClockZone })`,
   ].join("\n");
   let stored = typeof savedIds === "string" ? savedIds : JSON.stringify(savedIds);
   const clock = runInNewContext(source, {
@@ -764,6 +778,14 @@ test("ClassicRank links encode one profile segment and restrict the world", () =
   assert.equal(url("Maple"), "https://classicrank.com/user/windia/Maple");
   assert.equal(url("A /?#雪", "zenith"), "https://classicrank.com/user/zenith/A%20%2F%3F%23%E9%9B%AA");
   assert.equal(url("IGN", "../other"), "https://classicrank.com/user/windia/IGN");
+});
+
+test("ClassicRank avatars encode one character segment and restrict the world", () => {
+  const { buildClassicRankAvatarUrl: url } = clockFixture();
+  const base = "https://classicrank.com/api/v1/characters/";
+  assert.equal(url("Maple"), base + "Maple/photo?world=windia");
+  assert.equal(url("A /?#雪", "zenith"), base + "A%20%2F%3F%23%E9%9B%AA/photo?world=zenith");
+  assert.equal(url("IGN", "zenith&extra=1"), base + "IGN/photo?world=windia");
 });
 
 test("Chat suggests the first matching clock zone or the first visible clock", () => {
