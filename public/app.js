@@ -174,6 +174,8 @@ const el = {
   closeSettingsBtn: document.getElementById("closeSettingsBtn"),
   openPrivacyBtn: document.getElementById("openPrivacyBtn"),
   privacyModal: document.getElementById("privacyModal"),
+  screenshotModal: document.getElementById("screenshotModal"),
+  retakeScreenshot: document.getElementById("retakeScreenshot"),
   closePrivacyBtn: document.getElementById("closePrivacyBtn"),
   introBanner: document.getElementById("introBanner"),
   dismissIntroBtn: document.getElementById("dismissIntroBtn"),
@@ -589,6 +591,7 @@ function updateControlsUI() {
   el.scanOnceBtn.classList.toggle("hidden", !ready);
   el.modeSwitch?.classList.toggle("hidden", !watching);
   el.stopCaptureBtn.classList.toggle("hidden", !watching);
+  el.retakeScreenshot.classList.toggle("hidden", !watching || !el.video.videoWidth);
 
   el.scanOnceBtn.disabled = !canScan;
   el.scanOnceBtn.setAttribute("aria-disabled", String(!canScan || state.inFlight));
@@ -625,15 +628,7 @@ function updateControlsUI() {
             : visualState === "test"
               ? "TEST"
               : "OFF";
-  const usage = getDailyUsage();
-  const dailyTotal = usage.scans + usage.replies;
-  const quotaClass =
-    dailyTotal >= Math.round(DAILY_QUOTA_SOFT * 0.95)
-      ? "danger"
-      : dailyTotal >= Math.round(DAILY_QUOTA_SOFT * 0.75)
-        ? "warn"
-        : "";
-  const metricsTooltip = `Today (resets midnight PT): ${usage.scans} scan${usage.scans === 1 ? "" : "s"}, ${usage.replies} repl${usage.replies === 1 ? "y" : "ies"} · This session: ${state.scanCount} scan${state.scanCount === 1 ? "" : "s"}`;
+  updateQuotaUI();
 
   for (const s of getAllShells()) {
     s.chatShell.classList.remove("state-off", "state-ready", "state-paused", "state-live", "state-retrying", "state-test");
@@ -710,13 +705,26 @@ function updateControlsUI() {
       }
     }
 
+    updateEmptyMessage(s);
+  }
+}
+
+function updateQuotaUI(usage = getDailyUsage()) {
+  const dailyTotal = usage.scans + usage.replies;
+  const quotaClass =
+    dailyTotal >= Math.round(DAILY_QUOTA_SOFT * 0.95)
+      ? "danger"
+      : dailyTotal >= Math.round(DAILY_QUOTA_SOFT * 0.75)
+        ? "warn"
+        : "";
+  const metricsTooltip = `Today (resets midnight PT): ${usage.scans} scan${usage.scans === 1 ? "" : "s"}, ${usage.replies} repl${usage.replies === 1 ? "y" : "ies"} · This session: ${state.scanCount} scan${state.scanCount === 1 ? "" : "s"}`;
+  for (const s of getAllShells()) {
     s.metricsText.textContent = s.isPip
       ? `${dailyTotal}/${DAILY_QUOTA_SOFT}`
       : `${dailyTotal} / ~${DAILY_QUOTA_SOFT} today`;
     s.metricsText.title = metricsTooltip;
     s.metricsText.classList.toggle("warn", quotaClass === "warn");
     s.metricsText.classList.toggle("danger", quotaClass === "danger");
-    updateEmptyMessage(s);
   }
 }
 
@@ -1231,6 +1239,298 @@ function encodeCrispImage(canvas) {
   const webp = canvas.toDataURL("image/webp", 0.82);
   if (webp.startsWith("data:image/webp")) return webp;
   return canvas.toDataURL("image/jpeg", 0.85);
+}
+
+// Full-screen PNGs use a separate frame and never pass through the live crop or chat log.
+function wrapScreenshotText(text, width, measure) {
+  const lines = [];
+  let line = "";
+  for (const word of text.trim().split(/\s+/)) {
+    const next = line ? line + " " + word : word;
+    if (measure(next) <= width) {
+      line = next;
+      continue;
+    }
+    if (line) lines.push(line);
+    line = word;
+    if (measure(word) <= width) continue;
+
+    // Split long tokens and unspaced scripts without breaking combining marks or emoji.
+    line = "";
+    for (const { segment } of new Intl.Segmenter().segment(word)) {
+      if (line && measure(line + segment) > width) {
+        lines.push(line);
+        line = "";
+      }
+      line += segment;
+    }
+  }
+  if (line) lines.push(line);
+  return lines;
+}
+
+function layoutScreenshotStrip(messages, width, size, measure) {
+  const rows = [];
+  const step = Math.ceil(size * 1.45);
+  let y = step * 2;
+  function add(text, channel, pill = "") {
+    const x = pill ? size * 8 : size;
+    for (const line of wrapScreenshotText(text, width - x - size, measure)) {
+      rows.push({ line, x, y, channel, pill });
+      pill = "";
+      y += step;
+    }
+  }
+  for (const m of messages) {
+    if (!m.original.trim()) continue;
+    const time = m.timestamp ? `[${m.timestamp}] ` : "";
+    const sender = m.sender ? `${m.sender}: ` : "";
+    add(time + sender + m.original, m.channel);
+    if (m.translation) add(m.translation, "", m.lang || "TR");
+    if (m.englishTranslation && m.englishTranslation !== m.original) add(m.englishTranslation, "", "EN");
+    y += Math.round(size / 3);
+  }
+  return { rows, height: rows.length ? y : 0 };
+}
+
+function drawScreenshot(canvas, frame, messages) {
+  const ctx = canvas.getContext("2d");
+  const width = Math.max(400, frame.width);
+  const scale = frame.width / width;
+  const size = Math.max(15, Math.round(width / 72));
+  const font = `600 ${size}px "Segoe UI", sans-serif`;
+  ctx.font = font;
+  const { rows, height } = layoutScreenshotStrip(messages, width, size, text => ctx.measureText(text).width);
+  const outputHeight = frame.height + Math.ceil(height * scale);
+  if (outputHeight > 32767 || frame.width * outputHeight > 64_000_000) return false;
+  canvas.width = frame.width;
+  canvas.height = outputHeight;
+  ctx.drawImage(frame, 0, 0);
+  if (!height) return true;
+
+  ctx.translate(0, frame.height);
+  ctx.scale(scale, scale);
+  ctx.fillStyle = "#171b24";
+  ctx.fillRect(0, 0, width, height);
+  ctx.fillStyle = "#bf4317";
+  ctx.fillRect(0, 0, width, Math.ceil(size / 6));
+  ctx.textBaseline = "middle";
+  ctx.font = `700 ${size}px "Segoe UI", sans-serif`;
+  ctx.fillStyle = "#ffbc89";
+  ctx.fillText("MapleChat Translation  ·  maplechat.pages.dev", size, size * 1.35, width - size * 2);
+
+  const colors = getComputedStyle(document.documentElement);
+  for (const { line, x, y, channel, pill } of rows) {
+    if (pill) {
+      ctx.fillStyle = "#354155";
+      ctx.beginPath();
+      ctx.roundRect(size * 2, y - size * 0.6, size * 5.5, size * 1.2, size * 0.4);
+      ctx.fill();
+      ctx.font = `700 ${Math.round(size * 0.78)}px "Segoe UI", sans-serif`;
+      ctx.textAlign = "center";
+      ctx.fillStyle = "#dceaff";
+      ctx.fillText(pill, size * 4.75, y, size * 5);
+    }
+    ctx.font = font;
+    ctx.textAlign = "left";
+    ctx.fillStyle = colors.getPropertyValue("--ms-" + channel) || "#ffffff";
+    ctx.fillText(line, x, y);
+  }
+  return true;
+}
+
+function encodeScreenshot(frame) {
+  const input = document.createElement("canvas");
+  const scale = Math.min(1, 1600 / frame.width, 1600 / frame.height);
+  input.width = Math.max(1, Math.round(frame.width * scale));
+  input.height = Math.max(1, Math.round(frame.height * scale));
+  const ctx = input.getContext("2d");
+  ctx.imageSmoothingQuality = "high";
+  ctx.drawImage(frame, 0, 0, input.width, input.height);
+  return encodeCrispImage(input);
+}
+
+function initScreenshot() {
+  const modal = el.screenshotModal;
+  const canvas = document.getElementById("screenshotCanvas");
+  const empty = document.getElementById("screenshotEmpty");
+  const file = document.getElementById("screenshotFile");
+  const translate = document.getElementById("translateScreenshot");
+  const strip = document.getElementById("includeStrip");
+  const copy = document.getElementById("copyScreenshot");
+  const save = document.getElementById("saveScreenshot");
+  const status = document.getElementById("screenshotStatus");
+  const frame = document.createElement("canvas");
+  let messages = [];
+  let generation = 0;
+  let request = null;
+  let downloadUrl = null;
+
+  function report(text, error = false) {
+    status.textContent = text;
+    status.classList.toggle("error", error);
+  }
+
+  function releaseDownload() {
+    if (downloadUrl) URL.revokeObjectURL(downloadUrl);
+    downloadUrl = null;
+  }
+
+  function reset() {
+    generation++;
+    request?.abort();
+    request = null;
+    releaseDownload();
+    messages = [];
+    canvas.width = canvas.height = 0;
+    frame.width = frame.height = 0;
+    empty.hidden = false;
+    canvas.hidden = true;
+    strip.checked = false;
+    translate.disabled = strip.disabled = copy.disabled = save.disabled = true;
+    report("");
+  }
+
+  function render() {
+    if (!drawScreenshot(canvas, frame, strip.checked ? messages : [])) {
+      strip.checked = false;
+      drawScreenshot(canvas, frame, []);
+      report("The strip is too large for this PNG. You can still export the original screenshot.", true);
+      return;
+    }
+    canvas.hidden = false;
+    empty.hidden = true;
+    copy.disabled = save.disabled = false;
+    report(`${canvas.width} × ${canvas.height} PNG`);
+  }
+
+  async function loadImage(imageFile) {
+    reset();
+    const gen = generation;
+    let bitmap;
+    try {
+      if (imageFile) {
+        report("Reading image…");
+        bitmap = await createImageBitmap(imageFile);
+        if (gen !== generation || !modal.open) return;
+      } else if (!state.stream || !el.video.videoWidth) {
+        return;
+      }
+      const width = bitmap ? bitmap.width : el.video.videoWidth;
+      const height = bitmap ? bitmap.height : el.video.videoHeight;
+      if (width * height > 32_000_000 || Math.max(width, height) > 16384) {
+        report("Choose an image up to 32 megapixels and 16,384 pixels per side.", true);
+        return;
+      }
+      frame.width = width;
+      frame.height = height;
+      frame.getContext("2d").drawImage(bitmap || el.video, 0, 0);
+      render();
+      translate.disabled = false;
+    } catch {
+      if (gen === generation) report("Couldn’t read that image. Try a PNG or JPEG.", true);
+    } finally {
+      bitmap?.close();
+    }
+  }
+
+  translate.addEventListener("click", async () => {
+    const gen = generation;
+    const controller = new AbortController();
+    request = controller;
+    const timeout = setTimeout(() => controller.abort(), 45_000);
+    translate.disabled = strip.disabled = copy.disabled = save.disabled = true;
+    report("Translating full screen…");
+    try {
+      const data = await translateChatImage({
+        apiKey: state.customApiKey,
+        image: encodeScreenshot(frame),
+        targetLang: state.myLang,
+        alsoEnglish: state.alsoEnglish,
+        includeNotices: state.showNotices,
+        fullScreen: true,
+        signal: controller.signal,
+      });
+      if (gen !== generation || !modal.open) return;
+      if (!data.ok) {
+        const retry = data.code === "GEMINI_RATE_LIMITED_RPM" && data.retryAfterMs
+          ? ` Retry in ${Math.ceil(data.retryAfterMs / 1000)}s.` : "";
+        report(data.error + retry, true);
+        return;
+      }
+      state.scanCount++;
+      updateQuotaUI(recordDailyUsage("scan"));
+      messages = data.messages;
+      strip.checked = messages.length > 0;
+      render();
+      if (!messages.length) report("No readable chat found. You can still copy or save the screenshot.");
+    } catch {
+      if (gen === generation) {
+        report(controller.signal.aborted ? "Translation timed out." : "Translation failed. Check your connection and try again.", true);
+      }
+    } finally {
+      clearTimeout(timeout);
+      if (gen === generation) {
+        request = null;
+        translate.disabled = copy.disabled = save.disabled = false;
+        strip.disabled = !messages.length;
+      }
+    }
+  });
+
+  async function exportPng(toClipboard) {
+    const gen = generation;
+    try {
+      const blob = await new Promise(resolve => canvas.toBlob(resolve, "image/png"));
+      if (gen !== generation || !modal.open) return;
+      if (!blob) return report("Couldn’t encode this PNG. Try a smaller image.", true);
+      if (toClipboard) {
+        await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
+        if (gen === generation) report("Copied PNG");
+      } else {
+        releaseDownload();
+        const link = document.createElement("a");
+        const now = new Date();
+        const pad = n => String(n).padStart(2, "0");
+        const date = [now.getFullYear(), now.getMonth() + 1, now.getDate()].map(pad).join("");
+        const time = [now.getHours(), now.getMinutes(), now.getSeconds()].map(pad).join("");
+        link.download = `maplechat-${date}-${time}.png`;
+        link.href = downloadUrl = URL.createObjectURL(blob);
+        link.click();
+        setTimeout(() => {
+          if (downloadUrl === link.href) releaseDownload();
+        }, 1000);
+      }
+    } catch {
+      if (gen === generation) report(toClipboard ? "Image copy unavailable. Use Save PNG instead." : "Couldn’t save PNG.", true);
+    }
+  }
+
+  document.getElementById("screenshotBtn").addEventListener("click", () => {
+    modal.showModal();
+    loadImage();
+  });
+  modal.querySelector(".modal-close").addEventListener("click", () => modal.close());
+  modal.addEventListener("click", event => {
+    if (event.target === modal) modal.close();
+  });
+  modal.addEventListener("close", reset);
+  el.retakeScreenshot.addEventListener("click", () => loadImage());
+  document.getElementById("chooseScreenshot").addEventListener("click", () => file.click());
+  file.addEventListener("change", () => {
+    if (file.files[0] && modal.open) loadImage(file.files[0]);
+    file.value = "";
+  });
+  document.addEventListener("paste", event => {
+    if (!modal.open) return;
+    const image = Array.from(event.clipboardData.files).find(item => item.type.startsWith("image/"));
+    if (!image) return;
+    event.preventDefault();
+    loadImage(image);
+  });
+  strip.addEventListener("change", render);
+  copy.addEventListener("click", () => exportPng(true));
+  save.addEventListener("click", () => exportPng(false));
 }
 
 function scheduleLiveBackoff(gen, statusPrefix, isRateLimit = false, retryAfterMs = 0) {
@@ -3117,7 +3417,7 @@ function initWorldClock() {
     hideFriendHover();
     if (wasVisible) return;
     if (el.clockPicker.classList.contains("hidden")) return;
-    if (event.isComposing || el.settingsDrawer?.open || el.privacyModal?.open || el.friendDialog.open) return;
+    if (event.isComposing || el.settingsDrawer?.open || el.privacyModal?.open || el.screenshotModal.open || el.friendDialog.open) return;
     const returnFocus = el.clockPicker.contains(document.activeElement) || document.activeElement === el.clockCustomizeBtn;
     el.clockPicker.classList.add("hidden");
     el.clockCustomizeBtn.setAttribute("aria-expanded", "false");
@@ -3154,6 +3454,7 @@ if (!("documentPictureInPicture" in window)) {
 initIntroBanner();
 initQuickGuide();
 initChatThemes();
+initScreenshot();
 initWorldClock();
 renderReplyHistory();
 if (el.myLangSelect) el.myLangSelect.value = state.myLang;

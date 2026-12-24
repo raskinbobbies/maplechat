@@ -227,6 +227,13 @@
                 <span>Stop</span>
               </button>
 
+              <button id="screenshotBtn" class="mini-btn desktop-only" type="button" aria-haspopup="dialog" aria-controls="screenshotModal">
+                <svg viewBox="0 0 20 16" width="16" height="14" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+                  <path d="M3 4h3l1.5-2.5h5L14 4h3a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Z"/>
+                  <circle cx="10" cy="9" r="3.2"/>
+                </svg>
+                Screenshot
+              </button>
               <button id="chatThemeBtn" class="mini-btn desktop-only" type="button" title="Chat box theme" aria-label="Chat box theme" aria-haspopup="dialog" aria-controls="settingsDrawer">
                 <svg viewBox="0 0 16 14" width="16" height="14" fill="currentColor" aria-hidden="true">
                   <path fill-rule="evenodd" d="M0 0h16v14H0zM1 1v12h14V1zM3 3h3v3H3zM2 11l4-4 2 2 3-5 3 5v3H2z" />
@@ -408,6 +415,33 @@
               <button type="submit" class="btn btn-primary">Save friend</button>
             </div>
           </form>
+        </dialog>
+
+        <dialog class="settings-modal screenshot-modal" id="screenshotModal" aria-labelledby="screenshotTitle">
+          <div class="modal-head">
+            <span class="modal-title" id="screenshotTitle">Full-screen screenshot</span>
+            <button class="modal-close" type="button" aria-label="Close screenshot">×</button>
+          </div>
+          <div class="drawer-pane">
+            <div class="screenshot-actions">
+              <input id="screenshotFile" type="file" accept="image/*" hidden />
+              <button id="chooseScreenshot" class="btn btn-ghost btn-sm" type="button">Choose image</button>
+              <button id="retakeScreenshot" class="btn btn-ghost btn-sm hidden" type="button">Retake</button>
+              <span class="hint">or paste an image with Ctrl+V</span>
+            </div>
+            <div class="screenshot-preview">
+              <span id="screenshotEmpty">Choose or paste a screenshot to preview it here.</span>
+              <canvas id="screenshotCanvas" hidden width="0" height="0" aria-label="PNG preview"></canvas>
+            </div>
+            <div class="screenshot-actions">
+              <button id="translateScreenshot" class="btn btn-primary" type="button" disabled>Translate full screen</button>
+              <label class="inline-check"><input id="includeStrip" type="checkbox" disabled /> Include translated strip</label>
+              <button id="copyScreenshot" class="btn btn-ghost" type="button" disabled>Copy PNG</button>
+              <button id="saveScreenshot" class="btn btn-ghost" type="button" disabled>Save PNG</button>
+            </div>
+            <p class="hint">Only Translate full screen sends this entire image to Gemini (1 API call). Check for private details first.</p>
+            <div id="screenshotStatus" role="status"></div>
+          </div>
         </dialog>
 
         <!-- Settings Popup Modal (does not shift page content) -->
@@ -637,6 +671,7 @@
               <li><strong>World Clock</strong> saves friend names and time zones in your browser's <code>localStorage</code>. By default, it sends each saved IGN and the selected world to classicrank.com once per session to load that friend's sprite. There are no avatar requests if you have no saved friends or turn off <strong>Show ClassicRank avatars</strong> in World Clock → <strong>Customize</strong>. Clicking a friend still opens their ClassicRank profile in a new tab.</li>
               <li><strong>100% browser-only, no backend server:</strong> Screen capture, cropping, change detection, and live preview all run locally in your browser. Raw video is never recorded or streamed to any server.</li>
               <li><strong>Direct to Google Gemini:</strong> Previewing your chat box is 100% local (0 requests). Chat scans run only when you click the preview or Scan Chat, or when Auto is on (which scans once and then watches for new player chat), sending the cropped chat-box image (WebP/JPEG) and recent chat lines directly from your browser over HTTPS to Google's Gemini API. Independently, clicking Translate in the reply bar sends your reply text and recent chat context directly to Google's Gemini API.</li>
+              <li><strong>Full-screen screenshots</strong> stay local unless you click <strong>Translate full screen</strong>, which sends a compressed copy of the entire image directly to Google Gemini.</li>
               <li><strong>No server, storage, or tracking:</strong> MapleChat is a static website with no backend proxy, no database, no chat logs, no analytics, and no tracking cookies. Your API key and chat screenshots never touch any server of ours.</li>
               <li><strong>API keys and local storage:</strong> Your crop box, language preferences, last 8 translated replies, and personal Gemini API key stay strictly in your browser's <code>localStorage</code> and are sent only in the <code>x-goog-api-key</code> header directly to <code>generativelanguage.googleapis.com</code>.</li>
               <li><strong>Google Gemini terms:</strong> Google's free-tier Gemini API may use submitted prompts and images to improve Google products and allow human reviewers to inspect them (paid API tiers do not train on your data). Avoid scanning private or sensitive chat, and check <a href="https://ai.google.dev/gemini-api/terms" target="_blank" rel="noopener noreferrer">Google's Gemini API Terms</a> for age and regional rules.</li>
