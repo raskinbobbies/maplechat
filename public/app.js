@@ -4,6 +4,7 @@ import { extractBuddyListFromImage, verifyGeminiKey, translateChatImage, transla
 const PRESETS = {
   default16x9: { x0: 0.188, y0: 0.773, x1: 0.618, y1: 0.906 },
   tall16x9: { x0: 0.188, y0: 0.655, x1: 0.618, y1: 0.906 },
+  wide16x9: { x0: 0.10, y0: 0.773, x1: 0.70, y1: 0.906 },
   default4x3: { x0: 0.015, y0: 0.773, x1: 0.61, y1: 0.906 },
 };
 
@@ -96,7 +97,7 @@ const LEGACY_CLOCK_IDS = {
 };
 const DEFAULT_CLOCK_IDS = ["us-west", "us-east", "eu-central", "sea-east", "kr-jp"];
 const MAX_CLOCK_ZONES = 10;
-const CLOCK_ZONE_VISIBLE_FRIENDS = 8;
+const CLOCK_ZONE_VISIBLE_FRIENDS = 6;
 const MAX_CLOCK_FRIENDS = 500;
 
 const MAX_REPLY_HISTORY = 8;
@@ -126,6 +127,8 @@ const state = {
   previewLoopGen: 0,
   crop: loadCrop(),
   draftCrop: null,
+  cropZoomed: true,
+  lockedCropViewport: null,
   pollMs: Number(safeStorageGet(STORAGE_KEYS.pollMs, "700")) || 700,
   soundAlert: safeStorageGet(STORAGE_KEYS.soundAlert, "off") || "off",
   audioCtx: null,
@@ -148,7 +151,7 @@ const state = {
   keyVerifyGen: 0,
   pipWindow: null,
   pipEls: null,
-  lastDetectedLang: "ZH-Pinyin",
+  lastDetectedLang: "",
   lastReplyDraft: "",
   replyGen: 0,
   replyInFlight: false,
@@ -217,10 +220,13 @@ const el = {
   clearChatBtn: document.getElementById("clearChatBtn"),
   previewWrap: document.getElementById("previewWrap"),
   previewCanvas: document.getElementById("previewCanvas"),
+  cropZoomBtn: document.getElementById("cropZoomBtn"),
+  cropFullBtn: document.getElementById("cropFullBtn"),
   cropRect: document.getElementById("cropRect"),
   cropPreviewCanvas: document.getElementById("cropPreviewCanvas"),
   presetDefaultBtn: document.getElementById("presetDefaultBtn"),
   presetTallBtn: document.getElementById("presetTallBtn"),
+  presetWideBtn: document.getElementById("presetWideBtn"),
   preset4x3Btn: document.getElementById("preset4x3Btn"),
   testImageInput: document.getElementById("testImageInput"),
   pollIntervalSelect: document.getElementById("pollIntervalSelect"),
@@ -508,8 +514,7 @@ function getActiveCrop() {
 function saveCrop() {
   state.tempCrop = null;
   safeStorageSet(STORAGE_KEYS.crop, JSON.stringify(state.crop));
-  updateCropOverlay();
-  renderCroppedPreview();
+  drawPreviewFrame();
   renderLivePreview();
 }
 
@@ -818,10 +823,7 @@ function openSettingsTab(tabName) {
   el.settingsDrawer.querySelectorAll(".drawer-pane").forEach((pane) => {
     pane.classList.toggle("hidden", pane.id !== `pane-${tabName}`);
   });
-  if (tabName === "crop") {
-    updateCropOverlay();
-    drawPreviewFrame();
-  }
+  if (tabName === "crop") setCropZoom(true);
 }
 
 function updateKeyBadge() {
@@ -904,9 +906,9 @@ async function startCapture(evt) {
   state.tempCrop = null;
   if (hadPriorSource) {
     state.dismissedKeys.clear();
-    state.lastDetectedLang = state.myLang !== "EN" ? "EN" : "ZH-Pinyin";
-    updateAutoOptionLabel();
     resetChatMessages();
+  } else {
+    resetAutoReplyLanguage();
   }
   state.stream = stream;
   state.streamOwnerWin = callerWin;
@@ -1638,7 +1640,7 @@ async function scanFrame({ force = false, allowUpdate = false, settled = false }
     }
   }
   if (!hasSource() || state.inFlight) return;
-  if (state.live && buddyImporter.isRecording()) return;
+  if (!force && buddyImporter.isRecording()) return;
   if (state.stream && state.captureMode === "paused") return;
   if (!force && !state.live) return;
   if (!force && Date.now() - state.lastScanAt < MIN_LIVE_SCAN_GAP_MS) return;
@@ -1848,12 +1850,17 @@ function normalizeDetectedLang(lang) {
   return null;
 }
 
+function resetAutoReplyLanguage() {
+  state.lastDetectedLang = "";
+  updateAutoOptionLabel();
+}
+
 function updateAutoOptionLabel() {
   for (const s of getAllShells()) {
     const autoOpt = s.replyLangSelect.querySelector('option[value="AUTO"]');
     if (autoOpt) {
       const labelLang = s.isPip && state.lastDetectedLang === "ZH-Pinyin" ? "ZH" : state.lastDetectedLang;
-      autoOpt.textContent = `Auto (${labelLang})`;
+      autoOpt.textContent = labelLang ? `Auto (${labelLang})` : "Auto";
     }
   }
 }
@@ -1874,6 +1881,12 @@ function ingestMessages(incoming, { allowUpdate = false } = {}) {
     if (sender) state.seenSenders.add(sender.toLowerCase());
 
     const existingIdx = state.seenIndex.get(key);
+    // A rescan after changing My language can redetect chat already in the log.
+    if (!m.isEnglish && m.lang && (existingIdx === undefined || (allowUpdate && !state.lastDetectedLang))) {
+      const norm = normalizeDetectedLang(m.lang);
+      const code = norm === "ZH-Pinyin" ? "ZH" : norm;
+      if (norm && code !== state.myLang) newestLang = norm;
+    }
     if (existingIdx !== undefined) {
       if (allowUpdate && state.messages[existingIdx]) {
         state.messages[existingIdx] = m;
@@ -1884,10 +1897,6 @@ function ingestMessages(incoming, { allowUpdate = false } = {}) {
     const tagged = !allowUpdate && !m.isEnglish && m.translation ? { ...m, _highlightUntil: now + 1600 } : m;
     state.seenIndex.set(key, state.messages.length);
     state.messages.push(tagged);
-    if (!m.isEnglish && m.lang) {
-      const norm = normalizeDetectedLang(m.lang);
-      if (norm) newestLang = norm;
-    }
     if (!allowUpdate && !m.isNotice) {
       if (m.channel === "green") hasNewWhisper = true;
       else if (m.channel === "purple") hasNewParty = true;
@@ -2105,12 +2114,35 @@ function selectReplyLanguage(lang) {
 }
 
 // --- Preview & Interactive Crop Calibrator ---
+function computeCropViewport(crop, zoomed) {
+  if (!zoomed) return { vx: 0, vy: 0, vw: 1, vh: 1 };
+  const { x0, y0, x1, y1 } = crop;
+  // Chat is wide and shallow. Leave more headroom than side padding.
+  const vw = Math.min(1, Math.max(0.42, (x1 - x0) * 1.35));
+  const vh = Math.min(1, Math.max(0.42, (y1 - y0) * 1.7));
+  const vx = Math.max(0, Math.min(1 - vw, (x0 + x1 - vw) / 2));
+  const vy = Math.max(0, Math.min(1 - vh, (y0 + y1 - vh) / 2));
+  return { vx, vy, vw, vh };
+}
+
+function getCropViewport() {
+  return state.lockedCropViewport || computeCropViewport(getActiveCrop(), state.cropZoomed);
+}
+
+function setCropZoom(zoomed) {
+  state.cropZoomed = zoomed;
+  el.cropZoomBtn.setAttribute("aria-pressed", String(zoomed));
+  el.cropFullBtn.setAttribute("aria-pressed", String(!zoomed));
+  drawPreviewFrame();
+}
+
 function updateCropOverlay() {
   const { x0, y0, x1, y1 } = state.draftCrop || getActiveCrop();
-  el.cropRect.style.left = `${x0 * 100}%`;
-  el.cropRect.style.top = `${y0 * 100}%`;
-  el.cropRect.style.width = `${(x1 - x0) * 100}%`;
-  el.cropRect.style.height = `${(y1 - y0) * 100}%`;
+  const { vx, vy, vw, vh } = getCropViewport();
+  el.cropRect.style.left = `${(x0 - vx) / vw * 100}%`;
+  el.cropRect.style.top = `${(y0 - vy) / vh * 100}%`;
+  el.cropRect.style.width = `${(x1 - x0) / vw * 100}%`;
+  el.cropRect.style.height = `${(y1 - y0) / vh * 100}%`;
 }
 
 function renderCroppedPreview() {
@@ -2120,21 +2152,31 @@ function renderCroppedPreview() {
 
 function drawPreviewFrame() {
   const src = getSourceDimensions();
-  const ctx = el.previewCanvas.getContext("2d");
+  const { vx, vy, vw, vh } = getCropViewport();
+  const sw = (src?.width || 1600) * vw;
+  const sh = (src?.height || 900) * vh;
+  const canvas = el.previewCanvas;
+  const scale = Math.min(1, 1920 / sw, 920 / sh);
+  const cw = Math.max(1, Math.round(sw * scale));
+  const ch = Math.max(1, Math.round(sh * scale));
+  if (canvas.width !== cw) canvas.width = cw;
+  if (canvas.height !== ch) canvas.height = ch;
+  el.previewWrap.style.setProperty("--preview-ratio", cw / ch);
+  updateCropOverlay();
+  const ctx = canvas.getContext("2d");
   if (!src) {
     ctx.fillStyle = "#0b0e14";
-    ctx.fillRect(0, 0, el.previewCanvas.width, el.previewCanvas.height);
+    ctx.fillRect(0, 0, cw, ch);
     ctx.fillStyle = "#64748b";
-    ctx.font = "13px sans-serif";
+    ctx.font = `${cw / 52}px sans-serif`;
     ctx.textAlign = "center";
     ctx.fillText(
       "Click Watch Window or load a Test Screenshot to preview crop",
-      el.previewCanvas.width / 2,
-      el.previewCanvas.height / 2
+      cw / 2, ch / 2
     );
     return;
   }
-  ctx.drawImage(src.source, 0, 0, el.previewCanvas.width, el.previewCanvas.height);
+  ctx.drawImage(src.source, vx * src.width, vy * src.height, sw, sh, 0, 0, cw, ch);
   renderCroppedPreview();
 }
 
@@ -2180,24 +2222,27 @@ function initCropDragging() {
   let drag = null; // { mode: "draw" | "move" | "resize", handle, start, origin }
 
   function pointToFrac(evt) {
-    const rect = el.previewWrap.getBoundingClientRect();
-    const x = Math.min(1, Math.max(0, (evt.clientX - rect.left) / rect.width));
-    const y = Math.min(1, Math.max(0, (evt.clientY - rect.top) / rect.height));
+    const rect = el.previewCanvas.getBoundingClientRect();
+    const { vx, vy, vw, vh } = getCropViewport();
+    const x = Math.min(1, Math.max(0, vx + (evt.clientX - rect.left) / rect.width * vw));
+    const y = Math.min(1, Math.max(0, vy + (evt.clientY - rect.top) / rect.height * vh));
     return { x, y };
   }
 
   el.previewWrap.addEventListener("pointerdown", (evt) => {
+    if (drag || evt.button !== 0) return;
     el.previewWrap.setPointerCapture(evt.pointerId);
+    state.lockedCropViewport = getCropViewport();
     const start = pointToFrac(evt);
     const origin = { ...getActiveCrop() };
     const handle = evt.target?.closest?.(".crop-handle")?.dataset?.handle || "";
     const mode = handle ? "resize" : evt.target === el.cropRect ? "move" : "draw";
-    drag = { mode, handle, start, origin };
+    drag = { mode, handle, start, origin, pointerId: evt.pointerId };
     state.draftCrop = { ...origin };
   });
 
   el.previewWrap.addEventListener("pointermove", (evt) => {
-    if (!drag) return;
+    if (drag?.pointerId !== evt.pointerId) return;
     const curr = pointToFrac(evt);
     const dx = curr.x - drag.start.x;
     const dy = curr.y - drag.start.y;
@@ -2228,22 +2273,14 @@ function initCropDragging() {
     renderLivePreview({ useDraft: true });
   });
 
-  function cancelDrag() {
+  function finishDrag(evt) {
+    if (drag?.pointerId !== evt.pointerId) return;
+    const finished = evt.type === "pointerup" && state.draftCrop;
     drag = null;
-    state.draftCrop = null;
-    updateCropOverlay();
-    renderLivePreview();
-  }
-
-  el.previewWrap.addEventListener("pointercancel", cancelDrag);
-
-  el.previewWrap.addEventListener("pointerup", () => {
-    if (!drag) return;
-    const finished = state.draftCrop;
-    drag = null;
+    state.lockedCropViewport = null;
     state.draftCrop = null;
     if (!finished || finished.x1 - finished.x0 < MIN_W || finished.y1 - finished.y0 < MIN_H) {
-      updateCropOverlay();
+      drawPreviewFrame();
       renderLivePreview();
     } else {
       state.tempCrop = null;
@@ -2251,7 +2288,10 @@ function initCropDragging() {
       state.lastDiffSnap = null;
       saveCrop();
     }
-  });
+  }
+  el.previewWrap.addEventListener("pointerup", finishDrag);
+  el.previewWrap.addEventListener("lostpointercapture", finishDrag);
+  el.previewWrap.addEventListener("pointercancel", finishDrag);
 }
 
 function triggerLiveLanguageRescan() {
@@ -2289,14 +2329,8 @@ function setMyLang(lang) {
     if (s.myLangSelect) s.myLangSelect.value = state.myLang;
   }
 
-  if (state.myLang !== "EN") {
-    state.lastDetectedLang = "EN";
-    selectReplyLanguage("EN");
-  } else {
-    state.lastDetectedLang = "ZH-Pinyin";
-    selectReplyLanguage("AUTO");
-  }
-  updateAutoOptionLabel();
+  resetAutoReplyLanguage();
+  selectReplyLanguage(state.myLang === "EN" ? "AUTO" : "EN");
   triggerLiveLanguageRescan();
 }
 
@@ -2484,6 +2518,7 @@ function handleDisconnect() {
 }
 
 function resetChatMessages() {
+  resetAutoReplyLanguage();
   state.messages = [];
   state.seenIndex.clear();
   state.seenSenders.clear();
@@ -2619,23 +2654,19 @@ if (el.compactModeChk) {
   });
 }
 
-el.presetDefaultBtn.addEventListener("click", () => {
-  state.crop = { ...PRESETS.default16x9 };
-  state.lastDiffSnap = null;
-  saveCrop();
-});
+el.cropZoomBtn.addEventListener("click", () => setCropZoom(true));
+el.cropFullBtn.addEventListener("click", () => setCropZoom(false));
 
-el.presetTallBtn.addEventListener("click", () => {
-  state.crop = { ...PRESETS.tall16x9 };
-  state.lastDiffSnap = null;
-  saveCrop();
-});
-
-el.preset4x3Btn?.addEventListener("click", () => {
-  state.crop = { ...PRESETS.default4x3 };
-  state.lastDiffSnap = null;
-  saveCrop();
-});
+for (const [button, preset] of [
+  [el.presetDefaultBtn, PRESETS.default16x9], [el.presetTallBtn, PRESETS.tall16x9],
+  [el.presetWideBtn, PRESETS.wide16x9], [el.preset4x3Btn, PRESETS.default4x3],
+]) {
+  button.addEventListener("click", () => {
+    state.crop = { ...preset };
+    state.lastDiffSnap = null;
+    saveCrop();
+  });
+}
 
 el.testImageInput.addEventListener("change", () => {
   const file = el.testImageInput.files?.[0];
@@ -2927,6 +2958,12 @@ async function translateReply(evt) {
   if (state.replyInFlight) return;
   const text = el.replyInput.value.trim();
   if (!text) return;
+  const selected = el.replyLangSelect.value;
+  const targetLang = selected === "AUTO" ? state.lastDetectedLang : selected;
+  if (!targetLang) {
+    setStatus("Pick a reply language or scan chat first", false, true);
+    return;
+  }
   if (!state.customApiKey) {
     openSettingsTab("apikey");
     setStatus("Add your Gemini API key first", true);
@@ -2934,8 +2971,6 @@ async function translateReply(evt) {
   }
 
   const sourceWin = evt?.view || window;
-  const selected = el.replyLangSelect.value;
-  const targetLang = selected === "AUTO" ? state.lastDetectedLang : selected;
   const reqGen = ++state.replyGen;
   if (state.replyAbortController) state.replyAbortController.abort();
   const controller = new AbortController();
@@ -3314,6 +3349,7 @@ function renderClockFriends(onlyRow) {
   for (const row of onlyRow ? [onlyRow] : el.clockGrid.children) {
     const { zoneId } = row.dataset;
     const strip = row.querySelector(".clock-friends");
+    const actions = strip.querySelector(".clock-friend-actions");
     const add = strip.querySelector(".clock-friend-add");
     for (const pill of strip.querySelectorAll(".clock-friend, .clock-friend-more")) pill.remove();
     const friends = state.clockFriends.filter(friend => friend.zoneId === zoneId);
@@ -3354,7 +3390,7 @@ function renderClockFriends(onlyRow) {
         add.focus();
       });
       pill.append(link, remove);
-      strip.insertBefore(pill, add);
+      strip.insertBefore(pill, actions);
     }
     if (extra > 0) {
       const more = document.createElement("button");
@@ -3368,7 +3404,7 @@ function renderClockFriends(onlyRow) {
         renderClockFriends(row);
         strip.querySelector(".clock-friend-more").focus();
       });
-      strip.insertBefore(more, add);
+      actions.insertBefore(more, add);
     }
   }
   refreshSeenFriends();
@@ -3861,10 +3897,10 @@ function initBuddyImporter() {
       if (signal.aborted || !modal.open) return;
       if (recording) recording.lastScan = performance.now();
       if (!result.ok) {
-        if (recording && result.code === "GEMINI_RATE_LIMITED_RPM" && result.retryAfterMs > 0) {
+        if (recording && result.code === "GEMINI_RATE_LIMITED_RPM") {
           const reason = recordingStopReason(recording);
           if (reason) return stopRecording(reason);
-          const wait = Math.max(RECORDING_COOLDOWN_MS, result.retryAfterMs);
+          const wait = Math.max(RECORDING_COOLDOWN_MS, result.retryAfterMs || 8000);
           recording.retryAt = recording.lastScan + wait;
           return report(`Rate limited. Hold this page, retrying in ${Math.ceil(wait / 1000)}s.`);
         }
@@ -4094,10 +4130,7 @@ initWorldClock();
 const buddyImporter = initBuddyImporter();
 renderReplyHistory();
 if (el.myLangSelect) el.myLangSelect.value = state.myLang;
-if (state.myLang !== "EN") {
-  state.lastDetectedLang = "EN";
-  el.replyLangSelect.value = "EN";
-}
+if (state.myLang !== "EN") el.replyLangSelect.value = "EN";
 updateAutoOptionLabel();
 initCropDragging();
 updateCropOverlay();
