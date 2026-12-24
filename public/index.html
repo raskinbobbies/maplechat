@@ -463,6 +463,10 @@
           <div id="clockMapView">
             <div id="mapPlacement" hidden>
               <strong role="status" id="mapPlacementText"></strong>
+              <select id="mapPlaceSelect" aria-label="Choose region for friend">
+                <option value="">Choose region…</option>
+              </select>
+              <button type="button" class="clock-action-btn" id="mapPlaceConfirm" disabled>Place</button>
               <button type="button" class="clock-action-btn" id="mapCancel">Cancel</button>
             </div>
             <div class="friends-atlas-frame">
@@ -470,6 +474,7 @@
                 <div id="clockFriendsMap" role="group" aria-label="Friends by region"></div>
               </div>
               <div class="map-legend">
+                <span id="mapRegionHint" role="status" hidden></span>
                 <span><i class="clock-friend-seen"></i>Seen in chat · ☀ Day · ☾ Night</span>
                 <strong id="mapCount"></strong>
               </div>
@@ -597,6 +602,20 @@
                    <path d="M549 182l7 4 12 12 3 10-5-2-6-8-6-4zm21 26 11 1 8 3 7-1 4 4-12 1-16-4zm8-14 9-5 7-8 5 7-3 6 1 5-6 6-9-2zm26-2 9-2-6 5 4 4-2 6-3-5-3 6-2-8zm14 1 5 2-1 4-5-2zm-16 21 9-1 4 2-10 2zm15 3 9-3-4 4-6 2zm7-18 8-1 5 4 6-1 12 5 8 9-5 1-7-5-7 1-6-3-5-5-6 1zM663 208l7 2-1 3-5-2zm10 9 7 4-2 2-5-3z"/>
                    <!-- Australia and New Zealand -->
                    <path d="M585 245l8-3 7-7 7 1 3-8 8-4 5 5 4-8 10 2-1 6-3 5 8 4 5-5 2-15 5 8 2 11 8 9 3 7 2 14-6 11-5 3-9-1-4 4-7-2-6-7-2-6-5 5-3-7-10-1-10 3-7 4-8-1 2-8-3-9zM648 287l9 1-4 7-4-2zM708 273l5 9 5 1-4 6-7 5-2-4 4-6zm-5 18 3 3-6 7-9 7-5-1 5-6 6-3z"/>
+                  </g>
+                  <g stroke="#c7b79e" stroke-width="0.7" fill="none" stroke-linecap="round" stroke-linejoin="round">
+                   <!-- Alaska, Canada, US, Mexico and Central America -->
+                   <path d="M78 40V56L87 60 94 68 99 70 102 77M111 90H169L173 87 175 89M190 99L195 101M205 96L210 91 217 91 219 85 222 86 224 91M124 124L134 123 145 127 151 127 155 132 159 130 163 136 166 137M171 157L175 152 179 153 179 145M182 162L185 158 190 156M187 169L191 167"/>
+                   <!-- Northern Andes, Amazon basin and Southern Cone -->
+                   <path d="M201 184L207 187 211 183 219 186 216 178 219 173 214 168M211 183L216 192 213 198 207 194 200 202M216 192L226 194 229 187 235 188 240 181 247 181M213 198L218 201 216 208 223 210 227 218 222 226 217 222 214 228M223 210L231 207 232 212 242 216 244 224 250 225 249 231 255 233 250 241 258 248M222 226L229 228 237 225 244 224M237 225L234 231 243 236 242 242 250 241M222 226L226 241 224 249 225 258 220 270 222 279 218 289 220 302 217 309M254 258L245 253 244 248 250 241"/>
+                   <!-- British Isles, Iberia, France, Alpine and Baltic states, Scandinavia -->
+                   <path d="M340 75L342 77 344 76M347 73L352 75 354 73M348 114L350 109 349 104 351 102M355 99L361 102 367 102M366 83L371 86 376 87 373 94 376 99M372 78L373 82 378 84 376 87M378 81L385 83 386 88 382 91 375 91M375 95L380 93 385 94 389 91 398 92 403 88 401 83 395 77M385 83L397 83 402 78 399 71M386 97L392 94 399 99 403 105M398 92L405 95 415 94 418 88 412 83 413 76 405 72 400 69M377 69L381 61 386 58 390 50 396 47 400 42 405 43 410 40M400 42L397 49 400 54 396 56M410 41L412 48 410 57 403 59"/>
+                   <!-- Turkey, Caucasus, Levant, Iran and Arabian Peninsula -->
+                   <path d="M405 104L409 101 415 101M412 114L418 110 426 111 436 108 441 110 447 106 442 101 439 101M439 96L445 100 451 98M430 115L438 116 441 110M428 122L432 120 430 127 428 128M432 120L441 117 446 121 453 123 456 130M447 106L450 112 448 118 453 123M460 111L470 109 478 114 476 121 480 129 476 137 478 141M445 158L451 154 462 154 466 148 463 142M466 148L475 145"/>
+                   <!-- Central Asia, China, Korea, Japan and mainland Southeast Asia -->
+                   <path d="M459 92L472 82 483 85 489 80 501 82 511 77 522 81 530 77 541 83 550 80 562 85 578 84 583 77 592 73 603 78 607 87 616 86 620 95 624 96M541 83L545 91 557 94 565 100 577 98 585 90 594 87 583 77M530 77L529 88 522 91 522 99 515 103 511 112 501 113 497 120 492 125 491 143M511 112L519 123 529 128 539 126 545 132 550 127 554 135 561 136 565 142 574 145M609 104L614 99 620 102M613 108L622 107M635 117L638 118M628 119L630 121M545 132L542 139 545 145 543 157M554 135L550 144 554 150 552 158 555 169M565 142L563 147 569 153 574 160 572 170M554 150L558 147 563 152 564 158 570 157 574 160M561 160L564 158M556 176L561 174"/>
+                   <!-- Philippines, Borneo, Indonesia, Australia and New Zealand -->
+                   <path d="M599 156L604 155M608 176L614 175M579 196L586 195 589 190 596 191M638 201V209M559 197L562 193M581 209L580 213M612 227V266M612 248H643V236M631 233V248M633 248V278M643 248V259L649 261 654 258 667 259M633 267L640 266 650 271 662 276M707 287L714 289M696 299L700 301"/>
                   </g>
                   <g id="twilight" filter="url(#softEdge)" fill="#425f8c"></g>
                   <rect width="720" height="342" clip-path="url(#dark)" fill="url(#sky)" opacity=".7"/>
