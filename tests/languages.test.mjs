@@ -671,17 +671,20 @@ test("Latest reply survives pinning, reload, and unpinning a different reply int
 // Exercise the clock code without booting the capture UI or a browser.
 function clockFixture(savedIds = [], clock24h = true) {
   const source = [
-    APP_JS.match(/const WORLD_CLOCK_ZONES = [\s\S]*?const MAX_CLOCK_ZONES = \d+;/)[0],
+    APP_JS.match(/const WORLD_CLOCK_ZONES = [\s\S]*?const MAX_CLOCK_FRIENDS = \d+;/)[0],
     APP_JS.match(/function loadClockIds\(\) [\s\S]*?\n\}/)[0],
-    APP_JS.match(/const CLOCK_TAGS = [\s\S]*?(?=function renderWorldClocks)/)[0],
-    "({ WORLD_CLOCK_ZONES, DEFAULT_CLOCK_IDS, loadClockIds, getZoneClockParts, clockDayDiff })",
+    APP_JS.match(/function cleanFriendName[\s\S]*?(?=function getPacificDateKey)/)[0],
+    APP_JS.match(/function normalizeDetectedLang[\s\S]*?\n\}/)[0],
+    APP_JS.match(/const CLOCK_TAGS = [\s\S]*?function clockDayDiff[\s\S]*?\n\}/)[0],
+    `({ WORLD_CLOCK_ZONES, DEFAULT_CLOCK_IDS, loadClockIds, getZoneClockParts, clockDayDiff,
+        MAX_CLOCK_FRIENDS, normalizeClockFriends, loadClockFriends, buildClassicRankProfileUrl, suggestClockZone })`,
   ].join("\n");
   let stored = typeof savedIds === "string" ? savedIds : JSON.stringify(savedIds);
   const clock = runInNewContext(source, {
-    STORAGE_KEYS: { clocks: "mc_translator_clocks_v1" },
+    STORAGE_KEYS: { clocks: "mc_translator_clocks_v1", clockFriends: "mc_translator_clock_friends_v1" },
     safeStorageGet: () => stored,
     safeStorageSet: (_, value) => { stored = value; },
-    state: { clock24h },
+    state: { clock24h, myLang: "EN" },
   });
   return { ...clock, storedIds: () => JSON.parse(stored) };
 }
@@ -726,6 +729,50 @@ test("World Clock restores the five defaults for empty, corrupt or invalid stora
   const defaults = ["us-west", "us-east", "eu-central", "sea-east", "kr-jp"];
   for (const saved of ["", [], "{broken", ["unknown", null, 42]]) {
     assert.deepEqual([...clockFixture(saved).loadClockIds()], defaults);
+  }
+});
+
+test("World Clock friends migrate, clean IGNs and move duplicates with the latest casing", () => {
+  const clock = clockFixture([
+    { name: "  Ma\u0000ple  ", zoneId: "de" },
+    { name: "Rogue", zoneId: "us-east" },
+    { name: "  rOGUE\u007f", zoneId: "sg" },
+    null, {}, { name: 123, zoneId: "br" }, { name: "  \n", zoneId: "mx" },
+    { name: "Missing", zoneId: "unknown" }, { name: "Maple", zoneId: ["de"] },
+  ]);
+  assert.deepEqual(Array.from(clock.loadClockFriends(), (friend) => ({ ...friend })), [
+    { name: "Maple", zoneId: "eu-central" },
+    { name: "rOGUE", zoneId: "sea-east" },
+  ]);
+  for (const invalid of ["not JSON", null, {}]) {
+    assert.equal(clockFixture(invalid).loadClockFriends().length, 0);
+  }
+});
+
+test("World Clock friends limit name length and allow moves even at capacity", () => {
+  const { MAX_CLOCK_FRIENDS, normalizeClockFriends } = clockFixture();
+  const items = Array.from({ length: MAX_CLOCK_FRIENDS + 1 }, (_, i) => ({ name: `IGN${i}`, zoneId: "br" }));
+  items.push({ name: "ign0", zoneId: "mx" });
+  const saved = normalizeClockFriends(items);
+  assert.equal(saved.length, MAX_CLOCK_FRIENDS);
+  assert.deepEqual({ ...saved[0] }, { name: "ign0", zoneId: "mx" });
+  assert.equal(normalizeClockFriends([{ name: "x".repeat(40), zoneId: "mx" }])[0].name.length, 32);
+});
+
+test("ClassicRank links encode one profile segment and restrict the world", () => {
+  const { buildClassicRankProfileUrl: url } = clockFixture();
+  assert.equal(url("Maple"), "https://classicrank.com/user/windia/Maple");
+  assert.equal(url("A /?#雪", "zenith"), "https://classicrank.com/user/zenith/A%20%2F%3F%23%E9%9B%AA");
+  assert.equal(url("IGN", "../other"), "https://classicrank.com/user/windia/IGN");
+});
+
+test("Chat suggests the first matching clock zone or the first visible clock", () => {
+  const { suggestClockZone } = clockFixture();
+  for (const [lang, zone] of Object.entries({
+    KO: "kr-jp", "ZH-Pinyin": "sea-east", VI: "sea-west", EN: "us-west", ES: "mx",
+    "pt-BR": "br", DE: "eu-central", unknown: "utc",
+  })) {
+    assert.equal(suggestClockZone(lang, "utc"), zone, lang);
   }
 });
 

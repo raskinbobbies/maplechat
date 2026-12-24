@@ -128,7 +128,7 @@
       <!-- Main MapleStory Chat Surface (mirrored into floating PiP overlay while main UI stays intact) -->
       <main class="stage">
         <!-- First-visit visual "Why" banner (dismissible, remembered in localStorage) -->
-        <section class="intro-banner hidden" id="introBanner" aria-label="About MC Chat Translator">
+        <section class="intro-banner hidden" id="introBanner" aria-label="About MapleChat">
           <div class="intro-copy">
             <h2>Read and reply in any language</h2>
             <p>
@@ -356,6 +356,9 @@
                 <span class="clock-chip-tag"></span>
               </div>
               <div class="clock-cities"></div>
+              <div class="clock-friends">
+                <button class="clock-friend-add" type="button">+</button>
+              </div>
             </div>
           </template>
           <div class="clock-grid" id="clockGrid"></div>
@@ -365,9 +368,37 @@
               <button id="clockResetBtn" class="footer-link" type="button">Reset defaults</button>
             </div>
             <div class="clock-picker-list" id="clockPickerList"></div>
+            <div class="field">
+              <label for="clockWorld" class="field-sub-label">ClassicRank world</label>
+              <select id="clockWorld">
+                <option value="windia">Windia</option>
+                <option value="zenith">Zenith</option>
+              </select>
+            </div>
           </div>
         </section>
         </div>
+
+        <dialog id="friendDialog" class="settings-modal" aria-labelledby="friendTitle">
+          <form id="friendForm" class="field">
+            <strong id="friendTitle">Add friend</strong>
+            <label for="friendName" class="field-sub-label">IGN</label>
+            <input id="friendName" type="text" required maxlength="32" autocomplete="off" spellcheck="false" autofocus />
+            <label for="friendZone" class="field-sub-label">Time zone</label>
+            <select id="friendZone"></select>
+            <span id="friendZoneNote" class="hint" role="status"></span>
+            <label for="friendWorld" class="field-sub-label">ClassicRank world</label>
+            <select id="friendWorld">
+              <option value="windia">Windia</option>
+              <option value="zenith">Zenith</option>
+            </select>
+            <span class="hint">Friends are saved in this browser. This world applies to all ClassicRank profile links.</span>
+            <div class="friend-actions">
+              <button id="friendCancel" class="btn btn-ghost" type="button">Cancel</button>
+              <button type="submit" class="btn btn-primary">Save friend</button>
+            </div>
+          </form>
+        </dialog>
 
         <!-- Settings Popup Modal (does not shift page content) -->
         <dialog class="settings-modal" id="settingsDrawer" aria-label="Settings">
