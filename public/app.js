@@ -76,18 +76,19 @@ const WORLD_CLOCK_ZONES = [
   { id: "us-central", label: "US Central", tz: "America/Chicago", fullName: "Central Time", cities: "Chicago · Dallas · Houston", langs: ["EN"], pin: [182, 110, 183, 76], mapTag: "CT" },
   { id: "mx", label: "Mexico", tz: "America/Mexico_City", fullName: "Central Standard Time", cities: "Mexico City · Monterrey", langs: ["ES"], pin: [162, 151, 145, 185] },
   { id: "us-east", label: "US East", tz: "America/New_York", fullName: "Eastern Time", cities: "NYC · Toronto · Miami", langs: ["EN"], pin: [211, 104, 230, 70], mapTag: "ET" },
+  { id: "us-any", label: "US (Any)", tz: "US_RANGE", fullName: "Pacific to Eastern Time", cities: "West to East · Coast unknown", langs: ["EN"], pin: [146, 118, 123, 143], mapTag: "PT–ET" },
   { id: "co-pe", label: "Colombia / Peru", tz: "America/Bogota", fullName: "Colombia Time", cities: "Bogota · Lima", langs: ["ES"], pin: [211, 184, 204, 218] },
-  { id: "br", label: "Brazil / Arg", tz: "America/Sao_Paulo", fullName: "Brasilia Time", cities: "Sao Paulo · Buenos Aires", langs: ["PT"], pin: [262, 242, 273, 208] },
+  { id: "br", label: "Brazil / Arg", regionName: "Brazil / Argentina", tz: "America/Sao_Paulo", fullName: "Brasilia Time", cities: "Sao Paulo · Buenos Aires", langs: ["PT"], pin: [262, 242, 273, 208] },
   { id: "utc", label: "UTC (Server)", tz: "UTC", fullName: "Coordinated Universal Time", cities: "Server Time", langs: [] },
   { id: "uk", label: "UK", tz: "Europe/London", fullName: "United Kingdom Time", cities: "London · Dublin", langs: ["EN"], pin: [350, 77, 303, 87] },
   { id: "eu-central", label: "Central EU", tz: "Europe/Berlin", fullName: "Central European Time", cities: "Paris · Berlin · Madrid", langs: ["DE", "FR", "ES", "IT", "NL", "PL"], pin: [385, 83, 365, 46] },
   { id: "eu-east", label: "Eastern EU", tz: "Europe/Helsinki", fullName: "Eastern European Time", cities: "Helsinki · Athens · Bucharest", langs: ["EN"], pin: [407, 55, 430, 20] },
   { id: "il", label: "Israel", tz: "Asia/Jerusalem", fullName: "Israel Time", cities: "Tel Aviv · Jerusalem", langs: ["HE"], pin: [425, 126, 396, 160] },
-  { id: "msk-tr", label: "Istanbul / MSK", tz: "Europe/Istanbul", fullName: "Turkey Time", cities: "Istanbul · Moscow · Riyadh", langs: ["TR", "RU", "AR"], pin: [425, 88, 467, 59] },
+  { id: "msk-tr", label: "Istanbul / MSK", regionName: "Turkey / Russia / Saudi Arabia", tz: "Europe/Istanbul", fullName: "Turkey Time", cities: "Istanbul · Moscow · Riyadh", langs: ["TR", "RU", "AR"], pin: [425, 88, 467, 59] },
   { id: "ir", label: "Iran", tz: "Asia/Tehran", fullName: "Iran Standard Time", cities: "Tehran", langs: ["FA"], pin: [462, 115, 530, 108] },
-  { id: "sea-west", label: "SEA West", tz: "Asia/Bangkok", fullName: "Indochina Time", cities: "Bangkok · Hanoi · Jakarta", langs: ["TH", "VI", "ID"], pin: [555, 155, 514, 186] },
+  { id: "sea-west", label: "SEA West", regionName: "Thailand / Vietnam / Indonesia", tz: "Asia/Bangkok", fullName: "Indochina Time", cities: "Bangkok · Hanoi · Jakarta", langs: ["TH", "VI", "ID"], pin: [555, 155, 514, 186] },
   { id: "sea-east", label: "SEA / China", tz: "Asia/Singapore", fullName: "Singapore Standard Time", cities: "SG · Shanghai · Taipei", langs: ["EN", "ZH", "ZH-TW", "MS", "TL"], pin: [589, 189, 645, 209] },
-  { id: "kr-jp", label: "Korea / JP", tz: "Asia/Seoul", fullName: "Korea Standard Time", cities: "Seoul · Tokyo", langs: ["KO", "JA"], pin: [619, 113, 638, 79] },
+  { id: "kr-jp", label: "Korea / JP", regionName: "Korea / Japan", tz: "Asia/Seoul", fullName: "Korea Standard Time", cities: "Seoul · Tokyo", langs: ["KO", "JA"], pin: [619, 113, 638, 79] },
   { id: "au", label: "Australia", tz: "Australia/Sydney", fullName: "Australian Eastern Time", cities: "Sydney · Melbourne", langs: ["EN"], pin: [661, 272, 610, 250] },
   { id: "nz", label: "New Zealand", tz: "Pacific/Auckland", fullName: "New Zealand Time", cities: "Auckland · Wellington", langs: ["EN"], pin: [708, 289, 678, 322] },
 ];
@@ -263,6 +264,8 @@ const el = {
   clockFriendsMap: document.getElementById("clockFriendsMap"),
   mapPlacement: document.getElementById("mapPlacement"),
   mapPlacementText: document.getElementById("mapPlacementText"),
+  mapPlaceSelect: document.getElementById("mapPlaceSelect"),
+  mapRegionHint: document.getElementById("mapRegionHint"),
   mapCancel: document.getElementById("mapCancel"),
   mapCount: document.getElementById("mapCount"),
   mapRegionRoster: document.getElementById("mapRegionRoster"),
@@ -454,8 +457,8 @@ function suggestZoneFromBuddyGroup(group) {
   const hints = {
     "sea-east": "sg singapore my malaysia kl ph manila cn china shanghai tw taiwan taipei hk sgt utc+8 sea-east",
     "sea-west": "th vn id wib sea-west", "kr-jp": "kr korea kst jp japan jst",
-    "us-west": "usw uswest west pt pst pdt la sf cali", "us-mountain": "mt mst mdt mountain",
-    "us-central": "ct cst cdt central", "us-east": "use useast east et est edt ny nyc",
+    "us-west": "usw uswest west pt pst pdt la sf cali california pacific", "us-mountain": "mt mst mdt mountain",
+    "us-central": "ct cst cdt central", "us-east": "use useast east et est edt ny nyc eastern",
     "us-hawaii": "hi hawaii hst", "us-alaska": "ak alaska akt akst akdt",
     "eu-central": "eu cet cest de fr es nl pl it", uk: "uk gmt bst london",
     au: "au aus syd aest aedt", nz: "nz auckland nzst nzdt",
@@ -467,13 +470,14 @@ function suggestZoneFromBuddyGroup(group) {
   const exactOnly = ["my", "pt", "use", "hi", "it", "id", "de", "la", "es", "et"];
   const label = group.trim().toLowerCase();
   const tokens = label.match(/(?:sea-west|sea-east|eu-east|co-pe)\b|utc[+-]\d+|[\p{L}\d]+/gu) ?? [];
+  const genericUS = tokens.some(token => ["us", "usa", "america", "na"].includes(token));
   for (const token of tokens) {
-    if (token !== label && exactOnly.includes(token)) continue;
+    if (token !== label && exactOnly.includes(token) && !(genericUS && ["la", "pt", "et"].includes(token))) continue;
     for (const [id, aliases] of Object.entries(hints)) {
       if (aliases.split(" ").includes(token)) return id;
     }
   }
-  return "";
+  return genericUS ? "us-any" : "";
 }
 
 function getPacificDateKey() {
@@ -3105,6 +3109,16 @@ function clockTag(tz, offset, shortName) {
 }
 
 function getZoneClockParts(now, tz) {
+  if (tz === "US_RANGE") {
+    const west = getZoneClockParts(now, "America/Los_Angeles");
+    const east = getZoneClockParts(now, "America/New_York");
+    const central = getZoneClockParts(now, "America/Chicago");
+    // Keep both meridiems at noon and midnight. Each coast observes DST independently.
+    const [start, period] = west.time.replace(":00", "").split(" ");
+    const end = east.time.replace(":00", "");
+    const time = period && !end.endsWith(period) ? `${start} ${period}–${end}` : `${start}–${end}`;
+    return { ...central, time, tag: "PT–ET", fullName: "Pacific to Eastern Time", offsets: [west.offset, east.offset] };
+  }
   const formatter = new Intl.DateTimeFormat("en-US", {
     timeZone: tz, timeZoneName: tz ? "long" : "short", weekday: "short", year: "numeric", month: "numeric",
     day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
@@ -3609,8 +3623,10 @@ function renderWorldClocks({ refreshFriends = false } = {}) {
   const clocks = WORLD_CLOCK_ZONES.filter((z) => customizing || map || ids.includes(z.id))
     .map((z) => ({ ...z, ...getZoneClockParts(now, z.tz) }));
   for (const clock of clocks) {
-    const hours = (clock.offset - local.offset) / 60;
-    clock.relative = hours ? `${hours > 0 ? "+" : ""}${hours}h` : "Same";
+    clock.relative = (clock.offsets ?? [clock.offset]).map(offset => {
+      const hours = (offset - local.offset) / 60;
+      return hours ? `${hours > 0 ? "+" : ""}${hours}h` : "Same";
+    }).join(" to ");
   }
   if (customizing) renderClockPicker(clocks, now);
   if (el.mapExportModal?.open) refreshMapExport(now);
@@ -3652,7 +3668,7 @@ function renderWorldClocks({ refreshFriends = false } = {}) {
     handle.hidden = Boolean(state.clockFriendQuery);
     handle.setAttribute("aria-label",
       `Reorder ${clock.label}, position ${index + 1} of ${selected.length}. Use arrow keys to move.`);
-    chip.classList.toggle("same", clock.offset === local.offset);
+    chip.classList.toggle("same", !clock.offsets && clock.offset === local.offset);
     chip.classList.toggle("night", !clock.isDay);
     chip.title = `${clock.label} · ${clock.fullName} (${clock.tag}) · ${clock.cities} · ${clock.isDay ? "Daytime" : "Nighttime"}`;
     chip.querySelector(".clock-chip-label").textContent = clock.label;
@@ -3669,20 +3685,54 @@ function renderWorldClocks({ refreshFriends = false } = {}) {
   } else updateFriendHover();
 }
 
-// [city code, x, y, optional spread-out x, y] at the bottom of each pill.
-// Use the roomier layout when every visible zone has spread-out coordinates.
+// [label, x, y, optional roomy x, y] at the bottom center of each pill.
 const MAP_LABELS = {
-  "us-hawaii": ["HI", 55, 188], "us-alaska": ["AK", 55, 30],
-  "us-west": ["LA", 67, 106, 84, 108], "us-mountain": ["DEN", 160, 33],
-  "us-central": ["CHI", 169, 108], mx: ["MX", 161, 181],
-  "us-east": ["NYC", 271, 92, 241, 94], "co-pe": ["CO", 210, 253],
-  br: ["BR", 313, 232, 241, 227], utc: ["UTC", 87, 317, 87, 317],
-  uk: ["UK", 309, 23], "eu-central": ["EU", 373, 97, 406, 78],
-  "eu-east": ["EET", 414, 25], il: ["IL", 375, 168],
-  "msk-tr": ["TR", 475, 97], ir: ["IR", 478, 168],
-  "sea-west": ["BKK", 493, 240], "sea-east": ["SG", 604, 181, 535, 202],
-  "kr-jp": ["KR", 628, 99, 625, 91], au: ["SYD", 556, 317, 625, 313], nz: ["NZ", 662, 265],
+  "us-hawaii": ["Hawaii", 47, 181], "us-alaska": ["Alaska", 60, 57],
+  "us-west": ["US West", 78, 131, 91, 108], "us-mountain": ["US Mtn", 133, 83],
+  "us-central": ["US Ctrl", 197, 83], mx: ["Mexico", 151, 187],
+  "us-east": ["US East", 243, 131, 238, 97], "us-any": ["US (Any)", 160, 134],
+  "co-pe": ["CO/PE", 220, 216], br: ["Brazil", 277, 264, 266, 234],
+  utc: ["UTC", 87, 317, 87, 317],
+  uk: ["UK", 316, 91], "eu-central": ["EU", 380, 78, 386, 94],
+  "eu-east": ["E. EU", 444, 55], il: ["Israel", 402, 137],
+  "msk-tr": ["TR/RU", 464, 103], ir: ["Iran", 469, 151],
+  "sea-west": ["TH/VN", 536, 173], "sea-east": ["SG/CN", 602, 185, 575, 201],
+  "kr-jp": ["KR/JP", 641, 108, 627, 96], au: ["AU", 620, 271], nz: ["NZ", 685, 284],
 };
+const MAP_HEADLINERS = 5;
+const MAP_AVATAR_STEP = 0.68;
+const MAP_AVATAR_MIN = 14;
+const MAP_AVATAR_MAX = 42;
+const MAP_PILL_HEIGHT = 26;
+const MAP_PILL_WIDTH = 56;
+const MAP_RANGE_WIDTH = 94;
+
+// Lay out the live buttons and PNG in atlas units. Only reduce party size
+// where the frame or a neighboring region would cut into the group.
+function mapLayout(regions, dense) {
+  const items = regions.map(({ zone, friends }) => {
+    const [label, dx, dy, sx, sy] = MAP_LABELS[zone.id];
+    const x = dense ? dx : sx, y = dense ? dy : sy;
+    const count = Math.min(friends.length, MAP_HEADLINERS);
+    const width = dense ? (zone.id === "us-any" ? MAP_RANGE_WIDTH : MAP_PILL_WIDTH) : 112;
+    const span = count ? 1 + (count - 1) * MAP_AVATAR_STEP : 0;
+    return { zone, friends, label, x, y, width, span, size: count ? MAP_AVATAR_MAX : 0 };
+  });
+  const half = item => Math.max(item.width, item.span * item.size) / 2;
+  const top = item => item.y - MAP_PILL_HEIGHT - item.size;
+  // Shrink colliding groups together so the result is independent of zone order.
+  for (;;) {
+    const crowded = items.filter(item => item.size > MAP_AVATAR_MIN && (
+      top(item) < 9 || item.x - half(item) < 4 || item.x + half(item) > 716 ||
+      items.some(other => other !== item && other.y + 8 > top(item) && item.y + 8 > top(other)
+        && Math.abs(item.x - other.x) < half(item) + half(other) + 5
+        && (item.y > other.y || item.span * item.size > item.width))
+    ));
+    if (!crowded.length) break;
+    for (const item of crowded) item.size -= 2;
+  }
+  return items;
+}
 const MAP_ROSTER_LIMIT = 18;
 const mapRegions = new Map();
 
@@ -3694,6 +3744,7 @@ function setClockView(view) {
   if (view !== state.clockView) {
     hideFriendHover();
     state.placingFriend = null;
+    hoveredRegion = focusedRegion = null;
     selectMapRegion(null);
     el.mapRegionFriends.replaceChildren();
     for (const region of mapRegions.values()) {
@@ -3757,7 +3808,7 @@ function refreshMapHeadliners() {
   for (const region of mapRegions.values()) {
     const { friends, party, button } = region;
     // Chat can discover many unrelated senders. Keep unchanged canvases mounted.
-    const first = seenFirst(friends).slice(0, 3);
+    const first = seenFirst(friends).slice(0, MAP_HEADLINERS);
     const key = JSON.stringify([state.classicRankWorld, state.classicRankSprites, friends.length,
       first.map(friend => [friend.name, isSeenFriend(friend)])]);
     if (region.partyKey === key) continue;
@@ -3773,10 +3824,10 @@ function refreshMapHeadliners() {
       }
       party.append(avatar);
     }
-    if (friends.length > 3) {
+    if (friends.length > MAP_HEADLINERS) {
       const more = document.createElement("span");
       more.className = "map-extra";
-      more.textContent = `+${friends.length - 3}`;
+      more.textContent = `+${friends.length - MAP_HEADLINERS}`;
       party.append(more);
     }
   }
@@ -3785,33 +3836,37 @@ function refreshMapHeadliners() {
 function renderMapTargets() {
   const placing = state.placingFriend;
   el.mapPlacement.hidden = !placing;
-  el.mapPlacementText.textContent = placing ? `Click any region on the map to place ${placing}` : "";
+  el.mapPlacementText.textContent = placing ? `Click a region on the map to place ${placing} — or pick:` : "";
+  el.mapPlaceSelect.value = "";
   el.clockFriendsMap.classList.toggle("placing", !!placing);
-  let count = 0, total = 0;
-  const matches = [];
-  const dense = !!placing || [...mapRegions.values()].some(({ zone, friends }) =>
-    MAP_LABELS[zone.id].length === 3 && (friends.length || state.clockIds.includes(zone.id)));
+  let total = 0;
+  const matches = [], visible = [];
   for (const [id, { zone, button, leader, friends }] of mapRegions) {
     const show = placing || friends.length || state.clockIds.includes(id);
     button.hidden = !show;
     leader.classList.toggle("hidden", !show);
     button.classList.remove("over");
     if (!show) continue;
-    count++;
     total += friends.length;
-    if (zone.pin) {
-      const [x, y] = zone.pin;
-      const [, dx, dy, sx, sy] = MAP_LABELS[id];
-      const left = dense ? dx : sx, top = dense ? dy : sy;
-      leader.setAttribute("d", `M${left} ${top - 5}L${x} ${y}m-3 0a3 3 0 1 0 6 0a3 3 0 1 0 -6 0`);
-    }
+    visible.push({ zone, friends });
     const query = !placing && state.clockFriendQuery;
     const match = query && friends.some(friend => friend.name.toLowerCase().includes(query));
     if (match) matches.push(id);
     button.classList.toggle("found", !!match);
     button.classList.toggle("dim", !!query && !match);
   }
+  const dense = visible.some(({ zone }) => MAP_LABELS[zone.id].length === 3);
   el.clockFriendsMap.classList.toggle("dense", dense);
+  for (const { zone, x, y, width, size } of mapLayout(visible, dense)) {
+    const { button, leader } = mapRegions.get(zone.id);
+    button.dataset.size = size;
+    button.dataset.width = width;
+    if (zone.pin) {
+      const [px, py] = zone.pin;
+      leader.setAttribute("d", `M${x} ${y - 10}L${px} ${py}m-3 0a3 3 0 1 0 6 0a3 3 0 1 0 -6 0`);
+    }
+  }
+  updateMapHint();
   if (state.clockFriendQuery && !placing) {
     if (matches.length === 1) {
       selectMapRegion(matches[0]);
@@ -3822,7 +3877,7 @@ function renderMapTargets() {
       }
     } else if (!matches.includes(state.mapRegion)) selectMapRegion(null);
   }
-  el.mapCount.textContent = `${mapFriendCount(total)} · ${count} region${count === 1 ? "" : "s"}`;
+  el.mapCount.textContent = `${mapFriendCount(total)} · ${visible.length} region${visible.length === 1 ? "" : "s"}`;
   if (state.mapRegion && mapRegions.get(state.mapRegion).button.hidden) selectMapRegion(null);
   renderMapRoster();
 }
@@ -3863,6 +3918,16 @@ function renderMapRoster() {
   el.mapRegionMore.setAttribute("aria-expanded", state.mapExpanded);
 }
 
+let hoveredRegion, focusedRegion;
+
+function updateMapHint() {
+  if (hoveredRegion?.button.hidden) hoveredRegion = null;
+  if (focusedRegion?.button.hidden) focusedRegion = null;
+  const hint = (hoveredRegion || focusedRegion)?.hint || "";
+  el.mapRegionHint.hidden = !hint;
+  el.mapRegionHint.textContent = hint;
+}
+
 function updateMapTimes(clocks, now) {
   renderTwilight(now, "fm-");
   for (const clock of clocks) {
@@ -3870,10 +3935,12 @@ function updateMapTimes(clocks, now) {
     region.time.textContent = clock.time;
     region.button.classList.toggle("night", !clock.isDay);
     region.reading = `${clock.time} · ${clock.tag} · ${clock.relative}`;
+    region.hint = `${clock.regionName ?? clock.label} · ${clock.cities} · ${clock.time} (${clock.mapTag ?? clock.tag})`;
     region.button.title = `${clock.label} · ${clock.cities} · ${region.reading} · ${mapFriendCount(region.friends.length)}`;
     region.button.setAttribute("aria-label", region.button.title);
     if (state.mapRegion === clock.id) el.mapRegionTime.textContent = region.reading;
   }
+  updateMapHint();
 }
 
 function cancelMapPlacement(restoreFocus = true) {
@@ -3896,7 +3963,7 @@ function placeMapFriend(id) {
   saveClockFriends(state.clockFriends.map(friend => friend === active ? { ...friend, zoneId: id } : friend), [id]);
   const { button, party } = mapRegions.get(id);
   const arrival = [...party.children].find(child => child.dataset.name === active.name);
-  (arrival || party.children[3])?.classList.add("placed");
+  (arrival || party.children[MAP_HEADLINERS])?.classList.add("placed");
   button.focus({ preventScroll: true });
   button.scrollIntoView({ block: "nearest", inline: "nearest" });
 }
@@ -3915,7 +3982,7 @@ function enableFriendPlacement(pill, link, friend) {
   place.addEventListener("click", () => {
     start();
     renderMapTargets();
-    el.mapCancel.focus({ preventScroll: true });
+    el.mapPlaceSelect.focus({ preventScroll: true });
     el.mapPlacement.scrollIntoView({ block: "nearest" });
   });
   pill.append(place);
@@ -3930,6 +3997,14 @@ function enableFriendPlacement(pill, link, friend) {
     });
   });
   pill.addEventListener("dragend", () => cancelMapPlacement(false));
+}
+
+// Preserve the larger Customize hit targets wherever neighboring pins allow.
+function mapPinSize(zone) {
+  const [x, y] = zone.pin;
+  const spacing = WORLD_CLOCK_ZONES.filter(other => other.pin && other !== zone)
+    .map(({ pin }) => Math.max(Math.abs(x - pin[0]), Math.abs(y - pin[1])));
+  return Math.min(33, ...spacing);
 }
 
 function initMapRegion(zone, atlas, sheet) {
@@ -3953,9 +4028,9 @@ function initMapRegion(zone, atlas, sheet) {
   leader.setAttribute("class", "map-leader");
   if (zone.pin) {
     const [x, y, tx, ty] = zone.pin;
-    // Both maps share the same atlas coordinates. Keep styles off the DOM nodes.
+    const target = mapPinSize(zone) / 7.2;
     sheet.insertRule(`.map-pin[data-zone-id="${id}"] {
-      left: ${x / 7.2}%; top: ${y / 3.42}%;
+      left: ${x / 7.2}%; top: ${y / 3.42}%; width: ${target}cqw; height: ${target}cqw;
       --dx: ${(tx - x) / 7.2}cqw; --dy: ${(ty - y) / 7.2}cqw;
     }`);
   }
@@ -3986,7 +4061,12 @@ function initMapRegion(zone, atlas, sheet) {
     placeMapFriend(id);
   });
   el.clockFriendsMap.append(button);
-  mapRegions.set(id, { zone, button, party, time, leader, friends: [] });
+  const region = { zone, button, party, time, leader, friends: [] };
+  mapRegions.set(id, region);
+  button.addEventListener("pointerenter", () => { hoveredRegion = region; updateMapHint(); });
+  button.addEventListener("pointerleave", () => { hoveredRegion = null; updateMapHint(); });
+  button.addEventListener("focus", () => { focusedRegion = region; updateMapHint(); });
+  button.addEventListener("blur", () => { focusedRegion = null; updateMapHint(); });
 }
 
 function initFriendsMap() {
@@ -3999,7 +4079,24 @@ function initFriendsMap() {
   }
   el.clockFriendsMap.append(atlas);
   const sheet = new CSSStyleSheet();
-  for (const zone of WORLD_CLOCK_ZONES) initMapRegion(zone, atlas, sheet);
+  for (const zone of WORLD_CLOCK_ZONES) {
+    initMapRegion(zone, atlas, sheet);
+    const option = document.createElement("option");
+    option.value = zone.id;
+    option.textContent = zone.label;
+    el.mapPlaceSelect.append(option);
+  }
+  el.mapPlaceSelect.addEventListener("change", () => {
+    const id = el.mapPlaceSelect.value;
+    if (state.placingFriend && mapRegions.has(id)) placeMapFriend(id);
+  });
+  sheet.insertRule(`.map-region { --overlap: ${MAP_AVATAR_STEP - 1}; --pill-height: ${MAP_PILL_HEIGHT / 7.2}cqw; }`);
+  for (const width of [MAP_PILL_WIDTH, MAP_RANGE_WIDTH]) {
+    sheet.insertRule(`.map-region[data-width="${width}"] { --pill-width: ${width / 7.2}cqw; }`);
+  }
+  for (let size = MAP_AVATAR_MIN; size <= MAP_AVATAR_MAX; size += 2) {
+    sheet.insertRule(`.map-region[data-size="${size}"] { --avatar: ${size / 7.2}cqw; }`);
+  }
   document.adoptedStyleSheets.push(sheet);
   setClockView(state.clockView);
   for (const button of el.clockViews) {
@@ -4074,8 +4171,8 @@ function renderMapExportCanvas(canvas, atlas, { title, times, friends, showEmpty
   canvas.height = 840;
   const ctx = canvas.getContext("2d");
   const regions = WORLD_CLOCK_ZONES.map(zone => ({
-    zone, party: seenFirst(friends.filter(friend => friend.zoneId === zone.id)),
-  })).filter(({ zone, party }) => party.length || (showEmpty && state.clockIds.includes(zone.id)));
+    zone, friends: seenFirst(friends.filter(friend => friend.zoneId === zone.id)),
+  })).filter(({ zone, friends }) => friends.length || (showEmpty && state.clockIds.includes(zone.id)));
   const dense = regions.some(({ zone }) => MAP_LABELS[zone.id].length === 3);
   const ink = "#47352c", orange = "#c94d1b", day = "#ffedb5", night = "#354573";
   function box(x, y, width, height, radius, color) {
@@ -4107,12 +4204,12 @@ function renderMapExportCanvas(canvas, atlas, { title, times, friends, showEmpty
   ctx.clip();
   ctx.drawImage(atlas, 0, 0, 1360, 646);
   ctx.imageSmoothingQuality = "high";
-  // Use the same spread-out labels as the living map, with leaders to the exact pins.
-  for (const region of regions) {
+  const scale = 1360 / 720;
+  const layout = mapLayout(regions, dense);
+  for (const region of layout) {
     const { zone } = region;
-    const [, dx, dy, sx, sy] = MAP_LABELS[zone.id];
-    region.x = Math.round((dense ? dx : sx) * 1360 / 720);
-    region.y = Math.max(88, Math.round((dense ? dy : sy) * 646 / 342));
+    region.x = Math.round(region.x * scale);
+    region.y = Math.round(region.y * scale);
     if (!zone.pin) continue; // UTC has a fixed bottom-left label.
     const x = zone.pin[0] * 1360 / 720, y = zone.pin[1] * 646 / 342;
     ctx.beginPath();
@@ -4124,39 +4221,48 @@ function renderMapExportCanvas(canvas, atlas, { title, times, friends, showEmpty
     box(x - 6, y - 6, 12, 12, 6, "#fff");
     box(x - 4, y - 4, 8, 8, 4, orange);
   }
-  for (const { zone, party, x, y } of regions) {
+  for (const { zone, friends: party, x, y, size, label: tag, width } of layout) {
     const { time, isDay } = getZoneClockParts(now, zone.tz);
-    const tag = MAP_LABELS[zone.id][0];
-    const width = times ? 156 : 72;
-    box(x - width / 2 - 2, y - 36, width + 4, 38, 19, "#fff");
-    box(x - width / 2, y - 34, width, 34, 17, isDay ? day : night);
-    label(times ? `${tag}  ${time}` : tag, x, y - 17, 20, isDay ? ink : "#fff", "center", width - 14);
+    const stacked = dense && times;
+    const w = Math.round((times ? width : MAP_PILL_WIDTH) * scale);
+    const h = stacked ? Math.round(MAP_PILL_HEIGHT * scale) : 34;
+    const color = isDay ? ink : "#fff";
+    box(x - w / 2 - 2, y - h - 2, w + 4, h + 4, 17, "#fff");
+    box(x - w / 2, y - h, w, h, 15, isDay ? day : night);
+    if (stacked) {
+      label(tag, x, y - 35, 19, color, "center", w - 10);
+      label(time, x, y - 14, 18, color, "center", w - 10);
+    } else {
+      label(times ? `${tag}  ${time}` : tag, x, y - 17, 20, color, "center", w - 12);
+    }
 
-    const first = party.slice(0, 4);
+    const first = party.slice(0, MAP_HEADLINERS);
     const extra = party.length - first.length;
-    const step = dense ? (extra ? 32 : 43) : 58;
-    const left = x - (first.length * step + (extra ? 50 : 0)) / 2;
-    const bottom = y - 38;
+    const diameter = size * scale;
+    const step = diameter * MAP_AVATAR_STEP;
+    const bottom = y - h - 3;
     for (const [i, friend] of first.entries()) {
-      const cx = Math.round(left + (i + 0.5) * step);
+      const cx = Math.round(x + (i - (first.length - 1) / 2) * step);
       const image = allowSprites && state.classicRankSprites && getFriendSprite(friend.name, state.classicRankWorld).image;
       if (image && !image.complete) onSprite(image);
       if (image?.complete && image.naturalWidth && image.naturalHeight) {
-        const scale = Math.min((dense ? step : step + 9) / image.naturalWidth, (dense ? 44 : 72) / image.naturalHeight);
-        ctx.imageSmoothingEnabled = scale < 1;
-        const w = Math.round(image.naturalWidth * scale), h = Math.round(image.naturalHeight * scale);
-        box(cx - 15, bottom - 5, 30, 6, 3, "#50332040");
+        const ratio = diameter / Math.max(image.naturalWidth, image.naturalHeight);
+        ctx.imageSmoothingEnabled = ratio < 1;
+        const w = Math.round(image.naturalWidth * ratio), h = Math.round(image.naturalHeight * ratio);
+        box(cx - w / 4, bottom - 4, w / 2, 5, 3, "#50332040");
         ctx.drawImage(image, Math.round(cx - w / 2), bottom - h, w, h);
       } else {
-        const r = Math.floor(step / 2) - 1;
+        const r = Math.floor(diameter * 0.43);
         box(cx - r, bottom - 2 * r, r * 2, r * 2, r, "#fff");
         label(Array.from(friend.name)[0].toUpperCase(), cx, bottom - r, r, orange);
       }
     }
     if (extra) {
-      const start = left + first.length * step;
-      box(start + 2, bottom - 31, 48, 30, 15, orange);
-      label(`+${extra}`, start + 26, bottom - 16, 19, "#fff", "center", 42);
+      const badge = Math.min(46, diameter * 1.35);
+      const right = x + (first.length - 1) * step / 2 + diameter / 2;
+      const top = bottom - diameter - 12;
+      box(right - badge, top, badge, badge * 0.55, 14, orange);
+      label(`+${extra}`, right - badge / 2, top + badge * 0.28, 17, "#fff", "center", badge - 5);
     }
   }
 }
