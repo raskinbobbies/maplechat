@@ -802,12 +802,10 @@ async function startCapture(evt) {
   state.staticImage = null;
   state.tempCrop = null;
   if (hadPriorSource) {
-    state.messages = [];
-    state.seenIndex.clear();
     state.dismissedKeys.clear();
     state.lastDetectedLang = state.myLang !== "EN" ? "EN" : "ZH-Pinyin";
     updateAutoOptionLabel();
-    renderChat();
+    resetChatMessages();
   }
   state.stream = stream;
   state.streamOwnerWin = callerWin;
@@ -1455,11 +1453,11 @@ function ingestMessages(incoming, { allowUpdate = false } = {}) {
   const now = Date.now();
 
   for (const m of incoming) {
-    const sender = !m.isNotice && cleanFriendName(m.sender);
-    if (sender) state.seenSenders.add(sender.toLowerCase());
     const key = messageKey(m);
     if (!allowUpdate && state.dismissedKeys.has(key)) continue;
     state.dismissedKeys.delete(key);
+    const sender = !m.isNotice && cleanFriendName(m.sender);
+    if (sender) state.seenSenders.add(sender.toLowerCase());
 
     const existingIdx = state.seenIndex.get(key);
     if (existingIdx !== undefined) {
@@ -1589,17 +1587,18 @@ function renderChatInto(shellRefs, visible) {
 
     const ts = m.timestamp ? `[${m.timestamp}] ` : "";
 
-    if (!shellRefs.isPip && !m.isNotice && m.sender) {
+    const friendName = !shellRefs.isPip && !m.isNotice && cleanFriendName(m.sender);
+    if (friendName) {
       const add = doc.createElement("button");
       add.type = "button";
       add.className = "ms-add-friend desktop-only";
       add.textContent = "+ Friend";
-      add.title = `Add ${m.sender} to World Clock`;
+      add.title = `Add ${friendName} to World Clock`;
       add.setAttribute("aria-label", add.title);
       add.addEventListener("click", (event) => {
         event.stopPropagation();
         const fallback = el.clockGrid.firstElementChild.dataset.zoneId;
-        openFriendDialog(suggestClockZone(m.lang, fallback), m.sender);
+        openFriendDialog(suggestClockZone(m.lang, fallback), friendName);
       });
       row.appendChild(add);
     }
@@ -2069,6 +2068,14 @@ function handleDisconnect() {
   setStatus("Stopped sharing");
 }
 
+function resetChatMessages() {
+  state.messages = [];
+  state.seenIndex.clear();
+  state.seenSenders.clear();
+  refreshSeenFriends();
+  renderChat();
+}
+
 function handleClearChat() {
   for (const key of state.seenIndex.keys()) {
     state.dismissedKeys.add(key);
@@ -2081,9 +2088,7 @@ function handleClearChat() {
       if (++removed >= excess) break;
     }
   }
-  state.messages = [];
-  state.seenIndex.clear();
-  renderChat();
+  resetChatMessages();
 }
 
 el.captureBtn.addEventListener("click", startCapture);
@@ -2225,10 +2230,8 @@ el.testImageInput.addEventListener("change", () => {
     URL.revokeObjectURL(objUrl);
     stopCapture();
     state.tempCrop = null;
-    state.messages = [];
-    state.seenIndex.clear();
     state.dismissedKeys.clear();
-    renderChat();
+    resetChatMessages();
     state.staticImage = img;
     state.lastDiffSnap = null;
     updateControlsUI();
@@ -2711,8 +2714,7 @@ function updateFriendDialog() {
     : existing ? "Saving updates this friend's time zone." : "";
 }
 
-function openFriendDialog(zoneId, sender = "") {
-  const name = cleanFriendName(sender);
+function openFriendDialog(zoneId, name = "") {
   el.friendName.value = name;
   el.friendZone.value = findClockFriend(name)?.zoneId ?? zoneId;
   el.friendWorld.value = state.classicRankWorld;
@@ -2886,6 +2888,9 @@ function initWorldClock() {
   el.friendZone.addEventListener("change", updateFriendDialog);
   el.friendForm.addEventListener("submit", submitFriend);
   el.friendCancel.addEventListener("click", () => el.friendDialog.close());
+  el.friendDialog.addEventListener("click", (evt) => {
+    if (evt.target === el.friendDialog) el.friendDialog.close();
+  });
   for (const btn of el.clockFormats) {
     btn.addEventListener("click", () => {
       state.clock24h = btn.dataset.clockFormat === "24";
