@@ -46,6 +46,7 @@ const STORAGE_KEYS = {
   clock24h: "mc_translator_clock_24h_v1",
   clockFriends: "mc_translator_clock_friends_v1",
   classicRankWorld: "mc_translator_classicrank_world_v1",
+  classicRankSprites: "mc_translator_classicrank_sprites_v1",
   replyHistory: "mc_translator_reply_history_v1",
 };
 
@@ -135,6 +136,9 @@ const state = {
   clockIds: loadClockIds(),
   clockFriends: loadClockFriends(),
   classicRankWorld: normalizeClassicRankWorld(safeStorageGet(STORAGE_KEYS.classicRankWorld)),
+  classicRankSprites: safeStorageGet(STORAGE_KEYS.classicRankSprites, "1") !== "0",
+  spriteCache: new Map(),
+  friendHover: null,
   seenSenders: new Set(),
   clock24h: safeStorageGet(STORAGE_KEYS.clock24h, "0") === "1",
   clockTimerId: null,
@@ -218,6 +222,8 @@ const el = {
   clockPickerList: document.getElementById("clockPickerList"),
   clockResetBtn: document.getElementById("clockResetBtn"),
   clockWorld: document.getElementById("clockWorld"),
+  clockSpritesToggle: document.getElementById("clockSpritesToggle"),
+  friendHoverCard: document.getElementById("friendHoverCard"),
   friendDialog: document.getElementById("friendDialog"),
   friendForm: document.getElementById("friendForm"),
   friendTitle: document.getElementById("friendTitle"),
@@ -338,6 +344,10 @@ function normalizeClassicRankWorld(world) {
 
 function buildClassicRankProfileUrl(name, world) {
   return `https://classicrank.com/user/${normalizeClassicRankWorld(world)}/${encodeURIComponent(name)}`;
+}
+
+function buildClassicRankAvatarUrl(name, world) {
+  return `https://classicrank.com/api/avatar/${normalizeClassicRankWorld(world)}/${encodeURIComponent(name)}`;
 }
 
 function suggestClockZone(lang, fallback) {
@@ -2753,7 +2763,108 @@ function refreshSeenFriends() {
   }
 }
 
+// Cache the slot itself so pending loads and failures are reused too. A late
+// response only updates its own slot, even if another friend is now visible.
+function getFriendSprite(name, world) {
+  const key = `${world}:${name.toLowerCase()}`;
+  if (state.spriteCache.has(key)) return state.spriteCache.get(key);
+
+  const slot = document.createElement("div");
+  slot.className = "friend-sprite";
+  state.spriteCache.set(key, slot);
+  const image = new Image();
+  image.referrerPolicy = "no-referrer";
+  image.decoding = "async";
+  image.alt = "";
+  function unavailable() {
+    const initial = document.createElement("b");
+    initial.textContent = Array.from(name)[0].toUpperCase();
+    initial.setAttribute("aria-hidden", "true");
+    slot.replaceChildren(initial, "Avatar unavailable");
+  }
+  image.onerror = unavailable;
+  image.onload = () => {
+    if (image.complete && image.naturalWidth > 0) slot.replaceChildren(image);
+    else unavailable();
+  };
+  image.src = buildClassicRankAvatarUrl(name, world);
+  return slot;
+}
+
+function hideFriendHover() {
+  if (!state.friendHover) return;
+  clearTimeout(state.friendHover.timer);
+  state.friendHover.link.removeAttribute("aria-describedby");
+  state.friendHover = null;
+  el.friendHoverCard.classList.add("hidden");
+  el.friendHoverCard.replaceChildren();
+}
+
+function updateFriendHover() {
+  const hover = state.friendHover;
+  if (!hover) return;
+  if (!hover.link.isConnected) return hideFriendHover();
+  if (el.friendHoverCard.classList.contains("hidden")) return;
+
+  const row = hover.link.closest(".clock-chip");
+  const label = row.querySelector(".clock-chip-label").textContent;
+  const time = row.querySelector(".clock-chip-time").textContent;
+  hover.localTime.textContent = `${label} · ${time}`;
+
+  const card = el.friendHoverCard;
+  const rect = hover.link.getBoundingClientRect();
+  const { width, height } = card.getBoundingClientRect();
+  const left = rect.left - width - 10;
+  const above = rect.top - height - 10;
+  let x = left;
+  let y = rect.top + (rect.height - height) / 2;
+  if (left < 8) {
+    x = rect.left + (rect.width - width) / 2;
+    y = above >= 8 ? above : rect.bottom + 10;
+  }
+  card.style.left = `${Math.max(8, Math.min(x, document.documentElement.clientWidth - width - 8))}px`;
+  card.style.top = `${Math.max(8, Math.min(y, window.innerHeight - height - 8))}px`;
+}
+
+function showFriendHover(link, name, worldLabel) {
+  if (!state.classicRankSprites || !link.isConnected) return hideFriendHover();
+  const card = el.friendHoverCard;
+  const info = document.createElement("div");
+  const ign = document.createElement("strong");
+  ign.textContent = name;
+  const attribution = document.createElement("span");
+  attribution.textContent = `ClassicRank · ${worldLabel}`;
+  info.append(ign, state.friendHover.localTime, attribution);
+  const hint = document.createElement("small");
+  hint.textContent = "Click to open ClassicRank profile";
+  card.replaceChildren(getFriendSprite(name, state.classicRankWorld), info, hint);
+  card.classList.remove("hidden");
+  link.setAttribute("aria-describedby", card.id);
+  updateFriendHover();
+}
+
+function bindFriendHover(link, name, worldLabel) {
+  function enter(event) {
+    if (state.friendHover?.link === link) return;
+    hideFriendHover();
+    state.friendHover = {
+      link,
+      focusRect: event.type === "focusin" ? link.getBoundingClientRect() : null,
+      localTime: document.createElement("div"),
+      timer: setTimeout(() => showFriendHover(link, name, worldLabel), 180),
+    };
+  }
+  function leave() {
+    if (state.friendHover?.link === link) hideFriendHover();
+  }
+  link.addEventListener("mouseenter", enter);
+  link.addEventListener("mouseleave", leave);
+  link.addEventListener("focusin", enter);
+  link.addEventListener("focusout", leave);
+}
+
 function renderClockFriends() {
+  hideFriendHover();
   const world = state.classicRankWorld;
   const worldLabel = world === "zenith" ? "Zenith" : "Windia";
   for (const row of el.clockGrid.children) {
@@ -2769,7 +2880,12 @@ function renderClockFriends() {
       link.href = buildClassicRankProfileUrl(friend.name, world);
       link.target = "_blank";
       link.rel = "noopener noreferrer";
-      link.title = `Open ${friend.name} on ClassicRank (${worldLabel})`;
+      if (state.classicRankSprites) {
+        link.title = ""; // Suppress the clock row's native tooltip.
+        bindFriendHover(link, friend.name, worldLabel);
+      } else {
+        link.title = `Open ${friend.name} on ClassicRank (${worldLabel})`;
+      }
       link.textContent = friend.name;
       const dot = document.createElement("span");
       dot.className = "clock-friend-seen";
@@ -2840,6 +2956,7 @@ function renderWorldClocks() {
   }
   el.clockGrid.dataset.count = clocks.length;
   if (added) renderClockFriends();
+  else updateFriendHover();
 }
 
 function renderClockPicker() {
@@ -2879,6 +2996,23 @@ function scheduleWorldClockTick() {
 
 function initWorldClock() {
   if (!el.clockGrid) return;
+  el.clockSpritesToggle.checked = state.classicRankSprites;
+  el.clockSpritesToggle.addEventListener("change", () => {
+    state.classicRankSprites = el.clockSpritesToggle.checked;
+    safeStorageSet(STORAGE_KEYS.classicRankSprites, state.classicRankSprites ? "1" : "0");
+    renderClockFriends();
+  });
+  window.addEventListener("scroll", () => {
+    const hover = state.friendHover;
+    // Focus can scroll a link into view before focusin, then dispatch scroll afterward.
+    if (hover?.focusRect && el.friendHoverCard.classList.contains("hidden")) {
+      const rect = hover.link.getBoundingClientRect();
+      if (rect.x === hover.focusRect.x && rect.y === hover.focusRect.y) return;
+    }
+    hideFriendHover();
+  }, true);
+  window.addEventListener("resize", hideFriendHover);
+  window.addEventListener("blur", hideFriendHover);
   el.clockWorld.value = state.classicRankWorld;
   el.clockWorld.addEventListener("change", () => {
     setClassicRankWorld(el.clockWorld.value);
@@ -2915,7 +3049,11 @@ function initWorldClock() {
     el.clockCustomizeBtn.setAttribute("aria-expanded", String(!hidden));
   });
   document.addEventListener("keydown", (event) => {
-    if (event.key !== "Escape" || el.clockPicker.classList.contains("hidden")) return;
+    if (event.key !== "Escape") return;
+    const wasVisible = !el.friendHoverCard.classList.contains("hidden");
+    hideFriendHover();
+    if (wasVisible) return;
+    if (el.clockPicker.classList.contains("hidden")) return;
     if (event.isComposing || el.settingsDrawer?.open || el.privacyModal?.open || el.friendDialog.open) return;
     const returnFocus = el.clockPicker.contains(document.activeElement) || document.activeElement === el.clockCustomizeBtn;
     el.clockPicker.classList.add("hidden");
