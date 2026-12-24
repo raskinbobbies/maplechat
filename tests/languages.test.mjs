@@ -671,7 +671,10 @@ test("Four OCR slips in overlapping pages reconcile to 51 players with metadata 
   for (const [a, b] of [["Leafs", "Leaf5"], ["Acee", "Acec"], ["Wisp", "VVisp"], ["Milli", "Mili"], ["Bella", "BeIIa"], ["solo", "501o"]]) {
     assert.ok(isConfusableOcrVariant(a, b) && isConfusableOcrVariant(b, a));
   }
-  for (const [a, b] of [["Same", "same"], ["Leaf1", "Leaf2"], ["Maple1", "Maple11"], ["foo", "f0o"], ["Moose", "Mose"], ["Alice", "Alie"], ["Boss", "Bos"], ["Bossy", "Bosy"]]) {
+  for (const [a, b] of [
+    ["Same", "same"], ["Leaf1", "Leaf2"], ["Maple1", "Maple11"], ["Neil", "Neil1"], ["Neil1", "Neil"],
+    ["foo", "f0o"], ["Moose", "Mose"], ["Alice", "Alie"], ["Boss", "Bos"], ["Bossy", "Bosy"],
+  ]) {
     assert.ok(!isConfusableOcrVariant(a, b));
   }
 });
@@ -916,6 +919,45 @@ test("Three overlapping pages do not discard a queued fourth with new names", as
   assert.equal(control("#buddyAnnouncement").textContent, "All 2/2 captured!");
 });
 
+test("An unknown first page keeps a manually queued full frame eligible to locate the list", async () => {
+  const { record, scan, calls, clock, shots, monitor, control } = importerFixture();
+  record.click();
+  scan.click();
+  calls[0].resolve({ ok: true, listType: "unknown", buddies: [] });
+  await nextTick();
+  assert.ok(shots[1].width);
+  clock.now = 1200;
+  clock.tick();
+  assert.equal(calls[1].image, shots[1]);
+  await resolveSocial(calls[1], [{ name: "Birch" }], 51, listBox);
+  assert.equal(monitor.zoomed, "true");
+  assert.match(control("#buddyStats").textContent, /^1 \/ 51/);
+  record.click();
+});
+
+test("Resize drops stale frames without shortening the server cooldown, even if the response arrives late", async () => {
+  for (const resizeFirst of [false, true]) {
+    const { record, scan, video, calls, clock, shots, badge } = importerFixture();
+    record.click();
+    scan.click();
+    if (resizeFirst) video.resize();
+    calls[0].resolve({ ok: false, code: "GEMINI_RATE_LIMITED_RPM", retryAfterMs: 8000 });
+    await nextTick();
+    video.resize();
+    assert.ok(shots.every(shot => !shot.width));
+    assert.equal(badge.textContent, "REC · Page 1/15");
+    clock.now = 7999;
+    clock.tick();
+    assert.equal(calls.length, 1);
+    clock.now++;
+    clock.tick();
+    assert.equal(calls.length, 2);
+    assert.equal(calls[1].image, shots[2]);
+    assert.equal(calls[1].cropped, false);
+    record.click();
+  }
+});
+
 test("Unknown, empty cropped pages and resize free stale crops and reset the empty-page streak", async () => {
   for (const action of ["unknown", "empty", "resize"]) {
     const { record, scan, calls, clock, shots, importer, monitor, video, control } = importerFixture();
@@ -972,6 +1014,19 @@ test("Only the active roster contributes progress, overflow, count votes and com
   assert.equal(nodes.length, 6);
 });
 
+test("An unreadable Guild title keeps the previous identity and banner votes", async () => {
+  const { record, scan, calls, clock, control } = importerFixture();
+  record.click();
+  for (const [i, title] of ["Sprouts", "", "  "].entries()) {
+    if (i) { clock.now += 1200; scan.click(); }
+    calls[i].resolve({ ok: true, listType: "guild", title, count: i === 1 ? 0 : 3,
+      buddies: [{ name: "Leaf" + i }], box: i ? null : listBox });
+    await nextTick();
+    if (i === 1) assert.equal(control("#buddyStats").textContent, "2 / 3 captured · +1 new");
+  }
+  assert.equal(control("#buddyAnnouncement").textContent, "All 3/3 captured!");
+});
+
 test("Clipping alone permits exact banner completion but a job or failed avatar still blocks it", async () => {
   for (const [name, avatars, complete] of [["Leaf", false, true], ["Thief", false, false], ["Leaf", true, false]]) {
     const { record, calls, state, importer } = importerFixture();
@@ -1020,6 +1075,49 @@ test("Deleted spellings suppress confusable overlaps with compatible metadata un
   await resolveSocial(calls[2], [{ name: "Gh0stly", level: 43 }], 51);
   assert.equal(nodes.length, 1);
   record.click();
+});
+
+test("A deleted name on the same page proves its lookalike is a distinct sibling", async () => {
+  const { record, scan, calls, clock, nodes } = importerFixture();
+  record.click();
+  const original = { name: "Ghostly", job: "Hunter", level: 43 };
+  await resolveSocial(calls[0], [original], 51, listBox);
+  nodes[0].querySelector("button.modal-close").click();
+  clock.now += 1200;
+  scan.click();
+  await resolveSocial(calls[1], [{ ...original, name: "Gh0stly" }, original], 51);
+  assert.deepEqual(nodes.map(node => node.querySelector("input").value), ["Gh0stly"]);
+  record.click();
+});
+
+test("Removing a similarity target clears its review hint and completes the roster", async () => {
+  const { record, scan, calls, clock, nodes, control } = importerFixture();
+  record.click();
+  await resolveSocial(calls[0], [{ name: "BeIIa" }], 2, listBox);
+  clock.now += 1200;
+  scan.click();
+  await resolveSocial(calls[1], [{ name: "Bella" }, { name: "Mint" }], 2);
+  assert.equal(nodes[1].querySelector("small").textContent, "Similar to BeIIa");
+  nodes[0].querySelector("button.modal-close").click();
+  assert.ok(control("#buddyReviewCount").hidden);
+  assert.equal(control("#buddyAnnouncement").textContent, "All 2/2 captured!");
+});
+
+test("A focused empty IGN keeps recording active until editing ends", async () => {
+  const { record, scan, calls, clock, nodes, importer, control } = importerFixture();
+  record.click();
+  await resolveSocial(calls[0], [{ name: "Rose" }, { name: "Mint" }], 3, listBox);
+  const input = nodes[0].querySelector("input");
+  input.focus();
+  input.value = "";
+  input.input();
+  clock.now += 1200;
+  scan.click();
+  await resolveSocial(calls[1], [{ name: "Oak" }, { name: "Leaf" }], 3);
+  assert.ok(importer.isRecording());
+  record.focus();
+  input.blur();
+  assert.equal(control("#buddyAnnouncement").textContent, "All 3/3 captured!");
 });
 
 test("Offline pointers use the finished capture or warning color", async () => {
@@ -1700,6 +1798,42 @@ test("Motion and settling cannot replace a capture or no-rows warning during fee
   clock.expectTimers(100);
   control("#buddyCloseBtn").click();
   clock.expectTimers();
+});
+
+test("The final attempt belongs to the queued page, including after a retry or discarded crop", async () => {
+  for (const resize of [false, true]) {
+    const { record, scan, calls, clock, shots, video, badge, importer, control } = importerFixture();
+    record.click();
+    for (let i = 0; i < 13; i++) {
+      if (i) { clock.now += 5000; scan.click(); }
+      await resolveSocial(calls[i], [{ name: "Leaf" + i }], 51, listBox);
+    }
+    clock.now += 5000;
+    scan.click();
+    scan.click();
+    assert.equal(badge.textContent, "REC · Page 15/15");
+    if (resize) {
+      video.resize();
+      assert.equal(shots[14].width, 0);
+      assert.equal(badge.textContent, "REC · Page 14/15");
+      scan.click();
+      assert.equal(badge.textContent, "REC · Page 15/15");
+    }
+    calls[13].resolve({ ok: false, code: "GEMINI_OVERLOADED", retryAfterMs: 5000 });
+    await nextTick();
+    clock.now += 4999;
+    clock.tick();
+    assert.equal(calls.length, 14);
+    clock.now++;
+    clock.tick();
+    assert.equal(calls.length, 15);
+    assert.equal(calls[14].cropped, !resize);
+    assert.equal(shots[13].width, 0);
+    assert.ok(shots.at(-1).width);
+    await resolveSocial(calls[14], [{ name: "LastLeaf" }], 51);
+    assert.equal(control("#buddyCount").textContent, "14");
+    assert.equal(importer.isRecording(), false);
+  }
 });
 
 test("The last allowed page shows its new names and stops polling", async () => {

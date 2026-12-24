@@ -3796,6 +3796,7 @@ function isConfusableOcrVariant(a, b) {
   const [longer, shorter] = a.length > b.length ? [a, b] : [b, a];
   let i = 0;
   while (longer[i] === shorter[i]) i++;
+  if (i === longer.length - 1 && (longer === a ? suffixA : suffixB)) return false;
   return longer[i] === "i" && longer[i - 1] === "i" && longer.slice(i + 1) === shorter.slice(i);
 }
 
@@ -3853,6 +3854,7 @@ function reconcileSocialPage(entries, pageBuddies, {
     let entry = reserved.get(key);
     if (!entry) {
       if (tombstones.some(t => compatibleJob(t, buddy) && (!t.level || !buddy.level || t.level === buddy.level)
+        && !t.aliases.some(alias => page.has(alias.toLowerCase()))
         && t.aliases.some(alias => isConfusableOcrVariant(alias, key)))) continue;
       const candidates = prior.filter(e => e.rosters.has(roster) && !matched.has(e)
         && !e.pages.has(pageIndex) && isConfusableOcrVariant(e.name, key));
@@ -3949,13 +3951,20 @@ function initBuddyImporter() {
   }
 
   function showBackoff(ms) {
-    phase("rate-limited", `${recording.retryReason} — retrying in ${Math.ceil(ms / 1000)}s. Page saved.`,
+    const seconds = Math.ceil(ms / 1000);
+    const next = recording.active ? `retrying in ${seconds}s. Page saved.` : `page skipped. Resuming in ${seconds}s.`;
+    phase("rate-limited", `${recording.retryReason} — ${next}`,
       monitor.dataset.scanState !== "rate-limited");
   }
 
   function scheduleRecordingRetry(reason, delayMs) {
     const stopReason = recordingStopReason(recording);
     if (stopReason) return stopRecording(stopReason);
+    // Honor the cooldown even when the frame is stale or all remaining attempts are reserved.
+    if (recording.active.geometry !== recording.geometry || captureLimitReached()) {
+      recording.active.shot.width = 0;
+      recording.active = null;
+    }
     const wait = Math.max(3500, delayMs);
     recording.lastScan = performance.now();
     recording.retryAt = recording.lastScan + wait;
@@ -4087,10 +4096,15 @@ function initBuddyImporter() {
     list.scrollTop = 0;
   });
 
-  function updateReview(byName) {
+  function updateReview(byName, allNames) {
     let count = 0;
     for (const row of rows) {
-      row.hint = row.edited ? checkIgnSuspect(row.name, {}) : row.entry.suspect;
+      const { entry } = row;
+      if (entry.similarTo && !allNames.has(entry.similarTo.toLowerCase())) {
+        entry.similarTo = "";
+        entry.suspect = checkIgnSuspect(entry.name, { ...entry, edge: entry.edgeOnly });
+      }
+      row.hint = row.edited ? checkIgnSuspect(row.name, {}) : entry.suspect;
       if (!row.hint && state.classicRankSprites && row.avatarFailed) row.hint = "Avatar unavailable";
       if (row.hint) count++;
     }
@@ -4113,9 +4127,9 @@ function initBuddyImporter() {
     if (!recording?.validPage || controller || recording.active || recording.captureQueue.length || !expectedCount) return;
     if (recording.counts.get(expectedCount) < 2 && !(recording.pages === 1 && recording.firstSize >= expectedCount)) return;
     const active = uniqueRows(activeRoster);
-    if (active.size !== expectedCount) return;
+    if (active.size !== expectedCount || [...rows].some(row => row.input === document.activeElement)) return;
     for (const row of active.values()) {
-      if (row.avatarPending || row.tiePending || row.input === document.activeElement) return;
+      if (row.avatarPending || row.tiePending) return;
       if (row.hint && row.hint !== "Near scroll edge") return;
       if (state.classicRankSprites && row.avatarFailed) return;
     }
@@ -4126,7 +4140,7 @@ function initBuddyImporter() {
     const byName = uniqueRows();
     const active = activeRoster ? uniqueRows(activeRoster) : byName;
     updateStats(active.size);
-    updateReview(active);
+    updateReview(active, byName);
     const ready = [];
     let unassigned = 0, full = 0, invalid = 0;
     let space = MAX_CLOCK_FRIENDS - state.clockFriends.length;
@@ -4328,7 +4342,8 @@ function initBuddyImporter() {
 
   function captureLimitReached() {
     // Retries consume attempts too. Do not promise a page beyond the scan budget.
-    return recording.attempts + recording.captureQueue.length + Number(!!recording.retryAt) >= 15;
+    const retry = recording.retryAt && recording.active ? 1 : 0;
+    return recording.attempts + recording.captureQueue.length + retry >= 15;
   }
 
   function syncControls() {
@@ -4405,21 +4420,27 @@ function initBuddyImporter() {
     syncControls();
   }
 
-  function releaseLock() {
+  function releaseLock({ all = false } = {}) {
     resetView();
     detection();
     if (recording) {
       recording.geometry++;
-      discardQueue();
+      // Losing the list invalidates crops. A resize also invalidates full frames.
+      function keepFrame(item) {
+        if (!all && !item.cropped) {
+          item.geometry = recording.geometry;
+          return true;
+        }
+        item.shot.width = 0;
+        recording.captured--;
+        return false;
+      }
+      recording.captureQueue = recording.captureQueue.filter(keepFrame);
+      if (recording.retryAt && recording.active && !keepFrame(recording.active)) recording.active = null;
       recording.empty = 0;
       recording.motion = null;
       recording.movingSince = null;
       recording.validPage = false;
-      if (recording.retryAt) {
-        recording.active.shot.width = 0;
-        recording.active = null;
-        recording.retryAt = 0;
-      }
       syncControls();
       updateStats();
       recording.scanned = null;
@@ -4577,7 +4598,9 @@ function initBuddyImporter() {
         }
       }
     }
-    const roster = type + ":" + (title || "").trim().toLowerCase().replace(/\s+/g, " ");
+    const rosterTitle = (title || "").trim().toLowerCase().replace(/\s+/g, " ");
+    const roster = type === "guild" && !rosterTitle && activeRoster.startsWith("guild:")
+      ? activeRoster : type + ":" + rosterTitle;
     if (recording && !stale && activeRoster !== roster) {
       activeRoster = roster;
       expectedCount = recording.pages = recording.empty = 0;
@@ -4650,13 +4673,13 @@ function initBuddyImporter() {
           stopRecording();
           return phase("warning", result.error);
         }
-        if (item && item.geometry !== recording.geometry) return;
         if (recording && result.code === "GEMINI_OVERLOADED") {
           return scheduleRecordingRetry("Gemini is busy", result.retryAfterMs || 5000);
         }
         if (recording && result.code === "GEMINI_RATE_LIMITED_RPM") {
           return scheduleRecordingRetry("Rate limited", result.retryAfterMs || 8000);
         }
+        if (item && item.geometry !== recording.geometry) return;
         return showResult(result.error || "Page could not be read. Try capturing it again.");
       }
       recordImageScan();
@@ -4808,7 +4831,7 @@ function initBuddyImporter() {
   });
   el.video.addEventListener("resize", () => {
     if (panel.hidden || pendingFile) return;
-    if (previewTimer && canScanWindow()) releaseLock();
+    if (previewTimer && canScanWindow()) releaseLock({ all: true });
     else syncCapture();
   });
   function refreshFriends() {
