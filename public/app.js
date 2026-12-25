@@ -3355,7 +3355,11 @@ function updateFriendHover() {
   if (el.friendHoverCard.classList.contains("hidden")) return;
 
   const row = hover.link.closest(".clock-chip");
-  if (row) {
+  const mapButton = hover.link.closest(".map-region");
+  if (mapButton) {
+    const region = mapRegions.get(mapButton.dataset.zoneId);
+    hover.localTime.textContent = `${region.zone.label} · ${region.time.textContent}`;
+  } else if (row) {
     const label = row.querySelector(".clock-chip-label").textContent;
     const time = row.querySelector(".clock-chip-time").textContent;
     hover.localTime.textContent = `${label} · ${time}`;
@@ -3388,7 +3392,7 @@ function showFriendHover(link, name, worldLabel) {
   attribution.textContent = `ClassicRank · ${worldLabel}`;
   info.append(ign, state.friendHover.localTime, attribution);
   const hint = document.createElement("small");
-  hint.textContent = "Click to open ClassicRank profile";
+  hint.textContent = link.closest(".map-region") ? "Click to open region roster" : "Click to open ClassicRank profile";
   card.replaceChildren(getFriendSprite(name, state.classicRankWorld).getDetail(), info, hint);
   card.classList.remove("hidden");
   link.setAttribute("aria-describedby", card.id);
@@ -3729,35 +3733,61 @@ function renderWorldClocks({ refreshFriends = false } = {}) {
 // [label, x, y, optional roomy x, y] at the bottom center of each pill.
 const MAP_LABELS = {
   "us-hawaii": ["Hawaii", 42, 167], "us-alaska": ["Alaska", 38, 82],
-  "us-west": ["US West", 103, 110, 76, 115], "us-mountain": ["US Mtn", 85, 238],
+  "us-west": ["US West", 103, 110, 76, 119], "us-mountain": ["US Mtn", 85, 238],
   "us-central": ["US Ctrl", 273, 77], mx: ["Mexico", 184, 290],
-  "us-east": ["US East", 258, 229, 301, 240], "us-any": ["US (Any)", 88, 314, 106, 272],
-  ca: ["Canada", 188, 81, 250, 115], "ca-atlantic": ["Atlantic", 304, 158],
-  "co-pe": ["CO/PE", 200, 366], br: ["Brazil", 296, 360, 288, 396],
-  utc: ["UTC", 113, 390, 142, 390],
-  uk: ["UK", 339, 81], "eu-central": ["EU", 405, 84, 438, 114],
+  "us-east": ["US East", 258, 229, 301, 240], "us-any": ["US (Any)", 88, 314, 98, 274],
+  ca: ["Canada", 188, 81, 250, 119], "ca-atlantic": ["Atlantic", 304, 158],
+  "co-pe": ["CO/PE", 200, 366], br: ["Brazil", 296, 360, 278, 398],
+  utc: ["UTC", 113, 390, 142, 394],
+  uk: ["UK", 339, 81], "eu-central": ["EU", 405, 84, 450, 119],
   "eu-east": ["E. EU", 470, 78], il: ["Israel", 361, 277],
   tr: ["Turkey", 369, 210], ru: ["Russia", 537, 76], sa: ["Gulf", 436, 270],
   ir: ["Iran", 499, 148], "sea-west": ["TH/VN", 504, 222],
-  id: ["ID", 544, 373], "sea-east": ["SG/MY", 505, 297, 434, 363],
-  "cn-tw": ["CN/TW", 563, 148, 474, 232], ph: ["PH", 665, 233],
-  kr: ["Korea", 605, 81], jp: ["Japan", 673, 123, 625, 117],
-  au: ["AU", 620, 308, 645, 282], nz: ["NZ", 675, 399, 580, 396],
+  id: ["ID", 544, 373], "sea-east": ["SG/MY", 505, 297, 402, 363],
+  "cn-tw": ["CN/TW", 563, 148, 474, 238], ph: ["PH", 665, 233],
+  kr: ["Korea", 605, 81], jp: ["Japan", 673, 123, 625, 119],
+  au: ["AU", 620, 308, 650, 296], nz: ["NZ", 675, 399, 526, 396],
 };
-const MAP_HEADLINERS = 5;
-const MAP_AVATAR_STEP = 0.68;
-const MAP_PHONE_AVATAR_STEP = 0.5;
+const MAP_HEADLINERS = 7;
 const MAP_AVATAR_MIN = 28;
 const MAP_AVATAR_MAX = 42;
-const MAP_PHONE_AVATAR_MIN = 46;
+const MAP_PHONE_AVATAR_MIN = 40;
 const MAP_PHONE_AVATAR_MAX = 54;
 const MAP_NARROW_WIDTH = 610;
 const MAP_PILL_HEIGHT = 26;
 const MAP_PILL_WIDTH = 56;
 const MAP_RANGE_WIDTH = 100;
 
-// All positions are in atlas units. Reserve room for the badge and focus ring
-// above a party, separately from the fixed pill underneath it.
+// Feet relative to the bottom center, in paint order. Stagger the two arcs
+// so faces peek between the shoulders in front. Seen friends get the last
+// (front, innermost) slots without changing roster or keyboard order.
+const MAP_HUDDLES = [
+  [],
+  [[0, 0]],
+  [[.5, 0], [-.5, 0]],
+  [[0, -.54], [.5, 0], [-.5, 0]],
+  [[-.75, -.54], [.25, -.54], [.75, 0], [-.25, 0]],
+  [[-.5, -.66], [.5, -.66], [1, -.08], [-1, -.08], [0, 0]],
+  [[-.25, -.66], [-1.25, -.58], [.75, -.58], [1.25, -.08], [-.75, -.08], [.25, 0]],
+  [[0, -.66], [-1, -.58], [1, -.58], [1.5, -.08], [-1.5, -.08], [.5, 0], [-.5, 0]],
+];
+
+function partySlots(count, size, narrow, extra = 0) {
+  const step = size * (narrow ? .64 : .72);
+  const slots = MAP_HUDDLES[count].map(([x, y], z) => ({
+    dx: x * step, dy: y * size * (narrow && count >= 5 ? .9 : 1), z, rank: count - 1 - z,
+  }));
+  const right = Math.max(0, ...slots.map(slot => slot.dx)) + size / 2;
+  let top = Math.min(0, ...slots.map(slot => slot.dy)) - size;
+  let badge;
+  if (extra) {
+    top -= size * (count < 3 ? .2 : .06);
+    const width = size * Math.min(1, (narrow ? .84 : .64) + .18 * (String(extra).length - 1));
+    badge = { left: right - width, top, width, height: size * (narrow ? .48 : .36) };
+  }
+  return { slots, badge, left: -right, right, top, bottom: 0 };
+}
+
 function mapLayout(regions, dense, narrow = false) {
   const minSize = narrow ? MAP_PHONE_AVATAR_MIN : MAP_AVATAR_MIN;
   const maxSize = narrow ? MAP_PHONE_AVATAR_MAX : MAP_AVATAR_MAX;
@@ -3766,38 +3796,47 @@ function mapLayout(regions, dense, narrow = false) {
     const x = dense ? dx : sx, y = dense ? dy : sy;
     const width = zone.tz === "US_RANGE" ? (dense ? MAP_RANGE_WIDTH : 178) : (dense ? MAP_PILL_WIDTH : 112);
     const count = Math.min(friends.length, MAP_HEADLINERS);
-    return { zone, friends, label, x, y, width, count, size: count ? maxSize : 0 };
+    // Allow for the stacked range and phone pills, including the gap above them.
+    const height = dense ? MAP_PILL_HEIGHT : narrow ? 47 : zone.tz === "US_RANGE" ? 33 : 25;
+    return { zone, friends, label, x, y, width, height, count, size: count ? maxSize : 0 };
   });
-  const step = narrow ? MAP_PHONE_AVATAR_STEP : MAP_AVATAR_STEP;
-  const half = item => item.size * (1 + (item.count - 1) * step) / 2;
-  // Roomy pills stack on narrow screens. Include the gap above the pill.
-  const height = dense ? MAP_PILL_HEIGHT : narrow ? 50 : 46;
-  const pinClearance = 10;
-  const top = item => item.y - height - item.size;
-  const halfTarget = item => Math.max(item.width / 2, half(item));
-  function crowded(item) {
+  function position(item) {
+    const { x, y, count, size, friends, height } = item;
+    const party = partySlots(count, size, narrow, friends.length - count);
+    item.party = party;
+    // Hiding times in a PNG moves the feet down to the shorter, 18-unit
+    // pill. Phone pills stack, with a minimum height of 37 atlas units.
+    item.left = x + party.left;
+    item.right = x + party.right;
+    item.top = y - height + party.top;
+    item.bottom = y - (narrow ? 37 : 18);
+  }
+  function crowded(item, parties) {
     if (!item.count || (item.size === minSize && item.count === 1)) return false;
-    const radius = half(item);
-    // The lower-left compass occupies the first 64 units beside UTC.
-    const leftEdge = item.zone.id === "utc" ? 68 : 4;
-    if (item.x - radius < leftEdge || item.x + radius > 716) return true;
-    if (top(item) < 8) return true;
+    const { left, right, top, bottom } = item;
+    if (left < (item.zone.id === "utc" ? 68 : 4) || right > 716 || top < 4) return true;
     return items.some(other => {
       if (other.zone.pin) {
         const [px, py] = other.zone.pin;
-        // Export without times has a shorter (18-unit) pill under the party.
-        if (Math.abs(px - item.x) < radius + 6 && py > top(item) - pinClearance && py < item.y - 18 + 5) return true;
+        // In a dense PNG with times the 3px gap lifts the party another
+        // 1.6 atlas units above the pill. Round outwards for rasterization.
+        const pinTop = dense ? top - 2 : top;
+        if (px > left - 6 && px < right + 6 && py > pinTop - 6 && py < bottom + 6) return true;
       }
-      if (other === item || other.y + 8 <= top(item) || item.y + 8 <= top(other)) return false;
-      if (Math.abs(item.x - other.x) >= halfTarget(item) + halfTarget(other) + 5) return false;
-      // Only shrink a party if doing so can reduce the intersecting dimension.
-      return radius > item.width / 2 || item.y - other.y >= height + minSize + 8;
+      if (other === item) return false;
+      if (left < other.x + other.width / 2 + 5 && right > other.x - other.width / 2 - 5 &&
+          top < other.y + 5 && bottom > other.y - other.height - 5) return true;
+      return parties && other.count && item.size >= other.size && left < other.right + 5 && right > other.left - 5 &&
+        top < other.bottom + 5 && bottom > other.top - 5;
     });
   }
-  // Reduce colliding groups together. At the readable size floor, try one
-  // fewer headliner and give the remaining avatars their full size back.
+  for (const item of items) position(item);
+  // Fit fixed obstacles first so a party that already needs to shrink
+  // doesn't displace a neighbor. Then shrink the larger avatars of each
+  // colliding pair together, restoring full size after dropping a headliner.
   for (;;) {
-    const conflicts = items.filter(crowded);
+    let conflicts = items.filter(item => crowded(item, false));
+    if (!conflicts.length) conflicts = items.filter(item => crowded(item, true));
     if (!conflicts.length) break;
     for (const item of conflicts) {
       if (item.size > minSize) item.size -= 2;
@@ -3805,6 +3844,7 @@ function mapLayout(regions, dense, narrow = false) {
         item.count--;
         item.size = maxSize;
       }
+      position(item);
     }
   }
   return items;
@@ -3890,20 +3930,30 @@ function refreshMapHeadliners() {
     if (region.partyKey === key) continue;
     region.partyKey = key;
     button.classList.toggle("empty", !friends.length);
+    party.dataset.count = first.length;
+    if (state.friendHover && party.contains(state.friendHover.link)) hideFriendHover();
     party.replaceChildren();
-    for (const friend of first) {
+    region.highlight = 0;
+    for (const [index, friend] of first.entries()) {
       const avatar = mapAvatar(friend);
       avatar.dataset.name = friend.name;
+      if (!index) avatar.classList.add("highlight");
       if (isSeenFriend(friend)) {
         avatar.classList.add("seen");
         avatar.title += " · Seen in chat";
+      }
+      if (state.classicRankSprites) {
+        avatar.title = "";
+        bindFriendHover(avatar, friend.name, state.classicRankWorld === "zenith" ? "Zenith" : "Windia");
       }
       party.append(avatar);
     }
     if (friends.length > first.length) {
       const more = document.createElement("span");
       more.className = "map-extra";
-      more.textContent = `+${friends.length - first.length}`;
+      const extra = friends.length - first.length;
+      more.dataset.digits = String(extra).length;
+      more.textContent = `+${extra}`;
       party.append(more);
     }
   }
@@ -4017,7 +4067,11 @@ function updateMapHint(source, region) {
   let hint = "";
   for (const [key, item] of mapHints) {
     if (item.button.hidden) mapHints.delete(key);
-    else hint = item.hint || "";
+    else {
+      hint = item.hint || "";
+      const avatar = key === "keyboard" && item.party.children[item.highlight];
+      if (avatar && !state.placingFriend) hint = `${avatar.dataset.name} · ${hint}`;
+    }
   }
   el.mapRegionHint.hidden = !hint;
   el.mapRegionHint.textContent = hint;
@@ -4142,6 +4196,7 @@ function initMapRegion(zone, atlas, sheet) {
   atlas.append(leader);
   button.addEventListener("click", event => {
     if (state.placingFriend) return placeMapFriend(id);
+    hideFriendHover();
     selectMapRegion(state.mapRegion === id ? null : id);
     renderMapRoster();
     if (state.mapRegion) {
@@ -4170,6 +4225,17 @@ function initMapRegion(zone, atlas, sheet) {
   button.addEventListener("pointerleave", () => updateMapHint("pointer"));
   button.addEventListener("focus", () => {
     if (button.matches(":focus-visible")) updateMapHint("keyboard", region);
+  });
+  // One tab stop per region. Arrow through the huddle without nesting
+  // interactive controls inside the roster button.
+  button.addEventListener("keydown", event => {
+    if (state.placingFriend || !region.count || !["ArrowLeft", "ArrowRight"].includes(event.key)) return;
+    event.preventDefault();
+    party.children[region.highlight].classList.remove("highlight");
+    const step = event.key === "ArrowRight" ? 1 : -1;
+    region.highlight = (region.highlight + step + region.count) % region.count;
+    party.children[region.highlight].classList.add("highlight");
+    updateMapHint("keyboard", region);
   });
   button.addEventListener("blur", () => updateMapHint("keyboard"));
 }
@@ -4202,8 +4268,36 @@ function initFriendsMap() {
     const id = el.mapPlaceSelect.value;
     if (state.placingFriend && mapRegions.has(id)) placeMapFriend(id);
   });
-  sheet.insertRule(`.map-region { --overlap: ${MAP_AVATAR_STEP - 1}; --pill-height: ${MAP_PILL_HEIGHT / 7.2}cqw; }`);
-  sheet.insertRule(`.narrow .map-region { --overlap: ${MAP_PHONE_AVATAR_STEP - 1}; }`);
+  sheet.insertRule(`.map-region { --pill-height: ${MAP_PILL_HEIGHT / 7.2}cqw; }`);
+  // Scale the same unit huddle as the PNG, without inline styles or
+  // rebuilding canvases when the map crosses the phone breakpoint.
+  for (const narrow of [false, true]) {
+    const scope = narrow ? ".narrow " : "";
+    for (let count = 1; count <= MAP_HEADLINERS; count++) {
+      const selector = `${scope}.map-party[data-count="${count}"]`;
+      const { slots, left, right, top } = partySlots(count, 1, narrow);
+      const { badge } = partySlots(count, 1, narrow, 1);
+      sheet.insertRule(`${selector} {
+        width: calc(var(--avatar) * ${right - left});
+        height: calc(var(--avatar) * ${-top});
+        --badge-top: calc(var(--avatar) * ${badge.top - top});
+        --badge-height: calc(var(--avatar) * ${badge.height});
+      }`);
+      for (const { dx, dy, z, rank } of slots) {
+        sheet.insertRule(`${selector} .map-avatar:nth-child(${rank + 1}) {
+          left: calc(50% + var(--avatar) * ${dx - .5});
+          bottom: calc(var(--avatar) * ${-dy});
+          --depth: ${z};
+        }`);
+      }
+    }
+    for (const extra of [1, 10, 100]) {
+      const { badge } = partySlots(1, 1, narrow, extra);
+      sheet.insertRule(`${scope}.map-extra[data-digits="${String(extra).length}"] {
+        width: calc(var(--avatar) * ${badge.width});
+      }`);
+    }
+  }
   for (const width of [MAP_PILL_WIDTH, MAP_RANGE_WIDTH]) {
     sheet.insertRule(`.map-region[data-width="${width}"] { --pill-width: ${width / 7.2}cqw; }`);
   }
@@ -4366,7 +4460,7 @@ function renderMapExportCanvas(canvas, atlas, { title, times, friends, showEmpty
     box(x - 7, y - 7, 14, 14, 7, "#fff4d7");
     box(x - 4, y - 4, 8, 8, 4, orange);
   }
-  for (const { zone, friends: party, x, y, size, count, label: tag, width } of layout) {
+  for (const { zone, friends, party, x, y, size, count, label: tag, width } of layout) {
     const { time, isDay } = getZoneClockParts(now, zone.tz);
     const stacked = dense && times;
     const w = Math.round((times ? width : MAP_PILL_WIDTH) * scale);
@@ -4382,13 +4476,12 @@ function renderMapExportCanvas(canvas, atlas, { title, times, friends, showEmpty
       label(times ? `${tag}  ${time}` : tag, x, y - 17, 20, color, "center", w - 12);
     }
 
-    const first = party.slice(0, count);
-    const extra = party.length - first.length;
     const diameter = size * scale;
-    const step = diameter * MAP_AVATAR_STEP;
-    const bottom = y - h - 3;
-    for (const [i, friend] of first.entries()) {
-      const cx = Math.round(x + (i - (first.length - 1) / 2) * step);
+    const anchor = y - h - 3;
+    for (const { dx, dy, rank } of party.slots) {
+      const friend = friends[rank];
+      const cx = Math.round(x + dx * scale);
+      const bottom = Math.round(anchor + dy * scale);
       const image = allowSprites && state.classicRankSprites && getFriendSprite(friend.name, state.classicRankWorld).image;
       if (image && !image.complete) onSprite(image);
       if (image?.complete && image.naturalWidth && image.naturalHeight) {
@@ -4398,17 +4491,23 @@ function renderMapExportCanvas(canvas, atlas, { title, times, friends, showEmpty
         box(cx - w / 4, bottom - 4, w / 2, 5, 3, "#50332040");
         ctx.drawImage(image, Math.round(cx - w / 2), bottom - h, w, h);
       } else {
-        const r = Math.floor(diameter * 0.43);
-        box(cx - r, bottom - 2 * r, r * 2, r * 2, r, "#fff");
-        label(Array.from(friend.name)[0].toUpperCase(), cx, bottom - r, r, orange);
+        const r = Math.floor(diameter * .38);
+        const cy = bottom - diameter / 2;
+        box(cx - r, cy - r, r * 2, r * 2, r, "#fff");
+        label(Array.from(friend.name)[0].toUpperCase(), cx, cy, r, orange);
+      }
+      if (isSeenFriend(friend)) {
+        const r = diameter * .11, sx = cx - diameter * .2, sy = bottom - diameter * .78;
+        box(sx - r - 1, sy - r - 1, 2 * r + 2, 2 * r + 2, r + 1, "#fff");
+        box(sx - r, sy - r, 2 * r, 2 * r, r, "#18b965");
       }
     }
-    if (extra) {
-      const badge = Math.min(46, diameter * 1.35);
-      const right = x + (first.length - 1) * step / 2 + diameter / 2;
-      const top = bottom - diameter - 5;
-      box(right - badge, top, badge, badge * 0.55, 14, orange);
-      label(`+${extra}`, right - badge / 2, top + badge * 0.28, 17, "#fff", "center", badge - 5);
+    if (party.badge) {
+      const { left, top, width, height } = party.badge;
+      const bx = x + left * scale, by = anchor + top * scale;
+      const bw = width * scale, bh = height * scale;
+      box(bx, by, bw, bh, 14, orange);
+      label(`+${friends.length - count}`, bx + bw / 2, by + bh / 2, bh * .7, "#fff", "center", bw - 4);
     }
   }
 }

@@ -2869,7 +2869,7 @@ body.pip-mode .ms-reply-list { max-height: none; }
   font: inherit;
 }
 .placing :is(.map-party, .map-extra, .map-time) { pointer-events: none; }
-.map-party { position: relative; display: flex; align-items: end; }
+.map-party { position: relative; }
 .map-avatar {
   position: relative;
   display: grid;
@@ -2882,11 +2882,17 @@ body.pip-mode .ms-reply-list { max-height: none; }
   font-weight: 800;
   font-size: min(2.3cqw, 22px);
 }
-.map-party .map-avatar { overflow: hidden; width: var(--avatar); font-size: calc(var(--avatar) * .45); }
-.map-party .map-avatar + .map-avatar { margin-left: calc(var(--avatar) * var(--overlap)); }
-/* Paint the overlapping circles behind all five initials on small screens. */
-.narrow .map-party .map-avatar:not(:has(canvas)) { isolation: auto; }
-.map-party .map-avatar:hover { z-index: 1; }
+.map-party .map-avatar {
+  position: absolute;
+  z-index: var(--depth);
+  width: var(--avatar);
+  height: var(--avatar);
+  font-size: calc(var(--avatar) * .4);
+  line-height: 1;
+}
+.map-party .map-avatar:hover,
+.map-region:focus-visible .map-party:not(:hover) .map-avatar.highlight { z-index: 8; }
+.narrow .map-party .map-avatar { font-size: max(7px, calc(var(--avatar) * .44)); }
 .map-avatar::before {
   content: "";
   position: absolute;
@@ -2903,6 +2909,7 @@ body.pip-mode .ms-reply-list { max-height: none; }
   border: none;
   background: #50332040;
 }
+.map-party .map-avatar:not(:has(canvas))::before { width: 76%; height: 76%; }
 .map-avatar canvas { width: 100%; height: 100%; object-fit: contain; object-position: bottom; image-rendering: pixelated; }
 .map-party .map-avatar canvas { image-rendering: auto; }
 .map-avatar.seen::before { box-shadow: 0 0 0 2px #24af64, 0 0 9px 3px #42ec8aaa; }
@@ -2917,18 +2924,25 @@ body.pip-mode .ms-reply-list { max-height: none; }
   background: #18b965;
   border: 1.5px solid white;
 }
+.map-party .map-avatar.seen::after {
+  width: 22%;
+  bottom: 67%;
+  right: 59%;
+  border-width: 1px;
+}
 .map-extra {
   position: absolute;
   right: 0;
-  top: -.4cqw;
-  z-index: 2;
+  top: var(--badge-top);
+  height: var(--badge-height);
+  z-index: 9;
+  display: grid;
+  place-items: center;
   background: var(--accent);
-  border: 1.5px solid white;
   border-radius: 99px;
   color: white;
-  font: 800 min(1.32cqw, 14px)/1.1 "Segoe UI", sans-serif;
-  padding: 0 .5cqw;
-  box-shadow: 0 1px 3px #68261544;
+  font: 800 calc(var(--badge-height) * .74)/1 "Segoe UI", sans-serif;
+  box-shadow: 0 0 0 1px white, 0 1px 3px #68261544;
 }
 .map-time {
   display: flex;
@@ -2987,7 +3001,8 @@ body.pip-mode .ms-reply-list { max-height: none; }
 @media (prefers-reduced-motion: no-preference) {
   .map-party .placed { animation: map-pop .5s ease-out; }
   .map-region.found .map-time { animation: map-pulse 1.35s infinite; }
-  .map-party .map-avatar:hover { transform: translateY(-4px); }
+  .map-party .map-avatar:hover,
+  .map-region:focus-visible .map-party:not(:hover) .map-avatar.highlight { transform: translateY(-4%) scale(1.1); }
   .map-party .map-avatar { transition: transform .18s ease; }
 }
 @keyframes map-pop { 0% { transform: translateY(-20%) scale(.6); } 55% { transform: translateY(-25%); } }
@@ -3072,14 +3087,6 @@ body.pip-mode .ms-reply-list { max-height: none; }
   }
   #clockFriendsMap:not(.dense) .map-time .ico { display: none; }
   #clockFriendsMap:not(.dense) [data-range="true"] .map-time { font-size: 2.4cqw; }
-  #clockFriendsMap:not(.dense) .map-extra {
-    top: auto;
-    bottom: 86%;
-    font-size: max(7px, 2cqw);
-    line-height: 1;
-    border: 0;
-    box-shadow: 0 0 0 1px white, 0 1px 3px #68261544;
-  }
   .map-legend { min-height: 50px; font-size: 11px; padding: 7px; }
   .friends-atlas-frame:has(.dense) .map-legend { min-height: 73px; }
   #mapRegionHint { flex-basis: 100%; }
