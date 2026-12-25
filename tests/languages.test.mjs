@@ -3281,12 +3281,19 @@ test("World Clock covers all 21 languages in 30 geographic regions with ten defa
   assert.deepEqual(new Set(zones.flatMap((z) => z.langs)), new Set(Object.keys(USER_LANG_NAMES)));
   assert.equal(pins.size, 29);
   const byId = Object.fromEntries(zones.map(z => [z.id, z]));
-  assert.deepEqual([...byId.ca.pin.slice(0, 2)], [154, 99]);
+  for (const [id, center] of Object.entries({
+    "cn-tw": [564, 164], au: [626, 304], br: [248, 265], nz: [704, 344],
+  })) {
+    const zone = byId[id];
+    assert.deepEqual([...zone.pin.slice(0, 2)], center, id);
+    assert.deepEqual([...(zone.pickerPin ?? zone.pin).slice(0, 2)], center, id + " in Customize");
+  }
+  assert.deepEqual([...byId.ca.pin.slice(0, 2)], [164, 97]);
   assert.deepEqual([...byId["ca-atlantic"].pin.slice(0, 2)], [234, 136]);
   assert.equal(byId.ca.cities, "Vancouver · Toronto · Montreal");
   assert.equal(byId["ca-atlantic"].cities, "Halifax · Moncton · Charlottetown");
-  assert.deepEqual([...byId.mx.pin], [161, 197, 143, 254]);
-  assert.deepEqual([...byId["eu-east"].pin], [410, 94, 419, 46]);
+  assert.deepEqual([...byId.mx.pin], [157, 188, 143, 268]);
+  assert.deepEqual([...byId["eu-east"].pin], [409, 133, 419, 46]);
   assert.equal(byId["co-pe"].cities, "Bogota · Lima");
   assert.equal(byId["eu-east"].cities, "Helsinki · Athens · Bucharest");
   assert.equal(byId.nz.cities, "Auckland · Wellington");
