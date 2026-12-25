@@ -699,12 +699,13 @@ function verificationPanel(card, character, actions) {
 
 function confirmRelease(unlink) {
   const character = profile;
-  const title = unlink ? "Release & Unlink" : "Release verification";
+  const title = unlink ? "Unlink Character" : "Remove Verification";
+  const actionLabel = unlink ? "Unverify & Unlink" : "Remove Verification";
   const form = modal(title, el("p", "",
-    `Release ${character.ign} on ${character.world}? Another player could claim this IGN until you verify it again on Discord or another device.`));
+    `Release verification for ${character.ign} (${character.world})? Another player could claim this IGN until you verify it again.`));
   form.classList.add("release-confirm");
   const cancel = button("Cancel", () => characterDialog(), "bare");
-  submit(form, title, async () => {
+  submit(form, actionLabel, async () => {
     cancel.disabled = true;
     try { await releasePass(character); }
     finally { cancel.disabled = false; }
@@ -718,7 +719,7 @@ function characterDialog(approved = false) {
   if (!profile) return linkProfile();
   const character = profile;
   const change = button("Change IGN", () => linkProfile());
-  const unlink = button(profile.verified ? "Release & Unlink" : "Unlink", () => {
+  const unlink = button("Unlink", () => {
     if (profile.verified) return confirmRelease(true);
     setProfile(null);
     byId("queueDialog").close();
@@ -729,9 +730,10 @@ function characterDialog(approved = false) {
   if (profile.verified) {
     card.classList.add("verified");
     card.setAttribute("role", "status");
-    card.append(el("strong", "", approved ? "✓ Verified & locked to you" : "✓ Verified"),
-      el("p", "", "Locked 1-to-1 to your browser · nobody else can claim this IGN"),
-      button("Release verification", () => confirmRelease(false), "bare"));
+    card.append(
+      div("line", el("strong", "", "✓ Verified"), button("Unverify", () => confirmRelease(false), "bare")),
+      el("p", "", "Claimed by this browser. No one else can use this IGN.")
+    );
   } else {
     verificationPanel(card, character, [change, unlink]);
   }

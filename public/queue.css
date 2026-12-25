@@ -350,9 +350,10 @@ dialog.ml:has(.verify-card) { width: min(420px,94%); }
 }
 .ml .verify-card :is(.pill,.num) { background: #ffe8d2; color: #904417; }
 .ml .verify-card .pill { justify-self: start; border-radius: 99px; padding-inline: 9px; }
-.ml .verify-card.verified { background: var(--live-bg); border-color: #b8e1c5; color: #126b35; gap: 5px; }
-.ml .verify-card.verified p { color: #306348; }
-.ml .verified .bare { justify-self: start; text-decoration: underline; text-underline-offset: 3px; padding: 0; }
+.ml .verify-card.verified { background: var(--live-bg); border-color: #b8e1c5; color: #126b35; gap: 6px; }
+.ml .verify-card.verified p { color: #306348; font-size: 13px; line-height: 1.4; }
+.ml .verified .bare { font-size: 12px; font-weight: 600; color: #4a6b57; min-height: 24px; padding: 0 2px; }
+.ml .verified .bare:hover { color: #126b35; text-decoration: underline; text-underline-offset: 3px; }
 .ml .release-option { cursor: pointer; font-size: 12px; }
 .ml .release-option input { flex: none; margin: 0; min-height: 16px; width: 16px; accent-color: var(--accent); }
 .ml .verify-card h3 { margin: 0; min-height: 24px; font-size: 14px; }
