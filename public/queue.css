@@ -111,7 +111,7 @@ button.ml-profile { border-radius: 99px; gap: 6px; background: var(--bg); overfl
 .ml .track .on { background: #329468; }
 .ml .go { color: #99411c; justify-self: end; }
 .ml .start { margin: 27px 0 12px; }
-.ml .presets { display: grid; grid-template-columns: repeat(5,minmax(0,1fr)); gap: 12px; }
+.ml .presets { display: grid; grid-template-columns: repeat(6,minmax(0,1fr)); gap: 12px; }
 .ml .preset, .ml .preset:hover {
   display: grid; align-content: start; justify-items: center; grid-template-columns: 1fr; gap: 10px;
   font-size: 14px; font-weight: 720; letter-spacing: -.026em; background: none; border: none; box-shadow: none; padding: 0;
@@ -395,6 +395,7 @@ dialog.ml:has(.verify-card) { width: min(420px,94%); }
   .ml-tabs button { font-size: 12px; }
 }
 @media (max-width: 809px) {
+  .ml .presets { grid-template-columns: repeat(3,minmax(0,1fr)); gap: 18px 10px; }
   .topbar { grid-template-columns: auto 1fr; padding: 12px 12px 0; gap: 4px; }
   .ml-tabs { grid-area: 2 / 1 / 3 / -1; justify-content: center; gap: 20px; }
   .ml-tabs button { min-height: 44px; }

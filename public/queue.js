@@ -852,6 +852,7 @@ let presets = [
   ["sleepy3", "Sleepy Dungeon III", 0.42, "Top,Mid,Lower,Bot"],
   ["sleepy4", "Sleepy Dungeon IV", 0.53, "Top,Mid,Bot"],
   ["dv2", "Dangerous Valley II", 1.27, "Top,Mid,Bot-Left,Bot-Right"],
+  ["tomb", "Dilapidated Tomb", 1.17, "Top,Mid-Left,Lower-Left,Lower-Right,Bot"],
 ].map(([slug, name, aspect, labels]) => ({
   slug, name, aspect, spots: labels.split(",").map(label => ({ label })), hasImage: true,
 }));
@@ -1446,7 +1447,17 @@ function spotCard(current, spot) {
     card.append(player(current, occupant), timer(spot.seatedAt));
     if (current.canManage) {
       makeDraggable(current, card, { user: occupant });
-      card.append(button("Swap", () => chooseMove(current, occupant), "small", "swap"), removeButton(current, occupant));
+      card.title = "Drag to move or swap, or click to choose a spot";
+      card.onclick = event => {
+        if (!card.classList.contains("dragging") && !event.target.closest("button")) chooseMove(current, occupant);
+      };
+      card.onkeydown = event => {
+        if (event.target === card && (event.key === "Enter" || event.key === " ")) {
+          event.preventDefault();
+          chooseMove(current, occupant);
+        }
+      };
+      card.append(removeButton(current, occupant));
     }
   } else if (pendingOffer) {
     const { user, expiresAt } = pendingOffer;
