@@ -2032,7 +2032,7 @@ test("A scroll during a scan of the same locked area still triggers the next pag
   record.click();
 });
 
-test("Opening the disconnected importer focuses the share button and hands focus to scanning when ready", () => {
+test("The importer moves focus between sharing and scanning as the window connects and disconnects", async () => {
   const events = [];
   const { control, state, importer, record, scan, document, draws, video, clock, calls, monitor } =
     importerFixture({ startCapture: event => events.push(event) });
@@ -2047,10 +2047,11 @@ test("Opening the disconnected importer focuses the share button and hands focus
   assert.equal(monitor.scanState, "disconnected");
   clock.expectTimers();
   const click = { view: {} };
-  share.click(click);
+  const sharing = share.click(click);
   assert.deepEqual(events, [click]);
   state.stream = {};
   importer.syncCapture();
+  await sharing;
   assert.ok(share.hidden && !record.hidden && !record.disabled && scan.hidden);
   assert.equal(document.activeElement, record);
   assert.equal(record.textContent, "Start scanning Buddy/Guild list");
@@ -2059,6 +2060,71 @@ test("Opening the disconnected importer focuses the share button and hands focus
   assert.equal(draws.at(-1)[0], video);
   clock.expectTimers(100);
   assert.equal(calls.length, 0);
+  await share.click(click);
+  assert.equal(events.length, 1);
+  state.stream = null;
+  importer.syncCapture();
+  assert.ok(!share.hidden && record.disabled);
+  assert.equal(document.activeElement, share);
+});
+
+test("The share button opens one picker at a time, announces cancellation and allows retry", async () => {
+  const pickers = [];
+  const { control, state, importer, record, monitor, document } = importerFixture({
+    startCapture: () => new Promise(resolve => pickers.push(resolve)),
+  });
+  state.stream = null;
+  importer.syncCapture();
+  const share = control("#buddyPlaceholder");
+  const first = share.click();
+  const second = share.click();
+  assert.equal(pickers.length, 1);
+  pickers[0]();
+  await Promise.all([first, second]);
+  const message = control("#buddyStatus").textContent;
+  assert.match(message, /Window not shared\. Pick your MapleStory window or screen/);
+  assert.equal(control("#buddyAnnouncement").textContent, message);
+  assert.equal(monitor.scanState, "disconnected");
+  assert.ok(record.disabled && !share.hidden);
+  assert.equal(document.activeElement, share);
+
+  const retry = share.click();
+  assert.equal(pickers.length, 2);
+  control("#buddyCloseBtn").click();
+  pickers[1]();
+  await retry;
+  assert.equal(control("#buddyAnnouncement").textContent, "");
+  assert.equal(document.activeElement, control("clockImportBtn"));
+});
+
+test("Failed playback after a live resize disconnects the importer and restores the share button", async () => {
+  const { importer, state, video, control, record, badge, document, clock } =
+    importerFixture({ startCapture: event => startCapture(event) });
+  state.stream = null;
+  importer.syncCapture();
+  const startCapture = runInNewContext(
+    APP_JS.match(/async function startCapture[\s\S]*?(?=function setCaptureMode)/)[0] + "\nstartCapture",
+    { state, el: { video }, buddyImporter: importer, clearInterval, clearTimeout,
+      resetAutoReplyLanguage() {}, clearLivePreview() {}, updateControlsUI() {}, setStatus() {} },
+  );
+  const track = { addEventListener() {}, stop() { this.stopped = true; } };
+  const stream = { getVideoTracks: () => [track], getTracks: () => [track] };
+  const view = { navigator: { mediaDevices: { getDisplayMedia: async () => stream } } };
+  const share = control("#buddyPlaceholder");
+  let playback;
+  video.play = async () => {
+    video.resize();
+    playback = [badge.textContent, record.disabled, share.hidden];
+    throw new Error("Playback failed");
+  };
+  await share.click({ view });
+  assert.deepEqual(playback, ["LIVE", false, true]);
+  assert.ok(track.stopped && !state.stream && !video.srcObject);
+  assert.equal(badge.textContent, "OFFLINE");
+  assert.ok(record.disabled && !share.hidden);
+  assert.equal(document.activeElement, share);
+  assert.match(control("#buddyStatus").textContent, /Window not shared/);
+  clock.expectTimers();
 });
 
 test("The importer has no upload controls and ignores pasted images offline and live", () => {

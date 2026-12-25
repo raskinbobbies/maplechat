@@ -977,6 +977,7 @@ async function startCapture(evt) {
     if (state.stream === stream) {
       state.stream = null;
       el.video.srcObject = null;
+      buddyImporter.syncCapture();
     }
     setStatus(`Could not start video preview: ${err.message}`, true);
     updateControlsUI();
@@ -5117,6 +5118,7 @@ function initBuddyImporter() {
   const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
   let pageIndex = 0, expectedCount = 0, reviewOnly = false;
   let controller, recording;
+  let sharing = false;
   let detectedBox = null, showFullView = false;
   let previewTimer, flashTimer;
   const sample = document.createElement("canvas");
@@ -5560,7 +5562,7 @@ function initBuddyImporter() {
 
   function syncControls() {
     const live = canScanWindow();
-    const focusScan = live && document.activeElement === placeholder;
+    const refocus = document.activeElement === (live ? placeholder : record);
     liveBadge.dataset.live = String(live);
     liveBadge.dataset.recording = String(!!recording);
     const page = recording?.captured || 1;
@@ -5573,7 +5575,7 @@ function initBuddyImporter() {
     scan.hidden = !recording;
     scan.disabled = !recording || recording.captureQueue.length >= MAX_QUEUED_PAGES || captureLimitReached();
     redetect.disabled = !!recording && captureLimitReached();
-    if (focusScan) focusPrimaryAction();
+    if (refocus) focusPrimaryAction();
   }
 
   function resetMonitor() {
@@ -5941,7 +5943,18 @@ function initBuddyImporter() {
     }
   }
 
-  placeholder.addEventListener("click", startCapture);
+  placeholder.addEventListener("click", async event => {
+    if (sharing || canScanWindow()) return;
+    sharing = true;
+    try {
+      await startCapture(event);
+      if (!panel.hidden && !canScanWindow()) {
+        phase("disconnected", "Window not shared. Pick your MapleStory window or screen (Chrome, Edge or Brave desktop).", true);
+      }
+    } finally {
+      sharing = false;
+    }
+  });
   scan.addEventListener("click", () => poll(true));
   record.addEventListener("click", () => {
     if (recording) return stopRecording();
