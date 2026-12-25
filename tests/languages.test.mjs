@@ -3292,7 +3292,7 @@ test("World Clock covers all 21 languages in 24 distinct regions with nine defau
   assert.deepEqual([...byId.ca.pin.slice(0, 2)], [154, 99]);
   assert.deepEqual([...byId["ca-atlantic"].pin.slice(0, 2)], [234, 136]);
   assert.equal(byId.ca.cities, "Vancouver · Toronto · Montreal");
-  assert.equal(byId["ca-atlantic"].cities, "Halifax · Moncton · St. John's");
+  assert.equal(byId["ca-atlantic"].cities, "Halifax · Moncton · Charlottetown");
   assert.deepEqual([...byId.mx.pin], [161, 197, 143, 254]);
   assert.deepEqual([...byId["eu-east"].pin], [410, 97, 439, 57]);
   assert.deepEqual([...byId["msk-tr"].pickerPin], [418, 146]);
@@ -5068,7 +5068,8 @@ test("Buddy group suggestions match region tokens without guessing generic group
     Canada: "ca", Canadian: "ca", Canadians: "ca", CAD: "ca", CA: "ca", CAN: "ca", "CA guild": "ca",
     "CAN friends": "ca", "Guild CA": "ca", Toronto: "ca", Montreal: "ca", Ottawa: "ca", Vancouver: "ca",
     Calgary: "ca", Edmonton: "ca", Winnipeg: "ca", California: "us-west", "Canada Atlantic": "ca-atlantic",
-    Halifax: "ca-atlantic", Atlantic: "ca-atlantic", Maritimes: "ca-atlantic", Newfoundland: "ca-atlantic",
+    Quebec: "ca", "Québec guild": "ca",
+    Halifax: "ca-atlantic", Atlantic: "ca-atlantic", Maritimes: "ca-atlantic",
     AST: "ca-atlantic", ADT: "ca-atlantic",
     us: "us-any", usa: "us-any", America: "us-any", "NA Guild": "us-any",
     na: "us-any", "US HI": "us-hawaii", "US friends": "us-any", "Buddy USA": "us-any",
@@ -5085,7 +5086,8 @@ test("Buddy group suggestions match region tokens without guessing generic group
   for (const group of [
     "Default Group", "LPQ", "Friends", "Guild", "Boss", "Besties", "", "My Friends", "My Guild",
     "Meet up", "Targets", "Lizards", "NZombies", "Zakum", "Knights", "Mages",
-    "Can do", "Can we", "Can we guild", "At home", "AT", "Candy", "South America", "Latin America", "Central America", "Just Us", "Join Us", "Na Na",
+    "Newfoundland", "Newfoundland friends", "Can do", "Can we", "Can we guild", "At home", "AT", "Candy",
+    "South America", "Latin America", "Central America", "Just Us", "Join Us", "Na Na",
     "Boss PT", "LPQ PT", "Use Mules", "Amigos de LPQ", "Hi Friends", "Do It", "Guild ID", "La Guild", "ES Guild", "ET Friends",
   ]) assert.equal(suggest(group), "", group);
 });
@@ -5134,6 +5136,7 @@ test("Canada and US (Any) span live Pacific and Eastern time, using Chicago for 
   ]) {
     const now = new Date(iso);
     const range = twelve.getZoneClockParts(now, canada.tz);
+    assert.equal(range.fullName, canada.fullName);
     assert.deepEqual(range, twelve.getZoneClockParts(now, zone.tz));
     const central = twelve.getZoneClockParts(now, "America/Chicago");
     assert.equal(range.time, ampm);

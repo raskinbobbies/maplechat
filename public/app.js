@@ -78,8 +78,8 @@ const WORLD_CLOCK_ZONES = [
   { id: "mx", label: "Mexico", tz: "America/Mexico_City", fullName: "Central Standard Time", cities: "Mexico City · Monterrey", langs: ["ES"], pin: [161, 197, 143, 254] },
   { id: "us-east", label: "US East", tz: "America/New_York", fullName: "Eastern Time", cities: "NYC · Toronto · Miami", langs: ["EN"], pin: [213, 142, 274, 179], pickerPin: [207, 148], mapTag: "ET" },
   { id: "us-any", label: "US (Any)", tz: "US_RANGE", fullName: "Pacific to Eastern Time", cities: "West to East · Coast unknown", langs: ["EN"], pin: [165, 159, 103, 207], pickerPin: [150, 163], mapTag: "PT–ET" },
-  { id: "ca", label: "Canada", tz: "US_RANGE", fullName: "Canada (Pacific to Eastern)", cities: "Vancouver · Toronto · Montreal", langs: ["EN", "FR"], pin: [154, 99, 151, 38], mapTag: "PT–ET" },
-  { id: "ca-atlantic", label: "Canada Atlantic", tz: "America/Halifax", fullName: "Atlantic Time", cities: "Halifax · Moncton · St. John's", langs: ["EN", "FR"], pin: [234, 136, 286, 91], mapTag: "AT" },
+  { id: "ca", label: "Canada", tz: "US_RANGE", fullName: "Pacific to Eastern Time", cities: "Vancouver · Toronto · Montreal", langs: ["EN", "FR"], pin: [154, 99, 151, 38], mapTag: "PT–ET" },
+  { id: "ca-atlantic", label: "Canada Atlantic", tz: "America/Halifax", fullName: "Atlantic Time", cities: "Halifax · Moncton · Charlottetown", langs: ["EN", "FR"], pin: [234, 136, 286, 91], mapTag: "AT" },
   { id: "co-pe", label: "Colombia / Peru", tz: "America/Bogota", fullName: "Colombia Time", cities: "Bogota · Lima", langs: ["ES"], pin: [219, 230, 205, 298] },
   { id: "br", label: "Brazil / Arg", regionName: "Brazil / Argentina", tz: "America/Sao_Paulo", fullName: "Brasilia Time", cities: "Sao Paulo · Buenos Aires", langs: ["PT"], pin: [264, 298, 321, 288] },
   { id: "utc", label: "UTC (Server)", tz: "UTC", fullName: "Coordinated Universal Time", cities: "Server Time", langs: [] },
@@ -462,7 +462,7 @@ function suggestZoneFromBuddyGroup(group) {
   const hints = {
     "sea-east": "sg singapore my malaysia kl ph manila cn china shanghai tw taiwan taipei hk sgt utc+8 sea-east",
     "sea-west": "th vn id wib sea-west", "kr-jp": "kr korea kst jp japan jst",
-    ca: "canada canadian canadians cad toronto montreal montréal ottawa vancouver calgary edmonton winnipeg",
+    ca: "canada canadian canadians cad toronto montreal montréal quebec québec ottawa vancouver calgary edmonton winnipeg",
     "us-west": "usw uswest west pt pst pdt la sf cali california pacific", "us-mountain": "mt mst mdt mountain",
     "us-central": "ct cst cdt central", "us-east": "use useast east et est edt ny nyc eastern",
     "us-hawaii": "hi hawaii hst", "us-alaska": "ak alaska akt akst akdt",
@@ -478,7 +478,7 @@ function suggestZoneFromBuddyGroup(group) {
   const tokens = label.match(/(?:sea-west|sea-east|eu-east|co-pe)\b|utc[+-]\d+|[\p{L}\d]+/gu) ?? [];
   const social = ["guild", "friends", "friend", "bl", "buddy", "buddies", "party", "crew", "clan", "squad", "team", "maplers", "players"];
   // Prefer Atlantic even in labels like "Canada Atlantic".
-  if (tokens.some(token => ["atlantic", "halifax", "maritimes", "newfoundland", "ast", "adt"].includes(token))) return "ca-atlantic";
+  if (tokens.some(token => ["atlantic", "halifax", "maritimes", "ast", "adt"].includes(token))) return "ca-atlantic";
   if (["ca", "can"].includes(label) || (tokens.length === 2 && tokens.some(token => ["ca", "can"].includes(token))
     && tokens.some(token => social.includes(token)))) return "ca";
   const qualified = tokens.some(token => ["us", "na", "usa"].includes(token));
