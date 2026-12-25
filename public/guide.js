@@ -223,7 +223,7 @@ function startTour() {
   function reveal(behavior) {
     const element = target();
     // On phones the real minimap sits below the roster. Scroll to its pins
-    // while still framing the room, even if the waitlist is very long.
+    // while still framing the room, even with long platform queues.
     const anchor = element.id === "queueView" && matchMedia("(max-width: 719px)").matches
       ? element.querySelector(".minimap") : null;
     const rect = (anchor || element).getBoundingClientRect();

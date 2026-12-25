@@ -2,9 +2,9 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
-  badgeText, codeExpiry, elapsed, firstWaiter, offerTarget, parseBuddies, parseRoomHash, parseRoomLink,
+  badgeText, codeExpiry, elapsed, spotQueue, parseBuddies, parseRoomHash, parseRoomLink,
   detectTurnAlert, dropAction, mapCard, minimapPin, pinPositions, recentPath, recentRooms, refreshedRooms,
-  roomSyncStatus, rosterHeadings, togglePreference, zoneBands,
+  roomSyncStatus, roomRoster, togglePreference, zoneBands,
   submitVerification, updatedPasses, verificationState, verifiedTokenFor, withVerification,
   verificationBudget, verificationFrameChanged, verificationFrameSize, verificationIssue,
 } from "../public/queue.js";
@@ -239,14 +239,13 @@ test("live refresh preserves local order, updates counts and prunes missing, exp
   assert.throws(() => refreshedRooms(saved, undefined));
 });
 
-test("spot offers use the first matching waiter and waiter offers use an open preference", () => {
-  const queue = [{ preferredSpots: [0] }, { preferredSpots: [1, 2] }, { preferredSpots: [] }, {}];
-  const spots = [{ index: 0, occupant: {} }, { index: 1, pendingOffer: { user: {} } }, { index: 2 }];
-  assert.equal(firstWaiter(queue, 2), queue[1]);
-  assert.equal(firstWaiter(queue, 3), queue[2]);
-  assert.equal(firstWaiter(queue.slice(0, 2), 3), undefined);
-  assert.equal(offerTarget(spots, queue[0]), undefined);
-  for (const entry of queue.slice(1)) assert.equal(offerTarget(spots, entry), spots[2]);
+test("platform queues preserve server order across specific, multiple, and Any preferences", () => {
+  const queue = [[0], [], [2, 1], undefined, [2], [1, 2], [0]].map((preferredSpots, i) =>
+    ({ preferredSpots, user: { id: String(i) }, joinedAt: 100 }));
+  for (const [index, expected] of [[0, [0, 1, 3, 6]], [1, [1, 2, 3, 5]], [2, [1, 2, 3, 4, 5]], [3, [1, 3]]]) {
+    assert.deepEqual(spotQueue(queue, index).map(entry => entry.user.id), expected.map(String));
+  }
+  assert.deepEqual(spotQueue(queue.slice(0, 1), 1), []);
 });
 
 test("web rooms stay interactive when linked and native Discord rooms require a signed-in player", () => {
@@ -268,16 +267,19 @@ const offered = (offeredAt, index = 0) => ({
 });
 const seated = { ...waiting, queue: [], spots: [{ index: 0, occupant: user, seatedAt: 200 }] };
 
-test("buddy drops add only the IGN to an open spot or to the waitlist", () => {
+test("buddy drops seat on open platforms and queue for exactly the occupied or pending platform", () => {
   const source = { buddy: { name: "Acorn", tag: "Guild: Trees" } };
-  for (const spotIndex of [0, 3, null]) {
-    const spot = spotIndex === null ? null : { index: spotIndex };
-    assert.deepEqual(dropAction(source, spot, waiting.queue), {
+  for (const spotIndex of [0, 3]) {
+    assert.deepEqual(dropAction(source, { index: spotIndex }, waiting.queue), {
       action: "add_guest", fields: { guest: { ign: "Acorn" }, spotIndex },
     });
+    for (const spot of [seated.spots[0], offered(100).spots[0]]) {
+      assert.deepEqual(dropAction(source, { ...spot, index: spotIndex }, waiting.queue), {
+        action: "add_guest", fields: { guest: { ign: "Acorn" }, spotIndex: null, preferredSpots: [spotIndex] },
+      });
+    }
   }
-  assert.equal(dropAction(source, seated.spots[0], []), null);
-  assert.equal(dropAction(source, offered(100).spots[0], []), null);
+  assert.equal(dropAction(source, null, []), null);
   assert.equal(dropAction(null, { index: 1 }, []), null);
 });
 
@@ -344,6 +346,7 @@ function mockDocument(t) {
   const node = tag => ({
     tag, children: [], classList: new Set(), dataset: {}, style: { setProperty() {} },
     append(...children) { this.children.push(...children); },
+    prepend(...children) { this.children.unshift(...children); },
     setAttribute(name, value) { this[name] = value; },
     remove() { this.removed = true; },
   });
@@ -426,19 +429,74 @@ for (const slug of ["pd3", "dv2", "sleepy3", "sleepy4", "custom"]) {
   });
 }
 
-test("only managers see matching Add Player buttons on the platform and waitlist headings", t => {
+test("the roster places all matching rows under each platform and counts flexible players once", t => {
   mockDocument(t);
+  const spots = [
+    { index: 0, label: "Top", occupant: user }, { index: 1, label: "Upper" },
+    { index: 2, label: "Bot", pendingOffer: { user: { id: "fern", ign: "Fern" }, expiresAt: Date.now() + 5000 } },
+  ];
+  const queue = [[0], [0, 1], [], [1], [1], [1]].map((preferredSpots, i) =>
+    ({ user: { id: String(i), ign: "Buddy" + i }, preferredSpots, joinedAt: 123 }));
   for (const canManage of [true, false]) {
-    const { heading, waitHeading } = rosterHeadings({ state: waiting, canManage });
-    assert.equal(waitHeading.className, "wait-head");
-    assert.equal(waitHeading.children[0], "Waitlist");
-    for (const row of [heading, waitHeading]) {
-      const button = row.children.find(child => child.tag === "button");
-      assert.equal(Boolean(button), canManage);
-      if (!canManage) continue;
-      assert.equal(button.className, "bare push");
-      assert.ok(button.children[0].classList.has("plus"));
-      assert.equal(button.children[1], "Add Player");
+    const roster = roomRoster({ state: { spots, queue, source: "web" }, canManage });
+    const [heading] = descendants(roster, "h3");
+    assert.equal(descendants(roster, "h3").length, 1);
+    assert.equal(heading.children[0], "Platform Spots");
+    assert.deepEqual(heading.children[1].children, ["1/3 filled · 6 waiting"]);
+    assert.equal(descendants(roster, ".waitlist").length, 0);
+    assert.equal(descendants(roster, ".friends").length, Number(canManage));
+    assert.equal(descendants(heading, "button")[0]?.children[1], canManage ? "Add Player" : undefined);
+    const groups = descendants(roster, ".spot-group");
+    assert.equal(groups.length, 3);
+    const keys = new Set();
+    for (const [index, expected] of [[0, [0, 1, 2]], [1, [1, 2, 3, 4, 5]], [2, [2]]]) {
+      const [card, list] = groups[index].children;
+      assert.equal(card.id, "queueSpot" + index);
+      assert.equal(list.className, "spot-queue");
+      assert.equal(Boolean(groups[index].ondrop), canManage);
+      const controls = descendants(card, "button");
+      if (index === 1) assert.equal(controls.some(b => b.children.includes("Add Player")), canManage);
+      else assert.equal(controls.some(b => b["aria-label"] === "Queue player for " + spots[index].label), canManage);
+      assert.deepEqual(descendants(list, "strong").map(n => n.children[0]), expected.map(i => "Buddy" + i));
+      assert.deepEqual(descendants(list, ".rank").map(n => n.children[0]), expected.map((_, i) => "#" + (i + 1)));
+      assert.deepEqual(descendants(list, ".pill").map(n => n.children[0]), index === 2 ? ["Any"] : ["+1 spot", "Any"]);
+      for (const row of list.children) {
+        assert.ok(!keys.has(row.dataset.key));
+        keys.add(row.dataset.key);
+        assert.equal(Boolean(row.draggable), canManage);
+        assert.ok(descendants(row, ".time").some(n => n.dataset.since === 123));
+        const actions = descendants(row, "button");
+        assert.equal(actions.length, canManage ? (index === 1 ? 3 : 1) : 0);
+        if (canManage) assert.match(actions.at(-1)["aria-label"], /^Remove · Buddy/);
+        if (canManage && index === 1) {
+          const name = descendants(row, "strong")[0].children[0];
+          assert.deepEqual(actions.slice(0, 2).map(b => b.children[0]), ["Offer", "Seat"]);
+          assert.equal(actions[0]["aria-label"], `Offer Upper to ${name}`);
+          assert.equal(actions[1]["aria-label"], `Seat ${name} at Upper`);
+        }
+      }
+    }
+  }
+  const empty = roomRoster({ state: { spots, queue: [] } });
+  assert.equal(descendants(empty, ".spot-queue").length, 0);
+  assert.deepEqual(descendants(empty, ".ml-count")[0].children, ["1/3 filled"]);
+});
+
+test("buddy drags highlight the whole group and pin for seating or queueing, including pending offers", t => {
+  mockDocument(t);
+  const spots = [
+    { index: 0, label: "Top" }, { index: 1, label: "Mid", occupant: user },
+    { index: 2, label: "Bot", pendingOffer: { user: { id: "fern", ign: "Fern" }, expiresAt: Date.now() + 5000 } },
+  ];
+  const current = { state: { spots, queue: [] }, canManage: true, drag: { buddy: { name: "Acorn" } } };
+  const groups = descendants(roomRoster(current), ".spot-group");
+  for (const spot of spots) {
+    for (const node of [groups[spot.index], minimapPin(current, spot)]) {
+      let allowed = false;
+      node.ondragover({ preventDefault() { allowed = true; } });
+      assert.ok(allowed);
+      assert.equal(node.classList.has("over"), spot.index === 0);
+      assert.equal(node.classList.has("over-queue"), spot.index !== 0);
     }
   }
 });

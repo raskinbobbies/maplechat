@@ -1274,12 +1274,11 @@ function editChannel(current) {
   submit(form, "Save Channel", () => action(current, "edit_ch", { newCh: Number(ch.value) }));
 }
 
-function addGuest(current, initial = "", spotIndex = null) {
+function addGuest(current, initial = "", spotIndex = null, preferredSpots = []) {
   const { spots, world } = current.state;
   const name = ignInput(initial);
-  const destination = select([["queue", "Waitlist"], ...spots.filter(isOpen).map(s => [s.index, `${s.index + 1} · ${s.label}`])], spotIndex ?? "queue");
-  let preferredSpots = [];
-  const prefs = div("stack", "Spot preference", preferences(spots, [], value => { preferredSpots = value; }));
+  const destination = select([["queue", "Queue"], ...spots.filter(isOpen).map(s => [s.index, `${s.index + 1} · ${s.label}`])], spotIndex ?? "queue");
+  const prefs = div("stack", "Spot preference", preferences(spots, preferredSpots, value => { preferredSpots = value; }));
   destination.onchange = () => { prefs.hidden = destination.value !== "queue"; };
   destination.onchange();
   const form = modal("Add Player", field(`ClassicRank IGN · ${world}`, name), field("Add to", destination), prefs);
@@ -1288,7 +1287,7 @@ function addGuest(current, initial = "", spotIndex = null) {
     if (!form.isConnected || !byId("queueDialog").open) return;
     await action(current, "add_guest", {
       guest: { ign: character.ign, maplePhotoUrl: character.photoUrl },
-      spotIndex: destination.value === "queue" ? null : Number(destination.value), preferredSpots,
+      ...(destination.value === "queue" ? { spotIndex: null, preferredSpots } : { spotIndex: Number(destination.value) }),
     });
   });
 }
@@ -1325,38 +1324,38 @@ function makeDraggable(current, node, source) {
     current.drag = null;
     // Keep a click synthesized at the end of a drag from opening the buddy dialog.
     setTimeout(() => node.classList.remove("dragging"), 0);
-    document.querySelectorAll("#queueHub .over").forEach(item => item.classList.remove("over"));
+    document.querySelectorAll("#queueHub :is(.over,.over-queue)").forEach(item => item.classList.remove("over", "over-queue"));
   };
 }
 
-// A null destination is the waitlist. Only new guests can be dropped there.
 export function dropAction(source, spot, queue) {
-  if (!source) return null;
+  if (!source || !spot) return null;
   if (source.buddy) {
-    if (spot && !isOpen(spot)) return null;
-    return { action: "add_guest", fields: { guest: { ign: source.buddy.name }, spotIndex: spot?.index ?? null } };
+    const destination = isOpen(spot) ? { spotIndex: spot.index } : { spotIndex: null, preferredSpots: [spot.index] };
+    return { action: "add_guest", fields: { guest: { ign: source.buddy.name }, ...destination } };
   }
   const targetUserId = source.user.id;
-  if (!spot || spot.pendingOffer || spot.occupant?.id === targetUserId) return null;
+  if (spot.pendingOffer || spot.occupant?.id === targetUserId) return null;
   const waiting = queue.some(entry => entry.user.id === targetUserId);
   if (waiting && !isOpen(spot)) return null;
   return { action: waiting ? "choose" : "seat_move", fields: { targetUserId, spotIndex: spot.index } };
 }
 
 function dropTarget(current, node, spot) {
-  if (!current.canManage || current.draft || spot?.pendingOffer) return;
+  if (!current.canManage || current.draft) return;
   const route = () => dropAction(current.drag, spot, current.state.queue);
   node.ondragenter = node.ondragover = event => {
-    if (!route()) return;
+    const drop = route();
+    if (!drop) return;
     event.preventDefault();
-    node.classList.add("over");
+    node.classList.add(drop.fields.spotIndex === null ? "over-queue" : "over");
   };
   node.ondragleave = event => {
-    if (!node.contains(event.relatedTarget)) node.classList.remove("over");
+    if (!node.contains(event.relatedTarget)) node.classList.remove("over", "over-queue");
   };
   node.ondrop = event => {
     event.preventDefault();
-    node.classList.remove("over");
+    node.classList.remove("over", "over-queue");
     const drop = route();
     if (!drop) return;
     const { action, fields } = drop;
@@ -1398,21 +1397,16 @@ function player(current, user) {
 
 function removeButton(current, user, cancel = false) {
   const label = cancel ? "Cancel Offer" : "Remove";
-  const b = button(cancel ? "Cancel" : icon("cross"), () => confirmAction(current, label,
+  const b = button(icon("cross"), () => confirmAction(current, label,
     `${cancel ? "Cancel the offer for" : "Remove"} ${displayName(user)} from this room?`,
     "remove", { targetUserId: user.id }), "bare danger");
   b.setAttribute("aria-label", `${label} · ${displayName(user)}`);
+  b.title = label;
   return b;
 }
 
-const matchesSpot = (entry, index) => !entry.preferredSpots?.length || entry.preferredSpots.includes(index);
-
-export function firstWaiter(queue, index) {
-  return queue.find(entry => matchesSpot(entry, index));
-}
-
-export function offerTarget(spots, entry) {
-  return spots.find(spot => isOpen(spot) && matchesSpot(entry, spot.index));
+export function spotQueue(queue, index) {
+  return queue.filter(entry => !entry.preferredSpots?.length || entry.preferredSpots.includes(index));
 }
 
 export function roomSyncStatus(state, signedIn) {
@@ -1436,42 +1430,52 @@ function selectSpot(index) {
   }
 }
 
+function queueButton(current, spot) {
+  const add = button(icon("plus"), () => addGuest(current, "", null, [spot.index]), "bare");
+  add.setAttribute("aria-label", `Queue player for ${spot.label}`);
+  add.title = `Add player to ${spot.label} queue`;
+  return add;
+}
+
+function movableRow(current, row, user, choose) {
+  makeDraggable(current, row, { user });
+  row.tabIndex = 0;
+  row.onclick = event => {
+    if (!row.classList.contains("dragging") && !event.target.closest("button")) choose();
+  };
+  row.onkeydown = event => {
+    if (event.target === row && (event.key === "Enter" || event.key === " ")) {
+      event.preventDefault();
+      choose();
+    }
+  };
+}
+
 function spotCard(current, spot) {
   const { index: spotIndex, occupant, pendingOffer } = spot;
   const card = div(`spot color-${spotIndex}`, div("kind", span("num", spotIndex + 1), spot.label));
   card.id = `queueSpot${spotIndex}`;
   card.dataset.key = card.id;
   card.tabIndex = -1;
-  dropTarget(current, card, spot);
   if (occupant) {
     card.append(player(current, occupant), timer(spot.seatedAt));
     if (current.canManage) {
-      makeDraggable(current, card, { user: occupant });
+      movableRow(current, card, occupant, () => chooseMove(current, occupant));
       card.title = "Drag to move or swap, or click to choose a spot";
-      card.onclick = event => {
-        if (!card.classList.contains("dragging") && !event.target.closest("button")) chooseMove(current, occupant);
-      };
-      card.onkeydown = event => {
-        if (event.target === card && (event.key === "Enter" || event.key === " ")) {
-          event.preventDefault();
-          chooseMove(current, occupant);
-        }
-      };
-      card.append(removeButton(current, occupant));
+      card.append(div("tools", queueButton(current, spot), removeButton(current, occupant)));
     }
   } else if (pendingOffer) {
     const { user, expiresAt } = pendingOffer;
     const clock = span("expires", countdown(expiresAt));
     clock.dataset.expires = expiresAt;
     card.classList.add("pending");
-    card.append(div("offered", player(current, user), clock));
+    card.append(div("offered", span("offer-label", "Offered to"), player(current, user), clock));
     if (current.canManage) {
-      card.append(button("Seat Now", () => run(current, "seat_move", { spotIndex, targetUserId: user.id }), "small"),
-        removeButton(current, user, true));
+      card.append(div("tools", button("Seat Now", () => run(current, "seat_move", { spotIndex, targetUserId: user.id }), "small"),
+        queueButton(current, spot), removeButton(current, user, true)));
     }
   } else {
     card.classList.add("open");
-    const first = firstWaiter(current.state.queue, spotIndex);
     const open = button("Open Spot", () => selectSpot(spotIndex), "bare open-info");
     open.prepend(span("dot"));
     open.disabled = !canSelectSpot(current);
@@ -1480,49 +1484,68 @@ function spotCard(current, spot) {
       if (!event.target.closest("button")) open.click();
     };
     card.append(open);
-    if (current.canManage) {
-      if (first) card.append(button(`Offer to ${displayName(first.user)}`, () => run(current, "fill",
-        { spotIndex, targetUserId: first.user.id }), "small offer push"));
-      else card.append(addPlayerButton(current, spotIndex));
-    }
+    if (current.canManage) card.append(addPlayerButton(current, spotIndex));
   }
   return card;
 }
 
 const spotPill = (index, label) => span(`pill color-${index}`, label);
 
-function waiter(current, entry, rank) {
-  const { user, preferredSpots = [] } = entry;
-  const spots = current.state.spots;
-  const prefs = div("prefs");
-  for (const i of preferredSpots) if (spots[i]) prefs.append(spotPill(i, spots[i].label));
-  if (!prefs.childElementCount) prefs.append(span("pill", "Any"));
-  const row = div("wait", span("rank", `#${rank}`), player(current, user), timer(entry.joinedAt, true), prefs);
-  row.dataset.key = `wait-${user.id}`;
-  if (!current.canManage) return row;
-  makeDraggable(current, row, { user });
-  const open = spots.filter(isOpen);
-  const target = offerTarget(spots, entry);
-  const assign = (name, spot) => run(current, name, { spotIndex: spot.index, targetUserId: user.id });
-  const tools = div("tools", icon("grip"));
-  if (target) tools.append(button(`Offer ${target.label}`, () => assign("fill", target), "small offer"));
-  const picker = div("picker");
-  const more = button("•••", () => {
-    current.picker = current.picker === user.id ? null : user.id;
-    renderRoom(current);
-  }, "bare");
-  more.setAttribute("aria-label", `More actions for ${displayName(user)}`);
-  more.setAttribute("aria-expanded", current.picker === user.id);
-  tools.append(more);
-  if (current.picker === user.id) {
-    for (const spot of open) {
-      if (spot !== target) picker.append(button(`Offer ${spot.label}`, () => assign("fill", spot), "small"));
-      picker.append(button(`Seat ${spot.label}`, () => assign("seat_move", spot), "small"));
+function waiterActions(current, user, spot, inDialog = false) {
+  const tools = div("tools");
+  if (isOpen(spot)) {
+    for (const [action, label] of [["fill", "Offer"], ["seat_move", "Seat"]]) {
+      const control = button(label, () => {
+        if (inDialog) byId("queueDialog").close();
+        run(current, action, { spotIndex: spot.index, targetUserId: user.id });
+      }, action === "fill" ? "small offer" : "small");
+      control.setAttribute("aria-label", action === "fill"
+        ? `Offer ${spot.label} to ${displayName(user)}` : `Seat ${displayName(user)} at ${spot.label}`);
+      tools.append(control);
     }
-    picker.append(removeButton(current, user));
   }
-  row.append(tools, picker);
+  if (!inDialog) tools.append(removeButton(current, user));
+  return tools;
+}
+
+function waiter(current, spot, entry, rank) {
+  const { user, preferredSpots } = entry;
+  const info = div("wait-info", player(current, user));
+  if (!preferredSpots?.length) info.append(span("pill", "Any"));
+  else if (preferredSpots.length > 1) {
+    const count = preferredSpots.length - 1;
+    const badge = span("pill", `+${count} spot${count === 1 ? "" : "s"}`);
+    badge.title = current.state.spots.filter(s => s.index !== spot.index && preferredSpots.includes(s.index))
+      .map(s => s.label).join(", ");
+    info.append(badge);
+  }
+  info.append(timer(entry.joinedAt, true));
+  const row = el("li", "wait", span("rank", `#${rank}`), info);
+  row.dataset.key = `wait-${spot.index}-${user.id}`;
+  if (!current.canManage) return row;
+  if (current.state.spots.some(isOpen)) {
+    row.title = "Drag to an open spot, or click to choose one";
+    movableRow(current, row, user, () => {
+      const form = modal(`Place ${displayName(user)}`);
+      for (const target of current.state.spots.filter(isOpen)) {
+        form.append(div("line", target.label, waiterActions(current, user, target, true)));
+      }
+    });
+  } else makeDraggable(current, row, { user });
+  row.append(waiterActions(current, user, spot));
   return row;
+}
+
+function spotGroup(current, spot) {
+  const group = div(`spot-group color-${spot.index}`, spotCard(current, spot));
+  dropTarget(current, group, spot);
+  const queue = spotQueue(current.state.queue, spot.index);
+  if (queue.length) {
+    const list = el("ol", "spot-queue", ...queue.map((entry, i) => waiter(current, spot, entry, i + 1)));
+    list.setAttribute("aria-label", `${spot.label} queue`);
+    group.append(list);
+  }
+  return group;
 }
 
 // The caller records the returned key for the lifetime of this room, across socket retries.
@@ -1768,17 +1791,15 @@ function addPlayerButton(current, spotIndex = null) {
   return button("Add Player", () => addGuest(current, "", spotIndex), "bare push", "plus");
 }
 
-export function rosterHeadings(current) {
+export function roomRoster(current) {
   const { spots, queue } = current.state;
-  const heading = el("h3", "", "Platform Spots",
-    span("ml-count", `${spots.filter(s => s.occupant).length}/${spots.length} filled`));
-  const waitHeading = el("h3", "wait-head", "Waitlist", span("ml-count", queue.length));
-  waitHeading.dataset.key = "wait-head";
-  if (current.canManage) {
-    heading.append(addPlayerButton(current));
-    waitHeading.append(addPlayerButton(current));
-  }
-  return { heading, waitHeading };
+  const filled = `${spots.filter(s => s.occupant).length}/${spots.length} filled`;
+  const heading = el("h3", "", "Platform Spots", span("ml-count", queue.length ? `${filled} · ${queue.length} waiting` : filled));
+  if (current.canManage) heading.append(addPlayerButton(current));
+  const roster = el("section", "roster", heading, div("spots", ...spots.map(spot => spotGroup(current, spot))),
+    current.canManage ? buddyStrip(current) : null);
+  roster.dataset.key = "roster";
+  return roster;
 }
 
 function renderRoom(current) {
@@ -1790,23 +1811,14 @@ function renderRoom(current) {
     view.replaceChildren(div("panel loading", `${state.mapName} · Queue closed`, button("Back to lobby", () => navigate(null))));
     return;
   }
-  // Identify controls by their row and action, even when the waitlist changes order.
+  // Identify controls by their platform, player and action across live queue changes.
   const focused = document.activeElement;
   const key = focused.closest("[data-key]")?.dataset.key;
   const action = node => node.getAttribute("aria-label") || node.textContent;
   const opened = [...view.querySelectorAll("details[open]")].map(node => node.dataset.key);
-  const scroll = view.querySelector(".waitlist")?.scrollTop || 0;
   const buddyScroll = view.querySelector(".friends")?.scrollTop || 0;
   const chipScroll = view.querySelector(".quick .prefs")?.scrollLeft || 0;
-  if (!state.queue.some(q => q.user.id === current.picker)) current.picker = null;
-  const list = div("waitlist", ...state.queue.map((entry, i) => waiter(current, entry, i + 1)));
-  if (!state.queue.length) list.append(div("wait", "No one waiting"));
-  dropTarget(current, list, null);
-  const { heading, waitHeading } = rosterHeadings(current);
-  const roster = el("section", "roster", heading,
-    div("spots", ...state.spots.map(spot => spotCard(current, spot))),
-    waitHeading, list, canManage ? buddyStrip(current) : null);
-  roster.dataset.key = "roster";
+  const roster = roomRoster(current);
   // Keep the editor mounted through live updates, including during pointer capture.
   if (current.draft && view.querySelector(".map-card.editing")) {
     updateRemoveSpot(current, view.querySelector(".remove-spot"));
@@ -1818,7 +1830,6 @@ function renderRoom(current) {
   }
   updateSwitcher(current);
   updateAlertButton();
-  list.scrollTop = scroll;
   const chips = view.querySelector(".quick .prefs");
   if (chips) chips.scrollLeft = chipScroll;
   if (canManage) roster.querySelector(".friends").scrollTop = buddyScroll;
