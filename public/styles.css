@@ -2471,7 +2471,7 @@ body.pip-mode .ms-reply-list { max-height: none; }
   display: grid; grid-template-columns: minmax(0, 1fr) minmax(280px, 1fr); align-items: center;
   gap: 12px 24px; padding: 16px;
 }
-#buddyImportPanel [hidden], .buddy-hud .map-row:not(:has(> button:not([hidden]))),
+#buddyImportPanel [hidden],
 [data-stage=before] #buddyPlayers, [data-stage=before] #buddySummary, [data-stage=before] #buddySave,
 [data-stage=split] .buddy-prompt, .buddy-monitor[data-detected=none] #buddyDetectedBadge { display: none; }
 [data-stage=split] .buddy-scanner-body {
@@ -2512,8 +2512,18 @@ body.pip-mode .ms-reply-list { max-height: none; }
 }
 .buddy-monitor-tools button:hover { background: #374151; }
 #buddyPreviewCanvas { width: 100%; height: 100%; display: block; object-fit: contain; }
-#buddyPlaceholder { position: absolute; inset: 0 14px; display: grid; place-items: center; text-align: center; line-height: 1.4; }
-.buddy-monitor span:where(:not(#buddyPlaceholder)) {
+#buddyPlaceholder {
+  position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: 6px;
+  padding: 18px 12px 8px; border: 0; border-radius: inherit; background: transparent; color: inherit;
+  font: inherit; line-height: 1.35; text-wrap: balance; cursor: pointer;
+}
+#buddyPlaceholder svg { color: #93c5fd; }
+#buddyPlaceholder strong { font-size: 14px; }
+#buddyPlaceholder small { color: #cbd5e1; font-size: 12px; }
+#buddyPlaceholder:is(:hover, :focus-visible) { background: #60a5fa18; }
+#buddyPlaceholder:focus-visible { outline: 2px solid #93c5fd; outline-offset: -3px; }
+.buddy-monitor[data-scan-state=disconnected] .buddy-monitor-tools { pointer-events: none; }
+.buddy-monitor span {
   position: absolute; left: 8px; max-width: calc(100% - 16px); overflow: hidden;
   white-space: nowrap; text-overflow: ellipsis; border-radius: 20px; padding: 4px 9px;
   font-size: 11px; line-height: 1.3; font-weight: 700; background: #101623e8;
@@ -2531,7 +2541,6 @@ body.pip-mode .ms-reply-list { max-height: none; }
 .buddy-monitor[data-scan-state=moving] { border-color: var(--sky); }
 .buddy-monitor[data-scan-state=settling] { border-color: #2dd4bf; }
 .buddy-monitor:is([data-scan-state=warning], [data-scan-state=rate-limited], [data-scan-state=queue-full]) { border-color: #f59e0b; }
-.buddy-monitor[data-scan-state=scanning] { border-color: var(--accent); }
 #buddyLiveBadge[data-live=true]::before, #buddyRecordBtn[aria-pressed=true]::before {
   content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #34d399;
 }

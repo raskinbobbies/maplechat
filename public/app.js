@@ -5094,8 +5094,6 @@ function initBuddyImporter() {
   const viewToggle = panel.querySelector("#buddyViewToggle");
   const scan = panel.querySelector("#buddyScanBtn");
   const record = panel.querySelector("#buddyRecordBtn");
-  const upload = panel.querySelector("#buddyUpload");
-  const file = panel.querySelector("#buddyFile");
   const status = panel.querySelector("#buddyStatus");
   const announcement = panel.querySelector("#buddyAnnouncement");
   const monitor = panel.querySelector(".buddy-monitor");
@@ -5105,7 +5103,6 @@ function initBuddyImporter() {
   const liveBadge = panel.querySelector("#buddyLiveBadge");
   const detected = panel.querySelector("#buddyDetectedBadge");
   const stats = panel.querySelector("#buddyStats");
-  const discard = panel.querySelector("#buddyDiscard");
   const list = panel.querySelector("#buddyRows");
   const template = panel.querySelector("#buddyRow").content.firstElementChild;
   const bulk = panel.querySelector("#buddyBulk");
@@ -5119,7 +5116,7 @@ function initBuddyImporter() {
   const review = panel.querySelector("#buddyReviewCount");
   const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
   let pageIndex = 0, expectedCount = 0, reviewOnly = false;
-  let pendingFile, controller, recording;
+  let controller, recording;
   let detectedBox = null, showFullView = false;
   let previewTimer, flashTimer;
   const sample = document.createElement("canvas");
@@ -5156,7 +5153,7 @@ function initBuddyImporter() {
     if (!captured && !recording) return;
     flashTimer = setTimeout(() => {
       flashTimer = null;
-      if (captured) monitor.dataset.scanState = recording ? "waiting" : pendingFile ? "staged" : "ready";
+      if (captured) monitor.dataset.scanState = recording ? "waiting" : "ready";
     }, 1400);
   }
 
@@ -5213,16 +5210,17 @@ function initBuddyImporter() {
     updateView();
   }
 
-  function drawPreview(source) {
-    const width = source.videoWidth || source.width, height = source.videoHeight || source.height;
+  function drawPreview() {
+    if (panel.hidden || !canScanWindow()) return;
+    const { videoWidth: width, videoHeight: height } = el.video;
     const padded = padSocialBox(detectedBox);
     const box = !showFullView && padded;
     const w = box ? box.w * width : width, h = box ? box.h * height : height;
     const scale = Math.min(canvas.width / w, canvas.height / h);
     const dest = [(canvas.width - w * scale) / 2, (canvas.height - h * scale) / 2, w * scale, h * scale];
     previewContext.clearRect(0, 0, canvas.width, canvas.height);
-    if (box) previewContext.drawImage(source, box.x * width, box.y * height, w, h, ...dest);
-    else previewContext.drawImage(source, ...dest);
+    if (box) previewContext.drawImage(el.video, box.x * width, box.y * height, w, h, ...dest);
+    else previewContext.drawImage(el.video, ...dest);
     if (!recording && !detectedBox) return;
 
     const ctx = previewContext;
@@ -5254,33 +5252,16 @@ function initBuddyImporter() {
     ctx.restore();
   }
 
-  function redrawPreview() {
-    if (pendingFile) previewFile(pendingFile);
-    else if (canScanWindow()) drawPreview(el.video);
-  }
-
   viewToggle.addEventListener("click", () => {
     showFullView = !showFullView;
     updateView();
-    redrawPreview();
+    drawPreview();
   });
 
   function stopPreview() {
     clearInterval(previewTimer);
     previewTimer = null;
     previewContext.clearRect(0, 0, canvas.width, canvas.height);
-  }
-
-  async function previewFile(image) {
-    let bitmap;
-    try {
-      bitmap = await createImageBitmap(image);
-      if (!panel.hidden && pendingFile === image) drawPreview(bitmap);
-    } catch {
-      if (!panel.hidden && pendingFile === image) phase("warning", "Could not preview this image. Try another screenshot.");
-    } finally {
-      bitmap?.close();
-    }
   }
 
   // Prefer an assigned row over an earlier unassigned duplicate after IGN edits.
@@ -5296,7 +5277,7 @@ function initBuddyImporter() {
   }
 
   function updateStats(count = uniqueRows(activeRoster).size) {
-    const total = expectedCount && !pendingFile && canScanWindow() ? `${count} / ${expectedCount} captured` : `${count} unique`;
+    const total = expectedCount && canScanWindow() ? `${count} / ${expectedCount} captured` : `${count} unique`;
     const queued = recording?.captureQueue.length;
     const reading = recording && controller ? `Reading page ${recording.active.page}…` : "";
     const activity = queued ? `${queued} queued` : !reading && recording?.result;
@@ -5394,7 +5375,7 @@ function initBuddyImporter() {
     panel.querySelector("#buddySummary").textContent = `${ready.length} ready to import (${unassigned} unsorted)`
       + (invalid ? ` · ${invalid} skipped` : "") + (full ? ` · ${full} over limit (${MAX_CLOCK_FRIENDS})` : "");
     apply.disabled = !unassigned;
-    save.disabled = !ready.length || (!!controller && !recording);
+    save.disabled = !ready.length;
     save.textContent = `Import ${ready.length} friend${ready.length === 1 ? "" : "s"}`;
     return ready;
   }
@@ -5562,7 +5543,7 @@ function initBuddyImporter() {
     if (!panel.hidden) {
       resetView();
       resetMonitor();
-      redrawPreview();
+      drawPreview();
     }
     summarize();
   }
@@ -5578,39 +5559,27 @@ function initBuddyImporter() {
   }
 
   function syncControls() {
-    const live = canScanWindow() && !pendingFile;
+    const live = canScanWindow();
+    const focusScan = live && document.activeElement === placeholder;
     liveBadge.dataset.live = String(live);
     liveBadge.dataset.recording = String(!!recording);
     const page = recording?.captured || 1;
-    liveBadge.textContent = recording ? `REC · Page ${page}/15`
-      : pendingFile ? "IMAGE" : live ? "LIVE" : "OFFLINE";
-    placeholder.hidden = live || !!pendingFile;
-    canvas.hidden = !placeholder.hidden;
-    canvas.setAttribute("aria-label", pendingFile ? "Screenshot preview" : "Live MapleStory window preview");
-    record.hidden = !live;
+    liveBadge.textContent = recording ? `REC · Page ${page}/15` : live ? "LIVE" : "OFFLINE";
+    placeholder.hidden = live;
+    canvas.hidden = !live;
     record.disabled = !live;
     record.setAttribute("aria-pressed", String(!!recording));
-    record.textContent = recording ? "Stop recording" : "Record while scrolling";
-    scan.hidden = !pendingFile && !recording;
-    scan.classList.toggle("btn-primary", !!pendingFile);
-    scan.classList.toggle("btn-ghost", !pendingFile);
-    scan.textContent = pendingFile ? "Scan image" : "Capture now";
-    scan.disabled = scan.hidden || (recording
-      ? recording.captureQueue.length >= MAX_QUEUED_PAGES || captureLimitReached() : !!controller);
-    scan.setAttribute("aria-busy", String(!!controller && !recording));
-    redetect.disabled = recording ? captureLimitReached() : !!controller;
-    upload.disabled = !!controller && !recording;
-    discard.hidden = !pendingFile;
-    discard.disabled = !!controller;
-    panel.querySelector("#buddyClear").disabled = !!controller && !recording;
+    record.textContent = recording ? "Stop scanning" : "Start scanning Buddy/Guild list";
+    scan.hidden = !recording;
+    scan.disabled = !recording || recording.captureQueue.length >= MAX_QUEUED_PAGES || captureLimitReached();
+    redetect.disabled = !!recording && captureLimitReached();
+    if (focusScan) focusPrimaryAction();
   }
 
   function resetMonitor() {
     updateStats();
     detection();
-    if (pendingFile) return phase("staged", "Image ready to scan");
-    if (canScanWindow()) return phase("ready", "Ready — pause after each scroll to capture names");
-    placeholder.textContent = "Share your MapleStory window with Watch Window to record while scrolling, or upload/paste a screenshot.";
+    if (canScanWindow()) return phase("ready", "Ready — pause after each scroll");
     phase("disconnected", "No window shared");
   }
 
@@ -5619,7 +5588,7 @@ function initBuddyImporter() {
     recording.captureQueue.length = 0;
   }
 
-  function stopRecording(message = "Recording stopped", added, complete = false) {
+  function stopRecording(message = "Scanning stopped", added, complete = false) {
     if (!recording) return;
     const { gap } = recording;
     clearInterval(recording.timer);
@@ -5638,17 +5607,14 @@ function initBuddyImporter() {
   }
 
   function syncCapture() {
-    if (panel.hidden || pendingFile) return;
+    if (panel.hidden) return;
     if (!canScanWindow()) {
       stopRecording();
       stopPreview();
       resetView();
     } else if (!previewTimer) {
-      const draw = () => {
-        if (!panel.hidden && !pendingFile && canScanWindow()) drawPreview(el.video);
-      };
-      draw();
-      previewTimer = setInterval(draw, 100);
+      drawPreview();
+      previewTimer = setInterval(drawPreview, 100);
     } else return;
     resetMonitor();
     syncControls();
@@ -5679,11 +5645,11 @@ function initBuddyImporter() {
       updateStats();
       recording.scanned = null;
     }
-    redrawPreview();
+    drawPreview();
   }
 
   redetect.addEventListener("click", () => {
-    if ((!recording && controller) || (recording && captureLimitReached())) return;
+    if (recording && captureLimitReached()) return;
     const refocus = document.activeElement === redetect;
     releaseLock({ all: true });
     if (recording) {
@@ -5751,7 +5717,7 @@ function initBuddyImporter() {
       }
       const frame = sampleVideoFrame(detectedBox);
       const step = manual ? "scan" : decideAutoScrollStep(recording, frame, now);
-      if (step === "idle" && !busy) return stopRecording("No scan for 90 seconds. Try Capture now during recording on busy maps");
+      if (step === "idle" && !busy) return stopRecording("No scan for 90 seconds. Try Capture now while scanning on busy maps");
       recording.previous = frame;
       recording.motion = ["moving", "settling"].includes(step) && !recording.retryAt && !recording.pacing
         && !["warning", "queue-full"].includes(monitor.dataset.scanState) ? step : null;
@@ -5828,31 +5794,29 @@ function initBuddyImporter() {
 
   function acceptPage(result, item) {
     const { listType: type = "unknown", buddies, title, count } = result;
-    const stale = item && item.geometry !== recording.geometry;
+    const stale = item.geometry !== recording.geometry;
     if (!stale) {
-      if (type === "unknown" || (item?.cropped && !buddies.length)) {
+      if (type === "unknown" || (item.cropped && !buddies.length)) {
         // Do not rescan an unchanged full screen indefinitely when nothing is open.
-        const baseline = recording?.scanned;
+        const baseline = recording.scanned;
         releaseLock();
-        if (item && !item.cropped) recording.scanned = baseline;
+        if (!item.cropped) recording.scanned = baseline;
         detection(type, title, true);
         return showResult(type === "unknown" ? "No Buddy or Guild rows found — open Buddy (R) or Guild (G)"
           : "No complete rows — make sure the full names are visible");
       }
       detection(type, title, !buddies.length);
-      if (!detectedBox && !item?.cropped && result.box) {
+      if (!detectedBox && !item.cropped && result.box) {
         detectedBox = result.box;
         updateView();
-        if (item) {
-          drawPreview(el.video);
-          setBaseline(recording.captureQueue.at(-1) || item);
-        }
+        drawPreview();
+        setBaseline(recording.captureQueue.at(-1) || item);
       }
     }
     const rosterTitle = (title || "").trim().toLowerCase().replace(/\s+/g, " ");
     const roster = type === "guild" && !rosterTitle && activeRoster.startsWith("guild:")
       ? activeRoster : type + ":" + rosterTitle;
-    if (recording && !stale && activeRoster !== roster) {
+    if (!stale && activeRoster !== roster) {
       activeRoster = roster;
       expectedCount = recording.pages = recording.empty = 0;
       recording.counts.clear();
@@ -5878,7 +5842,7 @@ function initBuddyImporter() {
       const zone = WORLD_CLOCK_ZONES.find(z => z.id === id);
       return { id, label: zone.label, tag: zone.mapTag || getZoneClockParts(new Date(), zone.tz).tag };
     });
-    const fresh = recording && list.scrollTop === 0 && !list.contains(document.activeElement)
+    const fresh = list.scrollTop === 0 && !list.contains(document.activeElement)
       && !list.matches(":hover") ? [] : null;
     const pageEntries = new Set();
     const current = new Map([...rows].map(row => [row.entry, row]));
@@ -5897,50 +5861,41 @@ function initBuddyImporter() {
     if (stale) return;
     const total = uniqueRows(roster).size;
     const added = total - before;
-    if (recording) {
-      recording.validPage = true;
-      recording.pages++;
-      if (recording.pages === 1) recording.firstSize = buddies.length;
-      if (count > 0) {
-        const votes = recording.counts;
-        votes.set(count, (votes.get(count) || 0) + 1);
-        if (votes.get(count) > (votes.get(expectedCount) || 0)) expectedCount = count;
-      }
-      recording.result = `+${added} new`;
-      recording.empty = added ? 0 : recording.empty + 1;
-      recording.added = added;
-      const overlap = rawOverlap || [...pageEntries].some(entry => known.has(entry));
-      if (overlap || (expectedCount && total >= expectedCount)) recording.gap = false;
-      else if (recording.hadFullPage && pageEntries.size && added > 0) recording.gap = true;
-      if (buddies.length >= 3) recording.hadFullPage = true;
-      if (recording.gap && buddies.length) return showGap();
+    recording.validPage = true;
+    recording.pages++;
+    if (recording.pages === 1) recording.firstSize = buddies.length;
+    if (count > 0) {
+      const votes = recording.counts;
+      votes.set(count, (votes.get(count) || 0) + 1);
+      if (votes.get(count) > (votes.get(expectedCount) || 0)) expectedCount = count;
     }
-    if (recording && detectedBox && !item.cropped && buddies.length && !captureLimitReached()) {
+    recording.result = `+${added} new`;
+    recording.empty = added ? 0 : recording.empty + 1;
+    recording.added = added;
+    const overlap = rawOverlap || [...pageEntries].some(entry => known.has(entry));
+    if (overlap || (expectedCount && total >= expectedCount)) recording.gap = false;
+    else if (recording.hadFullPage && pageEntries.size && added > 0) recording.gap = true;
+    if (buddies.length >= 3) recording.hadFullPage = true;
+    if (recording.gap && buddies.length) return showGap();
+    if (detectedBox && !item.cropped && buddies.length && !captureLimitReached()) {
       showResult(`✓ Page ${recording.captured} captured — keep scrolling`, added, `✓ Page ${recording.captured}`);
     }
     if (!buddies.length) return showResult("No complete rows — make sure the full names are visible");
-    if (!recording || status.classList.contains("gap")) {
-      showResult(`Captured +${added} new · ${recording ? total : uniqueRows().size} unique`, added);
+    if (status.classList.contains("gap")) {
+      showResult(`Captured +${added} new · ${total} unique`, added);
     }
   }
 
   async function scanPage(item) {
-    if (controller || panel.hidden || (!pendingFile && !item)) return;
+    if (controller || panel.hidden) return;
     controller = new AbortController();
     const { signal } = controller;
     syncControls();
     updateStats();
-    if (!item) {
-      save.disabled = true;
-      phase("scanning", "Scanning image…");
-    }
-    let bitmap;
     try {
-      if (!item) bitmap = await createImageBitmap(pendingFile);
-      if (signal.aborted || panel.hidden) return;
-      const image = item ? encodeSocialCrop(item.shot, item.boxSnapshot, true) : encodeScreenshot(bitmap);
+      const image = encodeSocialCrop(item.shot, item.boxSnapshot, true);
       const result = await extractBuddyListFromImage({
-        apiKey: state.customApiKey, image, cropped: !!item?.cropped, onRequest: item ? reserveRequest : undefined,
+        apiKey: state.customApiKey, image, cropped: item.cropped, onRequest: reserveRequest,
         signal: AbortSignal.any([signal, AbortSignal.timeout(20_000)]),
       });
       if (signal.aborted || panel.hidden) return;
@@ -5950,76 +5905,47 @@ function initBuddyImporter() {
           stopRecording();
           return phase("warning", result.error);
         }
-        if (recording && result.code === "GEMINI_OVERLOADED") {
+        if (result.code === "GEMINI_OVERLOADED") {
           return scheduleRecordingRetry("Gemini is busy", result.retryAfterMs || 5000);
         }
-        if (recording && result.code === "GEMINI_RATE_LIMITED_RPM") {
+        if (result.code === "GEMINI_RATE_LIMITED_RPM") {
           return scheduleRecordingRetry("Rate limited", result.retryAfterMs || 8000);
         }
-        if (item && item.geometry !== recording.geometry) return;
+        if (item.geometry !== recording.geometry) return;
         return showResult(result.error || "Page could not be read. Try capturing it again.");
       }
       recordImageScan();
       acceptPage(result, item);
     } catch (error) {
       if (signal.aborted) return;
-      if (item && item.geometry !== recording.geometry) return;
-      if (recording && error.name === "TimeoutError") return scheduleRecordingRetry("Scan timed out", 5000);
-      showResult(error.name === "TimeoutError" ? "Scan timed out. Try again." : "Scan failed. Check the image and connection.");
+      if (item.geometry !== recording.geometry) return;
+      if (error.name === "TimeoutError") return scheduleRecordingRetry("Scan timed out", 5000);
+      showResult("Scan failed. Check the shared window and connection.");
     } finally {
-      if (bitmap) {
-        try {
-          if (!signal.aborted && !panel.hidden) drawPreview(bitmap);
-        } catch {
-          phase("warning", "Could not preview this image. Try another screenshot.");
-        } finally {
-          bitmap.close();
-        }
-      }
       if (!signal.aborted) {
         controller = null;
-        if (item && recording && !recording.retryAt) {
+        if (!recording.retryAt) {
           item.shot.width = 0;
           recording.active = null;
           recording.lastScan = performance.now();
         }
         syncControls();
         summarize();
+        checkCompletion();
         if (recording) {
-          checkCompletion();
-          if (recording) {
-            const reason = recordingStopReason(recording);
-            if (reason) stopRecording(reason, recording.added);
-            else drainQueue();
-          }
+          const reason = recordingStopReason(recording);
+          if (reason) stopRecording(reason, recording.added);
+          else drainQueue();
         }
       }
     }
   }
 
-  function stage(image) {
-    if (!image || panel.hidden) return;
-    stopRecording();
-    if (controller) return;
-    pendingFile = image;
-    activeRoster = "";
-    expectedCount = 0;
-    resetView();
-    stopPreview();
-    resetMonitor();
-    syncControls();
-    previewFile(image);
-  }
-  discard.addEventListener("click", () => {
-    if (controller) return;
-    pendingFile = null;
-    resetView();
-    syncCapture();
-  });
-  scan.addEventListener("click", () => recording ? poll(true) : scanPage());
+  placeholder.addEventListener("click", startCapture);
+  scan.addEventListener("click", () => poll(true));
   record.addEventListener("click", () => {
     if (recording) return stopRecording();
-    if (pendingFile || controller || !canScanWindow()) return;
+    if (!canScanWindow()) return;
     clearFeedback();
     resetView();
     activeRoster = "";
@@ -6033,13 +5959,6 @@ function initBuddyImporter() {
     summarize();
     poll();
   });
-  upload.addEventListener("click", () => { stopRecording(); file.click(); });
-  file.addEventListener("change", () => { stage(file.files[0]); file.value = ""; });
-  document.addEventListener("paste", event => {
-    if (panel.hidden || document.querySelector("dialog[open]")) return;
-    const image = getClipboardImage(event);
-    if (image) { event.preventDefault(); stage(image); }
-  });
   apply.addEventListener("click", () => {
     for (const row of uniqueRows().values()) {
       if (row.select.value || findClockFriend(row.name)?.zoneId) continue;
@@ -6049,7 +5968,7 @@ function initBuddyImporter() {
     summarize();
   });
   function focusPrimaryAction() {
-    const action = record.hidden ? (scan.hidden ? upload : scan) : record;
+    const action = canScanWindow() ? record : placeholder;
     action.focus({ preventScroll: true });
   }
   panel.querySelector("#buddyClear").addEventListener("click", () => {
@@ -6066,8 +5985,6 @@ function initBuddyImporter() {
     clearFeedback();
     stopRecording();
     announcement.textContent = "";
-    controller?.abort();
-    pendingFile = controller = null;
     resetView();
     clearRows();
     syncControls();
@@ -6109,7 +6026,7 @@ function initBuddyImporter() {
     focusPrimaryAction();
   });
   el.video.addEventListener("resize", () => {
-    if (panel.hidden || pendingFile) return;
+    if (panel.hidden) return;
     if (previewTimer && canScanWindow()) releaseLock({ all: true });
     else syncCapture();
   });

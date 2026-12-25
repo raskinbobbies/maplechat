@@ -804,7 +804,7 @@ function importerFixture(overrides = {}) {
   } } };
   const panel = { ...element(), hidden: true, contains: node => node !== control("clockImportBtn"), querySelector: control };
   const video = { ...element(), videoWidth: 800, videoHeight: 600 };
-  const draws = [], samples = [], closed = [], shots = [], strokes = [];
+  const draws = [], samples = [], shots = [], strokes = [];
   Object.assign(control("#buddyPreviewCanvas"), {
     width: 768, height: 432, getContext: () => ({ drawImage(...args) { draws.push(args); }, clearRect() {},
       save() {}, restore() {}, beginPath() {}, moveTo() {}, lineTo() {}, stroke() { strokes.push(this.strokeStyle); }, fillRect() {}, strokeRect() {} }),
@@ -812,8 +812,8 @@ function importerFixture(overrides = {}) {
   const pixels = new Uint8Array(160 * 90 * 4);
   const state = { stream: {}, captureMode: "auto", scanCount: 0, clockIds: [], clockFriends: [], spriteCache: new Map() };
   const stored = {};
-  const document = {
-    ...element(), getElementById: control, querySelector: selector => selector === "dialog[open]" && document.dialog,
+  const document = Object.assign(new EventTarget(), {
+    getElementById: control,
     createElement(tag) {
       if (tag === "button") return element();
       const canvas = { toDataURL(type) { this.type = type; this.length = 100; return this; } };
@@ -840,7 +840,7 @@ function importerFixture(overrides = {}) {
       });
       return canvas;
     },
-  };
+  });
   const calls = [];
   const timers = new Map();
   let nextId = 0;
@@ -858,7 +858,7 @@ function importerFixture(overrides = {}) {
     overrides.findClockFriend ? "" : APP_JS.match(/function findClockFriend[\s\S]*?\n\}/)[0],
     APP_JS.match(/function resetUnsortedMove[\s\S]*?\n\}/)[0],
     APP_JS.match(/function saveClockFriends[\s\S]*?(?=function initFriendDialog)/)[0],
-    APP_JS.match(/function getClipboardImage[\s\S]*?(?=function initScreenshot)/)[0],
+    APP_JS.match(/function recordImageScan[\s\S]*?\n\}/)[0],
     APP_JS.match(/function frameDiff[\s\S]*?(?=function initWorldClock)/)[0],
     "const buddyImporter = initBuddyImporter(); ({ importer: buddyImporter, submitFriend })",
   ].join("\n"), {
@@ -873,17 +873,17 @@ function importerFixture(overrides = {}) {
     getFriendSprite: () => ({ image: { complete: true, naturalWidth: 0 } }),
     setInterval: schedule, clearInterval: id => timers.delete(id),
     setTimeout: (fn, ms) => schedule(fn, ms, true), clearTimeout: id => timers.delete(id),
-    createImageBitmap: async file => ({ file, width: 800, height: 600, close() { closed.push(file); } }),
-    encodeScreenshot: source => source.file ?? source,
+    startCapture: assert.fail,
+    encodeScreenshot: source => source,
     extractBuddyListFromImage: args => {
-      if (args.onRequest) assert.equal(args.onRequest(), 0);
+      assert.equal(args.onRequest(), 0);
       return new Promise((resolve, reject) => calls.push({ ...args, resolve, reject }));
     },
     ...overrides,
     recordDailyUsage: () => state.scanCount, updateQuotaUI: count => { state.displayed = count; },
   });
   control("clockImportBtn").click();
-  return { importer, submitFriend, panel, samples, shots, strokes, nodes, video, state, stored, document, clock, calls, control, draws, closed, pixels,
+  return { importer, submitFriend, panel, samples, shots, strokes, nodes, video, state, stored, document, clock, calls, control, draws, pixels,
     monitor: control(".buddy-monitor").dataset, badge: control("#buddyLiveBadge"),
     scan: control("#buddyScanBtn"), record: control("#buddyRecordBtn") };
 }
@@ -1287,16 +1287,15 @@ test("A focused empty IGN keeps recording active until editing ends", async () =
   assert.equal(control("#buddyAnnouncement").textContent, "All 3/3 captured!");
 });
 
-test("Offline pointers use the finished capture or warning color", async () => {
-  const { scan, calls, control, strokes } = importerFixture();
-  control("#buddyFile").files = [{ type: "image/png" }];
-  control("#buddyFile").change();
+test("Live preview pointers use the capture or warning color", async () => {
+  const { record, calls, clock, strokes } = importerFixture();
   for (const buddies of [[{ name: "Leaf" }], []]) {
-    const request = scan.click();
-    await nextTick();
+    record.click();
     await resolveSocial(calls.at(-1), buddies, 51, listBox);
-    await request;
+    clock.preview();
     assert.equal(strokes.at(-1), buddies.length ? "#34ff99" : "#fbbf24");
+    record.click();
+    clock.now += 1000;
   }
 });
 
@@ -1596,11 +1595,11 @@ test("One complete page auto-stops unless an enabled ClassicRank preview fails",
 test("Opening Import previews a contained live frame locally and stays ready in Manual until disconnect or close", () => {
   const { importer, panel, document, state, video, clock, calls, draws, monitor, badge, scan, record, control } = importerFixture();
   const bar = HTML.slice(HTML.indexOf('id="worldClockBar"'), HTML.indexOf('id="clockUnsorted"'));
-  assert.match(bar, /id="clockGrid".*id="clockMapView".*id="clockImportBtn".*title="Scan or upload your MapleStory Buddy or Guild list"[^>]*>Import Buddies \/ Guild<\/button>\s*<\/div>\s*<section class="buddy-import-panel" id="buddyImportPanel" hidden/s);
+  assert.match(bar, /id="clockGrid".*id="clockMapView".*id="clockImportBtn".*title="Scan your MapleStory Buddy or Guild list"[^>]*>Import Buddies \/ Guild<\/button>\s*<\/div>\s*<section class="buddy-import-panel" id="buddyImportPanel" hidden/s);
   assert.equal(panel.hidden, false);
   assert.equal(panel.dataset.stage, "before");
   assert.equal(document.activeElement, record);
-  assert.equal(record.textContent, "Record while scrolling");
+  assert.equal(record.textContent, "Start scanning Buddy/Guild list");
   assert.ok(!record.hidden && scan.hidden);
   assert.equal(badge.textContent, "LIVE");
   assert.equal(monitor.scanState, "ready");
@@ -1709,36 +1708,6 @@ test("Re-detect discards queued crops, preserves guild tags and queues a fresh f
   assert.equal(calls.length, 3);
   assert.equal(nodes.length, 3);
   for (const node of [nodes[0], nodes[2]]) assert.match(node.querySelector("small").textContent, /Guild: Sprouts/);
-});
-
-test("Re-detect on a staged screenshot stays local and preserves upload order", async () => {
-  const { control, scan, calls, nodes, monitor, draws } = importerFixture();
-  const file = { type: "image/png" };
-  control("#buddyFile").files = [file];
-  control("#buddyFile").change();
-  scan.click();
-  await nextTick();
-  await resolveSocial(calls[0], [{ name: "Leaf" }, { name: "Elm" }], 20, listBox);
-  assert.equal(monitor.zoomed, "true");
-  control("#buddyRedetectBtn").click();
-  await nextTick();
-  assert.equal(monitor.zoomed, "false");
-  assert.equal(draws.at(-1)[0].file, file);
-  assert.equal(calls.length, 1);
-  assert.deepEqual(control("#buddyRows").children, nodes);
-  assert.ok(nodes.every(node => !node.classes.has("fresh")));
-  scan.click();
-  await nextTick();
-  assert.equal(calls[1].image, file);
-  await resolveSocial(calls[1], [{ name: "Elm" }], 20, listBox);
-  scan.click();
-  const redetect = control("#buddyRedetectBtn");
-  assert.ok(redetect.disabled);
-  redetect.click();
-  assert.equal(monitor.zoomed, "true");
-  await nextTick();
-  await resolveSocial(calls[2], [{ name: "Elm" }], 20, listBox);
-  assert.ok(!redetect.disabled);
 });
 
 test("A scroll gap on the final attempt stays visible with the stop reason", async () => {
@@ -2063,43 +2032,52 @@ test("A scroll during a scan of the same locked area still triggers the next pag
   record.click();
 });
 
-test("An offline image zooms locally, closes its bitmaps and drops the lock on discard", async () => {
-  const { panel, document, state, control, calls, draws, closed, monitor, scan, clock } = importerFixture();
+test("Opening the disconnected importer focuses the share button and hands focus to scanning when ready", () => {
+  const events = [];
+  const { control, state, importer, record, scan, document, draws, video, clock, calls, monitor } =
+    importerFixture({ startCapture: event => events.push(event) });
   control("#buddyCloseBtn").click();
   state.stream = null;
   control("clockImportBtn").click();
-  assert.equal(document.activeElement, control("#buddyUpload"));
-  const file = { type: "image/png" };
-  control("#buddyFile").files = [file];
-  control("#buddyFile").change();
-  const pending = scan.click();
-  await new Promise(resolve => setImmediate(resolve));
-  calls[0].resolve({ ok: true, listType: "buddy", buddies: [], box: normalizeSocialBox([100, 200, 700, 450]) });
-  await pending;
-  assert.equal(monitor.zoomed, "true");
-  assert.equal(draws.at(-1)[0].file, file);
-  assert.equal(draws.at(-1).length, 9);
-  assert.equal(panel.dataset.stage, "split");
-  control("#buddyViewToggle").click();
-  await new Promise(resolve => setImmediate(resolve));
-  assert.equal(draws.at(-1)[0].file, file);
-  assert.equal(draws.at(-1).length, 5);
-  assert.deepEqual(closed, [file, file, file]);
-  assert.equal(calls.length, 1);
-  control("#buddyDiscard").click();
-  assert.equal(panel.dataset.stage, "before");
-  assert.ok(control("#buddyViewToggle").hidden);
+  const share = control("#buddyPlaceholder");
+  assert.match(HTML, /<button id="buddyPlaceholder" type="button">[\s\S]*?Click to share your MapleStory window/);
+  assert.match(HTML, /id="buddyRecordBtn"[^>]*>Start scanning Buddy\/Guild list<\/button>/);
+  assert.equal(document.activeElement, share);
+  assert.ok(!share.hidden && !record.hidden && record.disabled && scan.hidden);
+  assert.equal(monitor.scanState, "disconnected");
   clock.expectTimers();
-});
-
-test("An open dialog keeps pasted images out of the inline scanner", () => {
-  const { document, clock, badge, calls } = importerFixture();
-  document.dialog = { id: "screenshotModal" };
-  const image = { type: "image/png", kind: "file", getAsFile: () => ({}) };
-  document.paste({ preventDefault: assert.fail, clipboardData: { items: [image] } });
-  assert.equal(badge.textContent, "LIVE");
+  const click = { view: {} };
+  share.click(click);
+  assert.deepEqual(events, [click]);
+  state.stream = {};
+  importer.syncCapture();
+  assert.ok(share.hidden && !record.hidden && !record.disabled && scan.hidden);
+  assert.equal(document.activeElement, record);
+  assert.equal(record.textContent, "Start scanning Buddy/Guild list");
+  assert.equal(monitor.scanState, "ready");
+  assert.ok(!control("#buddyPreviewCanvas").hidden);
+  assert.equal(draws.at(-1)[0], video);
   clock.expectTimers(100);
   assert.equal(calls.length, 0);
+});
+
+test("The importer has no upload controls and ignores pasted images offline and live", () => {
+  assert.doesNotMatch(HTML, /id="buddy(?:Upload|File|Discard)"|or paste with Ctrl\+V/);
+  const { document, importer, panel, control, state, clock, monitor, scan, calls } = importerFixture();
+  const image = { type: "image/png", kind: "file", getAsFile: assert.fail };
+  for (const stream of [null, {}]) {
+    state.stream = stream;
+    importer.syncCapture();
+    assert.ok(!panel.hidden);
+    const paste = new Event("paste", { cancelable: true });
+    paste.clipboardData = { items: [image] };
+    assert.ok(document.dispatchEvent(paste));
+    assert.equal(monitor.scanState, stream ? "ready" : "disconnected");
+    assert.equal(control("#buddyPlaceholder").hidden, !!stream);
+    assert.ok(scan.hidden);
+    assert.equal(calls.length, 0);
+  }
+  clock.expectTimers(100);
 });
 
 test("Recording shows page, detection, motion, capture and warning feedback", async () => {
@@ -2110,10 +2088,10 @@ test("Recording shows page, detection, motion, capture and warning feedback", as
     await new Promise(resolve => setImmediate(resolve));
   }
   record.click();
-  assert.equal(record.textContent, "Stop recording");
+  assert.equal(record.textContent, "Stop scanning");
   assert.equal(control("#buddyStats").textContent, "0 unique · Reading page 1…");
-  assert.ok(!scan.hidden && scan.classes.has("btn-ghost"));
-  assert.equal(scan.textContent, "Capture now");
+  assert.ok(!scan.hidden && !scan.disabled);
+  assert.match(HTML, /id="buddyScanBtn"[^>]*>Capture now<\/button>/);
   assert.equal(badge.textContent, "REC · Page 1/15");
   await finish("buddy", "Leaf");
   assert.equal(monitor.scanState, "captured");
@@ -2153,7 +2131,8 @@ test("Recording shows page, detection, motion, capture and warning feedback", as
   record.click();
   assert.ok(scan.hidden);
   clock.expectTimers(100);
-  assert.match(control("#buddyAnnouncement").textContent, /Recording stopped/);
+  assert.match(control("#buddyAnnouncement").textContent, /Scanning stopped/);
+  assert.equal(record.textContent, "Start scanning Buddy/Guild list");
   clock.now += 1200;
   record.click();
   control("#buddyCloseBtn").click();
@@ -2265,77 +2244,8 @@ test("The last allowed page shows its new names and stops polling", async () => 
   clock.expectTimers(100);
 });
 
-test("Staging an image stops preview and discarding it ignores late bitmap draws", async () => {
-  const { clock, draws, closed, control, monitor, badge, scan, record, calls, video } = importerFixture();
-  const file = { type: "image/png" };
-  control("#buddyFile").files = [file];
-  control("#buddyFile").change();
-  clock.expectTimers();
-  assert.equal(control("#buddyPreviewCanvas")["aria-label"], "Screenshot preview");
-  assert.equal(badge.textContent, "IMAGE");
-  assert.equal(monitor.scanState, "staged");
-  assert.ok(record.hidden && !scan.hidden && scan.classes.has("btn-primary"));
-  await new Promise(resolve => setImmediate(resolve));
-  assert.equal(draws.at(-1)[0].file, file);
-  control("#buddyFile").change();
-  control("#buddyDiscard").click();
-  await new Promise(resolve => setImmediate(resolve));
-  assert.deepEqual(closed, [file, file]);
-  assert.equal(draws.at(-1)[0], video);
-  assert.equal(control("#buddyPreviewCanvas")["aria-label"], "Live MapleStory window preview");
-  clock.expectTimers(100);
-  assert.ok(clock.preview && scan.hidden && !record.hidden);
-  assert.equal(calls.length, 0);
-});
-
-test("Offline uploads flag empty lists, keep their source on retry and cancel feedback on close", async () => {
-  const { state, importer, panel, clock, control, monitor, scan, calls, closed } = importerFixture();
-  state.stream = null;
-  importer.syncCapture();
-  const file = { type: "image/png" };
-  control("#buddyFile").files = [file];
-  control("#buddyFile").change();
-  for (const buddies of [[], [{ name: "Maple" }]]) {
-    const request = scan.click();
-    await new Promise(resolve => setImmediate(resolve));
-    assert.equal(calls.at(-1).image, file);
-    calls.at(-1).resolve({ ok: true, listType: "buddy", buddies });
-    await request;
-    assert.equal(panel.dataset.stage, buddies.length ? "split" : "before");
-    assert.equal(monitor.zoomed, "false");
-    assert.equal(monitor.scanState, buddies.length ? "captured" : "warning");
-    assert.equal(monitor.detected, "buddy");
-    if (!buddies.length) assert.equal(control("#buddyDetectedBadge").textContent, "Buddy List detected — no complete rows");
-    assert.equal(control("#buddyStats").textContent, `${buddies.length} unique`);
-  }
-  assert.deepEqual(closed, [file, file, file]);
-  clock.expectTimers(1400);
-  control("#buddyCloseBtn").click();
-  clock.expectTimers();
-});
-
-test("Disconnected importer accepts pasted images and never falls back to a window on repeat scans", async () => {
-  const { importer, state, document, control, calls, scan, record } = importerFixture();
-  state.stream = null;
-  importer.syncCapture();
-  assert.ok(scan.disabled && record.hidden && !control("#buddyPlaceholder").hidden);
-  const file = { type: "image/png" };
-  document.paste({ preventDefault() {}, clipboardData: { items: [{ ...file, kind: "file", getAsFile: () => file }] } });
-  for (let i = 0; i < 2; i++) {
-    assert.equal(scan.textContent, "Scan image");
-    assert.ok(!scan.disabled && record.disabled);
-    const pending = scan.click();
-    await new Promise(resolve => setImmediate(resolve));
-    assert.equal(calls[i].image, file);
-    calls[i].resolve({ ok: true, buddies: [] });
-    await pending;
-    state.stream = {};
-    state.captureMode = "manual";
-    importer.syncCapture();
-  }
-  assert.equal(state.displayed, 2);
-  control("#buddyDiscard").click();
-  assert.ok(!record.disabled && !record.hidden);
+test("Closing the importer keeps only saved friends in the sprite cache", () => {
+  const { state, control } = importerFixture();
   state.clockFriends.push({ name: "Maple" });
   state.spriteCache.set("windia:maple", {}).set("windia:preview", {});
   control("#buddyCloseBtn").click();
@@ -2652,7 +2562,7 @@ test("Recording waits for chat, honors RPM backoff, supports manual scans and ab
   importer.syncCapture();
   assert.ok(calls[2].signal.aborted);
   assert.equal(clock.tick, null);
-  assert.ok(!importer.isRecording() && scan.disabled && record.hidden);
+  assert.ok(!importer.isRecording() && scan.disabled && record.disabled);
 });
 
 test("Buddy List scans reject invalid inputs and report key and quota errors", async t => {
