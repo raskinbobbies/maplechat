@@ -6431,3 +6431,10 @@ test("local deletion confirms, removes only MapleLounge keys in both stores and 
   assert.ok(reloaded);
   for (const store of [localStorage, sessionStorage]) assert.deepEqual(Object.keys(store), ["other"]);
 });
+
+test("screen capture is throttled to 10-15 fps and the preview redraws at 100ms outside crop dragging", () => {
+  assert.match(APP_JS, /frameRate: \{ ideal: 10, max: 15 \}/);
+  assert.doesNotMatch(APP_JS, /frameRate: \{ ideal: 30, max: 60 \}/);
+  assert.match(APP_JS, /const previewIntervalMs = state\.draftCrop \? 33 : 100;/);
+  assert.match(APP_JS, /if \(now - lastPreviewDraw >= previewIntervalMs\) \{/);
+});
