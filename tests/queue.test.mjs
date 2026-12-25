@@ -1,9 +1,63 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  elapsed, firstWaiter, offerTarget, parseBuddies, parseRoomHash, parseRoomLink,
+  badgeText, codeExpiry, elapsed, firstWaiter, offerTarget, parseBuddies, parseRoomHash, parseRoomLink,
   pinPositions, recentPath, recentRooms, refreshedRooms, togglePreference, zoneBands,
+  updatedPasses, verificationState, verifiedTokenFor, withVerification,
 } from "../public/queue.js";
+
+test("verification passes survive character changes and are scoped to IGN and world", () => {
+  const windia = { ign: "Maple", world: "Windia" };
+  const zenith = { ...windia, world: "Zenith" };
+  let stored = updatedPasses(null, windia, "first");
+  assert.deepEqual(JSON.parse(stored), { "maple:Windia": "first" });
+  assert.equal(verifiedTokenFor(zenith, stored), undefined);
+  assert.equal(verifiedTokenFor({ ...windia, ign: "Other" }, stored), undefined);
+  stored = updatedPasses(stored, zenith, "second");
+  assert.equal(verifiedTokenFor({ ...windia, ign: "MAPLE" }, stored), "first");
+  stored = updatedPasses(stored, windia, null);
+  assert.equal(verifiedTokenFor(windia, stored), undefined);
+  assert.equal(verifiedTokenFor(zenith, stored), "second");
+});
+
+test("malformed saved passes never verify a character and can be replaced", () => {
+  const character = { ign: "Leaf", world: "Windia" };
+  for (const value of ["[oops", "null", "[]", "false", '{"leaf:Windia":true}', '{"leaf:Windia":" "}']) {
+    assert.equal(verifiedTokenFor(character, value), undefined);
+    assert.equal(verifiedTokenFor(character, updatedPasses(value, character, "ok")), "ok");
+  }
+});
+
+test("approval stores the pass on the profile and release removes both verification fields", () => {
+  const character = { ign: "Birch", world: "Zenith", photoUrl: "avatar" };
+  const verified = withVerification(character, "pass");
+  assert.deepEqual(verified, { ...character, verified: true, verifiedToken: "pass" });
+  assert.equal(verifiedTokenFor(JSON.parse(JSON.stringify(verified)), null), "pass");
+  assert.deepEqual(withVerification(verified, null), character);
+  assert.deepEqual(withVerification({ ...character, verified: true }, ""), character);
+});
+
+test("only a pass confirmed by the status endpoint owns a locked IGN", () => {
+  const claimed = { verified: true, ownedByCaller: true };
+  assert.equal(verificationState(null, { verified: false }), "unverified");
+  assert.equal(verificationState("pass", claimed), "verified");
+  assert.equal(verificationState(null, claimed), "locked");
+  assert.equal(verificationState("wrong", { ...claimed, ownedByCaller: false }), "locked");
+  assert.equal(verificationState("old", { verified: false, ownedByCaller: false }), "unverified");
+});
+
+test("verified badges require an explicit true flag on a profile or room player", () => {
+  assert.equal(badgeText({ ign: "Leaf", verified: true }), "✓");
+  for (const verified of [undefined, false, 1, "true"]) assert.equal(badgeText({ verified }), "");
+  assert.equal(badgeText(null), "");
+});
+
+test("verification countdown rounds up and stops at expiry", () => {
+  assert.equal(codeExpiry(582000, 100), "Expires in 9m 42s");
+  assert.equal(codeExpiry(1000, 999), "Expires in 0m 1s");
+  assert.equal(codeExpiry(1000, 1000), "Code expired");
+  assert.equal(codeExpiry(1000, 1500), "Code expired");
+});
 
 test("Discord hash extracts the bearer token and produces a shareable hash", () => {
   const hash = "#queue/dcAbC123?t=encoded%2Esignature&other=ignored";
