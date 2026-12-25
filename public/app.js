@@ -182,6 +182,7 @@ const state = {
   editingFriendKey: null,
   clockFriends: loadClockFriends(),
   clockFriendQuery: "",
+  clockTagFilter: "",
   unsortedTag: "",
   unsortedExpanded: false,
   expandedClockZones: new Set(),
@@ -291,6 +292,7 @@ const el = {
   clockFriendSearch: document.getElementById("clockFriendSearch"),
   clockSearchClear: document.getElementById("clockSearchClear"),
   clockSearchMeta: document.getElementById("clockSearchMeta"),
+  clockTagFilter: document.getElementById("clockTagFilter"),
   clockGrid: document.getElementById("clockGrid"),
   clockUnsorted: document.getElementById("clockUnsorted"),
   unsortedCount: document.getElementById("unsortedCount"),
@@ -3239,7 +3241,14 @@ function saveClockFriends(friends, assignedZones = []) {
     state.clockIds = [...ids].slice(0, MAX_CLOCK_ZONES);
     saveClockIds();
   }
-  state.clockFriends = normalizeClockFriends(friends);
+  const saved = normalizeClockFriends(friends);
+  if (state.clockTagFilter && assignedZones.length) {
+    // Reveal newly placed friends without clearing the filter for unrelated edits.
+    const previous = new Map(state.clockFriends.map(friend => [friend.name.toLowerCase(), friend.zoneId]));
+    if (saved.some(friend => friend.zoneId && previous.get(friend.name.toLowerCase()) !== friend.zoneId
+      && !matchesClockTag(friend.tag, state.clockTagFilter))) state.clockTagFilter = "";
+  }
+  state.clockFriends = saved;
   safeStorageSet(STORAGE_KEYS.clockFriends, JSON.stringify(state.clockFriends));
   renderWorldClocks({ refreshFriends: true });
   buddyImporter.refreshFriends({ zonesOnly: true });
@@ -3506,7 +3515,7 @@ function renderClockFriends(onlyRow, visibleFriends = state.clockFriends) {
       more.addEventListener("click", () => {
         if (expanded) state.expandedClockZones.delete(zoneId);
         else state.expandedClockZones.add(zoneId);
-        renderClockFriends(row);
+        renderClockFriends(row, visibleFriends);
         strip.querySelector(".clock-friend-more").focus();
       });
       actions.insertBefore(more, add);
@@ -3632,22 +3641,103 @@ function getClockView() {
   }
   const query = state.clockFriendQuery;
   el.clockSearchClear.hidden = !query;
+  // Buddy Search still covers Unsorted. Live presets only scope assigned friends.
+  const filter = state.clockTagFilter;
+  const group = filter
+    ? state.clockFriends.filter(friend => !friend.zoneId || matchesClockTag(friend.tag, filter))
+    : state.clockFriends;
   if (!query) {
     el.clockSearchMeta.textContent = "";
-    return { ids: state.clockIds, friends: state.clockFriends };
+    return { ids: state.clockIds, friends: group, group };
   }
-  const friends = state.clockFriends.filter(friend => friend.name.toLowerCase().includes(query));
+  const friends = group.filter(friend => friend.name.toLowerCase().includes(query));
   const zones = new Set(friends.map(friend => friend.zoneId).filter(Boolean));
   // Preserve pinned order, then show matching unpinned zones temporarily.
   const ids = state.clockIds.filter(id => zones.has(id));
   for (const id of zones) {
     if (!state.clockIds.includes(id)) ids.push(id);
   }
-  const summary = friends.length
-    ? `${friends.length} ${friends.length === 1 ? "match" : "matches"}`
+  const count = filter ? friends.filter(friend => friend.zoneId).length : friends.length;
+  let summary = count
+    ? `${count} ${count === 1 ? "match" : "matches"}`
     : `No saved friends match "${el.clockFriendSearch.value.trim()}"`;
+  if (filter) {
+    summary += ` in ${clockTagLabel(filter)}`;
+    if (friends.length > count) summary += ` · ${friends.length - count} unsorted`;
+  }
   if (el.clockSearchMeta.textContent !== summary) el.clockSearchMeta.textContent = summary;
-  return { ids, friends };
+  return { ids, friends, group };
+}
+
+function clockTagCategory(tag) {
+  if (!tag) return "untagged";
+  return /^Guild(?:\s*:|$)/i.test(tag) ? "guilds" : "buddies";
+}
+
+function matchesClockTag(tag, key) {
+  return !key || key === clockTagCategory(tag) || key === `tag:${tag || ""}`;
+}
+
+function clockTagLabel(key) {
+  if (!key) return "All";
+  if (key === "guilds") return "Guilds";
+  if (key === "buddies") return "Buddy Lists";
+  if (key === "untagged") return "Untagged";
+  return key.slice(4);
+}
+
+function buildMapExportPresets(assigned) {
+  const counts = new Map();
+  for (const { tag = "" } of assigned) counts.set(tag, (counts.get(tag) || 0) + 1);
+  const presets = [{ key: "", count: assigned.length }];
+  const tags = [...counts.keys()].filter(Boolean).sort((a, b) => a.localeCompare(b));
+  for (const category of ["guilds", "buddies"]) {
+    const groups = tags.filter(tag => clockTagCategory(tag) === category);
+    if (groups.length > 1) presets.push({ key: category, count: groups.reduce((n, tag) => n + counts.get(tag), 0) });
+    for (const tag of groups) presets.push({ key: `tag:${tag}`, count: counts.get(tag), tag });
+  }
+  if (tags.length && counts.has("")) presets.push({ key: "untagged", count: counts.get("") });
+  return presets;
+}
+
+function renderClockTagFilter() {
+  const bar = el.clockTagFilter;
+  const presets = buildMapExportPresets(state.clockFriends.filter(friend => friend.zoneId));
+  if (!presets.some(preset => preset.key === state.clockTagFilter)) state.clockTagFilter = "";
+  const hidden = presets.length === 1;
+  if (hidden && bar.hidden) return;
+  const focused = document.activeElement;
+  const restore = bar.contains(focused);
+  bar.hidden = hidden;
+  if (hidden) {
+    bar.replaceChildren();
+    if (restore) (state.clockFriends.length ? el.clockFriendSearch : el.clockCustomizeBtn).focus();
+    return;
+  }
+  const buttons = presets.map(({ key, count }, index) => {
+    let button = bar.children[index];
+    if (button?.dataset.filter !== key) {
+      button = document.createElement("button");
+      button.type = "button";
+      button.className = "clock-action-btn";
+      button.dataset.filter = key;
+      button.addEventListener("click", () => {
+        if (state.clockTagFilter === key) return;
+        state.clockTagFilter = key;
+        state.mapExpanded = false;
+        el.mapRegionFilter.value = "";
+        renderWorldClocks({ refreshFriends: true });
+      });
+    }
+    const label = `${clockTagLabel(key)} (${count})`;
+    if (button.textContent !== label) button.textContent = label;
+    button.setAttribute("aria-pressed", String(state.clockTagFilter === key));
+    return button;
+  });
+  if (buttons.length !== bar.children.length || buttons.some((button, i) => button !== bar.children[i])) {
+    bar.replaceChildren(...buttons);
+    if (restore) (buttons.find(button => button.dataset.filter === focused.dataset.filter) || buttons[0]).focus();
+  }
 }
 
 function renderWorldClocks({ refreshFriends = false } = {}) {
@@ -3664,7 +3754,8 @@ function renderWorldClocks({ refreshFriends = false } = {}) {
   }
 
   const customizing = el.clockCustomizeModal?.open;
-  const { ids, friends } = getClockView();
+  if (state.pendingClockFriendRefresh) renderClockTagFilter();
+  const { ids, friends, group } = getClockView();
   const map = state.clockView === "map";
   const clocks = WORLD_CLOCK_ZONES.filter((z) => customizing || map || ids.includes(z.id))
     .map((z) => ({ ...z, ...getZoneClockParts(now, z.tz) }));
@@ -3681,7 +3772,7 @@ function renderWorldClocks({ refreshFriends = false } = {}) {
       state.pendingClockFriendRefresh = false;
       hideFriendHover();
       renderUnsorted(friends);
-      renderMapFriends();
+      renderMapFriends(group);
     } else updateFriendHover();
     updateMapTimes(clocks, now);
     return;
@@ -3904,11 +3995,11 @@ function mapFriendCount(count) {
   return `${count} friend${count === 1 ? "" : "s"}`;
 }
 
-function renderMapFriends() {
+function renderMapFriends(group) {
   const active = state.placingFriend && findClockFriend(state.placingFriend);
   if (!active || active.zoneId) state.placingFriend = null;
   for (const region of mapRegions.values()) region.friends = [];
-  for (const friend of state.clockFriends) mapRegions.get(friend.zoneId)?.friends.push(friend);
+  for (const friend of group) mapRegions.get(friend.zoneId)?.friends.push(friend);
   for (const { friends } of mapRegions.values()) friends.sort((a, b) => a.name.localeCompare(b.name));
   renderMapTargets();
 }
@@ -4015,7 +4106,10 @@ function renderMapTargets() {
       }
     } else if (!matches.includes(state.mapRegion)) selectMapRegion(null);
   }
-  el.mapCount.textContent = `${mapFriendCount(total)} · ${visible.length} region${visible.length === 1 ? "" : "s"}`;
+  const summary = state.clockTagFilter
+    ? `${total} of ${mapFriendCount(state.clockFriends.filter(friend => friend.zoneId).length)} · ${clockTagLabel(state.clockTagFilter)}`
+    : mapFriendCount(total);
+  el.mapCount.textContent = `${summary} · ${visible.length} region${visible.length === 1 ? "" : "s"}`;
   if (state.mapRegion && mapRegions.get(state.mapRegion).button.hidden) selectMapRegion(null);
   renderMapRoster();
   refreshSeenFriends();
@@ -4634,14 +4728,15 @@ function initMapExport() {
     updateSelection();
   }
 
-  function addPreset(tag, name) {
-    const friends = mapExportFriends(assigned, tag);
+  function addPreset({ key, count, tag }) {
     const pill = document.createElement("button");
     pill.type = "button";
     pill.className = "clock-action-btn";
-    pill.textContent = `${name} (${friends.length})`;
-    pill.addEventListener("click", () => choose(friends, pill, tag));
+    pill.textContent = `${key ? clockTagLabel(key) : "All assigned"} (${count})`;
+    const select = () => choose(assigned.filter(friend => matchesClockTag(friend.tag, key)), pill, tag);
+    pill.addEventListener("click", select);
     presets.append(pill);
+    return select;
   }
 
   syncMapExport = () => {
@@ -4650,11 +4745,12 @@ function initMapExport() {
     control("Unsorted").textContent = unsorted
       ? `${unsorted} unsorted ${unsorted === 1 ? "friend isn’t" : "friends aren’t"} on the map yet.` : "";
     presets.replaceChildren();
-    addPreset(null, "All assigned");
-    const tags = new Set(assigned.map(friend => friend.tag || ""));
-    for (const tag of tags) if (tag) addPreset(tag, tag);
-    if (tags.size > 1 && tags.has("")) addPreset("", "Untagged");
-    if (!selected) return choose(assigned, presets.firstElementChild);
+    let initial;
+    for (const preset of buildMapExportPresets(assigned)) {
+      const select = addPreset(preset);
+      if (!preset.key || preset.key === state.clockTagFilter) initial = select;
+    }
+    if (!selected) return initial();
     // Keep only the user's existing picks, even when a tag gains new members.
     selected = new Set(assigned.filter(friend => selected.has(friend.name)).map(friend => friend.name));
     for (const pill of presets.children) pill.setAttribute("aria-pressed", "false");
