@@ -2672,13 +2672,14 @@ body.pip-mode .ms-reply-list { max-height: none; }
 .clock-atlas-art, .clock-atlas { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 #clockMap, .friends-atlas-scroll { overflow: hidden; border-radius: 9px 9px 0 0; }
 #clockMap button { position: absolute; display: grid; place-items: center; color: #603821; }
-.map-pin { border-radius: 50%; transform: translate(-50%, -50%); }
+/* Keep the visible marker and its ring inside closely spaced hit targets. */
+.map-pin { grid-template-columns: 100%; border-radius: 50%; transform: translate(-50%, -50%); }
 .map-pin::before {
-  content: ""; box-sizing: border-box; width: max(7px, 1.75cqw); aspect-ratio: 1; border-radius: 50%;
+  content: ""; box-sizing: border-box; width: min(72%, max(7px, 1.75cqw)); aspect-ratio: 1; border-radius: 50%;
   border: max(1px, .31cqw) solid currentColor; background: #ffe2a3; box-shadow: 0 0 0 .23cqw #fff9e5, 0 .21cqw .45cqw #3c352943;
 }
 .map-pin[aria-pressed=true]::before {
-  width: max(9px, 2.36cqw); border: max(1px, .39cqw) solid white; background: var(--accent);
+  width: min(72%, max(9px, 2.36cqw)); border: max(1px, .39cqw) solid white; background: var(--accent);
   box-shadow: 0 0 0 .28cqw #69391e, 0 .2cqw .5cqw #71331954;
 }
 .map-pin[aria-current=true]::before { box-shadow: 0 0 0 .69cqw #53687a30; }
@@ -2687,8 +2688,11 @@ body.pip-mode .ms-reply-list { max-height: none; }
 .map-pin span {
   pointer-events: none;
   position: absolute; transform: translate(var(--dx), var(--dy)); padding: .27cqw .91cqw; white-space: nowrap;
-  background: var(--surface); color: var(--accent); border-radius: 99px; font-size: max(7px, 1.63cqw); font-weight: 800; line-height: 1.38;
+  background: var(--surface); color: var(--accent); border-radius: 99px; font-size: max(6.5px, 1.63cqw); font-weight: 800; line-height: 1.38;
   box-shadow: 0 0 0 1px #75432a, 0 0 0 2px #fff4d7, 0 2px 4px #45261140;
+}
+@container (width < 380px) {
+  .map-pin span { box-shadow: 0 0 0 1px #75432a; }
 }
 @container (width >= 480px) {
   .map-pin span { transform: translate(calc(var(--dx) * .76), calc(var(--dy) * .76)); }
@@ -2727,6 +2731,7 @@ body.pip-mode .ms-reply-list { max-height: none; }
   #clockSelection:has(> :nth-child(7)):not(:has(> :nth-child(9))) > div { flex-basis: 21%; }
 }
 @container (max-width: 680px) {
+  #clockMap .map-utc { padding: 3px 6px; }
   .map-actions { width: 100%; justify-content: space-between; }
   .clock-map-modal :is(header, footer) { padding: 12px; }
   .map-panel, #clockSelection { margin-inline: 10px; }

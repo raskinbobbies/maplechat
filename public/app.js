@@ -70,40 +70,44 @@ function normalizeChatTheme(value) {
 // Pin and tag centers [x, y, tagX, tagY] in the 720 × 405 atlas.
 // pickerPin separates crowded Customize targets without moving the map leaders.
 const WORLD_CLOCK_ZONES = [
-  { id: "us-hawaii", label: "US Hawaii", tz: "Pacific/Honolulu", fullName: "Hawaii-Aleutian Standard Time", cities: "Honolulu", langs: ["EN"], pin: [45, 194, 45, 256] },
-  { id: "us-alaska", label: "US Alaska", tz: "America/Anchorage", fullName: "Alaska Time", cities: "Anchorage", langs: ["EN"], pin: [55, 94, 55, 52], mapTag: "AKT" },
+  { id: "us-hawaii", label: "US Hawaii", tz: "Pacific/Honolulu", fullName: "Hawaii-Aleutian Standard Time", cities: "Honolulu", langs: ["EN"], pin: [45, 193, 45, 256] },
+  { id: "us-alaska", label: "US Alaska", tz: "America/Anchorage", fullName: "Alaska Time", cities: "Anchorage", langs: ["EN"], pin: [55, 94, 40, 43], mapTag: "AKT" },
   { id: "us-west", label: "US West", tz: "America/Los_Angeles", fullName: "Pacific Time", cities: "LA · SF · Vancouver", langs: ["EN"], pin: [119, 153, 76, 137], mapTag: "PT" },
-  { id: "us-mountain", label: "US Mountain", tz: "America/Denver", fullName: "Mountain Time", cities: "Denver · Salt Lake · Calgary", langs: ["EN"], pin: [146, 142, 102, 77], pickerPin: [150, 130], mapTag: "MT" },
-  { id: "us-central", label: "US Central", tz: "America/Chicago", fullName: "Central Time", cities: "Chicago · Dallas · Houston", langs: ["EN"], pin: [184, 138, 201, 69], pickerPin: [181, 133], mapTag: "CT" },
+  { id: "us-mountain", label: "US Mountain", tz: "America/Denver", fullName: "Mountain Time", cities: "Denver · Salt Lake · Calgary", langs: ["EN"], pin: [146, 142, 99, 83], pickerPin: [150, 130], mapTag: "MT" },
+  { id: "us-central", label: "US Central", tz: "America/Chicago", fullName: "Central Time", cities: "Chicago · Dallas · Houston", langs: ["EN"], pin: [184, 138, 211, 79], pickerPin: [181, 133], mapTag: "CT" },
   { id: "mx", label: "Mexico", tz: "America/Mexico_City", fullName: "Central Standard Time", cities: "Mexico City · Monterrey", langs: ["ES"], pin: [161, 197, 143, 254] },
-  { id: "us-east", label: "US East", tz: "America/New_York", fullName: "Eastern Time", cities: "NYC · Toronto · Miami", langs: ["EN"], pin: [213, 142, 274, 179], pickerPin: [207, 148], mapTag: "ET" },
+  { id: "us-east", label: "US East", tz: "America/New_York", fullName: "Eastern Time", cities: "NYC · Toronto · Miami", langs: ["EN"], pin: [213, 142, 282, 203], pickerPin: [207, 148], mapTag: "ET" },
   { id: "us-any", label: "US (Any)", tz: "US_RANGE", fullName: "Pacific to Eastern Time", cities: "West to East · Coast unknown", langs: ["EN"], pin: [165, 159, 103, 207], pickerPin: [150, 163], mapTag: "PT–ET" },
-  { id: "ca", label: "Canada", tz: "US_RANGE", fullName: "Pacific to Eastern Time", cities: "Vancouver · Toronto · Montreal", langs: ["EN", "FR"], pin: [154, 99, 151, 38], mapTag: "PT–ET" },
-  { id: "ca-atlantic", label: "Canada Atlantic", tz: "America/Halifax", fullName: "Atlantic Time", cities: "Halifax · Moncton · Charlottetown", langs: ["EN", "FR"], pin: [234, 136, 286, 91], mapTag: "AT" },
-  { id: "co-pe", label: "Colombia / Peru", tz: "America/Bogota", fullName: "Colombia Time", cities: "Bogota · Lima", langs: ["ES"], pin: [219, 230, 205, 298] },
-  { id: "br", label: "Brazil / Arg", regionName: "Brazil / Argentina", tz: "America/Sao_Paulo", fullName: "Brasilia Time", cities: "Sao Paulo · Buenos Aires", langs: ["PT"], pin: [264, 298, 321, 288] },
+  { id: "ca", label: "Canada", tz: "US_RANGE", fullName: "Pacific to Eastern Time", cities: "Vancouver · Toronto · Montreal", langs: ["EN", "FR"], pin: [154, 99, 151, 29], mapTag: "PT–ET" },
+  { id: "ca-atlantic", label: "Canada Atlantic", tz: "America/Halifax", fullName: "Atlantic Time", cities: "Halifax · Moncton · Charlottetown", langs: ["EN", "FR"], pin: [234, 136, 264, 82], mapTag: "AT" },
+  { id: "co-pe", label: "Colombia / Peru", tz: "America/Bogota", fullName: "Colombia Time", cities: "Bogota · Lima", langs: ["ES"], pin: [218, 230, 206, 282], mapTag: "COT" },
+  { id: "br", label: "Brazil / Arg", regionName: "Brazil / Argentina", tz: "America/Sao_Paulo", fullName: "Brasilia Time", cities: "Sao Paulo · Buenos Aires", langs: ["PT"], pin: [263, 277, 336, 282] },
   { id: "utc", label: "UTC (Server)", tz: "UTC", fullName: "Coordinated Universal Time", cities: "Server Time", langs: [] },
-  { id: "uk", label: "UK", tz: "Europe/London", fullName: "United Kingdom Time", cities: "London · Dublin", langs: ["EN"], pin: [356, 120, 291, 154], pickerPin: [351, 115] },
-  { id: "eu-central", label: "Central EU", tz: "Europe/Berlin", fullName: "Central European Time", cities: "Paris · Berlin · Madrid", langs: ["DE", "FR", "ES", "IT", "NL", "PL"], pin: [382, 118, 355, 58], pickerPin: [381, 123] },
-  { id: "eu-east", label: "Eastern EU", tz: "Europe/Helsinki", fullName: "Eastern European Time", cities: "Helsinki · Athens · Bucharest", langs: ["EN"], pin: [410, 97, 439, 57] },
-  { id: "il", label: "Israel", tz: "Asia/Jerusalem", fullName: "Israel Time", cities: "Tel Aviv · Jerusalem", langs: ["HE"], pin: [430, 169, 377, 206] },
-  { id: "msk-tr", label: "Istanbul / MSK", regionName: "Turkey / Russia / Saudi Arabia", tz: "Europe/Istanbul", fullName: "Turkey Time", cities: "Istanbul · Moscow · Riyadh", langs: ["TR", "RU", "AR"], pin: [420, 149, 487, 108], pickerPin: [418, 146] },
-  { id: "ir", label: "Iran", tz: "Asia/Tehran", fullName: "Iran Standard Time", cities: "Tehran", langs: ["FA"], pin: [467, 157, 542, 155] },
-  { id: "sea-west", label: "SEA West", regionName: "Thailand / Vietnam / Indonesia", tz: "Asia/Bangkok", fullName: "Indochina Time", cities: "Bangkok · Hanoi · Jakarta", langs: ["TH", "VI", "ID"], pin: [562, 211, 494, 213] },
-  { id: "sea-east", label: "SEA / China", tz: "Asia/Singapore", fullName: "Singapore Standard Time", cities: "SG · Shanghai · Taipei", langs: ["EN", "ZH", "ZH-TW", "MS", "TL"], pin: [569, 239, 626, 237] },
-  { id: "kr-jp", label: "Korea / JP", regionName: "Korea / Japan", tz: "Asia/Seoul", fullName: "Korea Standard Time", cities: "Seoul · Tokyo", langs: ["KO", "JA"], pin: [618, 156, 653, 114] },
-  { id: "au", label: "Australia", tz: "Australia/Sydney", fullName: "Australian Eastern Time", cities: "Sydney · Melbourne", langs: ["EN"], pin: [660, 324, 608, 299] },
-  { id: "nz", label: "New Zealand", tz: "Pacific/Auckland", fullName: "New Zealand Time", cities: "Auckland · Wellington", langs: ["EN"], pin: [708, 337, 672, 376], pickerPin: [702, 337] },
+  { id: "uk", label: "UK", tz: "Europe/London", fullName: "United Kingdom Time", cities: "London · Dublin", langs: ["EN"], pin: [355, 119, 292, 141] },
+  { id: "eu-central", label: "Central EU", tz: "Europe/Berlin", fullName: "Central European Time", cities: "Paris · Berlin · Madrid", langs: ["DE", "FR", "ES", "IT", "NL", "PL"], pin: [381, 122, 345, 50] },
+  { id: "eu-east", label: "Eastern EU", tz: "Europe/Helsinki", fullName: "Eastern European Time", cities: "Helsinki · Athens · Bucharest", langs: ["EN"], pin: [410, 94, 419, 46] },
+  { id: "il", label: "Israel", tz: "Asia/Jerusalem", fullName: "Israel Time", cities: "Tel Aviv · Jerusalem", langs: ["HE"], pin: [429, 170, 371, 218] },
+  { id: "tr", label: "Turkey", tz: "Europe/Istanbul", fullName: "Turkey Time", cities: "Istanbul", langs: ["TR"], pin: [424, 151, 368, 164], pickerPin: [420, 148] },
+  { id: "ru", label: "Russia", tz: "Europe/Moscow", fullName: "Moscow Time", cities: "Moscow", langs: ["RU"], pin: [434, 108, 499, 64] },
+  { id: "sa", label: "Middle East", regionName: "Saudi Arabia / UAE", tz: "Asia/Riyadh", fullName: "Arabia Standard Time", cities: "Riyadh · Dubai", langs: ["AR"], pin: [454, 190, 430, 263] },
+  { id: "ir", label: "Iran", tz: "Asia/Tehran", fullName: "Iran Standard Time", cities: "Tehran", langs: ["FA"], pin: [464, 161, 509, 120], mapTag: "IRST" },
+  { id: "sea-west", label: "TH / VN", regionName: "Thailand / Vietnam", tz: "Asia/Bangkok", fullName: "Indochina Time", cities: "Bangkok · Hanoi", langs: ["TH", "VI"], pin: [559, 210, 495, 211] },
+  { id: "id", label: "Indonesia", tz: "Asia/Jakarta", fullName: "Western Indonesia Time", cities: "Jakarta", langs: ["ID"], pin: [574, 259, 549, 310], pickerPin: [577, 260] },
+  { id: "sea-east", label: "SG / MY", regionName: "Singapore / Malaysia", tz: "Asia/Singapore", fullName: "Singapore Standard Time", cities: "Singapore · Kuala Lumpur", langs: ["EN", "MS"], pin: [566, 239, 506, 259], pickerPin: [565, 237] },
+  { id: "cn-tw", label: "China / TW / HK", regionName: "China / Taiwan / Hong Kong", tz: "Asia/Shanghai", fullName: "China Standard Time", cities: "Shanghai · Taipei · HK", langs: ["ZH", "ZH-TW"], pin: [598, 174, 536, 165], pickerPin: [593, 176] },
+  { id: "ph", label: "Philippines", tz: "Asia/Manila", fullName: "Philippine Time", cities: "Manila", langs: ["TL"], pin: [602, 207, 660, 222] },
+  { id: "kr", label: "Korea", tz: "Asia/Seoul", fullName: "Korea Standard Time", cities: "Seoul", langs: ["KO"], pin: [615, 158, 589, 94] },
+  { id: "jp", label: "Japan", tz: "Asia/Tokyo", fullName: "Japan Standard Time", cities: "Tokyo", langs: ["JA"], pin: [638, 159, 675, 119] },
+  { id: "au", label: "Australia", tz: "Australia/Sydney", fullName: "Australian Eastern Time", cities: "Sydney · Melbourne", langs: ["EN"], pin: [661, 321, 639, 281] },
+  { id: "nz", label: "New Zealand", tz: "Pacific/Auckland", fullName: "New Zealand Time", cities: "Auckland · Wellington", langs: ["EN"], pin: [711, 336, 637, 368], pickerPin: [702, 344] },
 ];
 
 const LEGACY_CLOCK_IDS = {
   fr: "eu-central", es: "eu-central", it: "eu-central", de: "eu-central", nl: "eu-central", pl: "eu-central",
-  tr: "msk-tr", ru: "msk-tr", sa: "msk-tr",
-  th: "sea-west", vn: "sea-west", id: "sea-west",
-  my: "sea-east", sg: "sea-east", cn: "sea-east", ph: "sea-east",
-  kr: "kr-jp", jp: "kr-jp",
+  th: "sea-west", vn: "sea-west", my: "sea-east", sg: "sea-east", cn: "cn-tw",
+  "kr-jp": "kr", "msk-tr": "tr",
 };
-const DEFAULT_CLOCK_IDS = ["us-west", "ca", "us-east", "br", "eu-central", "sea-east", "kr-jp", "au", "nz"];
+const DEFAULT_CLOCK_IDS = ["us-west", "ca", "us-east", "br", "eu-central", "cn-tw", "sea-east", "jp", "au", "nz"];
 const MAX_CLOCK_ZONES = 10;
 const CLOCK_ZONE_VISIBLE_FRIENDS = 6;
 const UNSORTED_VISIBLE_FRIENDS = 12;
@@ -460,8 +464,12 @@ function suggestClockZone(lang, fallback) {
 
 function suggestZoneFromBuddyGroup(group) {
   const hints = {
-    "sea-east": "sg singapore my malaysia kl ph manila cn china shanghai tw taiwan taipei hk sgt utc+8 sea-east",
-    "sea-west": "th vn id wib sea-west", "kr-jp": "kr korea kst jp japan jst",
+    "sea-east": "sg singapore my malaysia kl sgt utc+8 sea-east",
+    "cn-tw": "cn china shanghai beijing tw taiwan taipei hk hongkong cst-cn",
+    ph: "ph philippines pinoy manila pht",
+    "sea-west": "th thailand bkk bangkok vn vietnam hanoi sea-west",
+    id: "id indonesia indo jakarta wib",
+    kr: "kr korea korean seoul kst", jp: "jp japan japanese tokyo jst",
     ca: "canada canadian canadians cad toronto montreal montréal quebec québec ottawa vancouver calgary edmonton winnipeg",
     "us-west": "usw uswest west pt pst pdt la sf cali california pacific", "us-mountain": "mt mst mdt mountain",
     "us-central": "ct cst cdt central", "us-east": "use useast east et est edt ny nyc eastern",
@@ -470,12 +478,13 @@ function suggestZoneFromBuddyGroup(group) {
     au: "au aus syd aest aedt", nz: "nz auckland nzst nzdt",
     "eu-east": "eu-east eet eest helsinki finland greece", "co-pe": "co-pe colombia peru bogota lima",
     br: "br brazil brt argentina arg", mx: "mx mexico", il: "il israel",
-    "msk-tr": "tr ru msk sa", ir: "ir iran", utc: "utc server",
+    tr: "tr turkey istanbul trt", ru: "ru russia moscow msk",
+    sa: "sa saudi riyadh dubai uae gulf", ir: "ir iran", utc: "utc server",
   };
   // Short codes like MY and PT also occur in ordinary names like "My Guild" and "LPQ PT".
   const exactOnly = ["my", "pt", "use", "hi", "it", "id", "de", "la", "es", "et"];
   const label = group.trim().toLowerCase();
-  const tokens = label.match(/(?:sea-west|sea-east|eu-east|co-pe)\b|utc[+-]\d+|[\p{L}\d]+/gu) ?? [];
+  const tokens = label.match(/(?:sea-west|sea-east|eu-east|co-pe|cst-cn)\b|utc[+-]\d+|[\p{L}\d]+/gu) ?? [];
   const social = ["guild", "friends", "friend", "bl", "buddy", "buddies", "party", "crew", "clan", "squad", "team", "maplers", "players"];
   // Prefer Atlantic even in labels like "Canada Atlantic".
   if (tokens.some(token => ["atlantic", "halifax", "maritimes", "ast", "adt"].includes(token))) return "ca-atlantic";
@@ -3112,7 +3121,15 @@ const CLOCK_TAGS = {
   "Europe/Berlin": { 60: "CET", 120: "CEST" },
   "Europe/Helsinki": { 120: "EET", 180: "EEST" },
   "Asia/Jerusalem": { 120: "IST", 180: "IDT" },
-  "Asia/Singapore": { 480: "UTC+8" },
+  "Europe/Istanbul": { 180: "TRT" },
+  "Europe/Moscow": { 180: "MSK" },
+  "Asia/Riyadh": { 180: "AST" },
+  "Asia/Bangkok": { 420: "ICT" },
+  "Asia/Jakarta": { 420: "WIB" },
+  "Asia/Singapore": { 480: "SGT" },
+  "Asia/Shanghai": { 480: "CST" },
+  "Asia/Manila": { 480: "PHT" },
+  "Asia/Tokyo": { 540: "JST" },
   "Asia/Seoul": { 540: "KST" },
   "Australia/Sydney": { 600: "AEST", 660: "AEDT" },
   "Pacific/Auckland": { 720: "NZST", 780: "NZDT" },
@@ -3708,19 +3725,21 @@ function renderWorldClocks({ refreshFriends = false } = {}) {
 
 // [label, x, y, optional roomy x, y] at the bottom center of each pill.
 const MAP_LABELS = {
-  "us-hawaii": ["Hawaii", 42, 160], "us-alaska": ["Alaska", 38, 82],
-  "us-west": ["US West", 103, 110, 76, 114], "us-mountain": ["US Mtn", 85, 238],
+  "us-hawaii": ["Hawaii", 42, 167], "us-alaska": ["Alaska", 38, 82],
+  "us-west": ["US West", 103, 110, 76, 115], "us-mountain": ["US Mtn", 85, 238],
   "us-central": ["US Ctrl", 273, 77], mx: ["Mexico", 184, 290],
-  "us-east": ["US East", 258, 229, 306, 238], "us-any": ["US (Any)", 88, 314, 106, 275],
-  ca: ["Canada", 188, 81, 250, 114], "ca-atlantic": ["Atlantic", 304, 158],
-  "co-pe": ["CO/PE", 200, 366], br: ["Brazil", 310, 306, 345, 366],
-  utc: ["UTC", 113, 390, 147, 390],
-  uk: ["UK", 339, 81], "eu-central": ["EU", 405, 84, 448, 106],
-  "eu-east": ["E. EU", 470, 78], il: ["Israel", 373, 217],
-  "msk-tr": ["TR/RU", 535, 76], ir: ["Iran", 513, 154],
-  "sea-west": ["TH/VN", 497, 229], "sea-east": ["SG/CN", 626, 235, 481, 223],
-  "kr-jp": ["KR/JP", 634, 118, 624, 117], au: ["AU", 576, 348, 498, 357],
-  nz: ["NZ", 676, 310, 645, 307],
+  "us-east": ["US East", 258, 229, 301, 240], "us-any": ["US (Any)", 88, 314, 106, 272],
+  ca: ["Canada", 188, 81, 250, 115], "ca-atlantic": ["Atlantic", 304, 158],
+  "co-pe": ["CO/PE", 200, 366], br: ["Brazil", 296, 360, 288, 396],
+  utc: ["UTC", 113, 390, 142, 390],
+  uk: ["UK", 339, 81], "eu-central": ["EU", 405, 84, 438, 114],
+  "eu-east": ["E. EU", 470, 78], il: ["Israel", 361, 277],
+  tr: ["Turkey", 369, 210], ru: ["Russia", 537, 76], sa: ["Gulf", 436, 270],
+  ir: ["Iran", 499, 148], "sea-west": ["TH/VN", 504, 222],
+  id: ["ID", 544, 373], "sea-east": ["SG/MY", 505, 297, 434, 363],
+  "cn-tw": ["CN/TW", 563, 148, 474, 232], ph: ["PH", 665, 233],
+  kr: ["Korea", 605, 81], jp: ["Japan", 673, 123, 625, 117],
+  au: ["AU", 620, 308, 645, 282], nz: ["NZ", 675, 399, 580, 396],
 };
 const MAP_HEADLINERS = 5;
 const MAP_AVATAR_STEP = 0.68;
