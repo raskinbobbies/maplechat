@@ -1,8 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import {
   badgeText, codeExpiry, elapsed, firstWaiter, offerTarget, parseBuddies, parseRoomHash, parseRoomLink,
-  detectTurnAlert, minimapPin, pinPositions, recentPath, recentRooms, refreshedRooms, roomSyncStatus, togglePreference, zoneBands,
+  detectTurnAlert, dropAction, minimapPin, pinPositions, recentPath, recentRooms, refreshedRooms,
+  roomSyncStatus, rosterHeadings, togglePreference, zoneBands,
   submitVerification, updatedPasses, verificationState, verifiedTokenFor, withVerification,
   verificationBudget, verificationFrameChanged, verificationFrameSize, verificationIssue,
 } from "../public/queue.js";
@@ -266,6 +268,43 @@ const offered = (offeredAt, index = 0) => ({
 });
 const seated = { ...waiting, queue: [], spots: [{ index: 0, occupant: user, seatedAt: 200 }] };
 
+test("buddy drops add only the IGN to an open spot or to the waitlist", () => {
+  const source = { buddy: { name: "Acorn", tag: "Guild: Trees" } };
+  for (const spotIndex of [0, 3, null]) {
+    const spot = spotIndex === null ? null : { index: spotIndex };
+    assert.deepEqual(dropAction(source, spot, waiting.queue), {
+      action: "add_guest", fields: { guest: { ign: "Acorn" }, spotIndex },
+    });
+  }
+  assert.equal(dropAction(source, seated.spots[0], []), null);
+  assert.equal(dropAction(source, offered(100).spots[0], []), null);
+  assert.equal(dropAction(null, { index: 1 }, []), null);
+});
+
+test("seated players move or swap and waiters choose offer or seat on open spots only", () => {
+  const open = { index: 1 };
+  const occupied = { index: 1, occupant: { id: "other" } };
+  const fields = { targetUserId: user.id, spotIndex: 1 };
+  for (const spot of [open, occupied]) {
+    assert.deepEqual(dropAction({ user }, spot, []), { action: "seat_move", fields });
+  }
+  assert.deepEqual(dropAction({ user }, open, waiting.queue), { action: "choose", fields });
+  assert.equal(dropAction({ user }, occupied, waiting.queue), null);
+  for (const queue of [[], waiting.queue]) {
+    for (const spot of [null, seated.spots[0], offered(100).spots[0]]) {
+      assert.equal(dropAction({ user }, spot, queue), null);
+    }
+  }
+});
+
+test("the queue and guide use Add Player consistently", () => {
+  for (const file of ["queue.js", "index.html", "guide.js"]) {
+    const source = readFileSync(new URL(`../public/${file}`, import.meta.url), "utf8");
+    assert.doesNotMatch(source, /Add IGN/i);
+    if (file === "index.html") assert.match(source, /<b>Add Player<\/b>/);
+  }
+});
+
 test("only live transitions in the same active room alert the intended player", () => {
   for (const state of [offered(100), seated]) {
     assert.equal(detectTurnAlert(null, state, user.id), null);
@@ -300,10 +339,10 @@ test("seating alerts once from the waitlist and ignores claiming, seat moves and
   assert.equal(detectTurnAlert(waiting, moved, user.id, new Set([turn.key])).type, "seat");
 });
 
-test("occupied and offered pins render ClassicRank, keep the fallback initial and reserve the crown for the leader", t => {
+function mockDocument(t) {
   const previous = globalThis.document;
   const node = tag => ({
-    tag, children: [], classList: new Set(),
+    tag, children: [], classList: new Set(), dataset: {},
     append(...children) { this.children.push(...children); },
     setAttribute(name, value) { this[name] = value; },
     remove() { this.removed = true; },
@@ -313,6 +352,27 @@ test("occupied and offered pins render ClassicRank, keep the fallback initial an
     if (previous === undefined) delete globalThis.document;
     else globalThis.document = previous;
   });
+}
+
+test("only managers see matching Add Player buttons on the platform and waitlist headings", t => {
+  mockDocument(t);
+  for (const canManage of [true, false]) {
+    const { heading, waitHeading } = rosterHeadings({ state: waiting, canManage });
+    assert.equal(waitHeading.className, "wait-head");
+    assert.equal(waitHeading.children[0], "Waitlist");
+    for (const row of [heading, waitHeading]) {
+      const button = row.children.find(child => child.tag === "button");
+      assert.equal(Boolean(button), canManage);
+      if (!canManage) continue;
+      assert.equal(button.className, "bare push");
+      assert.ok(button.children[0].classList.has("plus"));
+      assert.equal(button.children[1], "Add Player");
+    }
+  }
+});
+
+test("occupied and offered pins render ClassicRank, keep the fallback initial and reserve the crown for the leader", t => {
+  mockDocument(t);
   const current = { state: { world: "Windia", leaderId: user.id }, canManage: true };
   for (const spot of [seated.spots[0], offered(100).spots[0]]) {
     const pin = minimapPin(current, { ...spot, label: "Top" });

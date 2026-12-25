@@ -258,8 +258,11 @@ button.ml-profile { border-radius: 99px; gap: 6px; background: var(--bg); overfl
 .ml .offered { margin-right: auto; }
 .ml .expires { color: #91500a; font-size: 12px; font-variant-numeric: tabular-nums; }
 .ml .spot:is(:focus,.over) { outline: 2px solid var(--deep); }
-.ml .spot.over { background: #d5f6db; }
+.ml .spot.over, .ml .waitlist.over { background: #d5f6db; }
+.ml .waitlist.over { outline: 2px solid #197351; border-radius: 8px; }
 .ml [draggable="true"] { cursor: grab; }
+.ml [draggable="true"]:is(:active,.dragging) { cursor: grabbing; }
+.ml .chip.dragging { opacity: .6; border-style: dashed; }
 .ml .waitlist, .ml .friends { scrollbar-width: thin; scrollbar-color: var(--border-strong) transparent; }
 .ml .waitlist { overflow: auto; max-height: 280px; }
 .ml .wait { color: var(--muted); }

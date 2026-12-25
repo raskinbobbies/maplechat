@@ -1199,7 +1199,7 @@ function connect(current) {
 const me = current => current.userId || (current.state.source === "web" ? playerId : null);
 const myEntry = current => current.state.queue.find(entry => entry.user.id === me(current));
 const spotUser = spot => spot.occupant || spot.pendingOffer?.user;
-const isOpen = spot => !spotUser(spot);
+const isOpen = spot => !spot.occupant && !spot.pendingOffer;
 const displayName = user => user.ign || user.name;
 const guest = user => user.id.startsWith("guest_");
 
@@ -1276,18 +1276,18 @@ function editChannel(current) {
 function addGuest(current, initial = "", spotIndex = null) {
   const { spots, world } = current.state;
   const name = ignInput(initial);
-  const destination = select([["", "Waitlist"], ...spots.filter(isOpen).map(s => [s.index, `${s.index + 1} · ${s.label}`])], spotIndex ?? "");
+  const destination = select([["queue", "Waitlist"], ...spots.filter(isOpen).map(s => [s.index, `${s.index + 1} · ${s.label}`])], spotIndex ?? "queue");
   let preferredSpots = [];
   const prefs = div("stack", "Spot preference", preferences(spots, [], value => { preferredSpots = value; }));
-  destination.onchange = () => { prefs.hidden = destination.value !== ""; };
+  destination.onchange = () => { prefs.hidden = destination.value !== "queue"; };
   destination.onchange();
-  const form = modal("Add IGN", field(`ClassicRank · ${world}`, name), field("Add to", destination), prefs);
+  const form = modal("Add Player", field(`ClassicRank IGN · ${world}`, name), field("Add to", destination), prefs);
   submit(form, "Look Up & Add", async () => {
     const { character } = await lookup(name.value, world);
     if (!form.isConnected || !byId("queueDialog").open) return;
     await action(current, "add_guest", {
       guest: { ign: character.ign, maplePhotoUrl: character.photoUrl },
-      spotIndex: destination.value === "" ? null : Number(destination.value), preferredSpots,
+      spotIndex: destination.value === "queue" ? null : Number(destination.value), preferredSpots,
     });
   });
 }
@@ -1311,45 +1311,63 @@ function chooseMove(current, user) {
   }
 }
 
-function makeDraggable(current, node, user) {
+function makeDraggable(current, node, source) {
   if (!current.canManage || current.draft) return;
   node.draggable = true;
   node.ondragstart = event => {
-    current.drag = user;
-    event.dataTransfer.effectAllowed = "move";
-    event.dataTransfer.setData("text/plain", displayName(user));
+    current.drag = source;
+    event.dataTransfer.effectAllowed = source.buddy ? "copy" : "move";
+    event.dataTransfer.setData("text/plain", displayName(source.buddy || source.user));
+    node.classList.add("dragging");
   };
   node.ondragend = () => {
     current.drag = null;
+    // Keep a click synthesized at the end of a drag from opening the buddy dialog.
+    setTimeout(() => node.classList.remove("dragging"), 0);
     document.querySelectorAll("#queueHub .over").forEach(item => item.classList.remove("over"));
   };
 }
 
+// A null destination is the waitlist. Only new guests can be dropped there.
+export function dropAction(source, spot, queue) {
+  if (!source) return null;
+  if (source.buddy) {
+    if (spot && !isOpen(spot)) return null;
+    return { action: "add_guest", fields: { guest: { ign: source.buddy.name }, spotIndex: spot?.index ?? null } };
+  }
+  const targetUserId = source.user.id;
+  if (!spot || spot.pendingOffer || spot.occupant?.id === targetUserId) return null;
+  const waiting = queue.some(entry => entry.user.id === targetUserId);
+  if (waiting && !isOpen(spot)) return null;
+  return { action: waiting ? "choose" : "seat_move", fields: { targetUserId, spotIndex: spot.index } };
+}
+
 function dropTarget(current, node, spot) {
-  if (!current.canManage || current.draft || spot.pendingOffer) return;
-  node.ondragover = event => {
-    const id = current.drag?.id;
-    if (!id || spot.occupant?.id === id || (spot.occupant && current.state.queue.some(q => q.user.id === id))) return;
+  if (!current.canManage || current.draft || spot?.pendingOffer) return;
+  const route = () => dropAction(current.drag, spot, current.state.queue);
+  node.ondragenter = node.ondragover = event => {
+    if (!route()) return;
     event.preventDefault();
     node.classList.add("over");
   };
-  node.ondragleave = () => node.classList.remove("over");
+  node.ondragleave = event => {
+    if (!node.contains(event.relatedTarget)) node.classList.remove("over");
+  };
   node.ondrop = event => {
     event.preventDefault();
     node.classList.remove("over");
-    const user = current.drag;
-    if (!user) return;
-    const fields = { targetUserId: user.id, spotIndex: spot.index };
-    if (current.state.queue.some(q => q.user.id === user.id)) {
-      if (!isOpen(spot)) return;
-      const form = modal(`${displayName(user)} · ${spot.label}`);
+    const drop = route();
+    if (!drop) return;
+    const { action, fields } = drop;
+    if (action === "choose") {
+      const form = modal(`${displayName(current.drag.user)} · ${spot.label}`);
       for (const [name, label] of [["fill", "Offer Spot"], ["seat_move", "Seat Now"]]) {
         form.append(button(label, () => {
           byId("queueDialog").close();
           run(current, name, fields);
         }, name === "fill" ? "green" : ""));
       }
-    } else run(current, "seat_move", fields);
+    } else run(current, action, fields);
   };
 }
 
@@ -1427,7 +1445,7 @@ function spotCard(current, spot) {
   if (occupant) {
     card.append(player(current, occupant), timer(spot.seatedAt));
     if (current.canManage) {
-      makeDraggable(current, card, occupant);
+      makeDraggable(current, card, { user: occupant });
       card.append(button("Swap", () => chooseMove(current, occupant), "small", "swap"), removeButton(current, occupant));
     }
   } else if (pendingOffer) {
@@ -1454,7 +1472,7 @@ function spotCard(current, spot) {
     if (current.canManage) {
       if (first) card.append(button(`Offer to ${displayName(first.user)}`, () => run(current, "fill",
         { spotIndex, targetUserId: first.user.id }), "small offer push"));
-      else card.append(button("Add IGN", () => addGuest(current, "", spotIndex), "bare push", "plus"));
+      else card.append(addPlayerButton(current, spotIndex));
     }
   }
   return card;
@@ -1471,7 +1489,7 @@ function waiter(current, entry, rank) {
   const row = div("wait", span("rank", `#${rank}`), player(current, user), timer(entry.joinedAt, true), prefs);
   row.dataset.key = `wait-${user.id}`;
   if (!current.canManage) return row;
-  makeDraggable(current, row, user);
+  makeDraggable(current, row, { user });
   const open = spots.filter(isOpen);
   const target = offerTarget(spots, entry);
   const assign = (name, spot) => run(current, name, { spotIndex: spot.index, targetUserId: user.id });
@@ -1659,7 +1677,10 @@ function buddyStrip(current) {
   const strip = div("friends", span("", "From Buddies / Guild"));
   for (const buddy of buddies) {
     if (present.has(buddy.name.toLowerCase())) continue;
-    const chip = button(buddy.name, () => addGuest(current, buddy.name), "chip");
+    const chip = button(buddy.name, () => {
+      if (!chip.classList.contains("dragging")) addGuest(current, buddy.name);
+    }, "chip");
+    makeDraggable(current, chip, { buddy });
     chip.prepend(avatar(buddy, state.world));
     if (buddy.tag) chip.append(el("small", "", buddy.tag.replace(/^Guild:\s*/i, "")));
     chip.append(icon("plus"));
@@ -1732,8 +1753,27 @@ function roomHeader(current) {
   return header;
 }
 
+function addPlayerButton(current, spotIndex = null) {
+  return button("Add Player", () => addGuest(current, "", spotIndex), "bare push", "plus");
+}
+
+export function rosterHeadings(current) {
+  const { spots, queue } = current.state;
+  const heading = el("h3", "", "Platform Spots",
+    span("ml-count", `${spots.filter(s => s.occupant).length}/${spots.length} filled`));
+  const waitHeading = el("h3", "wait-head", "Waitlist", span("ml-count", queue.length));
+  waitHeading.dataset.key = "wait-head";
+  if (current.canManage) {
+    heading.append(addPlayerButton(current));
+    waitHeading.append(addPlayerButton(current));
+  }
+  return { heading, waitHeading };
+}
+
 function renderRoom(current) {
   const { state, canManage, status } = current;
+  // A live update replaces the drag source and can prevent dragend from firing.
+  current.drag = null;
   const view = byId("queueView");
   if (state.status !== "active") {
     view.replaceChildren(div("panel loading", `${state.mapName} · Queue closed`, button("Back to lobby", () => navigate(null))));
@@ -1750,12 +1790,11 @@ function renderRoom(current) {
   if (!state.queue.some(q => q.user.id === current.picker)) current.picker = null;
   const list = div("waitlist", ...state.queue.map((entry, i) => waiter(current, entry, i + 1)));
   if (!state.queue.length) list.append(div("wait", "No one waiting"));
-  const heading = el("h3", "", "Platform Spots",
-    span("ml-count", `${state.spots.filter(s => s.occupant).length}/${state.spots.length} filled`));
-  if (canManage) heading.append(button("Add IGN", () => addGuest(current), "bare push", "plus"));
+  dropTarget(current, list, null);
+  const { heading, waitHeading } = rosterHeadings(current);
   const roster = el("section", "roster", heading,
     div("spots", ...state.spots.map(spot => spotCard(current, spot))),
-    el("h3", "wait-head", "Waitlist", span("ml-count", state.queue.length)), list, canManage ? buddyStrip(current) : null);
+    waitHeading, list, canManage ? buddyStrip(current) : null);
   roster.dataset.key = "roster";
   // Keep the editor mounted through live updates, including during pointer capture.
   if (current.draft && view.querySelector(".map-card.editing")) {
@@ -1913,7 +1952,7 @@ export function minimapPin(current, spot) {
     pin.append(icon("plus"));
   }
   pin.append(span("pin-name", user ? displayName(user) : spot.label));
-  if (spot.occupant) makeDraggable(current, pin, user);
+  if (spot.occupant) makeDraggable(current, pin, { user });
   dropTarget(current, pin, spot);
   return pin;
 }
