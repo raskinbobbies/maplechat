@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { GUIDE_TABS, TOUR_STEPS, computePopoverPosition, shouldShowWelcomeBar } from "../public/guide.js";
+import { GUIDE_TABS, TOUR_STEPS, computePopoverPosition, initWelcome, shouldShowWelcomeBar } from "../public/guide.js";
 import { parseRoomLink, parseRoomQuery } from "../public/queue.js";
 
 const html = readFileSync(new URL("../public/index.html", import.meta.url), "utf8");
@@ -12,7 +12,39 @@ test("first visit only offers the tour when the seen key is absent", () => {
   for (const seen of ["1", "0", "", "true"]) assert.equal(shouldShowWelcomeBar("", seen), false);
 });
 
+test("welcome links a first character, adapts for alts and remembers either dismissal", t => {
+  const elements = Object.fromEntries(["tourWelcome", "queueProfile", "welcomeClaimBtn", "dismissTourBtn"]
+    .map(id => [id, Object.assign(new EventTarget(), { dataset: {} })]));
+  const storage = new Map();
+  const doc = Object.assign(new EventTarget(), { getElementById: id => elements[id] });
+  for (const [key, value] of Object.entries({
+    document: doc, location: new URL("https://maplelounge.app/"),
+    localStorage: { getItem: key => storage.get(key), setItem: (key, value) => storage.set(key, value) },
+  })) {
+    const previous = globalThis[key];
+    globalThis[key] = value;
+    t.after(() => { if (previous === undefined) delete globalThis[key]; else globalThis[key] = previous; });
+  }
+  let claims = 0;
+  doc.addEventListener("addmlcharacter", () => claims++);
+  initWelcome();
+  assert.equal(elements.welcomeClaimBtn.textContent, "Link Character");
+  elements.welcomeClaimBtn.onclick();
+  assert.equal(claims, 1);
+  assert.equal(storage.get("ml_tour_seen"), "1");
+  storage.clear();
+  elements.queueProfile.dataset.world = "windia";
+  initWelcome();
+  assert.equal(elements.welcomeClaimBtn.textContent, "Add Character");
+  elements.dismissTourBtn.onclick();
+  assert.equal(elements.tourWelcome.hidden, true);
+  assert.equal(claims, 1);
+  initWelcome();
+  assert.equal(elements.tourWelcome.hidden, true);
+});
+
 test("room invitations suppress the welcome bar even with other parameters or a Discord token", () => {
+  assert.equal(shouldShowWelcomeBar("", null, "", "/queue/test1234"), false);
   for (const hash of ["#queue/test1234", "#QUEUE/Ab-1_?t=private"]) {
     assert.equal(shouldShowWelcomeBar(hash, null), false);
   }

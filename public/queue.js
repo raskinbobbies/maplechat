@@ -75,6 +75,8 @@ export function zoneBands(spots) {
 const buddyKey = "mc_translator_clock_friends_v1";
 const spriteKey = "mc_translator_classicrank_sprites_v1";
 const profileKey = "ml_character";
+const charactersKey = "ml_characters";
+const maxCharacters = 8;
 const passesKey = "ml_verified_tokens";
 const recentKey = "ml_recent_rooms";
 const alertsKey = "ml_queue_alerts";
@@ -257,8 +259,12 @@ function avatar(user, world) {
 const characterKey = ({ ign, world }) => `${ign.toLowerCase()}:${world}`;
 const validPass = token => typeof token === "string" ? token.trim() || undefined : undefined;
 
-export function verifiedTokenFor(character, stored = read(passesKey)) {
-  return validPass(json(stored)?.[characterKey(character)]) || validPass(character.verifiedToken);
+function savedPass(character, stored = read(passesKey)) {
+  return validPass(json(stored)?.[characterKey(character)]);
+}
+
+export function verifiedTokenFor(character, stored) {
+  return savedPass(character, stored) || validPass(character.verifiedToken);
 }
 
 export function updatedPasses(stored, character, token) {
@@ -296,6 +302,16 @@ function verifiedBadge(user) {
   return badge;
 }
 
+function savedCharacters(list, active) {
+  const unique = new Map();
+  for (const item of [...(Array.isArray(list) ? list : []), active]) {
+    if (typeof item?.ign !== "string" || !validIgn.test(item.ign) || !worlds.includes(item.world)) continue;
+    const { ign, world, photoUrl, job, level } = item;
+    unique.set(characterKey(item), { ign, world, photoUrl, job, level });
+  }
+  return [...unique.values()];
+}
+
 function loadProfile() {
   const saved = json(read(profileKey));
   if (typeof saved?.ign !== "string" || !validIgn.test(saved.ign) || !worlds.includes(saved.world)) return null;
@@ -303,6 +319,12 @@ function loadProfile() {
 }
 
 let profile = loadProfile();
+let characters = savedCharacters(json(read(charactersKey)), profile);
+// Older profiles may carry their only verification pass on the active character.
+if (profile?.verified && !savedPass(profile)) {
+  save(passesKey, updatedPasses(read(passesKey), profile, profile.verifiedToken));
+}
+if (profile && JSON.stringify(characters) !== read(charactersKey)) save(charactersKey, JSON.stringify(characters));
 let playerId = read("ml_player_id");
 function getWebClientId() {
   playerId ||= read("ml_player_id");
@@ -327,6 +349,7 @@ function renderProfile() {
     pill.dataset.world = world;
     if (world) pill.dispatchEvent(new Event("worldchange"));
   }
+  pill.dispatchEvent(new Event("profilechange"));
   pill.title = profile ? `${profile.ign} · ${profile.world}` : "Link IGN";
   if (profile) {
     pill.replaceChildren(avatar(profile, profile.world), span("ign", profile.ign), el("small", "", profile.world));
@@ -346,7 +369,11 @@ export function channelNumber(value) {
 
 const lookup = (ign, world) => request(`/classicrank?${new URLSearchParams({ ign, world })}`);
 
-function setProfile(character) {
+function setProfile(character, { adopt = false } = {}) {
+  const updated = savedCharacters(characters, character);
+  if (updated.length > maxCharacters) throw new Error("Remove a saved character first. You can save up to 8.");
+  characters = updated;
+  save(charactersKey, JSON.stringify(characters));
   profile = character;
   if (profile) save(profileKey, JSON.stringify(profile));
   else {
@@ -354,14 +381,19 @@ function setProfile(character) {
     catch { notify("Couldn’t remove the saved character from this browser."); }
   }
   renderProfile();
-  if (room?.state?.status === "active") maybeAdoptGuest(room);
+  if (room?.state?.status === "active") {
+    renderRoom(room);
+    if (adopt) maybeAdoptGuest(room);
+  }
 }
 
 const lockedWarning = "This IGN is ✓ Verified by another player and can't be claimed.";
 
 function savePass(character, token) {
   save(passesKey, updatedPasses(read(passesKey), character, token));
-  if (profile && characterKey(profile) === characterKey(character)) setProfile(withVerification(profile, token));
+  if (profile && characterKey(profile) === characterKey(character)) {
+    setProfile(withVerification(profile, token), { adopt: Boolean(token) });
+  }
 }
 
 async function releasePass(character) {
@@ -376,7 +408,11 @@ async function checkPass({ ign, world }, token) {
 
 async function refreshPass(character) {
   const state = await checkPass(character, character.verifiedToken);
-  if (profile === character && character.verifiedToken && state !== "verified") savePass(character, null);
+  if (character.verifiedToken && state !== "verified" && savedPass(character) === character.verifiedToken) {
+    savePass(character, null);
+    const dialog = byId("queueDialog");
+    if (dialog.open && dialog.querySelector(".characters:not(.character-lookup)")) characterDialog();
+  }
   return state;
 }
 
@@ -662,7 +698,7 @@ function verificationPanel(card, character, actions) {
       if (controller.signal.aborted) return;
       if (result.verified && validPass(result.verifiedToken)) {
         savePass(character, result.verifiedToken);
-        if (byId("queueDialog").open) characterDialog(true);
+        if (byId("queueDialog").open) characterDialog();
         return;
       }
       const message = result.error || result.reply || result.reason ||
@@ -698,10 +734,9 @@ function verificationPanel(card, character, actions) {
   }, { once: true });
 }
 
-function confirmRelease(unlink) {
-  const character = profile;
-  const title = unlink ? "Unlink Character" : "Remove Verification";
-  const actionLabel = unlink ? "Unverify & Unlink" : "Remove Verification";
+function confirmRelease(character, remove) {
+  const title = remove ? "Remove Character" : "Remove Verification";
+  const actionLabel = remove ? "Unverify & Remove" : "Remove Verification";
   const form = modal(title, el("p", "",
     `Unverify ${character.ign} (${character.world})? Another player could claim this IGN until you verify it again.`));
   form.classList.add("release-confirm");
@@ -710,54 +745,90 @@ function confirmRelease(unlink) {
     cancel.disabled = true;
     try { await releasePass(character); }
     finally { cancel.disabled = false; }
-    if (unlink && profile && characterKey(profile) === characterKey(character)) setProfile(null);
-    if (!unlink && form.isConnected && byId("queueDialog").open) characterDialog();
+    if (remove && form.isConnected) removeCharacter(character);
+    if (form.isConnected && byId("queueDialog").open) characterDialog();
   }, "danger");
   form.append(cancel);
 }
 
-function characterDialog(approved = false) {
-  if (!profile) return linkProfile();
-  const character = profile;
-  const change = button("Change IGN", () => linkProfile());
-  const unlink = button("Unlink", () => {
-    if (profile.verified) return confirmRelease(true);
-    setProfile(null);
-    byId("queueDialog").close();
-  }, "danger");
+function removeCharacter(character) {
+  const index = characters.findIndex(item => characterKey(item) === characterKey(character));
+  if (index < 0) return;
+  characters.splice(index, 1);
+  const next = characters[index] || characters[0];
+  if (profile && characterKey(profile) === characterKey(character)) {
+    setProfile(next ? withVerification(next, verifiedTokenFor(next)) : null);
+  } else save(charactersKey, JSON.stringify(characters));
+}
+
+function verifyCharacter(character) {
   const card = div("stack verify-card");
-  modal("Your Character", div("flex", avatar(profile, profile.world), el("strong", "", profile.ign), profile.world),
-    card, div("pair", change, unlink));
-  if (profile.verified) {
-    card.classList.add("verified");
-    card.setAttribute("role", "status");
-    card.append(
-      div("line", el("strong", "", "✓ Verified"), button("Unverify", () => confirmRelease(false), "bare")),
-      el("p", "", "Claimed by this browser. No one else can use this IGN.")
-    );
-  } else {
-    verificationPanel(card, character, [change, unlink]);
-  }
-  if (!approved) refreshPass(character).then(state => {
-    if (!card.isConnected || !byId("queueDialog").open) return;
-    if (character !== profile) return characterDialog();
-    if (state === "locked") {
+  const back = button("Back to Characters", () => characterDialog(), "bare");
+  modal("Verify Character", div("flex", avatar(character, character.world),
+    el("strong", "", character.ign), character.world), card, back);
+  verificationPanel(card, character, [back]);
+  checkPass(character).then(state => {
+    if (state === "locked" && card.isConnected) {
       modalController.abort();
       card.replaceChildren(el("p", "error", lockedWarning));
     }
-  }).catch(() => { /* Keep the saved pass available during a service outage. */ });
+  }).catch(() => {});
+}
+
+function characterDialog(adding = false) {
+  const form = modal("Your Characters");
+  form.classList.add("characters");
+  if (room?.state?.status === "active") {
+    form.append(el("p", "", "Switching keeps your current spot. Leave and rejoin to use your new character."));
+  }
+  for (const item of characters) {
+    const character = withVerification(item, verifiedTokenFor(item));
+    const active = profile && characterKey(profile) === characterKey(item);
+    const name = span("character-name", el("strong", "", item.ign), el("small", "", item.world,
+      character.verified ? span("character-badge", "✓ Verified") : null));
+    const choose = button(name, () => {
+      setProfile(character);
+      if (character.verified) refreshPass(character).catch(() => {});
+      byId("queueDialog").close();
+      notify(`Switched to ${item.ign} · ${item.world}`);
+    }, "character-choice");
+    choose.prepend(avatar(item, item.world));
+    choose.disabled = Boolean(active);
+    if (!active) choose.title = `Switch to ${item.ign} · ${item.world}`;
+    if (active) choose.append(span("active-label", "Active"));
+    const verify = character.verified
+      ? button("Unverify", () => confirmRelease(character, false), "bare")
+      : button("Verify", () => verifyCharacter(character), "bare");
+    const remove = button("Remove", () => {
+      if (character.verified) return confirmRelease(character, true);
+      removeCharacter(character);
+      characterDialog();
+    }, "bare danger");
+    form.append(div("character-row", choose, div("character-actions", verify, remove)));
+  }
+  if (characters.length >= maxCharacters) {
+    form.append(el("p", "", "8 characters saved. Remove one to add another."));
+  } else if (adding || !characters.length) {
+    const name = ignInput("");
+    const server = worldSelect(profile?.world);
+    form.append(el("p", "", "Look up your character on ClassicRank to make it active."),
+      div("pair", field("In-game name", name), field("World", server)));
+    const link = characterLookup(form, name, server);
+    submit(form, "Link Character", async () => {
+      if (await link()) characterDialog();
+    });
+    name.focus();
+  } else {
+    form.append(button("+ Add Character", () => characterDialog(true), "orange"));
+  }
 }
 
 // Both the link dialog and New Queue can change the active character.
 function characterLookup(form, name, server) {
   const previous = profile;
-  const fixedWorld = server.disabled;
   const warning = el("p", "error");
-  const release = el("input");
-  release.type = "checkbox";
-  const option = el("label", "flex release-option", release,
-    `Unverify ${previous?.ign} (${previous?.world}) when switching`);
-  form.append(warning, option);
+  form.classList.add("character-lookup");
+  form.append(warning);
   let timer, revision = 0;
   async function resolve() {
     const { character, isVerifiedBySomeone } = await lookup(name.value, server.value);
@@ -771,9 +842,6 @@ function characterLookup(form, name, server) {
     clearTimeout(timer);
     const current = ++revision;
     warning.textContent = "";
-    option.hidden = !previous?.verified || name.disabled ||
-      characterKey(previous) === characterKey({ ign: name.value, world: server.value });
-    if (option.hidden) release.checked = false;
     if (name.disabled || !validIgn.test(name.value)) return;
     timer = setTimeout(async () => {
       if (!form.isConnected || current !== revision) return;
@@ -791,29 +859,18 @@ function characterLookup(form, name, server) {
     const character = await resolve();
     if (!form.isConnected || !byId("queueDialog").open) return;
     if (current !== revision || previous !== profile) throw new Error("Character changed. Please check the IGN and try again.");
-    if (previous?.verified && characterKey(character) !== characterKey(previous)) {
-      if (release.checked) {
-        name.disabled = server.disabled = release.disabled = true;
-        try { await releasePass(previous); }
-        finally {
-          name.disabled = release.disabled = false;
-          server.disabled = fixedWorld;
-        }
-      } else save(passesKey, updatedPasses(read(passesKey), previous, previous.verifiedToken));
-    }
-    if (!form.isConnected || !byId("queueDialog").open) return;
     if (!character.verified && verifiedTokenFor(character)) {
       save(passesKey, updatedPasses(read(passesKey), character, null));
     }
-    setProfile(character);
+    setProfile(character, { adopt: true });
     return character;
   };
 }
 
 function linkProfile(world, next) {
   const name = ignInput(profile?.ign || "");
-  const server = worldSelect(world || profile?.world);
-  server.disabled = Boolean(world);
+  const server = worldSelect(world);
+  server.disabled = true;
   const form = modal("Link IGN", el("p", "", "Look up your MapleStory Classic character on ClassicRank."),
     field("In-game name", name), field("World", server));
   const link = characterLookup(form, name, server);
@@ -821,8 +878,7 @@ function linkProfile(world, next) {
     const character = await link();
     if (!character) return;
     notify(`Linked ${character.ign} · ${character.world}`);
-    if (next) next();
-    else characterDialog();
+    next();
   });
 }
 
@@ -2414,7 +2470,14 @@ function init() {
       selectTool(tab);
     };
   }
-  byId("queueProfile").onclick = () => characterDialog();
+  document.addEventListener("addmlcharacter", () => characterDialog(true));
+  byId("queueProfile").onclick = () => {
+    characterDialog();
+    for (const item of characters) {
+      const token = savedPass(item);
+      if (token) refreshPass(withVerification(item, token)).catch(() => {});
+    }
+  };
   byId("worldClockBar").addEventListener("buddieschange", renderBuddies);
   byId("clockSpritesToggle").addEventListener("change", () => queueMicrotask(() => {
     renderProfile();
@@ -2429,13 +2492,14 @@ function init() {
     if (key === null || key === recentKey) {
       if (!room) renderListings();
     }
-    const identityChanged = key === null || key === profileKey || key === "ml_player_id";
+    const identityChanged = key === null || key === profileKey || key === charactersKey || key === passesKey || key === "ml_player_id";
     if (identityChanged) {
       playerId = read("ml_player_id");
       profile = loadProfile();
+      characters = savedCharacters(json(read(charactersKey)), profile);
       // Avoid applying a pending verification or release to a different character.
       const dialog = byId("queueDialog");
-      if (dialog.querySelector(".release-confirm, .verify-card, .release-option")) dialog.close();
+      if (dialog.querySelector(".release-confirm, .verify-card, .characters, .character-lookup")) dialog.close();
     }
     if (identityChanged || key === buddyKey || key === spriteKey) {
       renderProfile();
