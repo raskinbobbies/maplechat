@@ -782,16 +782,59 @@ function liveRoom(current, request, timers = {}) {
   const api = runInNewContext(source.replaceAll("export ", "") + `
     room = current;
     request = send;
+    renderProfile = () => {};
+    if (typeof promptWorld === "function") linkProfile = promptWorld;
     const tryRender = renderRoom;
     notify = message => notices.push(message);
     modalController = new AbortController();
     renderRoom = () => { current.renders = (current.renders || 0) + 1; };
     ({ action, dragPin, makeDraggable, spotControls, tryRender, trackRoomPointer, verificationPanel,
+      setProfile, quickBar, confirmRelease,
       adopt(character) { profile = character; return maybeAdoptGuest(current); } });
   `, env);
   env.document = globalThis.document;
   return { ...api, storage, events, notices };
 }
+
+test("Join with an existing room session asks for the room world after switching worlds", t => {
+  mockDocument(t);
+  const current = { userId: "p_leaf", selected: [], state: {
+    source: "web", status: "active", world: "Windia", spots: [], queue: [],
+  } };
+  const prompts = [], requests = [];
+  const api = liveRoom(current, path => requests.push(path), { promptWorld: world => prompts.push(world) });
+  api.setProfile({ ign: "Leaf", world: "Windia" });
+  const join = api.quickBar(current).children.at(-1);
+  api.setProfile({ ign: "Birch", world: "Zenith" });
+  join.onclick();
+  assert.deepEqual(prompts, ["Windia"]);
+  assert.deepEqual(requests, []);
+});
+
+test("Unverify & Remove finishes after the confirmation dialog disconnects", async t => {
+  mockDocument(t);
+  const dialog = Object.assign(document.createElement("dialog"), { open: true });
+  document.getElementById = () => dialog;
+  const create = document.createElement;
+  document.createElement = tag => Object.assign(create(tag), { querySelector: () => null, isConnected: true });
+  const character = withVerification({ ign: "Leaf", world: "Windia" }, "pass");
+  const alt = { ign: "Birch", world: "Zenith" };
+  let release;
+  const api = liveRoom({}, path => {
+    assert.equal(path, "/verify/release");
+    return new Promise(resolve => { release = resolve; });
+  });
+  api.setProfile(alt);
+  api.setProfile(character);
+  api.confirmRelease(character, true);
+  const form = dialog.children.at(-1);
+  const pending = form.onsubmit({ preventDefault() {} });
+  dialog.open = form.isConnected = false;
+  release();
+  await pending;
+  assert.deepEqual(JSON.parse(api.storage.get("ml_characters")), [alt]);
+  assert.deepEqual(JSON.parse(api.storage.get("ml_character")), alt);
+});
 
 for (const operation of ["join", "adopt_guest"]) {
   test(`${operation} installs its bearer and opaque ID even when a socket update wins the race`, async () => {

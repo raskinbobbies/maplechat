@@ -745,7 +745,7 @@ function confirmRelease(character, remove) {
     cancel.disabled = true;
     try { await releasePass(character); }
     finally { cancel.disabled = false; }
-    if (remove && form.isConnected) removeCharacter(character);
+    if (remove) removeCharacter(character);
     if (form.isConnected && byId("queueDialog").open) characterDialog();
   }, "danger");
   form.append(cancel);
@@ -1930,7 +1930,7 @@ function quickBar(current) {
   const join = button("", () => {
     unlockBell();
     const send = () => run(current, "join", { preferredSpots: current.selected });
-    if (current.userId || profile?.world === state.world) send();
+    if (profile ? profile.world === state.world : current.userId) send();
     else linkProfile(state.world, send);
   }, "orange push");
   const label = selected => {
