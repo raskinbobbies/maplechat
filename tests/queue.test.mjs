@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
   badgeText, codeExpiry, elapsed, firstWaiter, offerTarget, parseBuddies, parseRoomHash, parseRoomLink,
-  detectTurnAlert, dropAction, minimapPin, pinPositions, recentPath, recentRooms, refreshedRooms,
+  detectTurnAlert, dropAction, mapCard, minimapPin, pinPositions, recentPath, recentRooms, refreshedRooms,
   roomSyncStatus, rosterHeadings, togglePreference, zoneBands,
   submitVerification, updatedPasses, verificationState, verifiedTokenFor, withVerification,
   verificationBudget, verificationFrameChanged, verificationFrameSize, verificationIssue,
@@ -342,7 +342,7 @@ test("seating alerts once from the waitlist and ignores claiming, seat moves and
 function mockDocument(t) {
   const previous = globalThis.document;
   const node = tag => ({
-    tag, children: [], classList: new Set(), dataset: {},
+    tag, children: [], classList: new Set(), dataset: {}, style: { setProperty() {} },
     append(...children) { this.children.push(...children); },
     setAttribute(name, value) { this[name] = value; },
     remove() { this.removed = true; },
@@ -351,6 +351,78 @@ function mockDocument(t) {
   t.after(() => {
     if (previous === undefined) delete globalThis.document;
     else globalThis.document = previous;
+  });
+}
+
+function editingMap(t, mapSlug, last = {}) {
+  mockDocument(t);
+  const previous = globalThis.ResizeObserver;
+  globalThis.ResizeObserver = class { observe() {} disconnect() {} };
+  t.after(() => {
+    if (previous === undefined) delete globalThis.ResizeObserver;
+    else globalThis.ResizeObserver = previous;
+  });
+  const draft = ["Top", "Upper", "Lower", "Bot"].map((label, i) => ({ label, x: 0.5, y: 0.15 + i * 0.23 }));
+  const spots = structuredClone(draft);
+  Object.assign(spots.at(-1), last);
+  const current = { state: { mapSlug, spots }, draft };
+  return { card: mapCard(current), draft, spots };
+}
+
+function descendants(node, selector) {
+  return node.children.flatMap(child => {
+    if (!child.tag) return [];
+    const match = selector.startsWith(".") ? child.className?.split(" ").includes(selector.slice(1)) : child.tag === selector;
+    return [...(match ? [child] : []), ...descendants(child, selector)];
+  });
+}
+
+test("shaft labels edit the draft and pin names inline with one last-spot control", t => {
+  const { card, draft, spots } = editingMap(t, "rotting2");
+  const labels = descendants(card, ".zone-label");
+  const pins = descendants(card, ".pin");
+  assert.equal(labels.length, draft.length);
+  assert.equal(descendants(descendants(card, ".editor")[0], "input").length, 0);
+  labels.forEach((label, i) => {
+    const [badge] = descendants(label, "b");
+    const [name] = descendants(label, "input");
+    const [remove] = descendants(label, "button");
+    assert.deepEqual(badge.children, [i + 1]);
+    assert.equal(name.tag, "input");
+    assert.equal(name.type, "text");
+    assert.equal(name.maxLength, 24);
+    assert.equal(name["aria-label"], `Spot ${i + 1} label`);
+    assert.equal(name.value, spots[i].label);
+    name.value = `Platform ${i + 1}`;
+    name.oninput();
+    assert.equal(draft[i].label, name.value);
+    assert.notEqual(spots[i].label, name.value);
+    assert.equal(pins[i]["aria-label"], `${i + 1} · ${name.value} · Move pin`);
+    if (i < draft.length - 1) assert.equal(remove, undefined);
+    else {
+      assert.equal(remove["aria-label"], "Remove last spot");
+      assert.equal(remove.disabled, false);
+    }
+  });
+});
+
+for (const last of [{ occupant: user }, { pendingOffer: { user } }]) {
+  test(`shaft inline removal is disabled for a last spot with ${Object.keys(last)[0]}`, t => {
+    const { card } = editingMap(t, "rotting2", last);
+    const label = descendants(card, ".zone-label").at(-1);
+    const [remove] = descendants(label, "button");
+    assert.equal(remove.disabled, true);
+    assert.match(remove.title, /player or pending offer/);
+  });
+}
+
+for (const slug of ["pd3", "dv2", "sleepy3", "sleepy4", "custom"]) {
+  test(`${slug} keeps one label input per spot below the minimap`, t => {
+    const { card, draft } = editingMap(t, slug);
+    const [editor] = descendants(card, ".editor");
+    assert.equal(descendants(descendants(card, ".minimap")[0], "input").length, 0);
+    assert.deepEqual(descendants(editor, "input").map(node => node.value), draft.map(spot => spot.label));
+    assert.equal(descendants(editor, ".remove-spot").length, 1);
   });
 }
 

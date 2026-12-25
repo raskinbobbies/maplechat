@@ -1798,6 +1798,7 @@ function renderRoom(current) {
   roster.dataset.key = "roster";
   // Keep the editor mounted through live updates, including during pointer capture.
   if (current.draft && view.querySelector(".map-card.editing")) {
+    updateRemoveSpot(current, view.querySelector(".remove-spot"));
     view.querySelector(".room-head").replaceWith(roomHeader(current));
     view.querySelector(".quick").replaceWith(quickBar(current));
     view.querySelector(".roster").replaceWith(roster);
@@ -1963,6 +1964,8 @@ function minimap(current) {
   const preset = presets.find(p => p.slug === state.mapSlug);
   const aspect = preset?.aspect || 0.85;
   const shaft = state.mapSlug === "rotting2" || aspect < 0.6;
+  // Sleepy Dungeon uses the tall map layout but keeps its label rows below the map.
+  const inline = draft && shaft && !["sleepy3", "sleepy4"].includes(state.mapSlug);
   mapObserver?.disconnect();
   const map = div("minimap");
   map.style.setProperty("--aspect", aspect);
@@ -1982,18 +1985,23 @@ function minimap(current) {
     image.src = mapImage(state.mapSlug);
     map.append(image);
   }
-  const zones = shaft ? spots.map((spot, i) => {
-    const zone = div(`zone color-${i}${!draft && isOpen(spot) ? " open" : ""}`,
-      span("zone-label", el("b", "", i + 1), span("zone-name", spot.label)));
-    map.append(zone);
-    return zone;
-  }) : [];
   const pins = spots.map((spot, i) => {
     if (!draft) return minimapPin(current, spot);
     const pin = button(span("num", i + 1), null, `pin color-${i}`);
-    pin.setAttribute("aria-label", `${i + 1} · ${spot.label} · Move pin`);
     dragPin(pin, map, spot, position);
     return pin;
+  });
+  const rows = [];
+  const zones = [];
+  spots.forEach((spot, i) => {
+    const caption = shaft && !inline ? span("zone-name", spot.label) : null;
+    const controls = draft && spotControls(current, i, pins[i], inline, caption);
+    if (controls && !inline) rows.push(controls);
+    if (!shaft) return;
+    const label = inline ? controls : span("zone-label", el("b", "", i + 1), caption);
+    const zone = div(`zone color-${i}${!draft && isOpen(spot) ? " open" : ""}`, label);
+    zones.push(zone);
+    map.append(zone);
   });
   map.append(...pins);
   function position() {
@@ -2016,31 +2024,60 @@ function minimap(current) {
   mapObserver = new ResizeObserver(position);
   mapObserver.observe(map);
   for (const pin of pins) mapObserver.observe(pin);
-  return cavern;
+  return { cavern, rows, inline };
 }
 
-function pinEditor(current) {
-  const draft = current.draft;
-  const editor = div("stack editor", "Drag pins or move them with the arrow keys.");
-  const redraw = () => byId("queueView").querySelector(".map-card").replaceWith(mapCard(current));
-  draft.forEach((spot, i) => {
-    const name = input(spot.label, { maxLength: 24 });
-    name.setAttribute("aria-label", `Spot ${i + 1} label`);
-    name.oninput = () => {
-      spot.label = name.value;
-      const label = byId("queueView").querySelectorAll(".zone-name")[i];
-      if (label) label.textContent = name.value;
+function redrawMap(current) {
+  const card = mapCard(current);
+  byId("queueView").querySelector(".map-card").replaceWith(card);
+  return card;
+}
+
+function updateRemoveSpot(current, remove) {
+  if (!remove) return;
+  const last = current.state.spots[current.draft.length - 1];
+  remove.disabled = Boolean(last && !isOpen(last));
+  remove.title = remove.disabled ? "Cannot remove a spot with a player or pending offer" : "Remove last spot";
+}
+
+function spotControls(current, i, pin, inline, caption) {
+  const { draft } = current;
+  const spot = draft[i];
+  const name = input(spot.label, { type: "text", maxLength: 24 });
+  name.setAttribute("aria-label", `Spot ${i + 1} label`);
+  function updateLabel() {
+    pin.setAttribute("aria-label", `${i + 1} · ${spot.label} · Move pin`);
+    if (caption) caption.textContent = spot.label;
+    if (inline) name.size = Math.max(3, spot.label.length);
+  }
+  updateLabel();
+  name.oninput = () => {
+    spot.label = name.value;
+    updateLabel();
+  };
+  if (inline) {
+    name.onkeydown = event => {
+      if (event.key !== "Enter" || event.isComposing) return;
+      event.preventDefault();
+      name.blur();
     };
-    const row = div(`flex color-${i}`, span("num", i + 1), name);
-    // Occupants and offers are keyed by index. Only remove the last slot to avoid shifting people.
-    if (draft.length > 1 && i === draft.length - 1) {
-      const remove = button(icon("cross"), () => { draft.pop(); redraw(); }, "bare danger");
-      remove.setAttribute("aria-label", "Remove last spot");
-      remove.disabled = Boolean(spotUser(current.state.spots[i] || {}));
-      row.append(remove);
-    }
-    editor.append(row);
-  });
+  }
+  const row = inline ? span("zone-label editable", el("label", "", el("b", "", i + 1), name))
+    : div(`flex color-${i}`, span("num", i + 1), name);
+  // Occupants and offers are keyed by index. Only remove the last slot to avoid shifting people.
+  if (draft.length > 1 && i === draft.length - 1) {
+    const remove = button(icon("cross"), () => { draft.pop(); redrawMap(current); }, "bare danger remove-spot");
+    remove.setAttribute("aria-label", "Remove last spot");
+    updateRemoveSpot(current, remove);
+    row.append(remove);
+  }
+  return row;
+}
+
+function pinEditor(current, rows, inline) {
+  const draft = current.draft;
+  const editor = div("stack editor", inline ? "Drag pins or use arrow keys. Click a top-left section label to rename."
+    : "Drag pins or move them with the arrow keys.", ...rows);
   if (draft.length < 8) editor.append(button("Add Spot", () => {
     // Put the new pin in the widest gap, including the edges of the map.
     const ys = [0, ...draft.map(s => s.y), 1].sort((a, b) => a - b);
@@ -2049,7 +2086,8 @@ function pinEditor(current) {
       if (ys[i] - ys[i - 1] > ys[gap] - ys[gap - 1]) gap = i;
     }
     draft.push({ label: `Spot ${draft.length + 1}`, x: 0.5, y: (ys[gap] + ys[gap - 1]) / 2 });
-    redraw();
+    const card = redrawMap(current);
+    if (inline) card.querySelectorAll(".zone-label input")[draft.length - 1].select();
   }, "", "plus"));
   editor.append(div("actions", button("Cancel", () => {
     current.draft = null;
@@ -2065,13 +2103,14 @@ function pinEditor(current) {
   return editor;
 }
 
-function mapCard(current) {
-  const card = el("aside", "map-card", el("h3", "", icon("layers"), "Minimap"), minimap(current));
+export function mapCard(current) {
+  const { cavern, rows, inline } = minimap(current);
+  const card = el("aside", "map-card", el("h3", "", icon("layers"), "Minimap"), cavern);
   card.dataset.key = "map";
   card.setAttribute("aria-label", `${current.state.mapName} minimap`);
   if (current.draft) {
     card.classList.add("editing");
-    card.append(pinEditor(current));
+    card.append(pinEditor(current, rows, inline));
   }
   return card;
 }

@@ -178,6 +178,26 @@ button.ml-profile { border-radius: 99px; gap: 6px; background: var(--bg); overfl
 }
 .ml .zone-label b { background: var(--zone); color: #251722; font-weight: 800; border-radius: 50%; width: 17px; line-height: 17px; text-align: center; flex: none; }
 .ml .zone-name { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.ml .zone-label.editable {
+  pointer-events: auto; max-width: calc(50% - 28px); padding: 3px 6px 3px 4px;
+  font-size: 12px; background: #17131de0; backdrop-filter: blur(5px); border-color: #ffffff42;
+}
+.ml .zone-label.editable:hover { border-color: #ffffff9c; }
+.ml .zone-label label { display: contents; cursor: text; }
+.ml .zone-label.editable:focus-within {
+  z-index: 3; border-color: var(--zone); box-shadow: 0 0 0 2px color-mix(in srgb,var(--zone) 35%,transparent);
+}
+.ml .zone-label input {
+  field-sizing: content; min-width: 3.5ch; min-height: 22px; padding: 0 2px; border: 0;
+  background: transparent; color: inherit; caret-color: var(--zone); outline: none;
+}
+.ml .zone-label input:not(:focus) { text-overflow: ellipsis; }
+.ml .zone-label input::selection { background: #ffffff45; }
+.ml .zone-label .remove-spot {
+  flex: none; width: 22px; min-height: 22px; margin-right: -3px; padding: 0; border-radius: 50%; color: #ffb4ab;
+}
+.ml .zone-label .remove-spot:hover { background: #ffffff1c; }
+.ml .zone-label .remove-spot:disabled { cursor: not-allowed; background: transparent; }
 .ml button.pin {
   position: absolute; transform: translate(-50%,-50%); border-radius: 22px; padding: 3px 9px 3px 3px;
   width: max-content; max-width: min(136px,50% - 11px); min-height: 32px; gap: 4px; z-index: 1;
