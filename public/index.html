@@ -455,20 +455,25 @@
               <button type="button" class="clock-action-btn" id="mapPlaceConfirm" disabled>Place</button>
               <button type="button" class="clock-action-btn" id="mapCancel">Cancel</button>
             </div>
-            <div class="friends-atlas-frame">
-              <div class="friends-atlas-scroll">
+            <div class="friends-atlas-frame" id="friendsAtlas">
+              <div class="friends-atlas-scroll" tabindex="0" role="group" aria-label="World map" aria-keyshortcuts="+ = - 0">
                 <div id="clockFriendsMap" role="group" aria-label="Friends by region">
                   <img class="clock-atlas-art" src="world-map.webp" alt="" aria-hidden="true" width="1344" height="756" />
                 </div>
               </div>
-            </div>
-          </div>
-          <div class="map-legend">
-            <div class="map-legend-info">
-              <span id="mapRegionHint" role="status" hidden></span>
-              <div class="map-legend-key">
-                <span><i class="clock-friend-seen"></i>Seen in chat · ☀ Day · ☾ Night</span>
-                <strong id="mapCount"></strong>
+              <div class="map-legend">
+                <div class="map-legend-info">
+                  <span id="mapRegionHint" role="status" hidden></span>
+                  <div class="map-legend-key">
+                    <span><i class="clock-friend-seen"></i>Seen in chat · ☀ Day · ☾ Night</span>
+                    <strong id="mapCount"></strong>
+                  </div>
+                </div>
+                <div class="map-zoom" role="group" aria-label="Map zoom">
+                  <button type="button" id="mapZoomOut" aria-label="Zoom out" title="Zoom out (−)" disabled>−</button>
+                  <button type="button" id="mapZoomReset" aria-label="Reset map zoom, 100%" title="Reset zoom (0)">100%</button>
+                  <button type="button" id="mapZoomIn" aria-label="Zoom in" title="Zoom in (+)">+</button>
+                </div>
               </div>
             </div>
           </div>

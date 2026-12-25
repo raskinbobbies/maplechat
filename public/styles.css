@@ -2865,7 +2865,7 @@ body.pip-mode .ms-reply-list { max-height: none; }
   .map-export-modal footer .btn { padding-inline: 10px; }
   #mapExportStatus:not(:empty) { width: 100%; }
 }
-.friends-atlas-frame { border-bottom: 0; border-radius: 13px 13px 0 0; }
+.friends-atlas-frame { container: atlas / inline-size; margin-bottom: 12px; }
 #mapPlacement:not([hidden]), .map-legend-key, #mapRegionRoster header {
   display: flex;
   flex-wrap: wrap;
@@ -2892,17 +2892,73 @@ body.pip-mode .ms-reply-list { max-height: none; }
   border: 1px solid var(--border-strong);
   border-radius: 6px;
 }
-.friends-atlas-scroll { overflow-x: auto; background: #a2daec; }
-@container (width < 782px) {
-  [data-view="map"] #clockMapView:has(.dense) + .map-legend::before {
+.friends-atlas-scroll {
+  aspect-ratio: 16/9;
+  overflow-x: auto;
+  overflow-y: hidden;
+  overflow-anchor: none;
+  background: #a2daec;
+}
+.friends-atlas-scroll:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+/* At fit, a horizontally scrolling dense atlas needs its full height plus the scrollbar. */
+.friends-atlas-scroll:not(.zoomed):has(.dense) { aspect-ratio: auto; }
+.friends-atlas-scroll.zoomed { overflow: auto; cursor: grab; user-select: none; }
+.friends-atlas-scroll.panning, .friends-atlas-scroll.panning * { cursor: grabbing; }
+@container atlas (width < 780px) {
+  .friends-atlas-scroll:has(.dense) + .map-legend::before {
     content: "↔ Scroll the map for more regions";
     color: var(--accent);
     grid-column: 1 / -1;
     text-align: center;
   }
 }
-#clockFriendsMap { isolation: isolate; }
-#clockFriendsMap.dense { min-width: 780px; }
+/* Size against the frame so scrollbars never change the scale or phone breakpoint. */
+#clockFriendsMap {
+  isolation: isolate;
+  overflow: clip;
+  width: calc(100cqw * var(--map-zoom, 1));
+}
+#clockFriendsMap.dense {
+  min-width: 780px;
+  width: calc(max(780px, 100cqw) * var(--map-zoom, 1));
+}
+.map-zoom {
+  display: flex;
+  align-items: center;
+  padding: 2px;
+  border: 1px solid #89573aa6;
+  border-radius: 99px;
+  background: #fff9e9ed;
+  backdrop-filter: blur(8px);
+  box-shadow: inset 0 1px white, 0 2px 6px #64361738;
+}
+.map-zoom button {
+  width: 30px;
+  height: 30px;
+  border: 0;
+  border-radius: 99px;
+  padding: 0;
+  background: transparent;
+  color: var(--accent);
+  font: 700 19px/1 "DM Sans", sans-serif;
+  cursor: pointer;
+}
+#mapZoomReset {
+  width: 48px;
+  color: #64371d;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.map-zoom button:enabled:hover { background: #ffe4ba; }
+.map-zoom button:disabled { opacity: .38; cursor: default; }
+/* Float over open water. Keep the pill in the legend when NZ or a dense atlas needs the corner. */
+@container atlas (width >= 820px) {
+  .friends-atlas-scroll:not(:has(.dense, [data-zone-id="nz"] .crowd)) + .map-legend .map-zoom {
+    position: absolute;
+    right: 22px;
+    bottom: calc(100% + 23px);
+  }
+}
 .map-leader { stroke: #673b25; stroke-width: 1.4; fill: #ff9c36; filter: drop-shadow(0 0 1px #fff4d7); }
 .map-region {
   position: absolute;
@@ -3017,7 +3073,7 @@ body.pip-mode .ms-reply-list { max-height: none; }
   border: 1px solid #693b22;
   background: #fff5db;
   color: #442b1e;
-  font-size: min(1.51cqw, 15px);
+  font-size: min(1.51cqw, calc(15px * var(--map-zoom, 1)));
   font-weight: 700;
   font-variant-numeric: tabular-nums;
   line-height: 1.34;
@@ -3070,21 +3126,17 @@ body.pip-mode .ms-reply-list { max-height: none; }
 @keyframes map-pop { 0% { transform: translateY(-20%) scale(.6); } 55% { transform: translateY(-25%); } }
 @keyframes map-pulse { 50% { box-shadow: 0 0 0 2px white, 0 0 0 4px #e46532, 0 0 0 9px #ffae4e66; } }
 .map-legend {
+  position: relative;
   display: grid;
-  grid-template-columns: minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
   gap: 4px 16px;
   background: var(--surface);
   color: var(--muted);
   padding: 6px 10px;
-  margin-bottom: 12px;
+  margin: 2px -2px -2px;
   font-size: 12px;
   border-top: 1px solid #cbd3d7;
-}
-[data-view="map"] .map-legend {
-  border: 2px solid #89573a;
-  border-top: none;
-  border-radius: 0 0 13px 13px;
 }
 .map-legend-info { display: grid; align-items: center; overflow-wrap: anywhere; line-height: 1.25; }
 .map-legend-info > * { grid-area: 1 / 1; }
@@ -3143,10 +3195,10 @@ body.pip-mode .ms-reply-list { max-height: none; }
 #unsortedFriends [draggable=true] img { -webkit-user-drag: none; }
 @media (min-width: 1120px) {
   #clockMapView { margin: 12px 14px 0; }
-  .map-legend, #mapRegionRoster { margin-inline: 14px; }
+  #mapRegionRoster { margin-inline: 14px; }
   .world-clock-actions button { padding: 6px 12px; font-size: 13px; }
 }
-@container (width < 610px) {
+@container atlas (width < 610px) {
   #clockFriendsMap:not(.dense) .map-time {
     flex-direction: column;
     margin-top: 0;
@@ -3165,7 +3217,7 @@ body.pip-mode .ms-reply-list { max-height: none; }
 @container (width < 450px) {
   .map-legend-key { flex-direction: column; align-items: start; text-wrap: balance; }
 }
-@container (width < 360px) {
+@container atlas (width < 360px) {
   /* Leave headroom for the badge above the top row of initials. */
   #clockFriendsMap:not(.dense) .map-time {
     border: 0; outline: 1px solid #693b22; outline-offset: -1px;

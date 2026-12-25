@@ -3916,6 +3916,7 @@ function friendsMapFixture(friends, { view, sprites = true, atlas, artwork = [],
     clockViews: ["map", "list"].map(clockView => ({ ...element(), dataset: { clockView } })),
     clockCard: { content: { ...element(), firstElementChild: element() } } };
   for (const key of ["worldClockBar", "clockMap", "clockFriendsMap", "clockGrid", "clockLocalTime", "clockLocalZone",
+    "friendsAtlas", "mapZoomIn", "mapZoomOut", "mapZoomReset",
     "clockSpritesToggle", "clockTagFilter", "mapCount", "mapPlacement", "mapPlacementText", "mapPlaceSearch", "mapPlaceSelect", "mapRegionHint",
     "mapCancel", "mapRegionRoster", "mapPlaceConfirm", "clockCustomizeBtn",
     "friendHoverCard", "mapRegionName", "mapRegionCities", "mapRegionTime", "mapRegionCount", "mapRegionFilter", "mapRegionFriends",
@@ -3931,7 +3932,15 @@ function friendsMapFixture(friends, { view, sprites = true, atlas, artwork = [],
   }
   if (atlas) el.clockMap.querySelector = () => atlas;
   el.mapPlacement.append(el.mapPlaceSearch, el.mapPlaceSelect, el.mapPlaceConfirm, el.mapCancel);
-  el.clockFriendsMap.parentElement = { scrollWidth: 610, clientWidth: 322, scrollLeft: 0 };
+  const map = el.clockFriendsMap;
+  map.clientWidth = 1024;
+  map.style = { setProperty(key, value) { this[key] = String(value); } };
+  map.parentElement = {
+    ...element(), scrollWidth: 1024, clientWidth: 1024, clientHeight: 576, scrollLeft: 0, scrollTop: 0,
+    getBoundingClientRect() { return { left: 0, top: 0, width: map.getBoundingClientRect().width ?? map.clientWidth }; },
+    scrollTo(options) { this.lastScroll = options; this.scrollLeft = options.left; this.scrollTop = options.top; },
+    setPointerCapture(id) { this.captured = id; },
+  };
   el.unsortedFriends.querySelectorAll = selector => el.unsortedFriends.children.flatMap(row =>
     row.children.filter(child => child.className?.split(" ").includes(selector.slice(1))));
   el.clockGrid.querySelector = selector => el.clockGrid.children.find(row => selector.includes(row.dataset.zoneId));
@@ -3970,6 +3979,7 @@ function friendsMapFixture(friends, { view, sprites = true, atlas, artwork = [],
       insertRule() { return this.cssRules.push({ style: { setProperty() {} } }) - 1; }
     },
     ResizeObserver: class { observe() {} },
+    matchMedia: () => ({ matches: true }),
     requestAnimationFrame: callback => frames.push(callback),
     cancelAnimationFrame: id => frames.splice(id - 1, 1),
     Date: class extends Date { constructor() { super(now); } },
@@ -4555,6 +4565,20 @@ async function mapExportFixture(friends, sprites = false, loadAtlas = async () =
   await new Promise(resolve => setImmediate(resolve));
   return { ...clock, ...controls, labels, images, draws, boxes, strokes, navigator, writes, downloads, revoked };
 }
+
+test("Zooming and panning the live map leaves the full PNG composition unchanged", async () => {
+  const ui = await mapExportFixture([{ name: "Ivy", zoneId: "br" }, { name: "Pip", zoneId: "nz" }]);
+  const original = ui.boxes.splice(0);
+  assert.ok(original.length);
+  ui.Cancel.click();
+  ui.el.mapZoomIn.click();
+  ui.el.clockFriendsMap.parentElement.scrollLeft = 120;
+  ui.Btn.click();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(ui.el.mapZoomReset.textContent, "135%");
+  assert.deepEqual([ui.Canvas.width, ui.Canvas.height], [1440, 950]);
+  assert.deepEqual(ui.boxes, original);
+});
 
 test("Map PNG picker keeps individual edits across searches, respects custom titles and resets on close", async () => {
   const friends = Object.freeze([
@@ -5328,6 +5352,153 @@ test("All 30 dense regions shrink and shed headliners without covering pins, bad
   }
 });
 
+test("Map zoom buttons and shortcuts step between fit and 300%, reset, and leave browser shortcuts alone", () => {
+  const { el, document } = friendsMapFixture([]);
+  const map = el.clockFriendsMap;
+  const key = (key, ctrlKey = false) => {
+    let prevented = false;
+    el.friendsAtlas.keydown({ key, ctrlKey, preventDefault() { prevented = true; } });
+    return prevented;
+  };
+  assert.match(HTML, /id="mapZoomOut"[^>]+disabled/);
+  assert.match(HTML, /id="mapZoomReset"[^>]*>100%/);
+  el.mapZoomIn.focus();
+  for (const zoom of [1.35, 1.75, 2.25, 3, 3]) {
+    el.mapZoomIn.click();
+    assert.equal(Number(map.style["--map-zoom"]), zoom);
+    assert.equal(el.mapZoomReset.textContent, Math.round(zoom * 100) + "%");
+    assert.equal(el.mapZoomIn.disabled, zoom === 3);
+    assert.equal(el.mapZoomOut.disabled, false);
+  }
+  assert.equal(document.activeElement, el.mapZoomReset);
+  el.mapZoomOut.click();
+  assert.equal(el.mapZoomReset.textContent, "225%");
+  el.mapZoomReset.click();
+  assert.ok(el.mapZoomOut.disabled);
+  assert.ok(!map.parentElement.classList.contains("zoomed"));
+  assert.equal(key("+", true), false);
+  assert.equal(key("ArrowLeft"), false);
+  for (const [name, zoom] of [["-", 1], ["+", 1.35], ["=", 1.75], ["-", 1.35], ["0", 1]]) {
+    assert.ok(key(name));
+    assert.equal(Number(map.style["--map-zoom"]), zoom);
+  }
+});
+
+test("Ctrl-wheel and background double-click anchor both axes, clamp zoom, and respect the unzoomed breakpoint", () => {
+  let resize;
+  const { el, region } = friendsMapFixture([], { globals: {
+    ResizeObserver: class { constructor(callback) { resize = callback; } observe() {} },
+  } });
+  const map = el.clockFriendsMap, viewport = map.parentElement;
+  viewport.getBoundingClientRect = () => ({ left: 30, top: 80, width: 609.5 });
+  map.clientWidth = 1219;
+  resize();
+  const pointer = { clientX: 230, clientY: 180 };
+  viewport.dblclick({ ...pointer, target: region("utc").button });
+  assert.ok(!viewport.classList.contains("zoomed"));
+  viewport.dblclick({ ...pointer, target: map });
+  assert.equal(el.mapZoomReset.textContent, "200%");
+  assert.deepEqual([viewport.scrollLeft, viewport.scrollTop], [200, 100]);
+  resize();
+  assert.ok(map.classList.contains("narrow"));
+  viewport.wheel({ ...pointer, deltaY: -100 });
+  assert.equal(el.mapZoomReset.textContent, "200%");
+  const wheel = deltaY => {
+    let prevented = false;
+    viewport.wheel({ ...pointer, ctrlKey: true, deltaY, preventDefault() { prevented = true; } });
+    assert.ok(prevented);
+  };
+  wheel(-20);
+  const zoom = Number(map.style["--map-zoom"]);
+  assert.ok(zoom > 2 && zoom < 2.25);
+  assert.equal((viewport.scrollLeft + 200) / zoom, 200);
+  assert.equal((viewport.scrollTop + 100) / zoom, 100);
+  wheel(-5000);
+  assert.equal(map.style["--map-zoom"], "3");
+  assert.deepEqual([viewport.scrollLeft, viewport.scrollTop], [400, 200]);
+  wheel(5000);
+  assert.equal(map.style["--map-zoom"], "1");
+  assert.deepEqual([viewport.scrollLeft, viewport.scrollTop], [0, 0]);
+  viewport.dblclick({ ...pointer, target: map });
+  viewport.dblclick({ ...pointer, target: map });
+  assert.ok(el.mapZoomOut.disabled);
+});
+
+test("Animated map zoom keeps the center of a scrolled dense atlas and stops on List view", () => {
+  const { el, frames } = friendsMapFixture([{ name: "Oak", zoneId: "uk" }], { globals: {
+    matchMedia: () => ({ matches: false }), performance: { now: () => 0 },
+  } });
+  const map = el.clockFriendsMap, viewport = map.parentElement;
+  assert.ok(map.classList.contains("dense"));
+  Object.assign(viewport, { clientWidth: 320, clientHeight: 180, scrollLeft: 120 });
+  el.mapZoomIn.click();
+  el.mapZoomIn.click();
+  assert.equal(frames.length, 1);
+  for (const time of [90, 180]) {
+    frames.shift()(time);
+    const zoom = Number(map.style["--map-zoom"]);
+    assert.ok(zoom > 1 && zoom <= 1.75);
+    assert.equal(viewport.scrollLeft, 280 * zoom - 160);
+    assert.equal(viewport.scrollTop, 90 * zoom - 90);
+  }
+  assert.equal(map.style["--map-zoom"], "1.75");
+  el.mapZoomIn.click();
+  el.clockViews[1].click();
+  assert.equal(frames.length, 0);
+  assert.equal(map.style["--map-zoom"], "1");
+  assert.deepEqual([viewport.scrollLeft, viewport.scrollTop], [120, 0]);
+});
+
+test("Map pan waits for a real drag, ignores draggable friends, and releases on cancellation", () => {
+  const { el, region } = friendsMapFixture([]);
+  const viewport = el.clockFriendsMap.parentElement;
+  const down = { isPrimary: true, pointerId: 4, button: 0, clientX: 80, clientY: 50, target: { closest: () => null } };
+  const move = { pointerId: 4, clientX: 68, clientY: 30 };
+  viewport.pointerdown(down);
+  viewport.pointermove(move);
+  assert.equal(viewport.captured, undefined);
+  el.mapZoomIn.click();
+  const { scrollLeft, scrollTop } = viewport;
+  viewport.pointerdown({ ...down, target: { closest: () => ({ draggable: true }) } });
+  viewport.pointermove(move);
+  assert.equal(viewport.captured, undefined);
+  viewport.pointerdown(down);
+  viewport.pointermove({ ...down, clientX: 77, clientY: 48 });
+  assert.equal(viewport.captured, undefined);
+  viewport.pointerup(down);
+  Object.assign(region("utc").button, { offsetLeft: 260, offsetTop: 160, offsetHeight: 34 });
+  region("utc").button.click();
+  assert.ok(!el.mapRegionRoster.hidden);
+  Object.assign(viewport, { scrollLeft, scrollTop });
+  viewport.pointerdown(down);
+  viewport.pointermove(move);
+  assert.equal(viewport.captured, 4);
+  assert.ok(viewport.classList.contains("panning"));
+  assert.deepEqual([viewport.scrollLeft, viewport.scrollTop], [scrollLeft + 12, scrollTop + 20]);
+  viewport.pointercancel(move);
+  assert.ok(!viewport.classList.contains("panning"));
+  viewport.pointermove(down);
+  assert.equal(viewport.scrollLeft, scrollLeft + 12);
+});
+
+test("A zoomed roomy map centers the full region on both axes for search, focus, and selection", () => {
+  const { el, region } = friendsMapFixture([{ name: "Maple", zoneId: "br" }], { sprites: false });
+  const viewport = el.clockFriendsMap.parentElement;
+  Object.assign(viewport, { clientWidth: 400, clientHeight: 225 });
+  el.mapZoomIn.click();
+  const { button } = region("br");
+  Object.assign(button, { offsetLeft: 346, offsetTop: 290, offsetHeight: 45 });
+  for (const action of [
+    () => { el.clockFriendSearch.value = "Maple"; el.clockFriendSearch.input(); },
+    () => button.focus(),
+    () => { button.click(); button.click(); },
+  ]) {
+    viewport.lastScroll = null;
+    action();
+    assert.deepEqual({ ...viewport.lastScroll }, { left: 146, top: 155, behavior: "instant" });
+  }
+});
+
 test("The map observer matches the fractional CSS breakpoint even when clientWidth rounds up", () => {
   let resize;
   const { el } = friendsMapFixture([], { globals: {
@@ -5659,6 +5830,7 @@ test("Buddy Search highlights multiple regions and opens a single filtered roste
   region("br").button.click();
   assert.equal(state.mapRegion, "br");
   el.clockFriendSearch.focus();
+  Object.assign(el.clockFriendsMap.parentElement, { clientWidth: 322, scrollWidth: 780 });
   region("uk").button.offsetLeft = 310;
   state.clockTagFilter = "";
   el.clockFriendSearch.value = "LEAF";

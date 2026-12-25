@@ -277,7 +277,11 @@ const el = {
   clearRepliesBtn: document.getElementById("clearRepliesBtn"),
   worldClockBar: document.getElementById("worldClockBar"),
   clockViews: document.querySelectorAll("[data-clock-view]"),
+  friendsAtlas: document.getElementById("friendsAtlas"),
   clockFriendsMap: document.getElementById("clockFriendsMap"),
+  mapZoomOut: document.getElementById("mapZoomOut"),
+  mapZoomReset: document.getElementById("mapZoomReset"),
+  mapZoomIn: document.getElementById("mapZoomIn"),
   mapPlacement: document.getElementById("mapPlacement"),
   mapPlacementText: document.getElementById("mapPlacementText"),
   mapPlaceSearch: document.getElementById("mapPlaceSearch"),
@@ -4326,6 +4330,7 @@ function loadClockView() {
 
 function setClockView(view) {
   if (view !== state.clockView) {
+    if (view === "list" && (mapZoom > 1 || mapZoomFrame !== null)) setMapZoom(1, null, false);
     hideFriendHover();
     state.placingFriend = null;
     state.directory?.reset();
@@ -4443,9 +4448,9 @@ function refreshMapHeadliners() {
 }
 
 function isNarrowMap() {
-  const map = el.clockFriendsMap;
+  const viewport = el.clockFriendsMap.parentElement;
   // clientWidth rounds fractional CSS pixels at the container breakpoint.
-  return (map.getBoundingClientRect?.().width || map.clientWidth) < MAP_NARROW_WIDTH;
+  return viewport.getBoundingClientRect().width < MAP_NARROW_WIDTH;
 }
 
 function renderMapTargets() {
@@ -4494,7 +4499,7 @@ function renderMapTargets() {
   if (state.clockFriendQuery && !placing) {
     if (matches.length === 1) {
       selectMapRegion(matches[0]);
-      if (dense) centerMapRegion(matches[0]);
+      centerMapRegion(matches[0]);
     } else if (!matches.includes(state.mapRegion)) selectMapRegion(null);
   }
   const summary = state.clockTagFilter === "unsorted"
@@ -4690,6 +4695,7 @@ function initMapRegion(zone, atlas, sheet) {
     selectMapRegion(state.mapRegion === id ? null : id);
     renderMapRoster();
     if (state.mapRegion) {
+      if (mapZoom > 1) centerMapRegion(id);
       if (event.detail === 0) el.mapRegionName.focus({ preventScroll: true });
       el.mapRegionRoster.scrollIntoView({ block: "nearest" });
     }
@@ -4721,7 +4727,10 @@ function initMapRegion(zone, atlas, sheet) {
     }
   }
   button.addEventListener("focus", () => {
-    if (button.matches(":focus-visible")) highlightFriend();
+    if (button.matches(":focus-visible")) {
+      if (mapZoom > 1) centerMapRegion(id);
+      highlightFriend();
+    }
   });
   // One tab stop per region. Arrow through the huddle without nesting
   // interactive controls inside the roster button.
@@ -4742,8 +4751,127 @@ function initMapRegion(zone, atlas, sheet) {
 
 function centerMapRegion(id) {
   const viewport = el.clockFriendsMap.parentElement;
-  if (viewport.scrollWidth > viewport.clientWidth) {
-    viewport.scrollLeft = mapRegions.get(id).button.offsetLeft - viewport.clientWidth / 2;
+  const button = mapRegions.get(id).button;
+  // The region's layout origin is the bottom center of its label.
+  const left = button.offsetLeft - viewport.clientWidth / 2;
+  if (mapZoom > 1) {
+    viewport.scrollTo({
+      left, top: button.offsetTop - (button.offsetHeight + viewport.clientHeight) / 2,
+      behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth",
+    });
+  } else if (viewport.scrollWidth > viewport.clientWidth) {
+    viewport.scrollLeft = left;
+  }
+}
+
+const MAP_ZOOM_STEPS = [1, 1.35, 1.75, 2.25, 3];
+let mapZoom = 1, mapZoomTarget = 1, mapZoomFrame = null;
+
+function stepMapZoom(direction) {
+  const next = direction > 0
+    ? MAP_ZOOM_STEPS.find(level => level > mapZoomTarget)
+    : MAP_ZOOM_STEPS.findLast(level => level < mapZoomTarget);
+  if (next) setMapZoom(next);
+}
+
+function setMapZoom(level, pointer = null, animate = true) {
+  const target = Math.max(1, Math.min(3, level));
+  if (mapZoomFrame !== null) cancelAnimationFrame(mapZoomFrame);
+  mapZoomFrame = null;
+  const map = el.clockFriendsMap, viewport = map.parentElement;
+  const from = mapZoom;
+  mapZoomTarget = target;
+  hideFriendHover();
+  if ((target === 1 && document.activeElement === el.mapZoomOut) ||
+      (target === 3 && document.activeElement === el.mapZoomIn)) {
+    el.mapZoomReset.focus({ preventScroll: true });
+  }
+  el.mapZoomOut.disabled = target === 1;
+  el.mapZoomIn.disabled = target === 3;
+  const percent = Math.round(target * 100) + "%";
+  el.mapZoomReset.textContent = percent;
+  el.mapZoomReset.setAttribute("aria-label", "Reset map zoom, " + percent);
+
+  // Keep the original point in atlas coordinates throughout the animation,
+  // avoiding cumulative rounding as the browser snaps scroll offsets to pixels.
+  const rect = viewport.getBoundingClientRect();
+  const x = pointer ? pointer.clientX - rect.left : null;
+  const y = pointer ? pointer.clientY - rect.top : null;
+  const anchorX = (viewport.scrollLeft + (x ?? viewport.clientWidth / 2)) / from;
+  const anchorY = (viewport.scrollTop + (y ?? viewport.clientHeight / 2)) / from;
+  function apply(zoom) {
+    mapZoom = zoom;
+    viewport.classList.toggle("zoomed", zoom > 1);
+    map.style.setProperty("--map-zoom", zoom);
+    viewport.scrollLeft = anchorX * zoom - (x ?? viewport.clientWidth / 2);
+    viewport.scrollTop = zoom === 1 ? 0 : anchorY * zoom - (y ?? viewport.clientHeight / 2);
+  }
+  if (!animate || target === from || matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    return apply(target);
+  }
+  const start = performance.now();
+  function frame(now) {
+    const t = Math.max(0, Math.min(1, (now - start) / 180));
+    apply(target + (from - target) * (1 - t) ** 3);
+    mapZoomFrame = t < 1 ? requestAnimationFrame(frame) : null;
+  }
+  mapZoomFrame = requestAnimationFrame(frame);
+}
+
+function initMapNavigation() {
+  const map = el.clockFriendsMap, viewport = map.parentElement;
+  el.mapZoomIn.addEventListener("click", () => stepMapZoom(1));
+  el.mapZoomOut.addEventListener("click", () => stepMapZoom(-1));
+  el.mapZoomReset.addEventListener("click", () => setMapZoom(1));
+  el.friendsAtlas.addEventListener("keydown", event => {
+    if (event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return;
+    if (event.key === "+" || event.key === "=") stepMapZoom(1);
+    else if (event.key === "-") stepMapZoom(-1);
+    else if (event.key === "0") setMapZoom(1);
+    else return;
+    event.preventDefault();
+  });
+  viewport.addEventListener("wheel", event => {
+    if (!event.ctrlKey || !event.deltaY) return;
+    event.preventDefault();
+    const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? viewport.clientHeight : 1;
+    setMapZoom(mapZoom * Math.exp(-event.deltaY * unit * .002), event, false);
+  }, { passive: false });
+  viewport.addEventListener("dblclick", event => {
+    if (event.target === map) setMapZoom(mapZoomTarget > 1 ? 1 : 2, event);
+  });
+
+  // Touch uses native inertial scrolling. Only capture mouse/pen drags once
+  // they've moved far enough to distinguish them from a click on a region.
+  let pan;
+  viewport.addEventListener("pointerdown", event => {
+    if (mapZoom <= 1 || !event.isPrimary || event.button !== 0 || event.pointerType === "touch" ||
+        event.target === viewport || event.target.closest("[draggable=true]")) return;
+    pan = { id: event.pointerId, x: event.clientX, y: event.clientY,
+      left: viewport.scrollLeft, top: viewport.scrollTop, active: false };
+  });
+  viewport.addEventListener("pointermove", event => {
+    if (pan?.id !== event.pointerId) return;
+    if (event.buttons === 0 || mapZoom <= 1) return endPan(event);
+    const dx = event.clientX - pan.x, dy = event.clientY - pan.y;
+    if (!pan.active) {
+      if (Math.hypot(dx, dy) < 5) return;
+      if (mapZoomFrame !== null) setMapZoom(mapZoom, null, false);
+      pan.active = true;
+      viewport.setPointerCapture(pan.id);
+      viewport.classList.add("panning");
+      hideFriendHover();
+    }
+    viewport.scrollLeft = pan.left - dx;
+    viewport.scrollTop = pan.top - dy;
+  });
+  function endPan(event) {
+    if (pan?.id !== event.pointerId) return;
+    viewport.classList.remove("panning");
+    pan = null;
+  }
+  for (const type of ["pointerup", "pointercancel", "pointerleave", "lostpointercapture"]) {
+    viewport.addEventListener(type, endPan);
   }
 }
 
@@ -4762,6 +4890,7 @@ function previewMapPlace(now = new Date()) {
 }
 
 function initFriendsMap() {
+  initMapNavigation();
   for (const art of document.querySelectorAll(".clock-atlas-art")) {
     if (art.complete && !art.naturalWidth) art.hidden = true;
     else art.addEventListener("error", () => { art.hidden = true; }, { once: true });
@@ -4797,6 +4926,7 @@ function initFriendsMap() {
     highlightMapPlace(null);
     el.mapPlacementText.textContent = `Place ${state.placingFriend}`;
     el.mapPlaceConfirm.disabled = !mapRegions.has(el.mapPlaceSelect.value);
+    if (!el.mapPlaceConfirm.disabled) centerMapRegion(el.mapPlaceSelect.value);
   });
   el.mapPlaceConfirm.addEventListener("click", () => {
     const id = el.mapPlaceSelect.value;
@@ -4866,7 +4996,7 @@ function initFriendsMap() {
   new ResizeObserver(() => {
     if (state.clockView !== "map" || map.classList.contains("dense")) return;
     if (isNarrowMap() !== map.classList.contains("narrow")) renderMapTargets();
-  }).observe(map);
+  }).observe(map.parentElement);
   for (const button of el.clockViews) {
     button.addEventListener("click", () => {
       setClockView(button.dataset.clockView);
