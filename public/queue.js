@@ -13,6 +13,11 @@ export function parseRoomLink(value) {
   try {
     const url = new URL(input);
     if (url.origin === "https://maplelounge.app" || url.origin === "https://www.maplelounge.app") {
+      const pathMatch = /^\/queue\/([a-z0-9_-]{4,24})\/?$/i.exec(url.pathname);
+      if (pathMatch) {
+        const code = pathMatch[1].toLowerCase();
+        return { code, token: url.searchParams.get("t"), hash: `#queue/${code}` };
+      }
       return parseRoomHash(url.hash);
     }
   } catch { /* Show the validation message in the lobby. */ }
@@ -78,9 +83,16 @@ function save(key, value, storage = "localStorage") {
   catch { notify("Browser storage is unavailable. Changes may be lost on reload."); }
 }
 
-const QUEUE_API_BASE = typeof location !== "undefined" &&
-  (location.hostname === "localhost" || location.hostname === "127.0.0.1") && read("ml_queue_api_override")
-  ? read("ml_queue_api_override") : "https://queue.maplelounge.app";
+const QUEUE_API_BASE = (() => {
+  if (typeof location === "undefined") return "https://maplelounge.app";
+  if ((location.hostname === "localhost" || location.hostname === "127.0.0.1") && read("ml_queue_api_override")) {
+    return read("ml_queue_api_override");
+  }
+  if (location.hostname === "maplelounge.app" || location.hostname === "www.maplelounge.app") {
+    return location.origin;
+  }
+  return "https://queue.maplelounge.app";
+})();
 const api = `${QUEUE_API_BASE.replace(/\/$/, "")}/api/web`;
 const mapImage = slug => `${api}/maps/${encodeURIComponent(slug)}.png`;
 
@@ -1473,7 +1485,7 @@ function renderRoom(current) {
 }
 
 async function copyLink(code) {
-  const url = `https://maplelounge.app/#queue/${code}`;
+  const url = `https://maplelounge.app/queue/${code}`;
   try {
     await navigator.clipboard.writeText(url);
     notify("Room link copied");

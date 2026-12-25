@@ -310,7 +310,7 @@ test("CSP allows ClassicRank only for images and keeps connections limited to Ge
   const directives = csp.split(";").map((directive) => directive.trim());
   assert.ok(directives.includes("style-src 'self' https://fonts.googleapis.com"));
   assert.deepEqual(directives.filter((d) => d.startsWith("connect-src")), [
-    "connect-src https://generativelanguage.googleapis.com https://queue.maplelounge.app wss://queue.maplelounge.app",
+    "connect-src 'self' wss://maplelounge.app https://generativelanguage.googleapis.com https://queue.maplelounge.app wss://queue.maplelounge.app",
   ]);
   assert.deepEqual(directives.filter((d) => d.includes("classicrank.com")), [
     "img-src 'self' blob: data: https://classicrank.com https://queue.maplelounge.app",
