@@ -1,5 +1,5 @@
 /* Scope tab visibility to the main document. The PiP clone has no data-tab. */
-body[data-tab]:not([data-tab="chat"]) :is(.controls, #introBanner, #chatShell, .guide-below),
+body[data-tab]:not([data-tab="chat"]) :is(.controls, #chatShell, .guide-below),
 body[data-tab="chat"] #sharingStop,
 body[data-tab]:not([data-tab="buddies"]) #worldClockBar,
 body[data-tab]:not([data-tab="queues"]) #queueHub,
@@ -315,6 +315,11 @@ dialog.ml:has(.verify-card) { width: min(420px,94%); }
   width: 14px; height: 14px; border: 2px solid #ffffff66; border-top-color: white;
   border-radius: 50%; animation: verify-spin .8s linear infinite;
 }
+.ml .verify-key {
+  display: grid; justify-items: start; gap: 8px; padding: 12px;
+  border: 1px solid #f1d2ae; background: #fff8ec; border-radius: 10px;
+}
+.ml .verify-key p { color: #674326; }
 @keyframes verify-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .ml .verify-spinner { animation: none; } }
 #queueNotice:not([hidden]) {

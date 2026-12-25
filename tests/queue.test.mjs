@@ -3,8 +3,42 @@ import assert from "node:assert/strict";
 import {
   badgeText, codeExpiry, elapsed, firstWaiter, offerTarget, parseBuddies, parseRoomHash, parseRoomLink,
   pinPositions, recentPath, recentRooms, refreshedRooms, togglePreference, zoneBands,
-  updatedPasses, verificationState, verifiedTokenFor, withVerification,
+  submitVerification, updatedPasses, verificationState, verifiedTokenFor, withVerification,
 } from "../public/queue.js";
+
+test("Screenshot verification sends only the current translator key and preserves NO_API_KEY for recovery", async t => {
+  const storage = new Map();
+  const requests = [];
+  const previous = globalThis.window;
+  globalThis.window = { localStorage: { getItem: key => storage.get(key) } };
+  t.after(() => {
+    if (previous === undefined) delete globalThis.window;
+    else globalThis.window = previous;
+  });
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    requests.push({ url, ...options });
+    return requests.length === 1
+      ? Response.json({ ok: false, code: "NO_API_KEY", error: "Key required" }, { status: 400 })
+      : Response.json({ ok: true, verified: true, verifiedToken: "pass" });
+  });
+  const identity = { ownerId: "web:test", ign: "Maple", world: "Windia" };
+  const imageDataUrl = "data:image/png;base64,AAAA";
+  assert.throws(() => submitVerification(identity, imageDataUrl), { code: "NO_API_KEY" });
+  assert.equal(requests.length, 0);
+  const key = "mc_translator_api_key_v1";
+  storage.set(key, " first-key ");
+  await assert.rejects(submitVerification(identity, imageDataUrl), { code: "NO_API_KEY", status: 400 });
+  storage.set(key, "replacement-key");
+  assert.ok((await submitVerification(identity, imageDataUrl)).verified);
+  assert.equal(requests.length, 2);
+  for (const [i, request] of requests.entries()) {
+    assert.equal(new URL(request.url).pathname, "/api/web/verify/submit");
+    assert.equal(request.method, "POST");
+    assert.equal(request.redirect, "error");
+    assert.deepEqual(request.headers, { "Content-Type": "application/json" });
+    assert.deepEqual(JSON.parse(request.body), { ...identity, imageDataUrl, geminiApiKey: i ? "replacement-key" : "first-key" });
+  }
+});
 
 test("verification passes survive character changes and are scoped to IGN and world", () => {
   const windia = { ign: "Maple", world: "Windia" };

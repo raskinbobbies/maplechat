@@ -151,6 +151,7 @@ const state = {
   customApiKey: safeStorageGet(STORAGE_KEYS.apiKey, ""),
   compactMode: safeStorageGet(STORAGE_KEYS.compactMode, "0") === "1",
   pipShowPreview: safeStorageGet(STORAGE_KEYS.pipShowPreview, "0") === "1",
+  scannedSource: false,
   desktopShowPreview: safeStorageGet(STORAGE_KEYS.desktopShowPreview, "1") === "1",
   showNotices: safeStorageGet(STORAGE_KEYS.showNotices, "0") === "1",
   messages: [],
@@ -179,13 +180,16 @@ const state = {
   draggedClock: null,
   pendingClockFriendRefresh: false,
   friendZoneChanged: false,
+  friendTagChanged: false,
+  initialFriendZone: "",
   friendZoneBeforeSearch: null,
   editingFriendKey: null,
   clockFriends: loadClockFriends(),
   clockFriendQuery: "",
   clockPlaceId: "",
+  searchRegion: "",
+  directory: null,
   clockTagFilter: "",
-  unsortedTag: "",
   unsortedExpanded: false,
   expandedClockZones: new Set(),
   classicRankWorld: normalizeClassicRankWorld(safeStorageGet(STORAGE_KEYS.classicRankWorld)),
@@ -198,7 +202,7 @@ const state = {
 };
 
 const el = {
-  keyStatusBadge: document.getElementById("keyStatusBadge"),
+  continueWatch: document.getElementById("continueWatch"),
   captureBtn: document.getElementById("captureBtn"),
   captureBtnLabel: document.getElementById("captureBtnLabel"),
   modeSwitch: document.getElementById("modeSwitch"),
@@ -216,8 +220,6 @@ const el = {
   screenshotModal: document.getElementById("screenshotModal"),
   retakeScreenshot: document.getElementById("retakeScreenshot"),
   closePrivacyBtn: document.getElementById("closePrivacyBtn"),
-  introBanner: document.getElementById("introBanner"),
-  dismissIntroBtn: document.getElementById("dismissIntroBtn"),
   reopenIntroBtn: document.getElementById("reopenIntroBtn"),
   chatShell: document.getElementById("chatShell"),
   quickGuideDetails: document.getElementById("quickGuideDetails"),
@@ -227,6 +229,10 @@ const el = {
   emptyState: document.getElementById("emptyState"),
   emptyMsg: document.getElementById("emptyMsg"),
   emptyAddKeyBtn: document.getElementById("emptyAddKeyBtn"),
+  emptyWatchBtn: document.getElementById("emptyWatchBtn"),
+  emptyScanBtn: document.getElementById("emptyScanBtn"),
+  quickReplies: document.getElementById("quickReplies"),
+  autoReplyHint: document.getElementById("autoReplyHint"),
   statusText: document.getElementById("statusText"),
   metricsText: document.getElementById("metricsText"),
   myLangSelect: document.getElementById("myLangSelect"),
@@ -241,7 +247,6 @@ const el = {
   livePreviewBtn: document.getElementById("livePreviewBtn"),
   livePreviewCanvas: document.getElementById("livePreviewCanvas"),
   livePreviewBadge: document.getElementById("livePreviewBadge"),
-  livePreviewMetaText: document.getElementById("livePreviewMetaText"),
   adjustCropInlineBtn: document.getElementById("adjustCropInlineBtn"),
   showNoticesChk: document.getElementById("showNoticesChk"),
   alsoEnglishChk: document.getElementById("alsoEnglishChk"),
@@ -296,10 +301,10 @@ const el = {
   clockSearchClear: document.getElementById("clockSearchClear"),
   clockSearchMeta: document.getElementById("clockSearchMeta"),
   clockTagFilter: document.getElementById("clockTagFilter"),
+  pinnedClocks: document.getElementById("pinnedClocks"),
   clockGrid: document.getElementById("clockGrid"),
   clockUnsorted: document.getElementById("clockUnsorted"),
   unsortedCount: document.getElementById("unsortedCount"),
-  unsortedTags: document.getElementById("unsortedTags"),
   unsortedZoneSelect: document.getElementById("unsortedZoneSelect"),
   unsortedMove: document.getElementById("unsortedMove"),
   unsortedFriends: document.getElementById("unsortedFriends"),
@@ -335,6 +340,7 @@ const el = {
   friendCityHint: document.getElementById("friendCityHint"),
   friendZoneNote: document.getElementById("friendZoneNote"),
   friendWorld: document.getElementById("friendWorld"),
+  friendTag: document.getElementById("friendTag"),
   friendCancel: document.getElementById("friendCancel"),
   video: document.getElementById("captureVideo"),
   workCanvas: document.getElementById("workCanvas"),
@@ -654,66 +660,27 @@ function setStatus(text, isError = false, showInfo = false) {
   }
 }
 
-function setRichEmptyMessage(msgEl, parts) {
-  const doc = msgEl.ownerDocument;
-  msgEl.textContent = "";
-  for (const part of parts) {
-    if (typeof part === "string") {
-      msgEl.appendChild(doc.createTextNode(part));
-    } else if (part && part.strong) {
-      const s = doc.createElement("strong");
-      s.textContent = part.strong;
-      msgEl.appendChild(s);
-    }
+function updateEmptyMessage(shell) {
+  const ready = hasSource();
+  if (shell.isPip) {
+    shell.emptyMsg.textContent = !state.customApiKey ? "Add a Gemini key in Settings."
+      : !ready ? "Watch a MapleStory window to start."
+      : state.live ? "Auto is watching for new chat." : "Click Scan to translate chat.";
+    return;
   }
-}
-
-function updateEmptyMessage(shellRefs) {
-  if (!shellRefs.emptyMsg) return;
-  const needsKey = !state.customApiKey;
-  if (shellRefs.emptyAddKeyBtn) {
-    shellRefs.emptyAddKeyBtn.classList.toggle(
-      "hidden",
-      !needsKey || Boolean(state.stream || state.staticImage || shellRefs.isPip)
-    );
-  }
-  if (state.live) {
-    setRichEmptyMessage(shellRefs.emptyMsg, [
-      { strong: "Auto-translating" },
-      " new player chat as it arrives.",
-    ]);
-  } else if (state.stream) {
-    setRichEmptyMessage(shellRefs.emptyMsg, [
-      { strong: "Manual" },
-      " — 0 API calls until you scan. Click ",
-      { strong: shellRefs.isPip ? "Scan" : "Scan Chat" },
-      ".",
-    ]);
-  } else if (state.staticImage) {
-    setRichEmptyMessage(
-      shellRefs.emptyMsg,
-      shellRefs.isPip
-        ? ["Test screenshot loaded — click ", { strong: "Scan" }, "."]
-        : ["Test screenshot loaded — click ", { strong: "Scan Chat" }, "."]
-    );
-  } else if (needsKey && !shellRefs.isPip) {
-    setRichEmptyMessage(shellRefs.emptyMsg, [
-      "Add a Gemini key to translate chat. You can preview your window without one.",
-    ]);
-  } else {
-    setRichEmptyMessage(
-      shellRefs.emptyMsg,
-      shellRefs.isPip
-        ? ["Click ", { strong: "Watch" }, " to pick MapleStory Classic (Windowed or Borderless)."]
-        : ["Click ", { strong: "Watch Window" }, " to pick MapleStory Classic (Windowed or Borderless)."]
-    );
-  }
+  const step = !state.customApiKey ? 0 : !ready ? 1 : 2;
+  [shell.emptyAddKeyBtn, shell.emptyWatchBtn, shell.emptyScanBtn].forEach((button, i) => {
+    button.disabled = i !== step || (i === 2 && state.inFlight);
+    button.setAttribute("aria-current", i === step ? "step" : "false");
+    button.classList.toggle("done", i < step);
+    button.querySelector("span").textContent = i < step ? "✓" : String(i + 1);
+  });
 }
 
 function updateControlsUI() {
   const ready = hasSource();
   const watching = Boolean(state.stream);
-  el.desktopPreviewToggleBtn.textContent = state.desktopShowPreview ? "Hide preview" : "Show preview";
+  el.desktopPreviewToggleBtn.textContent = state.desktopShowPreview ? "Hide preview" : "Preview hidden · Click to expand";
   el.desktopPreviewToggleBtn.setAttribute("aria-expanded", String(state.desktopShowPreview));
 
   el.captureBtn.classList.toggle("hidden", watching);
@@ -723,10 +690,11 @@ function updateControlsUI() {
   el.stopCaptureBtn.classList.toggle("hidden", !watching);
   el.retakeScreenshot.classList.toggle("hidden", !watching || !el.video.videoWidth);
 
-  el.captureBtn.classList.toggle("btn-primary", !!state.customApiKey && !ready);
-  el.captureBtn.classList.toggle("btn-secondary", !state.customApiKey || ready);
-  el.scanOnceBtn.classList.toggle("btn-primary", !!state.customApiKey && !state.live);
-  el.scanOnceBtn.classList.toggle("btn-ghost", !state.customApiKey || state.live);
+  const primary = !!state.customApiKey && !el.emptyState.isConnected;
+  el.captureBtn.classList.toggle("btn-primary", primary && !ready);
+  el.captureBtn.classList.toggle("btn-secondary", !primary || ready);
+  el.scanOnceBtn.classList.toggle("btn-primary", primary && !state.live);
+  el.scanOnceBtn.classList.toggle("btn-ghost", !primary || state.live);
   el.scanOnceBtn.disabled = !ready;
   el.scanOnceBtn.setAttribute("aria-disabled", String(!ready || state.inFlight));
   el.scanOnceBtn.setAttribute("aria-busy", String(state.inFlight));
@@ -800,12 +768,6 @@ function updateControlsUI() {
     if (s.livePreviewBadge) {
       s.livePreviewBadge.textContent = state.inFlight ? "Scanning…" : "Click to scan";
     }
-    if (s.livePreviewMetaText) {
-      s.livePreviewMetaText.textContent = !s.isPip && !state.desktopShowPreview
-        ? "Preview hidden"
-        : state.live ? "Auto-translating new player chat" : "Manual · 0 API calls until you scan";
-    }
-
     updateEmptyMessage(s);
   }
 }
@@ -850,10 +812,6 @@ function initChatThemes() {
     grid.append(button);
   }
   applyTheme(normalizeChatTheme(safeStorageGet(STORAGE_KEYS.chatTheme)));
-  document.getElementById("chatThemeBtn").addEventListener("click", () => {
-    openSettingsTab("general");
-    grid.querySelector('[aria-pressed="true"]').focus();
-  });
 }
 
 function isSettingsOpen() {
@@ -865,9 +823,9 @@ function closeSettings() {
   el.drawerBtn.setAttribute("aria-expanded", "false");
 }
 
-function openSettingsTab(tabName) {
+function openSettingsTab(tabName, keepDialog = null) {
   if (!el.settingsDrawer.open) {
-    for (const dialog of document.querySelectorAll("dialog[open]")) dialog.close();
+    for (const dialog of document.querySelectorAll("dialog[open]")) if (dialog !== keepDialog) dialog.close();
     el.settingsDrawer.showModal();
   }
   el.drawerBtn.setAttribute("aria-expanded", "true");
@@ -884,20 +842,14 @@ function openSettingsTab(tabName) {
 
 function updateKeyBadge() {
   document.getElementById("buddyAddKey").hidden = !!state.customApiKey;
-  if (state.customApiKey) {
-    el.keyStatusBadge.className = "hidden";
-    el.clearKeyBtn.classList.remove("hidden");
-  } else {
-    el.keyStatusBadge.textContent = "Add Free Gemini Key";
-    el.keyStatusBadge.className = "btn btn-primary";
-    el.clearKeyBtn.classList.add("hidden");
-  }
+  el.clearKeyBtn.classList.toggle("hidden", !state.customApiKey);
   for (const s of getAllShells()) {
     updateEmptyMessage(s);
   }
 }
 
 function setKeyFeedback(text, kind = "") {
+  el.continueWatch.classList.add("hidden");
   el.keyFeedback.textContent = text;
   el.keyFeedback.className = kind ? `key-feedback ${kind}` : "key-feedback";
 }
@@ -1026,6 +978,8 @@ function stopCapture() {
   cancelChatScan();
   clearAutoTimers();
   state.previewLoopGen++;
+  state.scannedSource = false;
+  state.desktopShowPreview = safeStorageGet(STORAGE_KEYS.desktopShowPreview, "1") === "1";
   state.captureMode = "manual";
   state.live = false;
   if (state.stream) {
@@ -1799,9 +1753,15 @@ async function scanFrame({ force = false, refresh = false, allowUpdate = false, 
     }
     const shouldUpdate = allowUpdate || state.pendingRelabel;
     state.pendingRelabel = false;
-    ingestMessages(data.messages || [], { allowUpdate: shouldUpdate });
-    const nowLabel = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
-    setStatus(state.live ? `Auto ON • ${nowLabel}` : `Scanned at ${nowLabel}`);
+    const added = ingestMessages(data.messages || [], { allowUpdate: shouldUpdate });
+    if (!state.scannedSource) {
+      state.scannedSource = true;
+      state.desktopShowPreview = false;
+    }
+    const result = !data.messages?.length ? "No readable chat found · Adjust crop"
+      : !added ? "Scanned just now · No new messages"
+      : `Scanned just now · ${added} new message${added === 1 ? "" : "s"}`;
+    setStatus(result, false, true);
     updateControlsUI();
   } catch (err) {
     if (gen !== state.captureGen) return;
@@ -1877,6 +1837,7 @@ function resetAutoReplyLanguage() {
 
 function updateAutoOptionLabel() {
   for (const s of getAllShells()) {
+    s.autoReplyHint?.classList.toggle("hidden", s.replyLangSelect.value !== "AUTO" || !!state.lastDetectedLang);
     const autoOpt = s.replyLangSelect.querySelector('option[value="AUTO"]');
     if (autoOpt) {
       const labelLang = s.isPip && state.lastDetectedLang === "ZH-Pinyin" ? "ZH" : state.lastDetectedLang;
@@ -1886,7 +1847,7 @@ function updateAutoOptionLabel() {
 }
 
 function ingestMessages(incoming, { allowUpdate = false } = {}) {
-  let changed = false;
+  let changed = false, added = 0;
   const seenBefore = state.seenSenders.size;
   let newestLang = null;
   const myLangBase = state.myLang === "ZH-TW" ? "ZH" : state.myLang;
@@ -1918,6 +1879,7 @@ function ingestMessages(incoming, { allowUpdate = false } = {}) {
     const tagged = !allowUpdate && !m.isEnglish && m.translation ? { ...m, _highlightUntil: now + 1600 } : m;
     state.seenIndex.set(key, state.messages.length);
     state.messages.push(tagged);
+    added++;
     if (!allowUpdate && !m.isNotice) {
       if (m.channel === "green") hasNewWhisper = true;
       else if (m.channel === "purple") hasNewParty = true;
@@ -1945,9 +1907,8 @@ function ingestMessages(incoming, { allowUpdate = false } = {}) {
     state.seenIndex.clear();
     state.messages.forEach((msg, i) => state.seenIndex.set(messageKey(msg), i));
   }
-  if (changed) {
-    renderChat();
-  }
+  if (changed) renderChat();
+  return added;
 }
 
 function pinToBottomIfSticky(shellRefs) {
@@ -2131,6 +2092,7 @@ function selectReplyLanguage(lang) {
   for (const s of getAllShells()) {
     s.replyLangSelect.value = lang;
   }
+  updateAutoOptionLabel();
   if (changed) cancelReplyInFlight();
 }
 
@@ -2373,6 +2335,8 @@ function wireChatShellEvents(refs) {
   refs.livePreviewBtn?.addEventListener("click", () => scanFrame({ force: true, allowUpdate: true }));
   refs.adjustCropInlineBtn?.addEventListener("click", () => openSettingsTab("crop"));
   refs.manualBannerBtn?.addEventListener("click", () => setCaptureMode("manual"));
+  refs.emptyWatchBtn?.addEventListener("click", startCapture);
+  refs.emptyScanBtn?.addEventListener("click", () => scanFrame({ force: true, allowUpdate: true }));
   refs.emptyAddKeyBtn?.addEventListener("click", () => {
     openSettingsTab("apikey");
     el.apiKeyInput.focus();
@@ -2393,6 +2357,7 @@ function wireChatShellEvents(refs) {
     for (const s of getAllShells()) {
       if (s.replyLangSelect !== refs.replyLangSelect) s.replyLangSelect.value = val;
     }
+    updateAutoOptionLabel();
     cancelReplyInFlight();
   });
 
@@ -2433,6 +2398,7 @@ async function togglePopOutOverlay() {
     pipWin.document.body.style.background = "#1a1e26";
 
     const clone = pipWin.document.importNode(el.chatShell, true);
+    clone.querySelector(".ms-tab-actions").prepend(pipWin.document.importNode(el.myLangSelect, true));
     const clonedEmpty =
       clone.querySelector("#emptyState") || pipWin.document.importNode(el.emptyState, true);
 
@@ -2456,7 +2422,6 @@ async function togglePopOutOverlay() {
       livePreviewBtn: clone.querySelector("#livePreviewBtn"),
       livePreviewCanvas: clone.querySelector("#livePreviewCanvas"),
       livePreviewBadge: clone.querySelector("#livePreviewBadge"),
-      livePreviewMetaText: clone.querySelector("#livePreviewMetaText"),
       adjustCropInlineBtn: clone.querySelector("#adjustCropInlineBtn"),
       clearChatBtn: clone.querySelector("#clearChatBtn"),
       replyLangSelect: clone.querySelector("#replyLangSelect"),
@@ -2464,6 +2429,7 @@ async function togglePopOutOverlay() {
       replyBtn: clone.querySelector("#replyBtn"),
       replyOutputRow: clone.querySelector("#replyOutputRow"),
       replyHistoryList: clone.querySelector("#replyHistoryList"),
+      quickReplies: clone.querySelector("#quickReplies"),
       clearRepliesBtn: clone.querySelector("#clearRepliesBtn"),
       stickToBottom: true,
       isPip: true,
@@ -2554,6 +2520,7 @@ function handleClearChat() {
     }
   }
   resetChatMessages();
+  updateControlsUI();
 }
 
 el.captureBtn.addEventListener("click", startCapture);
@@ -2584,9 +2551,15 @@ el.drawerBtn.addEventListener("click", () => {
   }
 });
 
+// Stack Settings over Your Character so adding a key keeps the challenge and screenshot.
+el.settingsDrawer.addEventListener("verificationkeyrequest", () => {
+  openSettingsTab("apikey", document.getElementById("queueDialog"));
+  el.apiKeyInput.focus();
+});
 el.closeSettingsBtn.addEventListener("click", closeSettings);
 el.settingsDrawer.addEventListener("close", () => {
   el.drawerBtn.setAttribute("aria-expanded", "false");
+  el.continueWatch.classList.add("hidden");
 });
 // Dragging a text selection onto the backdrop can also send a click to the dialog.
 for (const dialog of document.querySelectorAll("dialog")) {
@@ -2618,24 +2591,8 @@ function initQuickGuide() {
   });
 }
 
-// First-visit intro banner (dismissible, remembered in localStorage)
-function initIntroBanner() {
-  const seen = safeStorageGet(STORAGE_KEYS.introSeen, "0") === "1";
-  el.introBanner.classList.toggle("hidden", seen);
-}
-
-el.dismissIntroBtn.addEventListener("click", () => {
-  safeStorageSet(STORAGE_KEYS.introSeen, "1");
-  el.introBanner.classList.add("hidden");
-});
-
 el.reopenIntroBtn.addEventListener("click", () => {
   document.getElementById("aboutModal").showModal();
-});
-
-el.keyStatusBadge.addEventListener("click", () => {
-  openSettingsTab("apikey");
-  el.apiKeyInput.focus();
 });
 
 el.settingsDrawer.querySelectorAll(".drawer-tab").forEach((btn) => {
@@ -2691,6 +2648,7 @@ el.testImageInput.addEventListener("change", () => {
   const img = new Image();
   img.onload = () => {
     URL.revokeObjectURL(objUrl);
+    if (state.stream && !window.confirm("Loading this crop test image will stop live sharing and clear the chat log. Continue?")) return;
     stopCapture();
     state.tempCrop = null;
     state.dismissedKeys.clear();
@@ -2761,7 +2719,14 @@ async function saveAndVerifyKey() {
     safeStorageSet(STORAGE_KEYS.apiKey, candidate);
     updateKeyBadge();
     updateControlsUI();
+    if (safeStorageGet(STORAGE_KEYS.apiKey) !== candidate) {
+      setKeyFeedback("Key verified for this session. Enable browser storage to use it for IGN verification.", "error");
+      return;
+    }
+    el.settingsDrawer.dispatchEvent(new Event("geminikeychange"));
     setKeyFeedback("Verified & saved in your browser!", "ok");
+    if (document.getElementById("queueDialog").open) closeSettings();
+    else if (el.settingsDrawer.open && document.body.dataset.tab === "chat" && !hasSource()) el.continueWatch.classList.remove("hidden");
     setStatus("Your Gemini key is active");
   } catch (err) {
     if (verifyGen !== state.keyVerifyGen) return;
@@ -2774,8 +2739,13 @@ async function saveAndVerifyKey() {
   }
 }
 
+el.continueWatch.addEventListener("click", event => {
+  closeSettings();
+  if (!hasSource()) startCapture(event);
+});
 el.saveKeyBtn.addEventListener("click", saveAndVerifyKey);
 el.apiKeyInput.addEventListener("input", () => {
+  el.continueWatch.classList.add("hidden");
   state.keyVerifyGen++;
   el.saveKeyBtn.disabled = false;
   el.saveKeyBtn.textContent = "Save & Verify";
@@ -2791,6 +2761,7 @@ el.clearKeyBtn.addEventListener("click", () => {
   state.customApiKey = "";
   el.apiKeyInput.value = "";
   safeStorageRemove(STORAGE_KEYS.apiKey);
+  el.settingsDrawer.dispatchEvent(new Event("geminikeychange"));
   if (state.live) setCaptureMode("manual");
   updateKeyBadge();
   updateControlsUI();
@@ -2840,6 +2811,8 @@ function renderReplyHistory() {
     const doc = s.replyHistoryList.ownerDocument;
     const win = doc.defaultView || window;
     s.replyHistoryList.innerHTML = "";
+    s.quickReplies.replaceChildren();
+    s.quickReplies.classList.toggle("hidden", !pinned.length);
 
     const details = s.replyOutputRow.querySelector(".ms-recent");
     const history = details.querySelector(".ms-reply-list");
@@ -2940,19 +2913,20 @@ function renderReplyHistory() {
       return row;
     }
 
-    frag.appendChild(replyRow(latest));
+    if (!latest.pinned) frag.appendChild(replyRow(latest));
     if (pinned.length) {
-      const strip = doc.createElement("div");
-      strip.className = "ms-pins";
-      strip.setAttribute("role", "group");
-      strip.setAttribute("aria-label", "Pinned replies");
+      const strip = s.quickReplies;
+      const label = doc.createElement("strong");
+      label.textContent = "Quick replies";
+      strip.appendChild(label);
       for (const item of pinned) {
         const pill = doc.createElement("span");
         const copy = doc.createElement("button");
         copy.type = "button";
-        copy.textContent = `★ ${item.pasteText}`;
+        copy.textContent = item.pasteText;
+        if (item === latest) copy.className = "latest-pin";
         copy.title = [item.sourceText, item.nativeLabel, item.pasteText].filter(Boolean).join("\n");
-        copy.addEventListener("click", () => copyReplyText(copy, item.pasteText, `★ ${item.pasteText}`));
+        copy.addEventListener("click", () => copyReplyText(copy, item.pasteText, item.pasteText));
         const unpin = doc.createElement("button");
         unpin.type = "button";
         unpin.textContent = "×";
@@ -2962,7 +2936,6 @@ function renderReplyHistory() {
         pill.append(copy, unpin);
         strip.appendChild(pill);
       }
-      frag.appendChild(strip);
     }
     for (const item of recent) history.appendChild(replyRow(item));
 
@@ -3062,8 +3035,9 @@ async function translateReply(evt) {
     // Auto-copy pasteText if the triggering window still has focus
     if (sourceWin?.document?.hasFocus?.()) {
       const targetShell = sourceWin === state.pipWindow && state.pipEls ? state.pipEls : el;
-      const copyBtn = targetShell.replyHistoryList.querySelector(".ms-copy-btn");
-      if (copyBtn) copyReplyText(copyBtn, data.pasteText);
+      const copyBtn = newItem.pinned ? targetShell.quickReplies.querySelector(".latest-pin")
+        : targetShell.replyHistoryList.querySelector(".ms-copy-btn");
+      if (copyBtn) copyReplyText(copyBtn, data.pasteText, newItem.pinned ? data.pasteText : "Copy");
     }
   } catch (err) {
     if (reqGen !== state.replyGen) return;
@@ -3313,6 +3287,8 @@ function updateFriendDialog() {
   const name = cleanFriendName(el.friendName.value);
   const match = findClockFriend(name);
   const existing = state.editingFriendKey ? findClockFriend(state.editingFriendKey) : match;
+  if (!state.friendTagChanged) el.friendTag.value = existing?.tag || "";
+  if (!state.editingFriendKey && !state.friendZoneChanged) el.friendZone.value = existing?.zoneId ?? state.initialFriendZone;
   el.friendTitle.textContent = state.editingFriendKey || existing ? "Edit friend" : "Add friend";
   let error = "";
   if (state.editingFriendKey && !existing) error = "This friend is no longer saved.";
@@ -3324,8 +3300,6 @@ function updateFriendDialog() {
   const zoneId = el.friendZone.value;
   if (!zoneId) {
     el.friendZoneNote.textContent = "Saved in Unsorted until you pick a time zone.";
-  } else if (state.clockView !== "map" && !state.clockIds.includes(zoneId) && state.clockIds.length >= MAX_CLOCK_ZONES) {
-    el.friendZoneNote.textContent = "Your friend will be saved. Swap out a time zone in Customize to see them.";
   } else {
     el.friendZoneNote.textContent = existing ? "Saving updates this friend." : "";
   }
@@ -3336,13 +3310,15 @@ function openFriendDialog(zoneId, name = "") {
   const saved = findClockFriend(name);
   state.editingFriendKey = saved?.name.toLowerCase() ?? null;
   state.friendZoneChanged = false;
+  state.friendTagChanged = false;
   state.friendZoneBeforeSearch = null;
   el.friendName.value = name;
   el.friendCitySearch.value = "";
   el.friendCitySearch.setCustomValidity("");
   el.friendCityHint.textContent = "";
-  el.friendZone.value = saved?.zoneId ?? zoneId ?? "";
-  el.friendWorld.value = state.classicRankWorld;
+  state.initialFriendZone = saved?.zoneId ?? zoneId ?? "";
+  el.friendZone.value = state.initialFriendZone;
+  el.friendWorld.textContent = state.classicRankWorld === "zenith" ? "Zenith" : "Windia";
   updateFriendDialog();
   el.friendDialog.showModal();
   el.friendName.select();
@@ -3350,7 +3326,7 @@ function openFriendDialog(zoneId, name = "") {
 
 function setClassicRankWorld(world, persist = true) {
   state.classicRankWorld = normalizeClassicRankWorld(world);
-  el.friendWorld.value = state.classicRankWorld;
+  el.friendWorld.textContent = state.classicRankWorld === "zenith" ? "Zenith" : "Windia";
   for (const btn of el.clockWorlds) btn.setAttribute("aria-pressed", btn.dataset.clockWorld === state.classicRankWorld);
   if (persist) safeStorageSet(STORAGE_KEYS.classicRankWorld, state.classicRankWorld);
 }
@@ -3380,12 +3356,12 @@ function submitFriend(event) {
   if (state.editingFriendKey && !updateFriendDialog()) return;
   const zoneId = el.friendZone.value;
   const name = cleanFriendName(el.friendName.value);
-  setClassicRankWorld(el.friendWorld.value);
+  const tag = cleanFriendText(el.friendTag.value);
   // Replace the record so an explicit move to Unsorted is not a partial duplicate.
   const existing = findClockFriend(state.editingFriendKey || name);
   const friends = existing
-    ? state.clockFriends.map(friend => friend === existing ? { ...friend, name, zoneId } : friend)
-    : [...state.clockFriends, { name, zoneId }];
+    ? state.clockFriends.map(friend => friend === existing ? { name, zoneId, tag } : friend)
+    : [...state.clockFriends, { name, zoneId, tag }];
   saveClockFriends(friends, [zoneId]);
   el.friendDialog.close();
 }
@@ -3401,6 +3377,7 @@ function previewFriendCity(now = new Date()) {
 
 function initFriendDialog() {
   el.friendName.addEventListener("input", updateFriendDialog);
+  el.friendTag.addEventListener("input", () => { state.friendTagChanged = true; });
   el.friendCitySearch.addEventListener("input", () => {
     state.friendZoneBeforeSearch ??= el.friendZone.value;
     state.friendZoneChanged = true;
@@ -3425,6 +3402,7 @@ function initFriendDialog() {
 function refreshSeenFriends() {
   const map = state.clockView === "map";
   if (map) refreshMapHeadliners();
+  else state.directory?.refreshSeen();
   for (const container of [map ? el.mapRegionRoster : el.clockGrid, el.clockUnsorted]) {
     for (const dot of container.querySelectorAll(".clock-friend-seen")) {
       dot.hidden = !state.seenSenders.has(dot.dataset.sender);
@@ -3573,6 +3551,231 @@ function bindFriendHover(link, name, worldLabel) {
   link.addEventListener("focusout", leave);
 }
 
+function removeFriends(removed) {
+  if (!removed.length) return;
+  const deleting = new Set(removed);
+  state.directory?.offerUndo(removed);
+  saveClockFriends(state.clockFriends.filter(friend => !deleting.has(friend)));
+}
+
+function initDirectory() {
+  const byId = id => document.getElementById(id);
+  const sort = byId("directorySort"), grouped = byId("directoryGrouped");
+  const rows = byId("directoryRows"), all = byId("directoryAll"), bulk = byId("directoryBulk");
+  const region = byId("directoryRegion"), group = byId("groupDialog"), tag = byId("groupName");
+  const prev = byId("directoryPrev"), next = byId("directoryNext");
+  const toast = byId("friendUndo");
+  const selected = new Set(), removed = new Map();
+  const pageSize = 12;
+  let page = 0, mounted = [], undoTimer, tagSource, originalOrder;
+  const key = friend => friend.name.toLowerCase();
+  const compare = new Intl.Collator(undefined, { sensitivity: "base", numeric: true }).compare;
+
+  function refreshTags() {
+    if (tagSource === state.clockFriends) return;
+    tagSource = state.clockFriends;
+    const tags = new Set(state.clockFriends.map(friend => friend.tag).filter(Boolean));
+    byId("friendTags").replaceChildren(...[...tags].sort(compare).map(value => new Option(value, value)));
+  }
+
+  function reset() {
+    page = 0;
+    selected.clear();
+  }
+
+  function syncSelection() {
+    let count = 0;
+    for (const { friend, box, row } of mounted) {
+      box.checked = selected.has(key(friend));
+      row.classList.toggle("selected", box.checked);
+      if (box.checked) count++;
+    }
+    all.disabled = !mounted.length;
+    all.checked = !!count && count === mounted.length;
+    all.indeterminate = !!count && !all.checked;
+    bulk.hidden = !selected.size;
+    byId("directorySelected").textContent = `${selected.size} selected`;
+  }
+
+  function refreshSeen() {
+    for (const { friend, seen } of mounted) seen.hidden = !isSeenFriend(friend);
+  }
+
+  function makeRow(friend) {
+    const row = document.createElement("div");
+    row.className = "member-grid member-row";
+    const box = document.createElement("input");
+    box.type = "checkbox";
+    box.setAttribute("aria-label", `Select ${friend.name}`);
+    box.addEventListener("change", () => {
+      if (box.checked) selected.add(key(friend));
+      else selected.delete(key(friend));
+      syncSelection();
+    });
+    const identity = document.createElement("div");
+    identity.className = "member-identity";
+    if (state.classicRankSprites) identity.append(mapAvatar(friend));
+    const nick = document.createElement("div");
+    const link = document.createElement("a");
+    link.href = buildClassicRankProfileUrl(friend.name, state.classicRankWorld);
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    link.title = `View ${friend.name} on ClassicRank`;
+    link.textContent = friend.name;
+    const seen = document.createElement("small");
+    seen.textContent = "Seen in chat";
+    nick.append(link, seen);
+    identity.append(nick);
+
+    function action(label, className, ariaLabel, run) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = className;
+      button.textContent = label;
+      button.setAttribute("aria-label", `${ariaLabel} ${friend.name}`);
+      button.addEventListener("click", run);
+      return button;
+    }
+    function edit(field) {
+      openFriendDialog(friend.zoneId, friend.name);
+      field?.focus();
+    }
+    const groupButton = action(friend.tag || "+ Add group", "member-pill " + clockTagCategory(friend.tag),
+      "Edit group for", () => edit(el.friendTag));
+    const zone = action("Assign zone…", "member-pill " + (friend.zoneId ? "assigned" : "missing"),
+      "Set region for", () => edit(el.friendZone));
+    const actions = document.createElement("div");
+    actions.className = "member-actions";
+    actions.append(action("Edit", "clock-action-btn", "Edit", () => edit()),
+      action("×", "member-remove", "Remove", () => removeFriends([friend])));
+    row.append(box, identity, groupButton, zone, actions);
+    return { row, box, seen, zone, friend };
+  }
+
+  function render(friends, clocks, now, refresh) {
+    const zones = new Map(clocks.map(clock => [clock.id, clock]));
+    const label = friend => zones.get(friend.zoneId)?.label || "Needs a zone";
+    const minutes = friend => friend.zoneId
+      ? (Math.floor(now.getTime() / 60000) + zones.get(friend.zoneId).offset + 1440) % 1440 : 1440;
+    const byRegion = (a, b) => Number(!a.zoneId) - Number(!b.zoneId) || compare(label(a), label(b));
+    const order = {
+      region: byRegion, time: (a, b) => minutes(a) - minutes(b),
+      group: (a, b) => compare(a.tag || "", b.tag || ""), name: () => 0,
+    }[sort.value];
+    const list = [...friends].sort((a, b) => (grouped.checked && byRegion(a, b)) || order(a, b) || compare(a.name, b.name));
+    const keys = new Set(list.map(key));
+    for (const id of selected) if (!keys.has(id)) selected.delete(id);
+    page = Math.min(page, Math.max(0, Math.ceil(list.length / pageSize) - 1));
+    const start = page * pageSize;
+    const visible = list.slice(start, start + pageSize);
+    // Keep keyboard focus, decoded sprites and checkboxes mounted across minute ticks.
+    if (refresh || visible.length !== mounted.length || visible.some((f, i) => mounted[i].friend !== f)) {
+      mounted = visible.map(makeRow);
+      const children = [];
+      for (const [index, { friend, row }] of mounted.entries()) {
+        if (grouped.checked && visible[index - 1]?.zoneId !== friend.zoneId) {
+          const heading = document.createElement("strong");
+          heading.className = "member-section";
+          heading.textContent = `${label(friend)} · ${list.filter(f => f.zoneId === friend.zoneId).length}`;
+          children.push(heading);
+        }
+        children.push(row);
+      }
+      rows.replaceChildren(...children);
+      if (!list.length) rows.textContent = state.clockFriends.length ? "No members match these filters." : "";
+      refreshSeen();
+    }
+    for (const { friend, zone } of mounted) {
+      const clock = zones.get(friend.zoneId);
+      if (!clock) continue;
+      zone.textContent = `${clock.label} · ${clock.time} ${clock.isDay ? "☀" : "☾"}`;
+      zone.title = clock.cities;
+      zone.setAttribute("aria-label", `${friend.name}, ${zone.textContent}. Change region`);
+    }
+    byId("directoryCount").textContent = `${list.length ? start + 1 : 0}–${start + visible.length} of ${list.length} members`;
+    prev.disabled = !page;
+    next.disabled = start + visible.length >= list.length;
+    syncSelection();
+  }
+
+  function changeSelected(changes) {
+    if (!selected.size) return;
+    const friends = state.clockFriends.map(friend => selected.has(key(friend)) ? { ...friend, ...changes } : friend);
+    selected.clear();
+    saveClockFriends(friends, changes.zoneId ? [changes.zoneId] : []);
+  }
+
+  function dismissUndo() {
+    clearTimeout(undoTimer);
+    removed.clear();
+    originalOrder = null;
+    toast.hidden = true;
+  }
+
+  function offerUndo(friends) {
+    // Combine rapid removals so the next click cannot erase an earlier Undo.
+    originalOrder ??= new Map(state.clockFriends.map((friend, i) => [key(friend), i]));
+    for (const friend of friends) removed.set(key(friend), friend);
+    byId("friendRemoved").textContent = "Removed " + (removed.size === 1 ? friends[0].name : `${removed.size} members`);
+    toast.hidden = false;
+    clearTimeout(undoTimer);
+    undoTimer = setTimeout(dismissUndo, 8000);
+  }
+
+  byId("friendRestore").addEventListener("click", () => {
+    // Preserve later edits, including names re-added from another tab.
+    const restore = [...removed.values()].filter(friend => !findClockFriend(friend.name));
+    if (!removed.size) return;
+    if (state.clockFriends.length + restore.length > MAX_CLOCK_FRIENDS) {
+      byId("friendRemoved").textContent = "Make room in the directory to restore these members.";
+      return;
+    }
+    const rank = friend => originalOrder.get(key(friend)) ?? MAX_CLOCK_FRIENDS;
+    const friends = [...state.clockFriends, ...restore].sort((a, b) => rank(a) - rank(b));
+    dismissUndo();
+    saveClockFriends(friends);
+  });
+  byId("clockAddBtn").addEventListener("click", () => openFriendDialog(""));
+  el.pinnedClocks.addEventListener("toggle", () => renderWorldClocks({ refreshFriends: true }));
+  for (const control of [sort, grouped]) control.addEventListener("change", () => {
+    page = 0;
+    renderWorldClocks({ refreshFriends: true });
+  });
+  for (const [button, step] of [[prev, -1], [next, 1]]) button.addEventListener("click", () => {
+    page += step;
+    renderWorldClocks();
+    byId("memberDirectory").scrollIntoView({ block: "start" });
+  });
+  all.addEventListener("change", () => {
+    for (const { friend } of mounted) {
+      if (all.checked) selected.add(key(friend));
+      else selected.delete(key(friend));
+    }
+    syncSelection();
+  });
+  byId("directoryClear").addEventListener("click", () => { selected.clear(); syncSelection(); });
+  for (const zone of WORLD_CLOCK_ZONES) region.add(new Option(zone.label, zone.id));
+  region.addEventListener("change", () => {
+    if (region.value) changeSelected({ zoneId: region.value === "unsorted" ? "" : region.value });
+    region.value = "";
+  });
+  byId("directoryGroup").addEventListener("click", () => {
+    tag.value = "";
+    byId("groupTitle").textContent = `Set group · ${selected.size} selected`;
+    group.showModal();
+  });
+  byId("groupCancel").addEventListener("click", () => group.close());
+  byId("groupForm").addEventListener("submit", event => {
+    event.preventDefault();
+    group.close();
+    changeSelected({ tag: cleanFriendText(tag.value) });
+  });
+  byId("directoryRemove").addEventListener("click", () => {
+    removeFriends(state.clockFriends.filter(friend => selected.has(key(friend))));
+  });
+  return { render, reset, refreshTags, refreshSeen, offerUndo };
+}
+
 function createFriendPill(friend, focusAfterRemove, roster = false) {
   const world = state.classicRankWorld;
   const worldLabel = world === "zenith" ? "Zenith" : "Windia";
@@ -3608,7 +3811,7 @@ function createFriendPill(friend, focusAfterRemove, roster = false) {
   remove.textContent = "×";
   remove.setAttribute("aria-label", `Remove ${friend.name}`);
   remove.addEventListener("click", () => {
-    saveClockFriends(state.clockFriends.filter((item) => item !== friend));
+    removeFriends([friend]);
     if (!state.clockFriends.length) document.getElementById("clockImportBtn").focus();
     else if (state.clockFriendQuery || (!friend.zoneId && el.clockUnsorted.hidden)) el.clockFriendSearch.focus();
     else if (roster && el.mapRegionRoster.hidden) el.clockFriendSearch.focus();
@@ -3665,12 +3868,7 @@ function renderClockFriends(onlyRow, visibleFriends = state.clockFriends) {
       actions.insertBefore(more, add);
     }
   }
-  if (!onlyRow) renderUnsorted(visibleFriends);
   refreshSeenFriends();
-}
-
-function matchesUnsortedFilter(friend) {
-  return !friend.zoneId && (!state.unsortedTag || friend.tag === state.unsortedTag);
 }
 
 function resetUnsortedMove() {
@@ -3682,42 +3880,19 @@ function renderUnsorted(visibleFriends) {
   const friends = visibleFriends.filter(friend => !friend.zoneId);
   el.clockUnsorted.hidden = !friends.length;
   el.unsortedFriends.replaceChildren();
-  el.unsortedTags.replaceChildren();
-  const counts = new Map();
-  for (const { tag } of friends) {
-    if (tag) counts.set(tag, (counts.get(tag) || 0) + 1);
-  }
-  if (!friends.length || (state.unsortedTag && !counts.has(state.unsortedTag))) {
-    state.unsortedTag = "";
+  if (!friends.length) {
     state.unsortedExpanded = false;
     resetUnsortedMove();
   }
   el.unsortedCount.textContent = `Unsorted (${friends.length})`;
-  if (counts.size) {
-    for (const [tag, count] of [["", friends.length], ...counts]) {
-      const button = document.createElement("button");
-      button.type = "button";
-      button.className = "clock-action-btn";
-      button.textContent = tag ? `${tag} (${count})` : "All";
-      button.setAttribute("aria-pressed", String(tag === state.unsortedTag));
-      button.addEventListener("click", () => {
-        state.unsortedTag = tag;
-        state.unsortedExpanded = false;
-        refreshUnsorted();
-        el.unsortedTags.querySelector('[aria-pressed="true"]').focus();
-      });
-      el.unsortedTags.append(button);
-    }
-  }
-  const filtered = friends.filter(matchesUnsortedFilter);
-  el.unsortedMove.textContent = `Move ${filtered.length}`;
-  const extra = filtered.length - UNSORTED_VISIBLE_FRIENDS;
+  el.unsortedMove.textContent = `Move ${friends.length}`;
+  const extra = friends.length - UNSORTED_VISIBLE_FRIENDS;
   if (extra <= 0) state.unsortedExpanded = false;
   const expanded = state.unsortedExpanded || Boolean(state.clockFriendQuery);
   el.unsortedMore.hidden = !!state.clockFriendQuery || extra <= 0;
   el.unsortedMore.textContent = expanded ? "Show less" : `+${extra} more`;
   el.unsortedMore.setAttribute("aria-expanded", String(expanded));
-  for (const friend of expanded ? filtered : filtered.slice(0, UNSORTED_VISIBLE_FRIENDS)) {
+  for (const friend of expanded ? friends : friends.slice(0, UNSORTED_VISIBLE_FRIENDS)) {
     el.unsortedFriends.append(createFriendPill(friend, el.unsortedZoneSelect));
   }
 }
@@ -3740,11 +3915,10 @@ function initUnsorted() {
     const zoneId = el.unsortedZoneSelect.value;
     if (!zoneId || state.draggedClock) return;
     const label = el.unsortedZoneSelect.selectedOptions[0].textContent;
-    const moving = new Set(getClockView().friends.filter(matchesUnsortedFilter));
+    const moving = new Set(getClockView().friends.filter(friend => !friend.zoneId));
     saveClockFriends(state.clockFriends.map(friend => moving.has(friend) ? { ...friend, zoneId } : friend), [zoneId]);
     resetUnsortedMove();
-    showFriendConfirmation(`Moved ${moving.size} to ${label}.`
-      + (state.clockView === "map" || state.clockIds.includes(zoneId) ? "" : " Use Customize to show this hidden zone."));
+    showFriendConfirmation(`Moved ${moving.size} to ${label}.`);
     (el.clockUnsorted.hidden ? el.clockFriendSearch : el.unsortedZoneSelect).focus();
   });
 }
@@ -3752,7 +3926,6 @@ function initUnsorted() {
 function initClockSearch() {
   const input = el.clockFriendSearch;
   function search() {
-    state.unsortedTag = "";
     state.unsortedExpanded = false;
     if (state.clockView === "map") {
       state.mapExpanded = false;
@@ -3760,6 +3933,7 @@ function initClockSearch() {
     }
     resetUnsortedMove();
     state.clockFriendQuery = input.value.trim().toLowerCase();
+    state.directory?.reset();
     renderWorldClocks({ refreshFriends: true });
   }
   function clear() {
@@ -3780,18 +3954,16 @@ function initClockSearch() {
 function getClockView(now = new Date()) {
   const query = state.clockFriendQuery;
   el.clockSearchClear.hidden = !query;
-  // Buddy Search still covers Unsorted. Live presets only scope assigned friends.
   const filter = state.clockTagFilter;
-  const group = filter
-    ? state.clockFriends.filter(friend => !friend.zoneId || matchesClockTag(friend.tag, filter))
-    : state.clockFriends;
+  const group = filter === "unsorted" ? state.clockFriends.filter(friend => !friend.zoneId)
+    : filter ? state.clockFriends.filter(friend => matchesClockTag(friend.tag, filter)) : state.clockFriends;
   if (!query) {
     el.clockSearchMeta.textContent = "";
     return { ids: state.clockIds, friends: group, group };
   }
-  const friends = group.filter(friend => friend.name.toLowerCase().includes(query));
   const place = searchClockPlaces(query, now);
-  const placeId = !friends.length && place ? place.zone.id : "";
+  const friends = group.filter(friend => matchesFriendQuery(friend, query, place?.zone.id));
+  const placeId = place && !friends.some(friend => matchesFriendQuery(friend, query)) ? place.zone.id : "";
   const zones = new Set(friends.map(friend => friend.zoneId).filter(Boolean));
   if (placeId) zones.add(placeId);
   // Preserve pinned order, then show matching unpinned zones temporarily.
@@ -3799,18 +3971,22 @@ function getClockView(now = new Date()) {
   for (const id of zones) {
     if (!state.clockIds.includes(id)) ids.push(id);
   }
-  const count = filter ? friends.filter(friend => friend.zoneId).length : friends.length;
+  const count = friends.length;
   let summary = count
     ? `${count} ${count === 1 ? "match" : "matches"}`
     : `No saved friends match "${el.clockFriendSearch.value.trim()}"`;
   if (filter) {
     summary += ` in ${clockTagLabel(filter)}`;
-    if (friends.length > count) summary += ` · ${friends.length - count} unsorted`;
   }
   if (place) summary = clockPlaceReading(place, now) + (friends.length ? ` · ${summary}` : "");
   else if (!state.clockFriends.length) summary = "No matching region";
   if (el.clockSearchMeta.textContent !== summary) el.clockSearchMeta.textContent = summary;
-  return { ids, friends: placeId ? group.filter(friend => friend.zoneId === placeId) : friends, group, placeId };
+  return { ids, friends, group, placeId, searchRegion: place?.zone.id };
+}
+
+function matchesFriendQuery(friend, query, region) {
+  return friend.name.toLowerCase().includes(query) || !!friend.tag?.toLowerCase().includes(query)
+    || (!!region && friend.zoneId === region);
 }
 
 function clockTagCategory(tag) {
@@ -3824,6 +4000,7 @@ function matchesClockTag(tag, key) {
 
 function clockTagLabel(key) {
   if (!key) return "All";
+  if (key === "unsorted") return "Needs a zone";
   if (key === "guilds") return "Guilds";
   if (key === "buddies") return "Buddy Lists";
   if (key === "untagged") return "Untagged";
@@ -3846,16 +4023,23 @@ function buildMapExportPresets(assigned) {
 
 function renderClockTagFilter() {
   const bar = el.clockTagFilter;
-  const presets = buildMapExportPresets(state.clockFriends.filter(friend => friend.zoneId));
-  if (!presets.some(preset => preset.key === state.clockTagFilter)) state.clockTagFilter = "";
-  const hidden = presets.length === 1;
+  const presets = buildMapExportPresets(state.clockFriends);
+  const unassigned = state.clockFriends.filter(friend => !friend.zoneId).length;
+  if (unassigned) presets.splice(1, 0, { key: "unsorted", count: unassigned });
+  if (state.clockTagFilter && !presets.some(preset => preset.key === state.clockTagFilter)) {
+    state.clockTagFilter = "";
+    state.directory?.reset();
+    resetUnsortedMove();
+    state.unsortedExpanded = false;
+  }
+  const hidden = !state.clockFriends.length;
   if (hidden && bar.hidden) return;
   const focused = document.activeElement;
   const restore = bar.contains(focused);
   bar.hidden = hidden;
   if (hidden) {
     bar.replaceChildren();
-    if (restore) (state.clockFriends.length ? el.clockFriendSearch : el.clockCustomizeBtn).focus();
+    if (restore) el.clockCustomizeBtn.focus();
     return;
   }
   const buttons = presets.map(({ key, count }, index) => {
@@ -3868,6 +4052,9 @@ function renderClockTagFilter() {
       button.addEventListener("click", () => {
         if (state.clockTagFilter === key) return;
         state.clockTagFilter = key;
+        state.directory?.reset();
+        resetUnsortedMove();
+        state.unsortedExpanded = false;
         state.mapExpanded = false;
         el.mapRegionFilter.value = "";
         renderWorldClocks({ refreshFriends: true });
@@ -3898,8 +4085,12 @@ function renderWorldClocks({ refreshFriends = false } = {}) {
   }
 
   const customizing = el.clockCustomizeModal?.open;
-  if (state.pendingClockFriendRefresh) renderClockTagFilter();
-  const { ids, friends, group, placeId = "" } = getClockView(now);
+  if (state.pendingClockFriendRefresh) {
+    renderClockTagFilter();
+    state.directory?.refreshTags();
+  }
+  const { ids, friends, group, placeId = "", searchRegion } = getClockView(now);
+  state.searchRegion = searchRegion;
   if (state.clockPlaceId !== placeId) {
     if (state.clockPlaceId && state.mapRegion === state.clockPlaceId) selectMapRegion(null);
     state.clockPlaceId = placeId;
@@ -3908,8 +4099,7 @@ function renderWorldClocks({ refreshFriends = false } = {}) {
   if (el.friendDialog?.open && el.friendCitySearch.value.trim()) previewFriendCity(now);
   if (state.placingFriend && el.mapPlaceSearch.value) previewMapPlace(now);
   const map = state.clockView === "map";
-  const clocks = WORLD_CLOCK_ZONES.filter((z) => customizing || map || ids.includes(z.id))
-    .map((z) => ({ ...z, ...getZoneClockParts(now, z.tz) }));
+  const clocks = WORLD_CLOCK_ZONES.map((z) => ({ ...z, ...getZoneClockParts(now, z.tz) }));
   for (const clock of clocks) {
     clock.relative = (clock.offsets ?? [clock.offset]).map(offset => {
       const hours = (offset - local.offset) / 60;
@@ -3927,6 +4117,13 @@ function renderWorldClocks({ refreshFriends = false } = {}) {
     } else updateFriendHover();
     updateMapTimes(clocks, now);
     return;
+  }
+  if (state.directory) {
+    state.directory.render(friends, clocks, now, state.pendingClockFriendRefresh);
+    if (!el.pinnedClocks.open) {
+      state.pendingClockFriendRefresh = false;
+      return;
+    }
   }
   const selected = ids.map(id => clocks.find(clock => clock.id === id));
   // Keep interactive elements mounted on minute ticks and visibility changes.
@@ -4131,6 +4328,7 @@ function setClockView(view) {
   if (view !== state.clockView) {
     hideFriendHover();
     state.placingFriend = null;
+    state.directory?.reset();
     mapHints.clear();
     selectMapRegion(null);
     el.mapRegionFriends.replaceChildren();
@@ -4269,7 +4467,7 @@ function renderMapTargets() {
     button.hidden = !show;
     leader.classList.toggle("hidden", !show);
     button.classList.remove("over");
-    const match = query && (state.clockPlaceId === id || friends.some(friend => friend.name.toLowerCase().includes(query)));
+    const match = query && (state.clockPlaceId === id || friends.some(friend => matchesFriendQuery(friend, query, state.searchRegion)));
     button.classList.toggle("found", placementId === id || !!match);
     button.classList.toggle("dim", !!show && !!query && !match);
     if (!show) continue;
@@ -4299,8 +4497,9 @@ function renderMapTargets() {
       if (dense) centerMapRegion(matches[0]);
     } else if (!matches.includes(state.mapRegion)) selectMapRegion(null);
   }
-  const summary = state.clockTagFilter
-    ? `${total} of ${mapFriendCount(state.clockFriends.filter(friend => friend.zoneId).length)} · ${clockTagLabel(state.clockTagFilter)}`
+  const summary = state.clockTagFilter === "unsorted"
+    ? `Needs a zone (${state.clockFriends.filter(friend => !friend.zoneId).length})`
+    : state.clockTagFilter ? `${total} of ${mapFriendCount(state.clockFriends.filter(friend => friend.zoneId).length)} · ${clockTagLabel(state.clockTagFilter)}`
     : mapFriendCount(total);
   el.mapCount.textContent = `${summary} · ${visible.length} region${visible.length === 1 ? "" : "s"}`;
   if (state.mapRegion && mapRegions.get(state.mapRegion).button.hidden) selectMapRegion(null);
@@ -4333,8 +4532,8 @@ function renderMapRoster() {
   if (filter.hidden) filter.value = "";
   const query = filter.value.trim().toLowerCase();
   const nameQuery = state.clockPlaceId === zone.id ? "" : state.clockFriendQuery;
-  const matches = seenFirst(friends).filter(({ name }) => name.toLowerCase().includes(nameQuery)
-    && name.toLowerCase().includes(query));
+  const matches = seenFirst(friends).filter(friend => matchesFriendQuery(friend, nameQuery, state.searchRegion)
+    && friend.name.toLowerCase().includes(query));
   for (const friend of state.mapExpanded ? matches : matches.slice(0, MAP_ROSTER_LIMIT)) {
     el.mapRegionFriends.append(createFriendPill(friend, el.mapRegionAdd, true));
   }
@@ -5824,7 +6023,7 @@ function initBuddyImporter() {
     let unassigned = 0, full = 0, invalid = 0;
     let space = MAX_CLOCK_FRIENDS - state.clockFriends.length;
     for (const row of rows) {
-      const { name, select, badge, source } = row;
+      const { name, select, badge } = row;
       const saved = findClockFriend(name);
       let warning = "";
       if (byName.get(name.toLowerCase()) !== row) {
@@ -5836,8 +6035,7 @@ function initBuddyImporter() {
       } else {
         // An assignment saved during review takes priority over automatic suggestions.
         const zoneId = (row.manualZone && select.value) || saved?.zoneId || select.value || "";
-        const namedGuild = row.guild === "Guild" ? "" : row.guild;
-        const tag = cleanFriendText(row.entry.group || namedGuild) || saved?.tag || row.guild;
+        const tag = cleanFriendText(row.tag.value);
         ready.push({ name, zoneId, tag });
         if (!zoneId) unassigned++;
         if (!saved) space--;
@@ -5845,7 +6043,7 @@ function initBuddyImporter() {
       row.node.hidden = reviewOnly && !row.hint && document.activeElement !== row.input;
       row.node.classList.toggle("suspect", !!row.hint);
       const savedNote = saved?.zoneId && !select.value ? "Keeps saved zone" : saved && "Saved";
-      badge.textContent = warning || [row.hint, savedNote, source].filter(Boolean).join(" · ");
+      badge.textContent = warning || [row.hint, savedNote, !row.manualTag && row.source].filter(Boolean).join(" · ");
       badge.title = badge.textContent;
       badge.classList.toggle("error", !!warning);
     }
@@ -5856,7 +6054,7 @@ function initBuddyImporter() {
     panel.querySelector("#buddyBar").hidden = !rows.size;
     panel.querySelector("#buddySummary").textContent = `${ready.length} ready to import (${unassigned} unsorted)`
       + (invalid ? ` · ${invalid} skipped` : "") + (full ? ` · ${full} over limit (${MAX_CLOCK_FRIENDS})` : "");
-    apply.disabled = !unassigned;
+    apply.disabled = !unassigned || !bulk.value;
     save.disabled = !ready.length;
     save.textContent = `Import ${ready.length} friend${ready.length === 1 ? "" : "s"}`;
     return ready;
@@ -5890,11 +6088,6 @@ function initBuddyImporter() {
     else image.decode().then(draw, draw);
   }
 
-  function assign(row, id) {
-    row.select.value = id;
-    for (const pill of row.pills.children) pill.setAttribute("aria-pressed", pill.value === id);
-  }
-
   function avatarLoaded(name) {
     return state.classicRankSprites &&
       state.spriteCache.get(`${state.classicRankWorld}:${name.toLowerCase()}`)?.image.naturalWidth > 0;
@@ -5905,7 +6098,11 @@ function initBuddyImporter() {
     const renamed = !row.edited && row.name !== entry.name;
     if (renamed) row.input.value = row.name = entry.name;
     row.source = entry.group ? `Group: ${entry.group}` : row.guild;
-    if (!row.manualZone) assign(row, findClockFriend(row.name)?.zoneId || suggestZoneFromBuddyGroup(entry.group));
+    if (!row.manualTag) {
+      const namedGuild = row.guild === "Guild" ? "" : row.guild;
+      row.tag.value = cleanFriendText(entry.group || namedGuild) || findClockFriend(row.name)?.tag || row.guild || "";
+    }
+    if (!row.manualZone) row.select.value = findClockFriend(row.name)?.zoneId || suggestZoneFromBuddyGroup(entry.group);
     if (renamed) preview(row);
   }
 
@@ -5932,20 +6129,20 @@ function initBuddyImporter() {
     });
   }
 
-  function addRow(entry, guild, quickZones, fresh) {
+  function addRow(entry, guild, fresh) {
     const { name } = entry;
     const node = template.cloneNode(true);
     const input = node.querySelector("input");
     const row = {
       name, node, input, entry, avatar: node.querySelector(".buddy-avatar"),
       guild,
-      select: node.querySelector("select"), badge: node.querySelector("small"), pills: node.querySelector(".buddy-pills"),
+      select: node.querySelector("select"), badge: node.querySelector("small"), tag: node.querySelector(".buddy-tag"),
     };
     input.value = name;
     input.addEventListener("keydown", event => {
       if (event.key !== "Enter" || event.isComposing) return;
       event.preventDefault();
-      row.select.focus();
+      row.tag.focus();
     });
     input.addEventListener("blur", () => {
       if (reviewOnly) summarize();
@@ -5962,22 +6159,18 @@ function initBuddyImporter() {
       row.timer = setTimeout(() => preview(row), 350);
       summarize();
     });
-    for (const zone of quickZones) {
-      const pill = document.createElement("button");
-      pill.type = "button";
-      pill.value = zone.id;
-      pill.title = zone.label;
-      pill.textContent = zone.tag;
-      pill.addEventListener("click", () => {
-        row.manualZone = true;
-        assign(row, row.select.value === zone.id ? "" : zone.id);
-        summarize();
-      });
-      row.pills.append(pill);
-    }
+    row.tag.addEventListener("keydown", event => {
+      if (event.key === "Enter" && !event.isComposing) {
+        event.preventDefault();
+        row.select.focus();
+      }
+    });
+    row.tag.addEventListener("input", () => {
+      row.manualTag = true;
+      summarize();
+    });
     row.select.addEventListener("change", () => {
       row.manualZone = true;
-      assign(row, row.select.value);
       summarize();
     });
     node.querySelector("button.modal-close").addEventListener("click", () => {
@@ -6320,10 +6513,6 @@ function initBuddyImporter() {
     reconcileSocialPage(entries, buddies, {
       pageIndex: ++pageIndex, dismissed, tombstones, roster, avatarLoaded,
     });
-    const quickZones = state.clockIds.slice(0, 6).map(id => {
-      const zone = WORLD_CLOCK_ZONES.find(z => z.id === id);
-      return { id, label: zone.label, tag: zone.mapTag || getZoneClockParts(new Date(), zone.tz).tag };
-    });
     const fresh = list.scrollTop === 0 && !list.contains(document.activeElement)
       && !list.matches(":hover") ? [] : null;
     const pageEntries = new Set();
@@ -6332,7 +6521,7 @@ function initBuddyImporter() {
       if (!entry.pages.has(pageIndex)) continue;
       pageEntries.add(entry);
       const row = current.get(entry);
-      if (!row) addRow(entry, guild, quickZones, fresh);
+      if (!row) addRow(entry, guild, fresh);
       else {
         if (guild && (guild !== "Guild" || !row.guild)) row.guild = guild;
         syncRow(row);
@@ -6456,11 +6645,13 @@ function initBuddyImporter() {
     summarize();
     poll();
   });
+  bulk.addEventListener("change", summarize);
   apply.addEventListener("click", () => {
+    if (!bulk.value) return;
     for (const row of uniqueRows().values()) {
       if (row.select.value || findClockFriend(row.name)?.zoneId) continue;
       row.manualZone = true;
-      assign(row, bulk.value);
+      row.select.value = bulk.value;
     }
     summarize();
   });
@@ -6468,12 +6659,20 @@ function initBuddyImporter() {
     const action = canScanWindow() ? record : placeholder;
     action.focus({ preventScroll: true });
   }
+  function confirmDiscard() {
+    return !rows.size || window.confirm(`Discard ${rows.size} captured player${rows.size === 1 ? "" : "s"} and your edits? Saved friends won’t change.`);
+  }
   panel.querySelector("#buddyClear").addEventListener("click", () => {
+    if (!confirmDiscard()) return;
+    bulk.value = "";
     clearRows();
     focusPrimaryAction();
   });
-  panel.querySelector("#buddyCloseBtn").addEventListener("click", closeImporter);
-  cancel.addEventListener("click", closeImporter);
+  function discardAndClose() {
+    if (confirmDiscard()) closeImporter();
+  }
+  panel.querySelector("#buddyCloseBtn").addEventListener("click", discardAndClose);
+  cancel.addEventListener("click", discardAndClose);
   function closeImporter() {
     const restoreFocus = panel.contains(document.activeElement);
     panel.hidden = true;
@@ -6498,15 +6697,19 @@ function initBuddyImporter() {
     const friends = summarize();
     const assignedZones = friends.map(friend => friend.zoneId).filter(Boolean);
     state.unsortedExpanded = false;
-    state.unsortedTag = "";
     resetUnsortedMove();
-    saveClockFriends([...state.clockFriends, ...friends], assignedZones);
+    const updates = new Map(friends.map(friend => [friend.name.toLowerCase(), friend]));
+    const merged = state.clockFriends.map(friend => {
+      const key = friend.name.toLowerCase();
+      const update = updates.get(key);
+      updates.delete(key);
+      return update || friend;
+    });
+    saveClockFriends([...merged, ...updates.values()], assignedZones);
     closeImporter();
-    const hidden = assignedZones.filter(id => !state.clockIds.includes(id)).length;
     const unsorted = friends.length - assignedZones.length;
     showFriendConfirmation(`Imported ${friends.length} friend${friends.length === 1 ? "" : "s"}`
-      + (unsorted ? ` (${unsorted} unsorted — assign anytime in Unsorted).` : " to World Clock.")
-      + (hidden && state.clockView !== "map" ? ` ${hidden} saved in hidden zones. Use Customize to show them.` : ""));
+      + (unsorted ? ` (${unsorted} unsorted — assign anytime in Needs a zone).` : " to World Clock."));
   });
   opener.addEventListener("click", () => {
     hideFriendHover();
@@ -6514,7 +6717,7 @@ function initBuddyImporter() {
       panel.hidden = false;
       opener.setAttribute("aria-expanded", "true");
       resetView();
-      bulk.value = state.clockIds[0];
+      bulk.value = "";
       panel.querySelector("#buddyPrivacy").hidden = !state.classicRankSprites;
       summarize();
       syncCapture();
@@ -6585,6 +6788,7 @@ function initWorldClock() {
   if (!el.clockGrid) return;
   initFriendsMap();
   initMapExport();
+  state.directory = initDirectory();
   initClockReorder();
   initClockSearch();
   initUnsorted();
@@ -6672,7 +6876,6 @@ document.addEventListener("visibilitychange", () => {
 if (!("documentPictureInPicture" in window)) {
   el.pipBtn.classList.add("hidden");
 }
-initIntroBanner();
 initQuickGuide();
 initChatThemes();
 initScreenshot();

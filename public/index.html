@@ -82,50 +82,8 @@
         </section>
         <dialog id="queueDialog" class="ml" aria-labelledby="queueDialogTitle"></dialog>
         <div id="queueNotice" class="ml" role="status" hidden></div>
-        <!-- First-visit visual "Why" banner (dismissible, remembered in localStorage) -->
-        <section class="intro-banner hidden" id="introBanner" aria-label="About MapleLounge">
-          <div class="intro-copy">
-            <h2>Read and reply in any language</h2>
-            <p>
-              Players from all over the world share the same servers, while game chat only accepts English letters and Korean. When someone types in Pinyin, Korean, Spanish, Hebrew, or any other language, this reads your chat box and translates both ways without switching apps.
-            </p>
-          </div>
-
-          <div class="intro-visual" aria-hidden="true">
-            <div class="demo-line ch-purple">
-              <span class="demo-orig">[18:10] XiaoLong : q1 nai ma you hua ma</span>
-              <span class="demo-tr"><span class="ms-lang-pill">ZH-Pinyin</span>LF1M Priest, do you have HS?</span>
-            </div>
-            <div class="demo-line ch-white">
-              <span class="demo-orig">[18:11] HaruKR : 안녕하세요 파티 자리 있나요?</span>
-              <span class="demo-tr"><span class="ms-lang-pill">KO</span>Hello, is there a party spot?</span>
-            </div>
-            <div class="demo-line ch-orange">
-              <span class="demo-orig">[18:12] MateoES : tienen espacio para pq?</span>
-              <span class="demo-tr"><span class="ms-lang-pill">ES</span>Do you have room for PQ?</span>
-            </div>
-            <div class="demo-reply">
-              <span class="demo-reply-in">"wait 1 min, coming"</span>
-              <span class="demo-reply-arrow">→</span>
-              <span class="demo-reply-out">deng yi xia, lai le</span>
-            </div>
-          </div>
-
-          <div class="intro-footer">
-            <button id="dismissIntroBtn" class="mini-dismiss" type="button" title="Dismiss intro">
-              Got it
-            </button>
-          </div>
-        </section>
-
         <div class="workspace-grid">
         <div class="controls">
-          <button
-            class="hidden"
-            id="keyStatusBadge"
-            type="button"
-            title="API Key & Setup Guide"
-          ></button>
           <button id="captureBtn" class="btn btn-secondary" type="button">
             <svg class="ico" viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <rect x="2.5" y="3.5" width="15" height="10.5" rx="2.2" />
@@ -169,6 +127,37 @@
             <span>Stop</span>
           </button>
 
+          <select id="myLangSelect" class="mini-select" aria-label="My language" title="Translate incoming chat into your language">
+            <option value="EN">My lang: EN</option>
+            <option value="ZH">My lang: 简体中文</option>
+            <option value="ZH-TW">My lang: 繁體中文</option>
+            <option value="VI">My lang: VI</option>
+            <option value="KO">My lang: 한국어</option>
+            <option value="ID">My lang: ID</option>
+            <option value="MS">My lang: MS</option>
+            <option value="TL">My lang: TL</option>
+            <option value="JA">My lang: 日本語</option>
+            <option value="TH">My lang: ไทย</option>
+            <option value="HE">My lang: עברית</option>
+            <option value="AR">My lang: العربية</option>
+            <option value="TR">My lang: TR</option>
+            <option value="FA">My lang: فارسی</option>
+            <option value="ES">My lang: ES</option>
+            <option value="PT">My lang: PT</option>
+            <option value="FR">My lang: FR</option>
+            <option value="IT">My lang: IT</option>
+            <option value="DE">My lang: DE</option>
+            <option value="NL">My lang: NL</option>
+            <option value="PL">My lang: PL</option>
+            <option value="RU">My lang: RU</option>
+          </select>
+          <button id="screenshotBtn" class="btn btn-secondary" type="button" aria-haspopup="dialog" aria-controls="screenshotModal">
+            <svg viewBox="0 0 20 16" width="16" height="14" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+              <path d="M3 4h3l1.5-2.5h5L14 4h3a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Z"/>
+              <circle cx="10" cy="9" r="3.2"/>
+            </svg>
+            Image Translate
+          </button>
           <button
             id="pipBtn"
             class="btn btn-secondary"
@@ -206,34 +195,10 @@
                 <span class="pill-label">OFF</span>
               </span>
               <span class="ms-metrics" id="metricsText">0 scans</span>
-              <span class="ms-inline-status hidden" id="statusText"></span>
+              <span class="ms-inline-status hidden" id="statusText" role="status"></span>
             </div>
 
             <div class="ms-tab-actions">
-              <select id="myLangSelect" class="mini-select" aria-label="My language" title="Translate incoming chat into your language">
-                <option value="EN">My lang: EN</option>
-                <option value="ZH">My lang: 简体中文</option>
-                <option value="ZH-TW">My lang: 繁體中文</option>
-                <option value="VI">My lang: VI</option>
-                <option value="KO">My lang: 한국어</option>
-                <option value="ID">My lang: ID</option>
-                <option value="MS">My lang: MS</option>
-                <option value="TL">My lang: TL</option>
-                <option value="JA">My lang: 日本語</option>
-                <option value="TH">My lang: ไทย</option>
-                <option value="HE">My lang: עברית</option>
-                <option value="AR">My lang: العربية</option>
-                <option value="TR">My lang: TR</option>
-                <option value="FA">My lang: فارسی</option>
-                <option value="ES">My lang: ES</option>
-                <option value="PT">My lang: PT</option>
-                <option value="FR">My lang: FR</option>
-                <option value="IT">My lang: IT</option>
-                <option value="DE">My lang: DE</option>
-                <option value="NL">My lang: NL</option>
-                <option value="PL">My lang: PL</option>
-                <option value="RU">My lang: RU</option>
-              </select>
               <!-- Overlay-only capture controls (hidden on desktop) -->
               <button id="pipCaptureBtn" class="mini-btn mini-btn-accent pip-only" type="button" title="Pick MapleStory window">
                 Watch
@@ -261,18 +226,6 @@
                 <span>Stop</span>
               </button>
 
-              <button id="screenshotBtn" class="mini-btn desktop-only" type="button" aria-haspopup="dialog" aria-controls="screenshotModal">
-                <svg viewBox="0 0 20 16" width="16" height="14" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
-                  <path d="M3 4h3l1.5-2.5h5L14 4h3a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Z"/>
-                  <circle cx="10" cy="9" r="3.2"/>
-                </svg>
-                Screenshot
-              </button>
-              <button id="chatThemeBtn" class="mini-btn desktop-only" type="button" title="Chat box theme" aria-label="Chat box theme" aria-haspopup="dialog" aria-controls="settingsDrawer">
-                <svg viewBox="0 0 16 14" width="16" height="14" fill="currentColor" aria-hidden="true">
-                  <path fill-rule="evenodd" d="M0 0h16v14H0zM1 1v12h14V1zM3 3h3v3H3zM2 11l4-4 2 2 3-5 3 5v3H2z" />
-                </svg>
-              </button>
               <button id="clearChatBtn" class="mini-btn" type="button">Clear</button>
             </div>
           </div>
@@ -301,7 +254,6 @@
               <span class="ms-live-preview-overlay" id="livePreviewBadge" aria-hidden="true">Click to scan</span>
             </button>
             <div class="ms-live-preview-meta">
-              <span id="livePreviewMetaText">Manual · 0 API calls until you scan</span>
               <button id="desktopPreviewToggleBtn" class="ms-preview-crop-link desktop-only" type="button" aria-controls="livePreviewBtn" aria-expanded="true">Hide preview</button>
               <button id="adjustCropInlineBtn" class="ms-preview-crop-link desktop-only" type="button">Adjust crop</button>
             </div>
@@ -309,14 +261,37 @@
 
           <div class="ms-chat-box is-empty" id="chatLog" aria-live="polite">
             <div class="ms-empty" id="emptyState">
-              <p class="empty-msg" id="emptyMsg">Click <strong>Watch Window</strong> to pick MapleStory Classic (Windowed or Borderless).</p>
-              <button id="emptyAddKeyBtn" class="mini-btn mini-btn-accent ms-empty-cta desktop-only hidden" type="button">
-                Add Free Gemini Key (30s)
-              </button>
+              <p class="empty-msg pip-only" id="emptyMsg"></p>
+              <div class="example-chat desktop-only" aria-hidden="true">
+                <div class="demo-line ch-purple">
+                  <span class="demo-orig">[18:10] XiaoLong : q1 nai ma you hua ma</span>
+                  <span class="demo-tr"><span class="ms-lang-pill">ZH-Pinyin</span>LF1M Priest, do you have HS?</span>
+                </div>
+                <div class="demo-line ch-white">
+                  <span class="demo-orig">[18:11] HaruKR : 안녕하세요 파티 자리 있나요?</span>
+                  <span class="demo-tr"><span class="ms-lang-pill">KO</span>Hello, is there a party spot?</span>
+                </div>
+                <div class="demo-line ch-orange">
+                  <span class="demo-orig">[18:12] MateoES : tienen espacio para pq?</span>
+                  <span class="demo-tr"><span class="ms-lang-pill">ES</span>Do you have room for PQ?</span>
+                </div>
+                <div class="demo-reply">
+                  <span class="demo-reply-in">"wait 1 min, coming"</span>
+                  <span class="demo-reply-arrow">→</span>
+                  <span class="demo-reply-out">deng yi xia, lai le</span>
+                </div>
+              </div>
+              <div class="chat-setup desktop-only">
+                <h2>Set up Chat Translator</h2>
+                <button type="button" id="emptyAddKeyBtn"><span>1</span>Add Free Gemini Key</button>
+                <button type="button" id="emptyWatchBtn"><span>2</span>Watch MapleStory Window</button>
+                <button type="button" id="emptyScanBtn"><span>3</span>Scan Chat</button>
+              </div>
             </div>
           </div>
 
           <!-- Two-way Reply Translator -->
+          <div id="quickReplies" class="ms-pins hidden" role="group" aria-label="Quick replies"></div>
           <div class="ms-reply-bar">
             <select id="replyLangSelect" class="ms-reply-lang" title="Reply language (Auto follows incoming chat)">
               <option value="AUTO">Auto</option>
@@ -352,6 +327,7 @@
             <button id="replyBtn" class="mini-btn" type="button">Translate</button>
           </div>
 
+          <small id="autoReplyHint" class="desktop-only hidden">Auto needs a target language. Scan incoming chat or choose a reply language.</small>
           <div class="ms-reply-output hidden" id="replyOutputRow">
             <div id="replyHistoryList"></div>
             <div class="ms-reply-output-head">
@@ -366,30 +342,28 @@
 
         <section class="world-clock-bar" id="worldClockBar" data-view="map" aria-label="World Clock">
           <div class="world-clock-head">
-            <div class="world-clock-title">
-              <svg class="ico" viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <circle cx="10" cy="10" r="7.5" />
-                <path d="M10 5.5v4.5l3 1.8" />
-              </svg>
-              <span>Your Time ·</span>
-              <strong id="clockLocalTime"></strong>
-              <span id="clockLocalZone"></span>
+            <div>
+              <h2>Buddies &amp; Guild</h2>
+              <div class="world-clock-title">Your time · <strong id="clockLocalTime"></strong> <span id="clockLocalZone"></span></div>
             </div>
             <div class="world-clock-actions">
-              <div class="map-segment" role="group" aria-label="World Clock view">
-                <button type="button" data-clock-view="map" aria-pressed="true">Map</button>
-                <button type="button" data-clock-view="list" aria-pressed="false">List</button>
-              </div>
-              <div class="clock-formats" role="group" aria-label="Time format">
-                <button data-clock-format="12" class="clock-action-btn" type="button" aria-pressed="true">12h</button>
-                <button data-clock-format="24" class="clock-action-btn" type="button" aria-pressed="false">24h</button>
-              </div>
-              <button id="mapExportBtn" class="clock-action-btn" type="button" aria-haspopup="dialog" aria-controls="mapExportModal">Export PNG</button>
+              <button id="clockAddBtn" class="btn btn-secondary btn-sm" type="button" aria-haspopup="dialog" aria-controls="friendDialog">+ Add Friend</button>
               <button id="clockImportBtn" class="btn btn-primary btn-sm" type="button" title="Scan your MapleStory Buddy or Guild list" aria-expanded="false" aria-controls="buddyImportPanel">Import Buddies / Guild</button>
-              <button id="clockCustomizeBtn" class="clock-action-btn" type="button" aria-haspopup="dialog" aria-controls="clockCustomizeModal">Customize</button>
             </div>
           </div>
-          <p id="buddyEmpty" hidden>No buddies yet. Import your Buddy or Guild list, or use + on a region to add a friend.</p>
+          <div class="directory-tools">
+            <div class="map-segment" role="group" aria-label="World Clock view">
+              <button type="button" data-clock-view="map" aria-pressed="true">Map</button>
+              <button type="button" data-clock-view="list" aria-pressed="false">List</button>
+            </div>
+            <div class="clock-formats" role="group" aria-label="Time format">
+              <button data-clock-format="12" class="clock-action-btn" type="button" aria-pressed="true">12h</button>
+              <button data-clock-format="24" class="clock-action-btn" type="button" aria-pressed="false">24h</button>
+            </div>
+            <button id="mapExportBtn" class="clock-action-btn" type="button" aria-haspopup="dialog" aria-controls="mapExportModal">Export PNG</button>
+            <button id="clockCustomizeBtn" class="clock-action-btn" type="button" aria-haspopup="dialog" aria-controls="clockCustomizeModal">Customize</button>
+          </div>
+          <p id="buddyEmpty" hidden>No buddies yet. Add a friend or import your Buddy or Guild list.</p>
           <div id="buddyConfirmation" role="status"></div>
           <template id="clockCard">
             <div class="clock-chip">
@@ -419,12 +393,58 @@
             </div>
           </template>
           <div id="clockSearchBar">
-            <input id="clockFriendSearch" type="search" placeholder="Search friends or cities (e.g. Seattle, Taipei)…" autocomplete="off" aria-label="Search friends or cities" aria-controls="clockGrid clockFriendsMap mapRegionRoster clockUnsorted" />
+            <input id="clockFriendSearch" type="search" placeholder="Search IGN, guild/group, or city…" autocomplete="off" aria-label="Search IGN, guild/group, or city" aria-controls="directoryRows clockGrid clockFriendsMap mapRegionRoster clockUnsorted" />
             <button id="clockSearchClear" type="button" class="clock-action-btn" hidden>Clear</button>
+            <select id="directorySort" class="list-only" aria-label="Sort members">
+              <option value="name">Sort: Name</option>
+              <option value="region">Sort: Region</option>
+              <option value="group">Sort: Group</option>
+              <option value="time">Sort: Local time</option>
+            </select>
+            <label class="list-only"><input type="checkbox" role="switch" id="directoryGrouped" /> Group by region</label>
             <span id="clockSearchMeta" role="status"></span>
           </div>
           <div id="clockTagFilter" role="group" aria-label="Filter friends by guild or group" hidden></div>
-          <div class="clock-grid" id="clockGrid"></div>
+          <section id="memberDirectory" class="list-only" aria-label="Member directory">
+            <div class="directory-table">
+              <div class="member-grid directory-heading">
+                <input type="checkbox" id="directoryAll" aria-label="Select all visible" title="Select all visible" />
+                <span>IGN</span><span>Guild / Group</span><span>Region &amp; local time</span><span>Actions</span>
+              </div>
+              <div id="directoryRows"></div>
+              <div class="directory-pages">
+                <span id="directoryCount" role="status"></span>
+                <button id="directoryPrev" class="clock-action-btn" type="button">← Previous</button>
+                <button id="directoryNext" class="clock-action-btn" type="button">Next →</button>
+              </div>
+            </div>
+            <div id="directoryBulk" role="group" aria-label="Bulk actions" hidden>
+              <button id="directoryClear" type="button" aria-label="Clear selection">×</button>
+              <strong id="directorySelected" aria-live="polite"></strong>
+              <select id="directoryRegion" aria-label="Set region"><option value="" disabled selected>Set region ▾</option><option value="unsorted">Needs a zone</option></select>
+              <button id="directoryGroup" type="button" aria-haspopup="dialog">Set group ▾</button>
+              <button id="directoryRemove" type="button">Remove</button>
+            </div>
+          </section>
+          <details class="list-only" id="pinnedClocks">
+            <summary>Pinned clocks</summary>
+            <div class="clock-grid" id="clockGrid"></div>
+          </details>
+          <div id="friendUndo" role="status" hidden>
+            <span id="friendRemoved"></span><button id="friendRestore" type="button">Undo</button>
+          </div>
+          <datalist id="friendTags"></datalist>
+          <dialog id="groupDialog" class="settings-modal" aria-labelledby="groupTitle">
+            <form class="field" id="groupForm">
+              <strong id="groupTitle">Set group</strong>
+              <label for="groupName">Guild / Group</label>
+              <input id="groupName" list="friendTags" maxlength="32" placeholder="Leave blank to clear" autofocus />
+              <div class="friend-actions">
+                <button id="groupCancel" class="btn btn-ghost" type="button">Cancel</button>
+                <button type="submit" class="btn btn-primary">Apply</button>
+              </div>
+            </form>
+          </dialog>
           <div id="clockMapView">
             <div id="mapPlacement" hidden>
               <strong role="status" id="mapPlacementText"></strong>
@@ -505,7 +525,7 @@
                   </div>
                   <div id="buddyBar" class="map-row" hidden>
                     <label for="buddyBulk">Assign unassigned to:</label>
-                    <select id="buddyBulk"></select>
+                    <select id="buddyBulk" aria-label="Zone for unassigned members"><option value="">Choose a zone…</option></select>
                     <button id="buddyApply" type="button" class="btn btn-ghost btn-sm">Apply</button>
                   </div>
                   <div id="buddyRows"></div>
@@ -516,7 +536,7 @@
                         <input type="text" maxlength="32" aria-label="IGN" autocomplete="off" spellcheck="false" />
                         <small></small>
                       </div>
-                      <div class="buddy-pills"></div>
+                      <input class="buddy-tag" list="friendTags" maxlength="32" aria-label="Guild / Group" placeholder="Guild / Group" />
                       <select aria-label="Time zone"><option value="">Unsorted</option></select>
                       <button class="modal-close" type="button" aria-label="Remove player">×</button>
                     </div>
@@ -551,7 +571,6 @@
                 <button id="unsortedMove" type="button" class="clock-action-btn" disabled>Move all</button>
               </div>
             </div>
-            <div id="unsortedTags" role="group" aria-label="Filter by group or guild"></div>
             <div id="unsortedFriends"></div>
             <button id="unsortedMore" type="button" class="clock-friend-more" aria-controls="unsortedFriends" hidden></button>
           </section>
@@ -659,17 +678,14 @@
             <strong id="friendTitle">Add friend</strong>
             <label for="friendName" class="field-sub-label">IGN</label>
             <input id="friendName" type="text" required maxlength="32" autocomplete="off" spellcheck="false" autofocus />
+            <label for="friendTag" class="field-sub-label">Guild / Group</label>
+            <input id="friendTag" type="text" list="friendTags" maxlength="32" placeholder="Optional" />
             <label for="friendZone" class="field-sub-label">Time zone</label>
             <input id="friendCitySearch" type="search" placeholder="Search city (e.g. Seattle, Taipei)…" autocomplete="off" aria-label="Find a friend's city" aria-controls="friendZone" />
             <span id="friendCityHint" class="hint" role="status"></span>
             <select id="friendZone"><option value="">Unsorted (assign later)</option></select>
             <span id="friendZoneNote" class="hint" role="status"></span>
-            <label for="friendWorld" class="field-sub-label">ClassicRank world</label>
-            <select id="friendWorld">
-              <option value="windia">Windia</option>
-              <option value="zenith">Zenith</option>
-            </select>
-            <span class="hint">Friends are saved in this browser. This world applies to all ClassicRank profile links and avatars.</span>
+            <span class="hint">Saved in this browser · ClassicRank world: <span id="friendWorld"></span></span>
             <div class="friend-actions">
               <button id="friendCancel" class="btn btn-ghost" type="button">Cancel</button>
               <button type="submit" class="btn btn-primary">Save friend</button>
@@ -679,7 +695,7 @@
 
         <dialog class="settings-modal screenshot-modal" id="screenshotModal" aria-labelledby="screenshotTitle">
           <div class="modal-head">
-            <span class="modal-title" id="screenshotTitle">Full-screen screenshot</span>
+            <span class="modal-title" id="screenshotTitle">Image Translate</span>
             <button class="modal-close" type="button" aria-label="Close screenshot">×</button>
           </div>
           <div class="drawer-pane">
@@ -774,7 +790,7 @@
                 <button id="presetWideBtn" class="btn btn-sm" type="button">16:9 Wide</button>
                 <button id="preset4x3Btn" class="btn btn-sm" type="button">4:3 Default</button>
                 <label class="btn btn-sm file-btn">
-                  Test Screenshot
+                  Load crop test image
                   <input type="file" id="testImageInput" accept="image/*" hidden />
                 </label>
               </div>
@@ -832,6 +848,7 @@
                     <button id="clearKeyBtn" class="btn btn-ghost btn-sm hidden" type="button">Remove</button>
                   </div>
                   <p class="key-feedback" id="keyFeedback" aria-live="polite"></p>
+                  <button id="continueWatch" type="button" class="btn btn-primary btn-sm hidden">Continue · Watch Window</button>
                 </div>
                 <p class="hint">
                   Google's free tier requires no credit card and allows roughly ~500 scans a day (around 15 per minute).
@@ -945,10 +962,10 @@
               <li><strong>Local preview</strong> Screen capture, cropping, change detection, and live preview all run locally in your browser. Raw video is never recorded or streamed to any server.</li>
               <li><strong>Direct to Google Gemini:</strong> Previewing your chat box is 100% local (0 requests). In Manual, click the preview or Scan Chat to translate. Auto scans once and then watches for new player chat. Each scan sends the cropped chat-box image (WebP/JPEG) and recent chat lines directly from your browser over HTTPS to Google's Gemini API. Independently, clicking Translate in the reply bar sends your reply text and recent chat context directly to Google's Gemini API.</li>
               <li><strong>Translate full screen</strong> sends the entire image directly to Google Gemini. In <strong>Import Buddies / Guild</strong>, check the local preview, then choose <strong>Start scanning Buddy/Guild list</strong>. Pause after each scroll until the monitor confirms capture. The scanner sends the full window until the list is located, then the padded list area. <strong>Re-detect</strong> returns to full-window scanning. The 15-scan limit includes retries and <strong>Capture now</strong>.</li>
-              <li><strong>Chat privacy</strong> The translator sends requests directly to Gemini. Your API key and chat screenshots never touch any server of ours.</li>
-              <li><strong>Map Queues</strong> uses queue.maplelounge.app for ClassicRank lookups and live room data. Room visitors can see player names, spot preferences and activity. Only people with the link or room code can open a queue. Your Queues lists only rooms opened or created in this browser. Keep personal Discord sign-in links private.</li>
+              <li><strong>Chat privacy</strong> Chat translation sends your key and chat screenshots directly to Google without passing through our servers.</li>
+              <li><strong>Map Queues</strong> uses queue.maplelounge.app for ClassicRank lookups and live room data. Room visitors can see player names, spot preferences and activity. Only people with the link or room code can open a queue. Your Queues lists only rooms opened or created in this browser. Keep personal Discord sign-in links private. When you verify an IGN screenshot, MapleLounge forwards your own Gemini key solely for that one Gemini Vision check. The server never stores or logs your key.</li>
               <li><strong>IGN verification</strong> is optional. Clicking <strong>Verify Screenshot</strong> sends the selected image through queue.maplelounge.app to Google Gemini. Crop out private information first. This browser saves your verification pass in local storage. Use <strong>Release verification</strong> in Your Character before clearing browser data or moving to another device or Discord.</li>
-              <li>Your browser stores your crop box, language preferences, last 8 translated replies and Gemini API key in <code>localStorage</code>. Only the API key goes in the <code>x-goog-api-key</code> header sent to <code>generativelanguage.googleapis.com</code>.</li>
+              <li>Your browser stores your crop box, language preferences, last 8 translated replies and Gemini API key in <code>localStorage</code>. For chat and buddy scans, the key goes in the <code>x-goog-api-key</code> header sent to <code>generativelanguage.googleapis.com</code>.</li>
               <li>Google Fonts loads styles from <code>fonts.googleapis.com</code> and font files from <code>fonts.gstatic.com</code>.</li>
               <li><strong>Google Gemini terms:</strong> Google's free-tier Gemini API may use submitted prompts and images to improve Google products and allow human reviewers to inspect them (paid API tiers do not train on your data). Avoid scanning private or sensitive chat, and check <a href="https://ai.google.dev/gemini-api/terms" target="_blank" rel="noopener noreferrer">Google's Gemini API Terms</a> for age and regional rules.</li>
             </ul>

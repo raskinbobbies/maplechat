@@ -64,6 +64,8 @@ export function zoneBands(spots) {
   }));
 }
 
+const geminiKey = "mc_translator_api_key_v1";
+const savedGeminiKey = () => read(geminiKey)?.trim() || "";
 const buddyKey = "mc_translator_clock_friends_v1";
 const spriteKey = "mc_translator_classicrank_sprites_v1";
 const profileKey = "ml_character";
@@ -110,7 +112,7 @@ async function request(path, body, token) {
     throw new Error("Couldn’t reach the queue service. Check your connection and try again.");
   }
   const data = await response.json().catch(() => null);
-  if (!response.ok || !data?.ok) {
+  if (!response.ok || !data?.ok || data.code === "NO_API_KEY") {
     const reasons = {
       invalid_ign: "Use 2–13 letters or numbers.",
       not_found: "Character not found. Check the spelling and world.",
@@ -120,7 +122,7 @@ async function request(path, body, token) {
     };
     const message = data?.error || data?.reply || reasons[data?.reason] || `Queue service error (${response.status}).`;
     const detail = path === "/verify/submit" ? message : message.replaceAll("**", "");
-    throw Object.assign(new Error(detail), { status: response.status });
+    throw Object.assign(new Error(detail), { status: response.status, code: data?.code });
   }
   return data;
 }
@@ -398,6 +400,12 @@ export function codeExpiry(expiresAt, now = Date.now()) {
   return seconds ? `Expires in ${Math.floor(seconds / 60)}m ${seconds % 60}s` : "Code expired";
 }
 
+export function submitVerification({ ownerId, ign, world }, imageDataUrl) {
+  const geminiApiKey = savedGeminiKey();
+  if (!geminiApiKey) throw Object.assign(new Error("Add a Gemini key to verify your screenshot."), { code: "NO_API_KEY" });
+  return request("/verify/submit", { ownerId, ign, world, imageDataUrl, geminiApiKey });
+}
+
 function verificationPanel(card, character, actions) {
   const { signal } = modalController;
   const { ign, world } = character;
@@ -405,8 +413,15 @@ function verificationPanel(card, character, actions) {
   const error = el("p", "error");
   error.setAttribute("role", "alert");
   const start = button("Verify IGN (15s)", () => getCode(false), "orange");
+  const drawer = byId("settingsDrawer");
+  const addKey = button("Add Free Gemini Key (30s)", () => {
+    drawer.dispatchEvent(new Event("verificationkeyrequest"));
+  }, "orange");
+  const keyPrompt = div("verify-key",
+    el("p", "", "Uses your own free Gemini API key (same key as Chat Translator — never stored on our server)."), addKey);
+  let needsKey = !savedGeminiKey();
   card.append(span("pill", "Unverified"),
-    el("p", "", "Verify once (~15s) to get a ✓ badge and lock your IGN so nobody else can claim it."), error, start);
+    el("p", "", "Verify once (~15s) to get a ✓ badge and lock your IGN so nobody else can claim it."), keyPrompt, error, start);
 
   const code = el("code");
   const clock = span("expires");
@@ -431,9 +446,21 @@ function verificationPanel(card, character, actions) {
     const expired = challenge && challenge.expiresAt <= Date.now();
     if (challenge) clock.textContent = codeExpiry(challenge.expiresAt);
     copy.disabled = busy || expired;
-    verify.disabled = busy || expired || !imageDataUrl;
+    keyPrompt.hidden = !needsKey;
+    start.hidden = needsKey;
+    verify.disabled = needsKey || busy || expired || !imageDataUrl;
     for (const control of [start, renew, drop, ...actions]) control.disabled = busy;
   }
+
+  function refreshKey() {
+    needsKey = !savedGeminiKey();
+    update();
+  }
+  drawer.addEventListener("geminikeychange", refreshKey, { signal });
+  window.addEventListener("storage", ({ key }) => {
+    if (key === null || key === geminiKey) refreshKey();
+  }, { signal });
+  update();
 
   async function getCode(regenerate) {
     busy = true;
@@ -456,11 +483,12 @@ function verificationPanel(card, character, actions) {
         el("p", "", "Type ", el("strong", "", challenge.code),
           " in MapleStory Classic All Chat so your character’s white speech bubble and nameplate appear together."),
         el("h3", "", span("num", "2"), "Capture both in one screenshot"),
-        error, file, drop, verify,
-        el("p", "verify-note", "Crop out private chat. Verify Screenshot sends this image to MapleLounge and Google Gemini."));
+        error, file, drop, keyPrompt, verify,
+        el("p", "verify-note", "Crop out private chat. MapleLounge forwards this image and your key to Gemini for this check only. Your key is never stored on our server."));
       interval ??= setInterval(update, 1000);
     } catch (err) {
-      error.textContent = err.message;
+      if (err.code === "NO_API_KEY") needsKey = true;
+      else error.textContent = err.message;
     } finally {
       control.textContent = label;
       busy = false;
@@ -504,13 +532,14 @@ function verificationPanel(card, character, actions) {
     verify.replaceChildren(span("verify-spinner"), "Checking screenshot…");
     update();
     try {
-      const result = await request("/verify/submit", { ...identity, imageDataUrl });
+      const result = await submitVerification(identity, imageDataUrl);
       if (!result.verified || !validPass(result.verifiedToken)) throw new Error("Verification pass missing. Please try again.");
       // A successful claim still needs its pass saved if the dialog closed mid-request.
       savePass(character, result.verifiedToken);
       if (!signal.aborted && byId("queueDialog").open) characterDialog(true);
     } catch (err) {
-      error.textContent = err.message;
+      if (err.code === "NO_API_KEY") needsKey = true;
+      else error.textContent = err.message;
     } finally {
       verify.textContent = "Verify Screenshot";
       busy = false;
@@ -533,7 +562,7 @@ function verificationPanel(card, character, actions) {
     selectImage(event.dataTransfer.files[0]);
   };
   document.addEventListener("paste", event => {
-    if (!drop.isConnected || !byId("queueDialog").open) return;
+    if (drawer.open || !drop.isConnected || !byId("queueDialog").open) return;
     const data = event.clipboardData;
     const image = [...(data?.files ?? [])].find(f => f.type.startsWith("image/"))
       ?? [...(data?.items ?? [])].find(item => item.type.startsWith("image/"))?.getAsFile();
