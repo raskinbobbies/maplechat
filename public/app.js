@@ -1376,7 +1376,7 @@ function drawScreenshot(canvas, frame, messages) {
   ctx.textBaseline = "middle";
   ctx.font = `700 ${size}px "Segoe UI", sans-serif`;
   ctx.fillStyle = "#ffbc89";
-  ctx.fillText("MapleChat Translation  ·  maplechat.pages.dev", size, size * 1.35, width - size * 2);
+  ctx.fillText("MapleLounge Translation  ·  maplelounge.app", size, size * 1.35, width - size * 2);
 
   const colors = getComputedStyle(document.documentElement);
   for (const { line, x, y, channel, pill } of rows) {
@@ -1569,7 +1569,7 @@ function initScreenshot() {
         const pad = n => String(n).padStart(2, "0");
         const date = [now.getFullYear(), now.getMonth() + 1, now.getDate()].map(pad).join("");
         const time = [now.getHours(), now.getMinutes(), now.getSeconds()].map(pad).join("");
-        link.download = `maplechat-${date}-${time}.png`;
+        link.download = `maplelounge-${date}-${time}.png`;
         link.href = downloadUrl = URL.createObjectURL(blob);
         link.click();
         setTimeout(() => {
@@ -2481,7 +2481,7 @@ async function togglePopOutOverlay() {
       });
       pipWin.document.head.appendChild(link);
     });
-    pipWin.document.title = "MapleChat";
+    pipWin.document.title = "MapleLounge";
     pipWin.document.body.classList.add("pip-mode");
     pipWin.document.body.appendChild(clone);
 
@@ -3097,7 +3097,8 @@ function isTranslatorVisible() {
   const pipVisible = Boolean(
     state.pipWindow && !state.pipWindow.closed && !state.pipWindow.document?.hidden
   );
-  return !document.hidden || pipVisible;
+  const tab = document.body?.dataset?.tab;
+  return (!document.hidden && (!tab || tab === "chat")) || pipVisible;
 }
 
 function checkAutoVisibility() {
@@ -3368,6 +3369,7 @@ function saveClockFriends(friends, assignedZones = []) {
   }
   state.clockFriends = saved;
   safeStorageSet(STORAGE_KEYS.clockFriends, JSON.stringify(state.clockFriends));
+  el.worldClockBar?.dispatchEvent?.(new Event("buddieschange"));
   renderWorldClocks({ refreshFriends: true });
   buddyImporter.refreshFriends({ zonesOnly: true });
 }
@@ -4704,12 +4706,12 @@ function mapExportFriends(friends, tag = null, search = "") {
 
 function mapExportTitle(tag) {
   const name = tag?.replace(/^Guild:\s*/i, "").trim();
-  return `${name || "MapleChat"} World Map`;
+  return `${name || "MapleLounge"} World Map`;
 }
 
 function mapExportFilename(title) {
   const slug = title.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, "-").replace(/^-|-$/g, "");
-  return `${slug || "maplechat-world-map"}.png`;
+  return `${slug || "maplelounge-world-map"}.png`;
 }
 
 // Share one deadline if the clock ticks while the local artwork is loading.
@@ -4782,7 +4784,7 @@ function renderMapExportCanvas(canvas, atlas, { title, times, friends, showEmpty
   label("Day", 74, 918, 21, ink, "left");
   box(144, 906, 24, 24, 12, night);
   label("Night", 178, 918, 21, ink, "left");
-  label("maplechat.pages.dev", 1400, 918, 23, orange, "right");
+  label("maplelounge.app", 1400, 918, 23, orange, "right");
 
   ctx.translate(40, 120);
   box(-5, -5, 1370, 775, 28, "#885438");
@@ -6426,6 +6428,9 @@ function initBuddyImporter() {
       sharing = false;
     }
   });
+  document.addEventListener("toolchange", () => {
+    if (recording && document.body.dataset.tab !== "buddies") stopRecording();
+  });
   scan.addEventListener("click", () => poll(true));
   record.addEventListener("click", () => {
     if (recording) return stopRecording();
@@ -6634,6 +6639,8 @@ function initWorldClock() {
   renderWorldClocks({ refreshFriends: true });
   scheduleWorldClockTick();
 }
+
+document.addEventListener("toolchange", checkAutoVisibility);
 
 // Resume live preview immediately if video metadata arrives late or tab becomes visible
 el.video.addEventListener("resize", () => {

@@ -5,22 +5,22 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta
       name="description"
-      content="Browser-only real-time chat translator for MapleStory Classic. Reads Pinyin, Hangul, unaccented Vietnamese, and 21 languages with a floating overlay and reply translator."
+      content="Coordinate MapleStory Classic grinding spots with live Discord queues, find your guild’s local time, and translate game chat in 21 languages."
     />
     <meta name="theme-color" content="#bf4317" />
     <meta property="og:type" content="website" />
-    <meta property="og:url" content="https://maplechat.pages.dev" />
-    <meta property="og:title" content="MapleChat — MapleStory Classic Chat Translator" />
+    <meta property="og:url" content="https://maplelounge.app" />
+    <meta property="og:title" content="MapleLounge — MapleStory Classic Map Queues, Buddies &amp; Chat" />
     <meta
       property="og:description"
-      content="Browser-only real-time chat translator for MapleStory Classic. Supports 21 languages, toneless Pinyin, Hangul, unaccented chat, and a floating overlay."
+      content="Coordinate MapleStory Classic grinding spots with live Discord queues, find your guild’s local time, and translate game chat in 21 languages."
     />
     <link
       rel="icon"
       type="image/svg+xml"
       href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' rx='6' fill='%23bf4317'/%3E%3Cpath fill='%23fff' d='M12 3.2 13.8 7l2.9-1.1-.8 3.1 3.5.7-2.5 2.3 1.1 1.8-3.6-.4.5 3-2.1-1.1V20h-1.6v-4.7l-2.1 1.1.5-3-3.6.4 1.1-1.8-2.5-2.3 3.5-.7-.8-3.1L10.2 7 12 3.2Z'/%3E%3C/svg%3E"
     />
-    <title>MapleChat — MapleStory Classic Chat Translator</title>
+    <title>MapleLounge — MapleStory Classic Map Queues, Buddies &amp; Chat</title>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
@@ -28,8 +28,23 @@
       rel="stylesheet"
     />
     <link rel="stylesheet" href="/styles.css" />
+    <link rel="stylesheet" href="/queue.css" />
   </head>
-  <body>
+  <body data-tab="queues">
+    <svg hidden aria-hidden="true" width="0" height="0">
+      <symbol id="ml-plus" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></symbol>
+      <symbol id="ml-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.5"/><ellipse cx="12" cy="12" rx="4" ry="9.5"/><path d="M3 12h18"/></symbol>
+      <symbol id="ml-edit" viewBox="0 0 24 24"><path d="m15 5 4 4M4 16 17 3q2-2 4 0t0 4L8 20l-5 1z"/></symbol>
+      <symbol id="ml-link" viewBox="0 0 24 24"><path d="m10 14 4-4M8.5 10 5 13.5a4 4 0 1 0 5.5 5.5l3.5-3.5m-4-7L13.5 5a4 4 0 1 1 5.5 5.5L15.5 14"/></symbol>
+      <symbol id="ml-layers" viewBox="0 0 24 24"><path d="m2 7 10-5 10 5-10 5zM2 12l10 5 10-5M2 17l10 5 10-5"/></symbol>
+      <symbol id="ml-people" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2 20v-1.5A4.5 4.5 0 0 1 6.5 14h5a4.5 4.5 0 0 1 4.5 4.5V20m0-15a3.5 3.5 0 0 1 0 6.5m2 3q4 1 4 5.5"/></symbol>
+      <symbol id="ml-cross" viewBox="0 0 24 24"><path d="m6 6 12 12m0-12L6 18"/></symbol>
+      <symbol id="ml-swap" viewBox="0 0 24 24"><path d="M3 7h17l-4-4M21 17H4l4 4"/></symbol>
+      <symbol id="ml-up" viewBox="0 0 24 24"><path d="M12 20V4m-7 7 7-7 7 7"/></symbol>
+      <symbol id="ml-grip" viewBox="0 0 24 24"><path d="M8 5h.01M16 5h.01M8 12h.01M16 12h.01M8 19h.01M16 19h.01"/></symbol>
+      <symbol id="ml-royal" viewBox="0 0 24 24"><path d="m2 5 5 5 5-7 5 7 5-5-3 13H5z"/><path d="M6 21h12"/></symbol>
+      <symbol id="ml-discord" viewBox="0 0 24 24"><path fill-rule="evenodd" d="M5 4.8 9 3l.8 1.7q2.2-.3 4.4 0L15 3l4 1.8q3.7 4.8 4 12-2.4 2-6 3.2l-1.4-2.1 2-1.2-.5-.4a13 13 0 0 1-10.2 0l-.5.4 2 1.2L7 20q-3.6-1.2-6-3.2.3-7.2 4-12Zm5.3 7.6a1.9 2.3 0 1 0-3.8 0 1.9 2.3 0 1 0 3.8 0Zm7.2 0a1.9 2.3 0 1 0-3.8 0 1.9 2.3 0 1 0 3.8 0Z"/></symbol>
+    </svg>
     <div class="app-shell">
       <header class="topbar">
         <div class="brand">
@@ -38,16 +53,21 @@
               <path d="M12 2.4 14 6.8l3.2-1.3-.9 3.5 3.9.8-2.8 2.6 1.2 2-4-.4.6 3.4-2.4-1.3V21h-1.6v-4.9L8.8 17.4l.6-3.4-4 .4 1.2-2-2.8-2.6 3.9-.8-.9-3.5 3.2 1.3L12 2.4Z" />
             </svg>
           </span>
-          <h1>MapleChat</h1>
+          <h1>MapleLounge</h1>
+        </div>
+        <nav class="ml ml-tabs" aria-label="MapleLounge tools">
+          <button type="button" data-tool="queues" aria-current="page">Map Queues</button>
+          <button type="button" data-tool="buddies">Buddies &amp; Guild <span class="ml-count" id="savedBuddyCount">0</span></button>
+          <button type="button" data-tool="chat">Chat Translator</button>
+        </nav>
+        <button type="button" class="ml ml-profile" id="queueProfile">Link IGN</button>
+        <div class="controls">
           <button
             class="key-pill hidden"
             id="keyStatusBadge"
             type="button"
             title="API Key & Setup Guide"
           ></button>
-        </div>
-
-        <div class="controls">
           <button id="captureBtn" class="btn btn-primary" type="button">
             <svg class="ico" viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <rect x="2.5" y="3.5" width="15" height="10.5" rx="2.2" />
@@ -124,8 +144,14 @@
 
       <!-- Main MapleStory Chat Surface (mirrored into floating PiP overlay while main UI stays intact) -->
       <main class="stage">
+        <section id="queueHub" class="ml" aria-label="Map Queues">
+          <nav id="queueRooms" aria-label="Queue rooms"></nav>
+          <div id="queueView"></div>
+        </section>
+        <dialog id="queueDialog" class="ml" aria-labelledby="queueDialogTitle"></dialog>
+        <div id="queueNotice" class="ml" role="status" hidden></div>
         <!-- First-visit visual "Why" banner (dismissible, remembered in localStorage) -->
-        <section class="intro-banner hidden" id="introBanner" aria-label="About MapleChat">
+        <section class="intro-banner hidden" id="introBanner" aria-label="About MapleLounge">
           <div class="intro-copy">
             <h2>Read and reply in any language</h2>
             <p>
@@ -529,7 +555,7 @@
               <div class="map-export-options">
                 <canvas id="mapExportCanvas" width="1440" height="950" role="img" aria-label="Exported world map preview"></canvas>
                 <label for="mapExportHeading">Map title</label>
-                <input id="mapExportHeading" type="text" maxlength="48" placeholder="e.g. Delulu Guild Map" value="MapleChat World Map" />
+                <input id="mapExportHeading" type="text" maxlength="48" placeholder="e.g. Delulu Guild Map" value="MapleLounge World Map" />
                 <div class="map-export-row">
                   <label class="inline-check"><input id="mapExportTimes" type="checkbox" checked /> Show live times</label>
                   <label class="inline-check"><input id="mapExportShowEmpty" type="checkbox" /> Include pinned empty zones</label>
@@ -859,7 +885,7 @@
             <span>Sharing starts in <strong>Manual</strong> with 0 API calls until you click <strong>Scan Chat</strong> or the preview. <strong>Auto</strong> translates new player chat as it arrives and uses API quota. Switch to Manual to keep previewing, or click <strong>Stop</strong> to end sharing.</span>
             <span><strong>Reply:</strong> Type in your language in the reply bar and press Enter for ASCII Pinyin, unaccented Vietnamese, Hangul, or other languages. Click any line to reply in that language.</span>
             <span><strong>World Clock &amp; Friends:</strong> Compare <strong>Your Time</strong> with other regions in 12h or 24h format. Use <strong>Customize</strong> to pick up to 10 of 30 zones on the world map. On the map, click a region for its roster, or use <strong>Place</strong> to sort friends. Search saved friends across all zones, including hidden ones. Click <strong>+</strong> on a zone or <strong>+ Friend</strong> beside a chat sender to save their IGN locally by time zone. A green dot marks friends seen in chat. Click a saved name to open their ClassicRank profile (Windia or Zenith).</span>
-            <span>By default, MapleChat loads saved and preview sprites from classicrank.com using each IGN and the selected world. Hover or focus to see a larger view. Closing the importer clears unsaved previews. MapleChat makes no avatar requests if you turn off <strong>Show ClassicRank avatars</strong> in World Clock → <strong>Customize</strong>.</span>
+            <span>By default, MapleLounge loads saved and preview sprites from classicrank.com using each IGN and the selected world. Hover or focus to see a larger view. Closing the importer clears unsaved previews. MapleLounge makes no avatar requests if you turn off <strong>Show ClassicRank avatars</strong> in World Clock → <strong>Customize</strong>.</span>
             <span><strong>Quota:</strong> Requires a free Google Gemini API key (30s setup in <strong>Settings</strong>, ~500 free scans/day). Previewing your chat box uses 0 API calls.</span>
           </div>
         </details>
@@ -896,10 +922,11 @@
             <h2>Privacy and data handling</h2>
             <ul>
               <li><strong>World Clock</strong> saves friend names and time zones in your browser's <code>localStorage</code>. By default, it sends each saved or previewed IGN and the selected world to classicrank.com to load that friend's sprite. There are no avatar requests if you turn off <strong>Show ClassicRank avatars</strong> in World Clock → <strong>Customize</strong>. Clicking a friend still opens their ClassicRank profile in a new tab.</li>
-              <li><strong>100% browser-only, no backend server:</strong> Screen capture, cropping, change detection, and live preview all run locally in your browser. Raw video is never recorded or streamed to any server.</li>
+              <li><strong>Local preview</strong> Screen capture, cropping, change detection, and live preview all run locally in your browser. Raw video is never recorded or streamed to any server.</li>
               <li><strong>Direct to Google Gemini:</strong> Previewing your chat box is 100% local (0 requests). In Manual, click the preview or Scan Chat to translate. Auto scans once and then watches for new player chat. Each scan sends the cropped chat-box image (WebP/JPEG) and recent chat lines directly from your browser over HTTPS to Google's Gemini API. Independently, clicking Translate in the reply bar sends your reply text and recent chat context directly to Google's Gemini API.</li>
               <li><strong>Translate full screen</strong> sends the entire image directly to Google Gemini. In <strong>Import Buddies / Guild</strong>, check the local preview, then choose <strong>Start scanning Buddy/Guild list</strong>. Pause after each scroll until the monitor confirms capture. The scanner sends the full window until the list is located, then the padded list area. <strong>Re-detect</strong> returns to full-window scanning. The 15-scan limit includes retries and <strong>Capture now</strong>.</li>
-              <li><strong>No server, storage, or tracking:</strong> MapleChat is a static website with no backend proxy, no database, no chat logs, no analytics, and no tracking cookies. Your API key and chat screenshots never touch any server of ours.</li>
+              <li><strong>Chat privacy</strong> The translator sends requests directly to Gemini. Your API key and chat screenshots never touch any server of ours.</li>
+              <li><strong>Map Queues</strong> uses queue.maplelounge.app for ClassicRank lookups and live room data. Room visitors can see player names, spot preferences and activity. Public rooms appear in the lobby. Anyone with an unlisted link can view that room. Keep personal Discord sign-in links private.</li>
               <li>Your browser stores your crop box, language preferences, last 8 translated replies and Gemini API key in <code>localStorage</code>. Only the API key goes in the <code>x-goog-api-key</code> header sent to <code>generativelanguage.googleapis.com</code>.</li>
               <li>Google Fonts loads styles from <code>fonts.googleapis.com</code> and font files from <code>fonts.gstatic.com</code>.</li>
               <li><strong>Google Gemini terms:</strong> Google's free-tier Gemini API may use submitted prompts and images to improve Google products and allow human reviewers to inspect them (paid API tiers do not train on your data). Avoid scanning private or sensitive chat, and check <a href="https://ai.google.dev/gemini-api/terms" target="_blank" rel="noopener noreferrer">Google's Gemini API Terms</a> for age and regional rules.</li>
@@ -913,6 +940,7 @@
     <video id="captureVideo" autoplay playsinline muted hidden></video>
     <canvas id="workCanvas" hidden></canvas>
 
+    <script type="module" src="/queue.js"></script>
     <script type="module" src="/app.js"></script>
   </body>
 </html>

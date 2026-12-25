@@ -297,23 +297,23 @@ function makeMockGeminiFetch(responseObj) {
 
 test("Site cleanliness: static-only public/ with no test files or test UI", () => {
   const files = fs.readdirSync(PUBLIC_DIR);
-  assert.deepEqual(files.sort(), ["_headers", "app.js", "gemini.js", "index.html", "styles.css", "world-map.webp"]);
+  assert.deepEqual(files.sort(), ["_headers", "app.js", "gemini.js", "index.html", "queue.css", "queue.js", "styles.css", "world-map.webp"]);
   for (const file of files) assert.ok(fs.lstatSync(path.join(PUBLIC_DIR, file)).isFile(), file);
   assert.doesNotMatch(HTML, /<[^>]+\s(?:style|on[a-z]+)\s*=/i);
   assert.doesNotMatch(HTML, /test-sets|TEST_SETS|Test Sets/i);
   assert.doesNotMatch(APP_JS, /test-sets|TEST_SETS/i);
 });
 
-test("CSP allows ClassicRank only for images and keeps connections limited to Gemini", () => {
+test("CSP allows ClassicRank only for images and keeps connections limited to Gemini and MapleLounge queues", () => {
   const headers = fs.readFileSync(path.join(PUBLIC_DIR, "_headers"), "utf8");
   const csp = headers.match(/Content-Security-Policy: (.+)/)[1];
   const directives = csp.split(";").map((directive) => directive.trim());
   assert.ok(directives.includes("style-src 'self' https://fonts.googleapis.com"));
   assert.deepEqual(directives.filter((d) => d.startsWith("connect-src")), [
-    "connect-src https://generativelanguage.googleapis.com",
+    "connect-src https://generativelanguage.googleapis.com https://queue.maplelounge.app wss://queue.maplelounge.app",
   ]);
   assert.deepEqual(directives.filter((d) => d.includes("classicrank.com")), [
-    "img-src 'self' blob: data: https://classicrank.com",
+    "img-src 'self' blob: data: https://classicrank.com https://queue.maplelounge.app",
   ]);
 });
 
@@ -2446,6 +2446,23 @@ test("Capture controls distinguish Manual and Auto and return to Manual after fi
   assert.ok(el.scanOnceBtn.classes.has("btn-primary") && el.pipScanOnceBtn.classes.has("mini-btn-accent"));
 });
 
+test("Leaving Chat Translator pauses Auto after five seconds unless the overlay stays visible", () => {
+  const { state, document, setCaptureMode, checkAutoVisibility } = captureFixture();
+  document.body = { dataset: { tab: "chat" } };
+  setCaptureMode("auto");
+  document.body.dataset.tab = "queues";
+  checkAutoVisibility();
+  assert.equal(state.hiddenAutoTimerId.ms, 5000);
+  state.pipWindow = { document: { hidden: false } };
+  checkAutoVisibility();
+  assert.equal(state.hiddenAutoTimerId, null);
+  state.pipWindow.closed = true;
+  document.body.dataset.tab = "buddies";
+  checkAutoVisibility();
+  state.hiddenAutoTimerId.fn();
+  assert.equal(state.captureMode, "manual");
+});
+
 test("Manual clears Auto timers and stale scans while preserving the window, preview and next scan", async () => {
   const { state, el, calls, previews, timers, schedule, results, setCaptureMode, scanFrame } = captureFixture();
   const stream = state.stream;
@@ -4225,10 +4242,10 @@ test("Map PNG presets and search only filter assigned friends, with safe titles 
   assert.deepEqual(names("sg", "Zed"), []);
   assert.equal(mapExportTitle("Guild: Delulu"), "Delulu World Map");
   assert.equal(mapExportTitle("sg"), "sg World Map");
-  assert.equal(mapExportTitle(""), "MapleChat World Map");
+  assert.equal(mapExportTitle(""), "MapleLounge World Map");
   assert.equal(mapExportFilename(mapExportTitle("Guild: Delulu")), "delulu-world-map.png");
   assert.equal(mapExportFilename("../日本 / SG?!"), "日本-sg.png");
-  assert.equal(mapExportFilename(" ../ "), "maplechat-world-map.png");
+  assert.equal(mapExportFilename(" ../ "), "maplelounge-world-map.png");
 });
 
 async function mapExportFixture(friends, sprites = false, loadAtlas = async () => ({ overlay: "atlas" })) {
@@ -4318,7 +4335,7 @@ test("Map PNG picker keeps individual edits across searches, respects custom tit
   ui.Cancel.click();
   ui.Btn.click();
   assert.equal(ui.Count.textContent, "3 of 3 selected");
-  assert.equal(ui.Heading.value, "MapleChat World Map");
+  assert.equal(ui.Heading.value, "MapleLounge World Map");
   assert.equal(ui.state.clockFriends, friends);
   assert.equal(ui.storage.size, 1);
   assert.deepEqual(ui.requests, []);
@@ -4329,7 +4346,7 @@ test("Map PNG starts from the live preset on each open and keeps subsequent choi
     { name: "Ivy", zoneId: "uk", tag: "Guild: Delulu" }, { name: "Max", zoneId: "utc", tag: "sg" },
     { name: "Oak", zoneId: "nz", tag: "bl" }, { name: "Sky", zoneId: "", tag: "sg" },
   ]);
-  for (const [index, count, title] of [[1, 1, "Delulu"], [2, 2, "MapleChat"]]) {
+  for (const [index, count, title] of [[1, 1, "Delulu"], [2, 2, "MapleLounge"]]) {
     ui.Cancel.click();
     const live = ui.el.clockTagFilter.children[index];
     live.click();
@@ -4615,7 +4632,7 @@ test("Map PNG draws a full crowd and retries tainted exports with the last atlas
   finish("clean");
   await saving;
   assert.deepEqual(ui.images, ["atlas", "next minute"]);
-  assert.deepEqual(ui.downloads, ["maplechat-world-map.png"]);
+  assert.deepEqual(ui.downloads, ["maplelounge-world-map.png"]);
 });
 
 test("Map PNG starts clipboard writes in the click and disables Save until encoding finishes", async () => {
@@ -4642,7 +4659,7 @@ test("Map PNG starts clipboard writes in the click and disables Save until encod
   await saving;
   assert.equal(ui.Save.disabled, false);
   assert.equal(ui.document.activeElement, ui.Save);
-  assert.deepEqual(ui.downloads, ["maplechat-world-map.png"]);
+  assert.deepEqual(ui.downloads, ["maplelounge-world-map.png"]);
   await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(ui.revoked, ["blob:saved"]);
   const cancelled = ui.Save.click();

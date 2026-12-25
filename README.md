@@ -1,15 +1,17 @@
-# MapleChat
+# MapleLounge
 
-Translate **MapleStory Classic** chat in real time, compose game-ready replies, and check the local time for friends around the world, all in your browser.
+Manage live **MapleStory Classic** map queues, check buddy and guild time zones, and translate chat in 21 languages from one browser tab.
 
-Live site: **https://maplechat.pages.dev**
+[Open MapleLounge](https://maplelounge.app)
+
+In **Map Queues**, link your IGN through ClassicRank to start a public or unlisted room. Pick one or more spots or choose **Any**. Change your preferences while waiting to keep your place. For a Discord room, use your personal **Open in Web** link to participate. **Copy Link** shares only the room code.
 
 MapleStory Classic only renders basic ASCII and Korean Hangul, so players type Chinese in toneless Hanyu Pinyin (`5=1 lai ge nai ma`), Vietnamese without diacritics, Hebrish, Arabizi, and romaji. This tool watches your game chat box via standard browser screen share (`getDisplayMedia`), translates 21 languages into your chosen language, and lets you compose replies back into MapleStory-safe ASCII or Hangul.
 
 ## Features
 
 - **Manual** is the default when you share a window. The preview stays local with 0 API calls until you click **Scan Chat** or the preview.
-- **Auto** scans once, then uses color-aware change detection to translate new player chat. Each scan uses API quota. **Switch to Manual** keeps the preview connected. If both the tab and overlay are hidden for five seconds, MapleChat switches back to Manual. **Stop** ends sharing.
+- **Auto** scans once, then uses color-aware change detection to translate new player chat. Each scan uses API quota. **Switch to Manual** keeps the preview connected. If both the tab and overlay are hidden for five seconds, MapleLounge switches back to Manual. **Stop** ends sharing.
 - **21 languages:** English, Chinese (Mainland Hanyu Pinyin + MapleStory slang), Vietnamese, Korean (Hangul), Indonesian, Malay, Tagalog, Japanese, Thai, Hebrew, Arabic, Turkish, Persian, Spanish, Portuguese, French, Italian, German, Dutch, Polish, and Russian (romanized).
 - **My lang selector:** read incoming chat in your own language (with original text always shown above the translation, plus an optional **Also show English** toggle in Settings). Choose Simplified Chinese (简体中文) or Traditional Chinese (繁體中文) for reading. Chinese replies still use ASCII Pinyin.
 - **Responsive Companion Desk** uses two columns on wide screens and stacks on narrower windows. Collapse the live preview on desktop to make more room for chat.
@@ -17,7 +19,7 @@ MapleStory Classic only renders basic ASCII and Korean Hangul, so players type C
 - **Seven chat box themes** include six original pixel art scenes and Classic Charcoal. Choose one beside **Clear** or in **Settings → General**. Your choice stays in this browser and the pop-out overlay stays plain.
 - **Reply translator** turns your text into pasteable ASCII or Hangul. Keep pinned reply macros in a compact row and expand the history to copy any of your last 8 translated replies.
 - **World Clock & Friends** shows your local time in the live **Your Time** header. Open **Customize** to pick 1–10 clocks on the interactive world map. Its 30 zones include Canada Atlantic (Halifax), New Zealand, Eastern EU, Colombia / Peru, all six US time zones (Hawaii, Alaska, Pacific, Mountain, Central and Eastern), UTC (server time) and regions covering all 21 supported languages. Hover or focus a pin to see its full time zone name, cities, live time and offset from yours. Tap to toggle a clock and keep its details visible. Switch between **12h** and **24h**. The ten default clocks include **Canada**, which shows the live Pacific–Eastern time range. Choose **US (Any)** for the same range in the US.
-  - Click **+** on a zone or **+ Friend** beside a chat sender to save their in-game name (IGN) by time zone. Their character stands above their name, and a green **Seen in chat** dot appears when MapleChat spots them in chat. Hover or focus for a larger view, or click to open their Windia or Zenith profile on ClassicRank.
+  - Click **+** on a zone or **+ Friend** beside a chat sender to save their in-game name (IGN) by time zone. Their character stands above their name, and a green **Seen in chat** dot appears when MapleLounge spots them in chat. Hover or focus for a larger view, or click to open their Windia or Zenith profile on ClassicRank.
   - **Map** shows up to 30 avatars per region, with friends seen in chat first. Hover or focus a region to see its cities and live time below the map. Click for its roster. Drag friends from **Unsorted** onto a region, or choose **Place**. Click a region on the map, or select one from the dropdown and confirm with **Place**.
   - **Guild and Buddy List filters** appear above Map and List when assigned friends have tags. Pick a group to narrow both views and Buddy Search, or choose **All**. Unsorted keeps its own group selection.
   - **Export PNG** starts with the current group. Adjust the selection and copy or save a high-resolution World Map without changing the live filter or your saved friends.
@@ -28,11 +30,11 @@ MapleStory Classic only renders basic ASCII and Korean Hangul, so players type C
   - The scanner sends the first frame to Gemini immediately. It sends the full window until it finds the list, then just the list with a small margin. It checks for motion locally and scans again when scrolling settles. Choose **Stop scanning** at any time. Scanning stops after 15 attempts or three consecutive pages with no new names once the queue is empty.
 - **Floating overlay:** pop out the chat box into an always-on-top Document Picture-in-Picture window (Chrome, Edge, Brave).
 - **Color-aware diffing:** skips yellow `[Notice]` and salmon system lines so API calls only fire when player chat changes.
-- **Bring your own free key:** MapleChat runs entirely in your browser, stores your free Google AI Studio key only in `localStorage`, and sends it directly to Google Gemini. If `gemini-3.5-flash-lite` is overloaded, MapleChat automatically tries `gemini-3.1-flash-lite`.
+- **Bring your own free key:** The translator runs entirely in your browser, stores your free Google AI Studio key only in `localStorage`, and sends it directly to Google Gemini. If `gemini-3.5-flash-lite` is overloaded, MapleLounge automatically tries `gemini-3.1-flash-lite`.
 
 ## Safety & privacy
 
-- Runs 100% in the browser as a static site — no download, no executable, and no backend proxy server.
+- The translator runs in your browser. Map Queues uses `queue.maplelounge.app` for room state and ClassicRank lookups. Room visitors can see IGNs, timers and spot preferences. Personal room tokens stay in session storage. The linked character and recent rooms stay in local storage.
 - Uses standard browser screen capture (the same API as Discord screen share). It does not hook into, inject into, or read memory from the game client.
 - Previewing your chat box is 100% local (0 requests). In **Manual**, click the preview or **Scan Chat** to translate. **Auto** also scans for new player chat. Each scan sends the cropped chat-box image (WebP/JPEG) and recent chat lines directly from your browser over HTTPS to Google's Gemini API. Independently, translating a reply sends your reply text and recent chat context directly to Google's Gemini API.
 - Your browser stores preferences, your last 8 translated replies, saved friend IGNs and time zones, and your Gemini API key in `localStorage`. Only the key goes in the `x-goog-api-key` header to `generativelanguage.googleapis.com`.
@@ -46,7 +48,7 @@ npm install
 npm run dev
 ```
 
-Run syntax checks and the 21-language test suite:
+Run syntax checks and the queue and 21-language tests:
 
 ```bash
 npm run check

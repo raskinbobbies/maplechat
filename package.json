@@ -3,12 +3,12 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Real-time MapleStory Classic chat translator powered by browser screen capture and Gemini.",
+  "description": "MapleLounge for MapleStory Classic map queues, buddies and chat translation.",
   "scripts": {
     "dev": "wrangler pages dev public",
     "deploy": "wrangler pages deploy public --project-name maplechat --branch main",
-    "check": "node --check public/gemini.js && node --check public/app.js && node --check tests/languages.test.mjs",
-    "test": "node --test tests/languages.test.mjs"
+    "check": "node --check public/gemini.js && node --check public/app.js && node --check public/queue.js && node --check tests/languages.test.mjs && node --check tests/queue.test.mjs",
+    "test": "node --test tests/languages.test.mjs tests/queue.test.mjs"
   },
   "devDependencies": {
     "wrangler": "^4.0.0"
