@@ -345,6 +345,8 @@ function mockDocument(t) {
   const node = tag => ({
     tag, children: [], classList: new Set(), dataset: {}, style: { setProperty() {} },
     append(...children) { this.children.push(...children); },
+    replaceChildren(...children) { this.children = children; },
+    getContext() { return {}; },
     prepend(...children) { this.children.unshift(...children); },
     setAttribute(name, value) { this[name] = value; },
     remove() { this.removed = true; },
@@ -450,31 +452,103 @@ test("only whole channels 1 through 40 are valid", () => {
   for (const ch of ["", "0", "41", "1.5", "-1", "99", "NaN"]) assert.throws(() => channelNumber(ch), /1–40/);
 });
 
-test("signed room identities prefer session tokens, rotate per room and authenticate reloads", async t => {
+function roomStores(t) {
   const previous = globalThis.window;
-  const store = new Map();
-  globalThis.window = { sessionStorage: { setItem: (k, v) => store.set(k, v), getItem: k => store.get(k) } };
+  const storage = () => ({
+    getItem(key) { return this[key] ?? null; },
+    setItem(key, value) { this[key] = value; },
+    removeItem(key) { delete this[key]; },
+  });
+  const local = storage(), tab = storage();
+  globalThis.window = { localStorage: local, sessionStorage: tab };
   t.after(() => {
     if (previous === undefined) delete globalThis.window;
     else globalThis.window = previous;
   });
-  const current = { code: "test" };
-  updateRoomSession(current, { leaderToken: "legacy", userId: "p_leader" });
-  assert.equal(current.token, "legacy");
-  updateRoomSession(current, { sessionToken: "signed", leaderToken: "old", userId: "p_new" });
-  updateRoomSession(current, {});
+  return { local, tab };
+}
+
+test("creator and join sessions reopen across tabs while verified personal links take precedence only in their tab", async t => {
+  const { local, tab } = roomStores(t);
+  const current = { code: "test", state: { source: "web" } };
+  updateRoomSession(current, { leaderToken: "legacy", userId: "p_leader" }, "create");
+  assert.equal(JSON.parse(local.ml_room_session_test).token, "legacy");
+  updateRoomSession(current, { sessionToken: "signed", leaderToken: "old", userId: "p_new" }, "join");
+  updateRoomSession(current, {}, "leave");
   assert.equal(current.token, "signed");
   assert.equal(current.userId, "p_new");
-  assert.equal(store.get("ml_queue_token_test"), "signed");
+  assert.equal(tab.ml_queue_token_test, undefined);
+  const saved = JSON.parse(local.ml_room_session_test);
+  assert.equal(saved.token, "signed");
+  assert.ok(Number.isFinite(saved.savedAt));
   const headers = [];
   t.mock.method(globalThis, "fetch", async (_, options) => {
     headers.push(options.headers.Authorization);
     return Response.json({ ok: true, userId: "p_new" });
   });
   await fetchRoom({ code: "test" });
-  await fetchRoom({ code: "test", token: "invite" });
+  const data = await fetchRoom({ code: "test", token: "invite" });
+  updateRoomSession(current, data, "open");
+  assert.equal(current.token, "invite");
+  assert.equal(tab.ml_queue_token_test, "invite");
+  await fetchRoom({ code: "test" });
+  updateRoomSession(current, { sessionToken: "invite" }, "adopt_guest");
+  assert.equal(JSON.parse(local.ml_room_session_test).token, "signed");
+  window.sessionStorage = {};
+  await fetchRoom({ code: "test" });
   await fetchRoom({ code: "other" });
-  assert.deepEqual(headers, ["Bearer signed", "Bearer invite", undefined]);
+  assert.deepEqual(headers, ["Bearer signed", "Bearer invite", "Bearer invite", "Bearer signed", undefined]);
+});
+
+for (const status of [200, 401, 403]) {
+  test(`invalid link (HTTP ${status}) cannot clobber an existing Discord or web session`, async t => {
+    const { local, tab } = roomStores(t);
+    tab.ml_queue_token_test = "good";
+    local.ml_room_session_test = JSON.stringify({ token: "web", savedAt: Date.now() });
+    const headers = [];
+    t.mock.method(globalThis, "fetch", async (_, options) => {
+      const auth = options.headers.Authorization;
+      headers.push(auth);
+      assert.equal(tab.ml_queue_token_test, "good");
+      if (auth === "Bearer bad") return Response.json({ ok: status === 200, userId: " " }, { status });
+      return Response.json({ ok: true, userId: "p_leaf" });
+    });
+    const result = await fetchRoom({ code: "test", token: "bad" });
+    assert.equal(result.roomToken, "good");
+    assert.equal(tab.ml_queue_token_test, "good");
+    assert.equal(JSON.parse(local.ml_room_session_test).token, "web");
+    assert.deepEqual(headers, ["Bearer bad", "Bearer good"]);
+  });
+}
+
+test("closed, gone and expired sessions are pruned without affecting unrelated codes", async t => {
+  const { local, tab } = roomStores(t);
+  const saved = JSON.stringify({ token: "signed", savedAt: Date.now() });
+  local.ml_room_session_other = saved;
+  local.ml_room_session_expired = JSON.stringify({ token: "stale", savedAt: Date.now() - 86400001 });
+  const codes = ["closed", "gone", "missing"];
+  for (const code of codes) {
+    local["ml_room_session_" + code] = saved;
+    tab["ml_queue_token_" + code] = "personal";
+  }
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    if (url.endsWith("/expired")) {
+      assert.equal(options.headers.Authorization, undefined);
+      return Response.json({ ok: true });
+    }
+    if (url.endsWith("/closed")) return Response.json({ ok: true, state: { status: "closed" } });
+    return Response.json({ ok: false }, { status: url.endsWith("/gone") ? 410 : 404 });
+  });
+  await fetchRoom({ code: "expired" });
+  await fetchRoom({ code: "closed" });
+  await assert.rejects(fetchRoom({ code: "gone" }), { status: 410 });
+  await assert.rejects(fetchRoom({ code: "missing" }), { status: 404 });
+  assert.equal(local.ml_room_session_expired, undefined);
+  assert.equal(local.ml_room_session_other, saved);
+  for (const code of codes) {
+    assert.equal(local["ml_room_session_" + code], undefined);
+    assert.equal(tab["ml_queue_token_" + code], undefined);
+  }
 });
 
 test("the roster places all matching rows under each platform and counts flexible players once", t => {
@@ -641,17 +715,24 @@ test("findAdoptableGuest matches only verified characters in the same world not 
 function liveRoom(current, request, timers = {}) {
   const source = readFileSync(new URL("../public/queue.js", import.meta.url), "utf8");
   const storage = new Map();
-  const shared = { getItem: key => storage.get(key), setItem: (key, value) => storage.set(key, value) };
+  const shared = { getItem: key => storage.get(key), setItem: (key, value) => storage.set(key, value), removeItem: key => storage.delete(key) };
+  const events = new EventTarget();
+  const notices = [];
   const env = { current, send: request, setTimeout, clearTimeout, ...timers,
-    crypto, window: { localStorage: shared, sessionStorage: shared } };
+    crypto, clearInterval, AbortController, notices, navigator: { mediaDevices: { getDisplayMedia() {} } },
+    window: Object.assign(events, { localStorage: shared, sessionStorage: { getItem() { return null; } } }) };
   const api = runInNewContext(source.replaceAll("export ", "") + `
     room = current;
     request = send;
+    const tryRender = renderRoom;
+    notify = message => notices.push(message);
+    modalController = new AbortController();
     renderRoom = () => { current.renders = (current.renders || 0) + 1; };
-    ({ action, dragPin, spotControls });
+    ({ action, dragPin, spotControls, tryRender, trackRoomPointer, verificationPanel,
+      adopt(character) { profile = character; return maybeAdoptGuest(current); } });
   `, env);
   env.document = globalThis.document;
-  return { ...api, storage };
+  return { ...api, storage, events, notices };
 }
 
 for (const operation of ["join", "adopt_guest"]) {
@@ -669,7 +750,7 @@ for (const operation of ["join", "adopt_guest"]) {
     assert.equal(current.state.revision, 4);
     assert.equal(current.canManage, true);
     assert.equal(current.userId, "p_leaf");
-    assert.equal(storage.get("ml_queue_token_party"), "signed");
+    assert.equal(JSON.parse(storage.get("ml_room_session_party")).token, "signed");
     assert.equal(current.renders, 1);
     await action(current, "leave");
     assert.deepEqual(calls, [["/rooms/party/action", operation, "invite"], ["/rooms/party/action", "leave", "signed"]]);
@@ -726,4 +807,87 @@ test("shaft label blur and Enter save only a changed non-empty name", async t =>
   assert.equal(edits.length, 1);
   assert.equal(edits[0].action, "edit_spots");
   assert.deepEqual(structuredClone(edits[0].spots), [{ label: "Hill", x: .5, y: .2 }]);
+});
+
+test("early verification outage keeps the eligibility notice visible and never requests a window", async t => {
+  mockDocument(t);
+  const video = new EventTarget();
+  let captures = 0;
+  video.addEventListener("capturerequest", () => captures++);
+  document.getElementById = () => video;
+  const { verificationPanel } = liveRoom({}, async path => {
+    assert.equal(path, "/verify/start");
+    throw Object.assign(new Error("Temporarily unavailable"), { code: "VERIFY_UNAVAILABLE", status: 503 });
+  });
+  const card = document.createElement("div");
+  verificationPanel(card, { ign: "Leaf", world: "Windia" }, []);
+  const [note] = descendants(card, ".verify-note");
+  assert.match(note.children[0], /18\+.*paid service.*EEA, UK and Switzerland/);
+  assert.equal(descendants(note, "a")[0].href, "/terms.html");
+  const [start] = descendants(card, "button");
+  await start.onclick();
+  assert.equal(descendants(card, ".verify-status")[0].textContent, "Temporarily unavailable");
+  assert.equal(descendants(card, ".verify-share").length, 0);
+  assert.equal(descendants(card, ".verify-note")[0], note);
+  assert.equal(start.disabled, false);
+  assert.equal(captures, 0);
+});
+
+test("guest adoption reports real failures but ignores claims already taken", async () => {
+  for (const [status, message, expected] of [[404, "Missing guest", 0], [409, "Already claimed", 0], [403, "Pass expired", 1], [503, "Unavailable", 1]]) {
+    const current = { userId: "p_leaf", state: { revision: 1, status: "active", source: "web", world: "Windia",
+      spots: [{ occupant: { id: "guest_leaf", ign: "Leaf" } }], queue: [] } };
+    let attempts = 0;
+    const { notices, adopt } = liveRoom(current, async () => {
+      attempts++;
+      throw Object.assign(new Error(message), { status });
+    });
+    await adopt({ ign: "Leaf", world: "Windia", verified: true, verifiedToken: "pass" });
+    assert.equal(attempts, 1);
+    assert.equal(notices.length, expected);
+    if (expected) assert.ok(notices[0].includes(message));
+  }
+});
+
+test("narrow phone nudges and drags save normalized coordinates independent of pin width", async () => {
+  const spot = { index: 0, x: .8, y: .4, label: "Right" };
+  const current = { canManage: true, state: { status: "active", revision: 1, spots: [spot] } };
+  const edits = [];
+  let flush;
+  const { dragPin } = liveRoom(current, async (_, body) => {
+    edits.push(body.spots[0]);
+    return { state: current.state };
+  }, { setTimeout(fn) { flush = fn; return 1; }, clearTimeout() {} });
+  const pin = { classList: new Set(), offsetWidth: 135, offsetHeight: 40, setPointerCapture() {}, hasPointerCapture: () => true, focus() {} };
+  dragPin(current, pin, { clientWidth: 160, clientHeight: 300 }, { ...spot }, () => {});
+  pin.onkeydown({ key: "ArrowDown", preventDefault() {} });
+  flush();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(edits[0].x, .8);
+  const event = { button: 0, isPrimary: true, pointerId: 1, clientX: 110, clientY: 110 };
+  pin.onpointerdown(event);
+  pin.onpointermove({ ...event, clientX: 320, clientY: -60 });
+  pin.onpointerup({ ...event, type: "pointerup" });
+  assert.equal(edits[1].x, .95);
+  assert.equal(edits[1].y, .05);
+});
+
+test("a pressed room control survives updates through the click and flushes after release or cancel", () => {
+  for (const release of ["pointerup", "pointercancel"]) {
+    const current = { state: { status: "active" } };
+    const callbacks = [];
+    const { trackRoomPointer, tryRender, events } = liveRoom(current, null, { setTimeout(fn) { callbacks.push(fn); } });
+    const view = new EventTarget();
+    trackRoomPointer(view);
+    const pointer = type => Object.assign(new Event(type), { pointerId: 3, isPrimary: true, button: 0 });
+    view.dispatchEvent(pointer("pointerdown"));
+    tryRender(current);
+    tryRender(current);
+    assert.equal(current.renderPending, true);
+    events.dispatchEvent(pointer(release));
+    assert.equal(current.renders, undefined);
+    assert.equal(callbacks.length, 1);
+    callbacks[0]();
+    assert.equal(current.renders, 1);
+  }
 });

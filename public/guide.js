@@ -45,7 +45,7 @@ const commands = [
   ["/map attach <code>", "Sync a web room"],
   ["/map ign", "Link your IGN"],
   ["/map verify", "Verify your IGN"],
-  ["/map deletedata", "Delete your Discord bot data"],
+  ["/map deletedata", "Delete this server’s profile and release IGN claims globally"],
   ["/map close", "Close the queue"],
 ];
 

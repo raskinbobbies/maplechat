@@ -1,4 +1,4 @@
-// Keep room credentials out of shareable URLs and persistent storage.
+// Keep personal Discord credentials out of shareable URLs and persistent storage.
 export function parseRoomHash(hash) {
   const match = /^#queue\/([a-z0-9_-]{4,24})(?:\?([^#]*))?$/i.exec(hash);
   if (!match) return null;
@@ -79,6 +79,8 @@ const passesKey = "ml_verified_tokens";
 const recentKey = "ml_recent_rooms";
 const alertsKey = "ml_queue_alerts";
 const tokenKey = code => `ml_queue_token_${code}`;
+const webSessionPrefix = "ml_room_session_";
+const webSessionLifetime = 24 * 60 * 60 * 1000;
 const worlds = ["Windia", "Zenith"];
 const validIgn = /^[A-Za-z0-9]{2,13}$/;
 const byId = id => document.getElementById(id);
@@ -474,9 +476,14 @@ function verificationPanel(card, character, actions) {
   }
   const error = el("p", "error");
   error.setAttribute("role", "alert");
+  const terms = el("a", "", "Gemini eligibility terms");
+  terms.href = "/terms.html";
+  terms.target = "_blank";
+  terms.rel = "noopener noreferrer";
+  const eligibility = el("p", "verify-note", "18+ only. Gemini requires paid service in the EEA, UK and Switzerland. ", terms);
   const start = button("Verify IGN (15s)", () => getCode(false), "orange");
   card.append(span("pill", "Unverified"),
-    el("p", "", "Verify once (~15s) to get a ✓ badge and lock your IGN so nobody else can claim it."), error, start);
+    el("p", "", "Verify once (~15s) to get a ✓ badge and lock your IGN so nobody else can claim it."), eligibility, error, start);
 
   const code = el("code");
   const clock = span("expires");
@@ -594,14 +601,22 @@ function verificationPanel(card, character, actions) {
         el("h3", "", span("num", "2"), "Scan your live MapleStory window"),
         div("verify-monitor", preview, share, tools),
         el("p", "verify-guide", "Start Scanning before you Alt‑Tab and send the code. If your white speech bubble and nameplate are already visible, use Scan Now."),
-        div("pair", watch, now), status, error,
+        eligibility, div("pair", watch, now), status, error,
         el("p", "verify-note", "Preview stays local. Each check sends a full window frame to MapleLounge for Gemini analysis using the server’s key. Hide private chat first."));
       interval ??= setInterval(update, 1000);
       clearTimeout(expiryTimer);
       expiryTimer = setTimeout(() => stop("Code expired. Get a new code to scan again."), Math.max(0, challenge.expiresAt - Date.now()));
       syncWindow();
     } catch (err) {
-      error.textContent = err.message;
+      if (signal.aborted) return;
+      if (err.code === "VERIFY_UNAVAILABLE") {
+        clearTimeout(expiryTimer);
+        challenge = null;
+        clearInterval(previewTimer);
+        previewTimer = null;
+        status.textContent = err.message;
+        card.replaceChildren(span("pill", "Unverified"), eligibility, status, error, start);
+      } else error.textContent = err.message;
     } finally {
       control.textContent = label;
       busy = false;
@@ -842,7 +857,7 @@ let presets = [
   ["dv2", "Dangerous Valley II", 1.27, [["Top", .44, .22], ["Mid", .5, .54], ["Bot-Left", .28, .89], ["Bot-Right", .74, .89]]],
   ["tomb", "Dilapidated Tomb", 1.17, [["Top", .56, .28], ["Mid-Left", .37, .46], ["Lower-Left", .26, .65], ["Lower-Right", .65, .7], ["Bot", .5, .9]]],
 ].map(([slug, name, aspect, points]) => ({
-  slug, name, aspect, spots: points.map(([label, x, y]) => ({ label, x, y })), hasImage: false,
+  slug, name, aspect, spots: points.map(([label, x, y]) => ({ label, x, y })),
 }));
 const custom = { slug: "custom", name: "Custom Map" };
 let recentError = "";
@@ -891,6 +906,7 @@ export function recentPath(saved, currentCode) {
 }
 
 function remember({ code, state }) {
+  if (state?.status !== "active") forgetRoomSession(code);
   const entries = recents().filter(item => item.code !== code);
   if (state?.status === "active") {
     const { mapName, mapSlug, ch, world, source, status, spots, queue } = state;
@@ -909,6 +925,10 @@ async function refreshRooms() {
     const results = path ? (await request(path)).rooms : [];
     if (id !== refreshId) return;
     const refreshed = refreshedRooms(saved, results);
+    for (const { code, status, expiresAt } of results) {
+      if (code !== room?.code && saved.some(entry => entry.code === code) &&
+        (status === "closed" || expiresAt <= Date.now())) forgetRoomSession(code);
+    }
     const entries = recents().flatMap(entry => {
       if (entry.code === room?.code || !saved.some(item => item.code === entry.code)) return [entry];
       return refreshed.filter(item => item.code === entry.code);
@@ -1081,7 +1101,7 @@ function newQueue(slug = presets[0].slug) {
     }
     if (!ign.disabled && !await link()) return;
     const result = await request("/rooms", { ...body, creator: actor(body.world) });
-    navigate({ code: result.code }, result);
+    navigate({ code: result.code }, result, "create");
   };
   submit(form, "Create Queue", create);
 }
@@ -1105,26 +1125,87 @@ function selectTool(tab, preview = false) {
   }
 }
 
-export function updateRoomSession(current, data) {
+// Separate keys avoid concurrent tabs overwriting sessions for unrelated rooms.
+function removeStored(key, storage = "localStorage") {
+  try { window[storage].removeItem(key); } catch { /* Storage may be blocked. */ }
+}
+
+function forgetRoomSession(code) {
+  removeStored(tokenKey(code), "sessionStorage");
+  removeStored(webSessionPrefix + code);
+}
+
+function webSession(code) {
+  const key = webSessionPrefix + code;
+  const raw = read(key);
+  if (raw == null) return null;
+  const entry = json(raw);
+  const age = Date.now() - entry?.savedAt;
+  if (Number.isFinite(entry?.savedAt) && age >= 0 && age < webSessionLifetime && validPass(entry.token)) {
+    return entry.token;
+  }
+  removeStored(key);
+  return null;
+}
+
+function pruneWebSessions() {
+  let keys;
+  try { keys = Object.keys(window.localStorage); } catch { return; }
+  for (const key of keys) {
+    if (key.startsWith(webSessionPrefix)) webSession(key.slice(webSessionPrefix.length));
+  }
+}
+
+export function updateRoomSession(current, data, operation) {
   const token = data.sessionToken || data.leaderToken;
-  if (token) {
+  if (operation === "open") {
+    current.token = data.roomToken;
+  } else if (token) {
     current.token = token;
-    save(tokenKey(current.code), token, "sessionStorage");
+    const web = (data.state || current.state)?.source === "web";
+    if (web && ["create", "join", "adopt_guest"].includes(operation) &&
+      token !== read(tokenKey(current.code), "sessionStorage")) {
+      save(webSessionPrefix + current.code, JSON.stringify({ token, savedAt: Date.now() }));
+    }
   }
   if (data.userId) current.userId = data.userId;
   if (data.isMod != null) current.isMod = data.isMod;
 }
 
-export function fetchRoom({ code, token }) {
-  return request(`/rooms/${code}`, undefined, token || read(tokenKey(code), "sessionStorage"));
+export async function fetchRoom({ code, token }) {
+  // A link is only a candidate until the GET confirms who it signs in.
+  const tabToken = read(tokenKey(code), "sessionStorage");
+  const candidates = [...new Set([token, tabToken, webSession(code)].filter(Boolean))];
+  for (const candidate of [...candidates, null]) {
+    if (candidate && !/^[\x21-\x7e]+$/.test(candidate)) continue;
+    let data;
+    try {
+      data = await request(`/rooms/${code}`, undefined, candidate);
+    } catch (err) {
+      if (candidate && [400, 401, 403].includes(err.status)) continue;
+      if (err.status === 404 || err.status === 410) {
+        if (candidate && candidate === token && candidates.length > 1) continue;
+        forgetRoomSession(code);
+      }
+      throw err;
+    }
+    if (data.state?.status === "closed") {
+      forgetRoomSession(code);
+      return { ...data, roomToken: null };
+    }
+    if (!candidate) return { ...data, roomToken: null };
+    if (!validPass(data.userId)) continue;
+    if (candidate === token) save(tokenKey(code), candidate, "sessionStorage");
+    return { ...data, roomToken: candidate };
+  }
 }
 
-function navigate(route, initial) {
+function navigate(route, initial, operation) {
   history.pushState(null, "", route ? `#queue/${route.code}` : location.pathname + location.search);
-  openRoom(route, initial);
+  openRoom(route, initial, operation);
 }
 
-function openRoom(route, initial) {
+function openRoom(route, initial, operation = "open") {
   clearTurnAlert();
   mapObserver?.disconnect();
   if (room) {
@@ -1132,7 +1213,6 @@ function openRoom(route, initial) {
     disconnect(room);
   }
   byId("queueDialog").close();
-  if (route?.token) save(tokenKey(route.code), route.token, "sessionStorage");
   if (route?.hash && location.hash !== route.hash) history.replaceState(null, "", route.hash);
   if (!route) {
     room = null;
@@ -1140,16 +1220,16 @@ function openRoom(route, initial) {
   }
   const { code } = route;
   const current = room = {
-    code, token: route.token || read(tokenKey(code), "sessionStorage"),
+    code, token: null,
     status: "Connecting", retries: 0, selected: [], pendingPrefs: null, seenTurns: new Set(),
   };
   byId("queueView").replaceChildren(div("panel loading", "Opening room…"));
   selectTool("queues");
   async function start() {
     try {
-      const data = initial || await fetchRoom(current);
+      const data = initial || await fetchRoom(route);
       if (room !== current) return;
-      updateRoomSession(current, data);
+      updateRoomSession(current, data, operation);
       current.canManage = current.isMod || data.canManage || data.role === "leader";
       applyState(current, data.state);
       if (data.state.status === "active") connect(current);
@@ -1235,7 +1315,10 @@ function maybeAdoptGuest(current) {
   if (current.adoptingRev === state.revision) return;
   if (!findAdoptableGuest(state, profile, me(current))) return;
   current.adoptingRev = state.revision;
-  action(current, "adopt_guest").catch(() => {});
+  return action(current, "adopt_guest").catch(err => {
+    if (room !== current || err.status === 404 || /already[ _-]claimed/i.test([err.code, err.reason, err.message].join(" "))) return;
+    notify(`Couldn’t claim your guest spot. ${err.message}`);
+  });
 }
 
 function applyState(current, state, identityChanged = false) {
@@ -1275,11 +1358,18 @@ function applyState(current, state, identityChanged = false) {
 
 async function action(current, action, fields = {}) {
   if (room !== current) return;
-  const data = await request(`/rooms/${current.code}/action`, { action, actor: actor(current.state.world), ...fields }, current.token);
+  let data;
+  try {
+    data = await request(`/rooms/${current.code}/action`, { action, actor: actor(current.state.world), ...fields }, current.token);
+  } catch (err) {
+    // A missing guest is a normal adoption race, not a missing room.
+    if (err.status === 410 || (err.status === 404 && action !== "adopt_guest")) forgetRoomSession(current.code);
+    throw err;
+  }
   if (room !== current) return;
   const previousId = current.userId;
   const previousMod = current.isMod;
-  updateRoomSession(current, data);
+  updateRoomSession(current, data, action);
   applyState(current, data.state, previousId !== current.userId || previousMod !== current.isMod);
 }
 
@@ -1824,8 +1914,33 @@ export function roomRoster(current) {
   return roster;
 }
 
+// A blur save or socket update can land between pressing a control and its click.
+// Keep the original target mounted until the browser finishes dispatching the click.
+function trackRoomPointer(view) {
+  view.addEventListener("pointerdown", event => {
+    if (room?.state?.status !== "active" || event.button !== 0 || !event.isPrimary) return;
+    room.press = event.pointerId;
+  }, true);
+  function release(event) {
+    const current = room;
+    if (current?.press == null || (event.type !== "blur" && current.press !== event.pointerId)) return;
+    current.press = null;
+    if (current.renderPending) setTimeout(() => {
+      if (room === current && current.renderPending) renderRoom(current);
+    }, 0);
+  }
+  window.addEventListener("pointerup", release, true);
+  window.addEventListener("pointercancel", release, true);
+  window.addEventListener("blur", release);
+}
+
 function renderRoom(current) {
   const { state, canManage, status } = current;
+  if (current.press != null && state.status === "active") {
+    current.renderPending = true;
+    return;
+  }
+  current.renderPending = false;
   // A live update replaces the drag source and can prevent dragend from firing.
   current.drag = null;
   const view = byId("queueView");
@@ -1997,9 +2112,9 @@ function dragPin(current, pin, map, spot, update) {
   pin.title = "Drag or use arrow keys to move this pin";
   pin.classList.add("movable-pin");
   function move(x, y) {
-    const { clientWidth: width, clientHeight: height } = map;
-    spot.x = clampPin(x * width, pin.offsetWidth, width) / width;
-    spot.y = clampPin(y * height, pin.offsetHeight, height) / height;
+    // Only pinPositions accounts for label size. Shared coordinates are device-independent.
+    spot.x = Math.max(0.05, Math.min(0.95, x));
+    spot.y = Math.max(0.05, Math.min(0.95, y));
     update();
   }
   function commit(delay) {
@@ -2215,6 +2330,8 @@ async function loadPresets() {
 }
 
 function init() {
+  trackRoomPointer(byId("queueView"));
+  pruneWebSessions();
   window.addEventListener("focus", clearTurnAlert);
   window.addEventListener("pagehide", clearTurnAlert);
   document.addEventListener("visibilitychange", () => {
@@ -2294,6 +2411,7 @@ function init() {
   }
   window.addEventListener("hashchange", () => openRoom(parseRoomHash(location.hash)));
   setInterval(() => {
+    pruneWebSessions();
     if (!document.hidden && document.body.dataset.tab === "queues") refreshRooms();
   }, 45000);
   setInterval(updateTimers, 15000);

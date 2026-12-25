@@ -313,7 +313,7 @@ test("CSP allows ClassicRank only for images and keeps connections limited to Ge
     "connect-src 'self' wss://maplelounge.app https://generativelanguage.googleapis.com https://queue.maplelounge.app wss://queue.maplelounge.app",
   ]);
   assert.deepEqual(directives.filter((d) => d.includes("classicrank.com")), [
-    "img-src 'self' blob: data: https://classicrank.com https://queue.maplelounge.app",
+    "img-src 'self' blob: data: https://classicrank.com",
   ]);
 });
 
@@ -6390,22 +6390,26 @@ test("World Clock uses live DST offsets, calendar days and fractional hours", ()
   assert.equal((iran.offset - parts(winter, "Asia/Singapore").offset) / 60, -4.5);
 });
 
-test("Gemini eligibility gates both verification and storage, with a pre-check for existing keys", async () => {
+test("Gemini eligibility requires explicit confirmation even with a previously saved key", async () => {
   assert.match(HTML, /id="geminiEligibilityChk" type="checkbox" required[\s\S]*?18\+[\s\S]*?EEA, UK, or Switzerland[\s\S]*?personal data[\s\S]*?id="saveKeyBtn"/);
   const code = APP_JS.slice(APP_JS.indexOf("el.apiKeyInput.value = state.customApiKey;"), APP_JS.indexOf("el.continueWatch.addEventListener"));
   const el = { apiKeyInput: {}, saveKeyBtn: {}, geminiEligibilityChk: { focus() {} }, quickGuideDetails: {}, settingsDrawer: {} };
   const calls = [];
-  const state = { customApiKey: "", keyVerifyGen: 0 };
-  const env = { el, state, STORAGE_KEYS: { apiKey: "key" }, setKeyFeedback() {}, setStatus() {}, updateKeyBadge() {}, updateControlsUI() {},
+  const state = { customApiKey: "old", keyVerifyGen: 0 };
+  const saved = new Map([["key", state.customApiKey]]);
+  assert.ok(APP_JS.includes('geminiEligibility: "ml_gemini_eligibility_ok"'));
+  const env = { el, state, STORAGE_KEYS: { apiKey: "key", geminiEligibility: "ml_gemini_eligibility_ok" }, setKeyFeedback() {}, setStatus() {}, updateKeyBadge() {}, updateControlsUI() {},
     verifyGeminiKey(key) { calls.push(["verify", key]); return { ok: true }; },
-    safeStorageSet(...args) { calls.push(args); }, safeStorageGet() { return state.customApiKey; } };
+    safeStorageSet(key, value) { calls.push([key, value]); saved.set(key, value); }, safeStorageGet(key) { return saved.get(key); } };
   const save = runInNewContext(code + "saveAndVerifyKey", env);
+  assert.equal(el.geminiEligibilityChk.checked, false);
+  assert.equal(el.apiKeyInput.value, "old");
   el.apiKeyInput.value = "test";
   await save();
   assert.deepEqual(calls, []);
   el.geminiEligibilityChk.checked = true;
   await save();
-  assert.deepEqual(calls, [["verify", "test"], ["key", "test"]]);
+  assert.deepEqual(calls, [["verify", "test"], ["key", "test"], ["ml_gemini_eligibility_ok", "1"]]);
   el.geminiEligibilityChk.checked = false;
   runInNewContext(code, env);
   assert.equal(el.geminiEligibilityChk.checked, true);
@@ -6413,7 +6417,7 @@ test("Gemini eligibility gates both verification and storage, with a pre-check f
 
 test("local deletion confirms, removes only MapleLounge keys in both stores and reloads the lobby", () => {
   const storage = { removeItem(key) { delete this[key]; } };
-  const localStorage = Object.assign(Object.create(storage), { ml_character: "Leaf", mc_translator_api_key_v1: "secret", other: 1 });
+  const localStorage = Object.assign(Object.create(storage), { ml_character: "Leaf", ml_gemini_eligibility_ok: "1", ml_room_session_test: "web", mc_translator_api_key_v1: "secret", other: 1 });
   const sessionStorage = Object.assign(Object.create(storage), { ml_queue_token_test: "signed", mc_translator_quick_guide_v1: "1", other: 1 });
   let confirmed = false, reloaded = false;
   const code = APP_JS.slice(APP_JS.indexOf("function clearLocalData()"), APP_JS.indexOf('document.getElementById("clearLocalDataBtn")'));

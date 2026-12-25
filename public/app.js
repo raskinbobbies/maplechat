@@ -32,6 +32,7 @@ function safeStorageRemove(key) {
 const STORAGE_KEYS = {
   crop: "mc_translator_crop_v1",
   apiKey: "mc_translator_api_key_v1",
+  geminiEligibility: "ml_gemini_eligibility_ok",
   pollMs: "mc_translator_poll_ms_v1",
   soundAlert: "mc_translator_sound_alert_v1",
   dailyUsage: "mc_translator_daily_usage_v1",
@@ -2723,7 +2724,7 @@ if (el.soundAlertSelect) {
 }
 
 el.apiKeyInput.value = state.customApiKey;
-el.geminiEligibilityChk.checked = Boolean(state.customApiKey);
+el.geminiEligibilityChk.checked = safeStorageGet(STORAGE_KEYS.geminiEligibility) === "1";
 
 async function saveAndVerifyKey() {
   if (el.saveKeyBtn.disabled) return;
@@ -2758,6 +2759,7 @@ async function saveAndVerifyKey() {
     if (!state.customApiKey) el.quickGuideDetails.open = false;
     state.customApiKey = candidate;
     safeStorageSet(STORAGE_KEYS.apiKey, candidate);
+    safeStorageSet(STORAGE_KEYS.geminiEligibility, "1");
     updateKeyBadge();
     updateControlsUI();
     if (safeStorageGet(STORAGE_KEYS.apiKey) !== candidate) {
@@ -2800,6 +2802,7 @@ el.clearKeyBtn.addEventListener("click", () => {
   state.customApiKey = "";
   el.apiKeyInput.value = "";
   safeStorageRemove(STORAGE_KEYS.apiKey);
+  safeStorageRemove(STORAGE_KEYS.geminiEligibility);
   el.geminiEligibilityChk.checked = false;
   if (state.live) setCaptureMode("manual");
   updateKeyBadge();
