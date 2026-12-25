@@ -3600,6 +3600,14 @@ function removeFriends(removed) {
   saveClockFriends(state.clockFriends.filter(friend => !deleting.has(friend)));
 }
 
+function setMemberGroup(pill, tag) {
+  pill.className = "member-pill member-group " + clockTagCategory(tag);
+  const text = document.createElement("span");
+  text.textContent = tag || "+ Add group";
+  pill.title = text.textContent;
+  pill.append(text);
+}
+
 function initDirectory() {
   const byId = id => document.getElementById(id);
   const sort = byId("directorySort"), grouped = byId("directoryGrouped");
@@ -3658,6 +3666,7 @@ function initDirectory() {
     identity.className = "member-identity";
     if (state.classicRankSprites) identity.append(mapAvatar(friend));
     const nick = document.createElement("div");
+    nick.className = "member-stack";
     const link = document.createElement("a");
     link.href = buildClassicRankProfileUrl(friend.name, state.classicRankWorld);
     link.target = "_blank";
@@ -3666,7 +3675,6 @@ function initDirectory() {
     link.textContent = friend.name;
     const seen = document.createElement("small");
     seen.textContent = "Seen in chat";
-    nick.append(link, seen);
     identity.append(nick);
 
     function action(label, className, ariaLabel, run) {
@@ -3682,15 +3690,16 @@ function initDirectory() {
       openFriendDialog(friend.zoneId, friend.name);
       field?.focus();
     }
-    const groupButton = action(friend.tag || "+ Add group", "member-pill " + clockTagCategory(friend.tag),
-      "Edit group for", () => edit(el.friendTag));
+    const groupButton = action("", "", "Edit group for", () => edit(el.friendTag));
+    setMemberGroup(groupButton, friend.tag);
+    nick.append(link, groupButton, seen);
     const zone = action("Assign zone…", "member-pill " + (friend.zoneId ? "assigned" : "missing"),
       "Set region for", () => edit(el.friendZone));
     const actions = document.createElement("div");
     actions.className = "member-actions";
     actions.append(action("Edit", "clock-action-btn", "Edit", () => edit()),
       action("×", "member-remove", "Remove", () => removeFriends([friend])));
-    row.append(box, identity, groupButton, zone, actions);
+    row.append(box, identity, zone, actions);
     return { row, box, seen, zone, friend };
   }
 
@@ -3846,7 +3855,16 @@ function createFriendPill(friend, focusAfterRemove, roster = false) {
   dot.dataset.sender = friend.name.toLowerCase();
   if (roster) dot.hidden = !state.seenSenders.has(dot.dataset.sender);
   label.append(dot, friend.name);
-  link.append(label);
+  if (roster && friend.tag) {
+    const stack = document.createElement("span");
+    stack.className = "member-stack";
+    const group = document.createElement("span");
+    setMemberGroup(group, friend.tag);
+    stack.append(label, group);
+    link.append(stack);
+  } else {
+    link.append(label);
+  }
   const remove = document.createElement("button");
   remove.type = "button";
   remove.className = "clock-friend-remove";
@@ -3861,7 +3879,7 @@ function createFriendPill(friend, focusAfterRemove, roster = false) {
   });
   pill.append(link);
   if (roster || !friend.zoneId) {
-    if (friend.tag) {
+    if (!roster && friend.tag) {
       const tag = document.createElement("span");
       tag.className = "unsorted-tag";
       tag.textContent = friend.tag;
@@ -5160,6 +5178,8 @@ function renderMapExportCanvas(canvas, atlas, { title, times, friends, showEmpty
   label("Night", 178, 918, 21, ink, "left");
   label("maplelounge.app", 1400, 918, 23, orange, "right");
 
+  let drewAvatar = false;
+  ctx.save();
   ctx.translate(40, 120);
   box(-5, -5, 1370, 775, 28, "#885438");
   box(-3, -3, 1366, 771, 26, "#ffe1a1");
@@ -5221,6 +5241,7 @@ function renderMapExportCanvas(canvas, atlas, { title, times, friends, showEmpty
         const w = Math.round(image.naturalWidth * ratio), h = Math.round(image.naturalHeight * ratio);
         box(cx - w / 4, bottom - 4, w / 2, 5, 3, "#50332040");
         ctx.drawImage(image, Math.round(cx - w / 2), bottom - h, w, h);
+        drewAvatar = true;
       } else {
         const r = Math.floor(diameter * (crowd ? .27 : .38));
         const cy = bottom - diameter / 2;
@@ -5241,6 +5262,8 @@ function renderMapExportCanvas(canvas, atlas, { title, times, friends, showEmpty
       label(`+${friends.length - count}`, bx + bw / 2, by + bh / 2, bh * .7, "#fff", "center", bw - 4);
     }
   }
+  ctx.restore();
+  if (drewAvatar) label("Avatars by classicrank.com", 720, 918, 19, ink);
 }
 
 async function mapExportBlob(canvas, drawMonograms) {

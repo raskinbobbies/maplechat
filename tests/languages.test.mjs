@@ -4027,26 +4027,30 @@ test("Directory includes unpinned and unassigned friends, searches guilds and ci
     .map(row => row.children[1].children.at(-1).children[0].textContent);
   assert.deepEqual(names(), ["Alice", "Bob", "Sky"]);
   assert.deepEqual(el.friendTags.children.map(o => o.value), ["Guild: Delulu", "Raiders"]);
-  assert.equal(el.directoryRows.children[0].children[3].textContent, "Assign zone…");
+  assert.equal(el.directoryRows.children[0].children[2].textContent, "Assign zone…");
   const search = query => { el.clockFriendSearch.value = query; el.clockFriendSearch.input(); };
   search("delULu");
   assert.deepEqual(names(), ["Alice", "Sky"]);
   search("Shanghai");
   assert.deepEqual(names(), ["Sky"]);
   const row = el.directoryRows.children[0];
-  const [link, seen] = row.children[1].children[0].children;
+  const stack = row.children[1].children[0];
+  assert.equal(stack.className, "member-stack");
+  const [link, group, seen] = stack.children;
+  assert.equal(group.children[0].textContent, "Guild: Delulu");
+  assert.match(group.className, /member-group/);
   assert.match(link.href, /classicrank.com.*Sky$/);
   assert.ok(seen.hidden);
   state.seenSenders.add("sky");
   refreshSeenFriends();
   assert.equal(seen.hidden, false);
-  const time = row.children[3].textContent;
+  const time = row.children[2].textContent;
   tick();
   assert.equal(el.directoryRows.children[0], row);
-  assert.notEqual(row.children[3].textContent, time);
+  assert.notEqual(row.children[2].textContent, time);
   assert.deepEqual(requests, []);
   assert.deepEqual(state.clockIds, ["utc"]);
-  row.children[2].click();
+  group.click();
   assert.ok(el.friendDialog.open);
   assert.equal(el.friendTag.value, "Guild: Delulu");
   el.friendTag.value = "";
@@ -4117,13 +4121,13 @@ test("Directory pages bound avatar requests, select visible rows, bulk-assign an
   assert.equal(state.clockFriends.length, 500);
   assert.ok(el.friendUndo.hidden);
   assert.equal(el.directoryRows.children.length, 12);
-  el.directoryRows.children[0].children[4].children[1].click();
+  el.directoryRows.children[0].children[3].children[1].click();
   assert.equal(el.friendRemoved.textContent, "Removed Leaf0");
   assert.equal(state.clockFriends.length, 499);
   el.friendRestore.click();
   assert.deepEqual(Array.from(state.clockFriends, f => f.name), friends.map(f => f.name));
   assert.equal(state.clockFriends[0].tag, "Guild: Test");
-  el.directoryRows.children[0].children[4].children[1].click();
+  el.directoryRows.children[0].children[3].children[1].click();
   timeout.fn();
   assert.ok(el.friendUndo.hidden);
   assert.equal(state.clockFriends.length, 499);
@@ -4564,7 +4568,7 @@ async function mapExportFixture(friends, sprites = false, loadAtlas = async () =
       draws.push({ image, x, y, width, height, smoothing: this.imageSmoothingEnabled, quality: this.imageSmoothingQuality });
     },
     roundRect(x, y, width, height, radius) { boxes.push({ x, y, width, height, radius, color: this.fillStyle }); },
-    beginPath() {}, fill() {}, clip() {}, translate() {}, moveTo() {}, lineTo() {},
+    beginPath() {}, fill() {}, save() {}, restore() {}, clip() {}, translate() {}, moveTo() {}, lineTo() {},
     stroke() { strokes.push([this.lineCap, this.lineWidth, this.strokeStyle]); },
   };
   controls.Canvas.getContext = () => context;
@@ -4704,7 +4708,7 @@ test("Map PNG refreshes times, avatar world and opt-out while another tab switch
   image.load();
   ui.frame();
   assert.equal(ui.images.at(-1), image);
-  assert.equal(ui.labels.at(-1), "UTC  5:59 AM");
+  assert.deepEqual(ui.labels.slice(-2), ["UTC  5:59 AM", "Avatars by classicrank.com"]);
   ui.storage.set(ui.keys.classicRankSprites, "0");
   ui.storage.set(ui.keys.clock24h, "1");
   ui.images.length = ui.requests.length = 0;
@@ -4719,6 +4723,23 @@ test("Map PNG refreshes times, avatar world and opt-out while another tab switch
   const localTag = ui.el.clockLocalZone.textContent.split(", ").at(-1);
   assert.ok(ui.labels.some(label => label.endsWith(" " + localTag)));
   assert.deepEqual(ui.requests, []);
+});
+
+test("Map PNG credits rendered avatars once and drops the credit on a monogram redraw", async () => {
+  const ui = await mapExportFixture(["Ash", "Bee"].map(name => ({ name, zoneId: "br" })), true);
+  const credits = () => ui.labels.filter(label => label === "Avatars by classicrank.com").length;
+  assert.equal(credits(), 0);
+  for (const { image } of ui.state.spriteCache.values()) {
+    Object.assign(image, { complete: true, naturalWidth: 96, naturalHeight: 96 });
+    image.load();
+  }
+  ui.frame();
+  assert.equal(credits(), 1);
+  ui.labels.length = 0;
+  ui.state.classicRankSprites = false;
+  ui.Heading.input();
+  assert.ok(ui.labels.includes("Night"));
+  assert.equal(credits(), 0);
 });
 
 test("Map PNG draws the back arc first and only smooths downscaled sprites", async () => {
@@ -4965,6 +4986,20 @@ test("Map PNG starts clipboard writes in the click and disables Save until encod
   finish("late");
   await cancelled;
   assert.equal(ui.downloads.length, 1);
+});
+
+test("Region roster stacks guilds and groups under the IGN before the actions", () => {
+  for (const tag of ["Guild: Delulu", "Raiders"]) {
+    const { el, region } = friendsMapFixture([{ name: "Sky", zoneId: "utc", tag }]);
+    region("utc").button.click();
+    const [link, edit, remove] = el.mapRegionFriends.children[0].children;
+    const stack = link.children[1];
+    assert.equal(stack.className, "member-stack");
+    assert.equal(stack.children[0].className, "clock-friend-name");
+    assert.equal(stack.children[1].children[0].textContent, tag);
+    assert.equal(edit.textContent, "Edit");
+    assert.equal(remove.textContent, "×");
+  }
 });
 
 test("Region roster loads 18 friends lazily, filters, expands and supports adding and removing", () => {
