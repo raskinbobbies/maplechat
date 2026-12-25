@@ -3283,6 +3283,7 @@ test("World Clock covers all 21 languages in 30 geographic regions with ten defa
   const byId = Object.fromEntries(zones.map(z => [z.id, z]));
   for (const [id, center] of Object.entries({
     "cn-tw": [564, 164], au: [626, 304], br: [248, 265], nz: [704, 344],
+    ph: [602, 203], uk: [355, 116], jp: [636, 158],
   })) {
     const zone = byId[id];
     assert.deepEqual([...zone.pin.slice(0, 2)], center, id);
