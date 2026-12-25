@@ -3495,6 +3495,8 @@ function hideFriendHover() {
   el.friendHoverCard.replaceChildren();
 }
 
+let hoverCardStyle;
+
 function updateFriendHover() {
   const hover = state.friendHover;
   if (!hover) return;
@@ -3525,8 +3527,8 @@ function updateFriendHover() {
     x = rect.left + (rect.width - width) / 2;
     y = above >= 8 ? above : rect.bottom + 10;
   }
-  card.style.left = `${Math.max(8, Math.min(x, document.documentElement.clientWidth - width - 8))}px`;
-  card.style.top = `${Math.max(8, Math.min(y, window.innerHeight - height - 8))}px`;
+  hoverCardStyle.left = `${Math.max(8, Math.min(x, document.documentElement.clientWidth - width - 8))}px`;
+  hoverCardStyle.top = `${Math.max(8, Math.min(y, window.innerHeight - height - 8))}px`;
 }
 
 function showFriendHover(link, name, worldLabel) {
@@ -3546,17 +3548,19 @@ function showFriendHover(link, name, worldLabel) {
   updateFriendHover();
 }
 
+function queueFriendHover(link, name, worldLabel, focused) {
+  if (state.friendHover?.link === link) return;
+  hideFriendHover();
+  state.friendHover = {
+    link,
+    focusRect: focused ? link.getBoundingClientRect() : null,
+    localTime: document.createElement("div"),
+    timer: setTimeout(() => showFriendHover(link, name, worldLabel), 180),
+  };
+}
+
 function bindFriendHover(link, name, worldLabel) {
-  function enter(event) {
-    if (state.friendHover?.link === link) return;
-    hideFriendHover();
-    state.friendHover = {
-      link,
-      focusRect: event.type === "focusin" ? link.getBoundingClientRect() : null,
-      localTime: document.createElement("div"),
-      timer: setTimeout(() => showFriendHover(link, name, worldLabel), 180),
-    };
-  }
+  const enter = event => queueFriendHover(link, name, worldLabel, event.type === "focusin");
   function leave() {
     if (state.friendHover?.link === link) hideFriendHover();
   }
@@ -3973,9 +3977,9 @@ const MAP_LABELS = {
   "us-central": ["US Ctrl", 273, 77], mx: ["Mexico", 177, 290],
   "us-east": ["US East", 258, 229, 301, 240], "us-any": ["US (Any)", 88, 314, 98, 274],
   ca: ["Canada", 188, 81, 259, 119], "ca-atlantic": ["Atlantic", 304, 158],
-  "co-pe": ["CO/PE", 200, 366], br: ["Brazil", 296, 360, 278, 398],
+  "co-pe": ["CO/PE", 200, 366], br: ["Brazil", 296, 368, 278, 398],
   utc: ["UTC", 113, 390, 142, 394],
-  uk: ["UK", 339, 81], "eu-central": ["EU", 405, 84, 412, 116],
+  uk: ["UK", 339, 81], "eu-central": ["EU", 405, 102, 412, 116],
   "eu-east": ["E. EU", 470, 78], il: ["Israel", 361, 277],
   tr: ["Turkey", 369, 210], ru: ["Russia", 537, 76], sa: ["Gulf", 433, 270],
   ir: ["Iran", 499, 148], "sea-west": ["TH/VN", 624, 286],
@@ -3984,7 +3988,9 @@ const MAP_LABELS = {
   kr: ["Korea", 605, 81], jp: ["Japan", 673, 123, 656, 119],
   au: ["AU", 607, 397, 646, 284], nz: ["NZ", 670, 397, 526, 396],
 };
-const MAP_HEADLINERS = 7;
+const MAP_HEADLINERS = 30;
+const MAP_CROWD_AVATAR_MIN = 22;
+const MAP_PHONE_CROWD_MIN = 30;
 const MAP_AVATAR_MIN = 28;
 const MAP_AVATAR_MAX = 42;
 const MAP_PHONE_AVATAR_MIN = 40;
@@ -4008,16 +4014,41 @@ const MAP_HUDDLES = [
   [[0, -.66], [-1, -.58], [1, -.58], [1.5, -.08], [-1.5, -.08], [.5, 0], [-.5, 0]],
 ];
 
+// Row lengths from back to front. Lay each row on alternating whole and
+// half steps, even where two adjacent rows have the same length.
+const MAP_CROWD_START = MAP_HUDDLES.length;
+const MAP_CROWD_ROWS = [
+  [2, 3, 3], [3, 3, 3], [3, 4, 3], [3, 4, 4], [3, 5, 4], [4, 5, 4],
+  [3, 4, 4, 3], [3, 5, 4, 3], [3, 5, 5, 3], [4, 5, 5, 3], [4, 5, 5, 4],
+  [4, 6, 5, 4], [4, 6, 6, 4], [5, 6, 6, 4], [5, 6, 6, 5],
+  [4, 5, 6, 5, 3], [4, 5, 6, 5, 4], [4, 6, 6, 5, 4], [4, 6, 6, 6, 4],
+  [4, 6, 7, 6, 4], [5, 6, 7, 6, 4], [5, 6, 7, 6, 5], [5, 6, 7, 6, 6],
+];
+for (const rows of MAP_CROWD_ROWS) {
+  const points = rows.flatMap((length, row) => {
+    const stagger = (row % 2) / 2;
+    const start = -Math.floor(length / 2 - stagger) - stagger;
+    return Array.from({ length }, (_, i) => [start + i, row + 1 - rows.length]);
+  });
+  const xs = points.map(([x]) => x);
+  const center = (Math.min(...xs) + Math.max(...xs)) / 2;
+  for (const point of points) point[0] -= center;
+  points.sort(([x, y], [u, v]) => y - v || Math.abs(u) - Math.abs(x));
+  MAP_HUDDLES.push(points);
+}
+
 function partySlots(count, size, narrow, extra = 0) {
-  const step = size * (narrow ? .64 : .72);
+  const crowd = count >= MAP_CROWD_START;
+  const step = size * (crowd ? .56 : narrow ? .64 : .72);
+  const rise = size * (crowd ? .47 : narrow && count >= 5 ? .9 : 1);
   const slots = MAP_HUDDLES[count].map(([x, y], z) => ({
-    dx: x * step, dy: y * size * (narrow && count >= 5 ? .9 : 1), z, rank: count - 1 - z,
+    dx: x * step, dy: y * rise, z, rank: count - 1 - z,
   }));
   const right = Math.max(0, ...slots.map(slot => slot.dx)) + size / 2;
   let top = Math.min(0, ...slots.map(slot => slot.dy)) - size;
   let badge;
   if (extra) {
-    top -= size * (count < 3 ? .2 : .06);
+    top -= size * (crowd ? (narrow ? .26 : .14) : count < 3 ? .2 : .1);
     const width = size * Math.min(1, (narrow ? .84 : .64) + .18 * (String(extra).length - 1));
     badge = { left: right - width, top, width, height: size * .36 };
   }
@@ -4031,56 +4062,57 @@ function mapLayout(regions, dense, narrow = false) {
     const [label, dx, dy, sx, sy] = MAP_LABELS[zone.id];
     const x = dense ? dx : sx, y = dense ? dy : sy;
     const width = zone.tz === "US_RANGE" ? (dense ? MAP_RANGE_WIDTH : 178) : (dense ? MAP_PILL_WIDTH : 112);
-    const count = Math.min(friends.length, MAP_HEADLINERS);
+    const count = friends.length ? 1 : 0;
     // Allow for the stacked range and phone pills, including the gap above them.
     const height = dense ? MAP_PILL_HEIGHT : narrow ? 45 : zone.tz === "US_RANGE" ? 33 : 25;
-    return { zone, friends, label, x, y, width, height, count, size: count ? maxSize : 0 };
+    return { zone, friends, label, x, y, width, height, count, size: count ? minSize : 0 };
   });
-  function position(item) {
-    const { x, y, count, size, friends, height } = item;
+  const crowdMin = narrow ? MAP_PHONE_CROWD_MIN : MAP_CROWD_AVATAR_MIN;
+  function fit(item, count, size) {
+    const { x, y, friends, height } = item;
     const party = partySlots(count, size, narrow, friends.length - count);
-    item.party = party;
-    // Hiding times in a PNG moves the feet down to the shorter, 18-unit
-    // pill. Phone pills stack, with a minimum height of 37 atlas units.
-    item.left = x + party.left;
-    item.right = x + party.right;
-    item.top = y - height + party.top;
-    item.bottom = y - (narrow ? 37 : 18);
+    // Bound both the stacked live pill and the shorter untimed PNG pill.
+    const top = y - height + party.top;
+    const bottom = y - (narrow ? 37 : 18);
+    if (top < 4) return;
+    // Slide a crowd towards free space while keeping its center over its pill.
+    const canSlide = friends.length >= MAP_CROWD_START && count > 1;
+    const limit = canSlide ? Math.floor(Math.min(item.width / 2, party.right / 2)) : 0;
+    for (let i = 0; i <= 2 * limit; i++) {
+      const shift = i % 2 ? -(i + 1) / 2 : i / 2;
+      const left = x + shift + party.left, right = x + shift + party.right;
+      if (left < (item.zone.id === "utc" ? 68 : 4) || right > 716) continue;
+      const collision = count && items.some(other => {
+        if (other.zone.pin) {
+          const [px, py] = other.zone.pin;
+          // The dense PNG lifts the feet another 3px above the pill.
+          const pinTop = dense ? top - 2 : top;
+          if (px > left - 6 && px < right + 6 && py > pinTop - 6 && py < bottom + 6) return true;
+        }
+        if (other === item) return false;
+        if (left < other.x + other.width / 2 + 5 && right > other.x - other.width / 2 - 5 &&
+            top < other.y + 5 && bottom > other.y - other.height - 5) return true;
+        return other.count && left < other.right + 5 && right > other.left - 5 &&
+          top < other.bottom + 5 && bottom > other.top - 5;
+      });
+      if (collision) continue;
+      Object.assign(item, { count, size, party, shift, left, right, top, bottom });
+      return;
+    }
   }
-  function crowded(item, parties) {
-    if (!item.count || (item.size === minSize && item.count === 1)) return false;
-    const { left, right, top, bottom } = item;
-    if (left < (item.zone.id === "utc" ? 68 : 4) || right > 716 || top < 4) return true;
-    return items.some(other => {
-      if (other.zone.pin) {
-        const [px, py] = other.zone.pin;
-        // In a dense PNG with times the 3px gap lifts the party another
-        // 1.6 atlas units above the pill. Round outwards for rasterization.
-        const pinTop = dense ? top - 2 : top;
-        if (px > left - 6 && px < right + 6 && py > pinTop - 6 && py < bottom + 6) return true;
+  // Reserve one avatar at each occupied pill. Try the largest groups first
+  // at their respective floors, then grow all successful fits together.
+  for (const item of items) fit(item, item.count, item.size);
+  for (let count = MAP_HEADLINERS; count > 1; count--) {
+    for (const item of items) {
+      if (item.count === 1 && item.friends.length >= count) {
+        fit(item, count, count >= MAP_CROWD_START ? crowdMin : minSize);
       }
-      if (other === item) return false;
-      if (left < other.x + other.width / 2 + 5 && right > other.x - other.width / 2 - 5 &&
-          top < other.y + 5 && bottom > other.y - other.height - 5) return true;
-      return parties && other.count && item.size >= other.size && left < other.right + 5 && right > other.left - 5 &&
-        top < other.bottom + 5 && bottom > other.top - 5;
-    });
+    }
   }
-  for (const item of items) position(item);
-  // Fit fixed obstacles first so a party that already needs to shrink
-  // doesn't displace a neighbor. Then shrink the larger avatars of each
-  // colliding pair together, restoring full size after dropping a headliner.
-  for (;;) {
-    let conflicts = items.filter(item => crowded(item, false));
-    if (!conflicts.length) conflicts = items.filter(item => crowded(item, true));
-    if (!conflicts.length) break;
-    for (const item of conflicts) {
-      if (item.size > minSize) item.size -= 2;
-      else {
-        item.count--;
-        item.size = maxSize;
-      }
-      position(item);
+  for (let size = crowdMin + 2; size <= maxSize; size += 2) {
+    for (const item of items) {
+      if (item.size === size - 2) fit(item, item.count, size);
     }
   }
   return items;
@@ -4111,7 +4143,7 @@ function setClockView(view) {
   }
 }
 
-function mapAvatar(friend) {
+function mapAvatar(friend, crowd = false) {
   const avatar = document.createElement("span");
   avatar.className = "map-avatar";
   avatar.title = friend.name;
@@ -4129,6 +4161,12 @@ function mapAvatar(friend) {
     if (!context) return;
     context.drawImage(image, 0, 0);
     avatar.replaceChildren(canvas);
+    // Give each face its own hit area, independent of transparent padding.
+    if (crowd) {
+      const face = document.createElement("span");
+      face.className = "map-face";
+      avatar.append(face);
+    }
   }
   if (image.complete) draw();
   else image.decode().then(draw, () => {}); // Keep the initial on failed loads.
@@ -4167,12 +4205,19 @@ function refreshMapHeadliners() {
     region.partyKey = key;
     button.classList.toggle("empty", !friends.length);
     party.dataset.count = first.length;
+    const crowd = first.length >= MAP_CROWD_START;
+    party.classList.toggle("crowd", crowd);
     if (state.friendHover && party.contains(state.friendHover.link)) hideFriendHover();
     party.replaceChildren();
     region.highlight = 0;
     for (const [index, friend] of first.entries()) {
-      const avatar = mapAvatar(friend);
+      const avatar = mapAvatar(friend, crowd);
       avatar.dataset.name = friend.name;
+      if (crowd) {
+        const [col, row] = MAP_HUDDLES[first.length][first.length - index - 1];
+        avatar.dataset.col = col;
+        avatar.dataset.row = row;
+      }
       if (!index) avatar.classList.add("highlight");
       if (isSeenFriend(friend)) {
         avatar.classList.add("seen");
@@ -4233,10 +4278,11 @@ function renderMapTargets() {
   el.clockFriendsMap.classList.toggle("dense", dense);
   const narrow = !dense && isNarrowMap();
   el.clockFriendsMap.classList.toggle("narrow", narrow);
-  for (const { zone, x, y, width, size, count } of mapLayout(visible, dense, narrow)) {
+  for (const { zone, x, y, width, size, count, shift } of mapLayout(visible, dense, narrow)) {
     const region = mapRegions.get(zone.id);
     region.count = count;
     const { button, leader } = region;
+    region.rule.setProperty("--party-shift", `${shift / 7.2}cqw`);
     button.dataset.size = size;
     button.dataset.width = width;
     if (zone.pin) {
@@ -4430,7 +4476,8 @@ function initMapRegion(zone, atlas, sheet) {
       --dx: ${(tx - x) / 7.2}cqw; --dy: ${(ty - y) / 7.2}cqw;
     }`);
   }
-  sheet.insertRule(`.map-region[data-zone-id="${id}"] { left: ${left / 7.2}%; top: ${top / 4.05}%; }`);
+  const index = sheet.insertRule(`.map-region[data-zone-id="${id}"] { left: ${left / 7.2}%; top: ${top / 4.05}%; }`);
+  const rule = sheet.cssRules[index].style;
   if (wideLeft) sheet.insertRule(`#clockFriendsMap:not(.dense) [data-zone-id="${id}"] {
     left: ${wideLeft / 7.2}%; top: ${wideTop / 4.05}%;
   }`);
@@ -4460,12 +4507,19 @@ function initMapRegion(zone, atlas, sheet) {
     placeMapFriend(id);
   });
   el.clockFriendsMap.append(button);
-  const region = { zone, button, party, time, leader, friends: [] };
+  const region = { zone, button, party, time, leader, rule, friends: [] };
   mapRegions.set(id, region);
   button.addEventListener("pointerenter", () => updateMapHint("pointer", region));
   button.addEventListener("pointerleave", () => updateMapHint("pointer"));
+  function highlightFriend() {
+    updateMapHint("keyboard", region);
+    const avatar = party.children[region.highlight];
+    if (avatar && state.classicRankSprites && !state.placingFriend) {
+      queueFriendHover(avatar, avatar.dataset.name, state.classicRankWorld === "zenith" ? "Zenith" : "Windia", true);
+    }
+  }
   button.addEventListener("focus", () => {
-    if (button.matches(":focus-visible")) updateMapHint("keyboard", region);
+    if (button.matches(":focus-visible")) highlightFriend();
   });
   // One tab stop per region. Arrow through the huddle without nesting
   // interactive controls inside the roster button.
@@ -4476,9 +4530,12 @@ function initMapRegion(zone, atlas, sheet) {
     const step = event.key === "ArrowRight" ? 1 : -1;
     region.highlight = (region.highlight + step + region.count) % region.count;
     party.children[region.highlight].classList.add("highlight");
-    updateMapHint("keyboard", region);
+    highlightFriend();
   });
-  button.addEventListener("blur", () => updateMapHint("keyboard"));
+  button.addEventListener("blur", () => {
+    if (state.friendHover && party.contains(state.friendHover.link)) hideFriendHover();
+    updateMapHint("keyboard");
+  });
 }
 
 function centerMapRegion(id) {
@@ -4516,6 +4573,7 @@ function initFriendsMap() {
   }
   el.clockFriendsMap.append(atlas);
   const sheet = new CSSStyleSheet();
+  hoverCardStyle = sheet.cssRules[sheet.insertRule("#friendHoverCard {}")].style;
   for (const zone of WORLD_CLOCK_ZONES) {
     initMapRegion(zone, atlas, sheet);
     const option = document.createElement("option");
@@ -4545,9 +4603,11 @@ function initFriendsMap() {
   sheet.insertRule(`.map-region { --pill-height: ${MAP_PILL_HEIGHT / 7.2}cqw; }`);
   // Scale the same unit huddle as the PNG, without inline styles or
   // rebuilding canvases when the map crosses the phone breakpoint.
+  const columns = new Map(), rows = new Map();
   for (const narrow of [false, true]) {
     const scope = narrow ? ".narrow " : "";
     for (let count = 1; count <= MAP_HEADLINERS; count++) {
+      if (narrow && count >= MAP_CROWD_START) continue; // Both breakpoints share the crowd grid.
       const selector = `${scope}.map-party[data-count="${count}"]`;
       const { slots, left, right, top } = partySlots(count, 1, narrow);
       const { badge } = partySlots(count, 1, narrow, 1);
@@ -4558,12 +4618,23 @@ function initFriendsMap() {
         --badge-height: calc(var(--avatar) * ${badge.height});
       }`);
       for (const { dx, dy, z, rank } of slots) {
+        if (count >= MAP_CROWD_START) {
+          const [col, row] = MAP_HUDDLES[count][z];
+          columns.set(col, dx);
+          rows.set(row, dy);
+          continue;
+        }
         sheet.insertRule(`${selector} .map-avatar:nth-child(${rank + 1}) {
           left: calc(50% + var(--avatar) * ${dx - .5});
           bottom: calc(var(--avatar) * ${-dy});
           --depth: ${z};
         }`);
       }
+    }
+    if (narrow) {
+      const { badge } = partySlots(MAP_CROWD_START, 1, true, 1);
+      const { top } = partySlots(MAP_CROWD_START, 1, true);
+      sheet.insertRule(`.narrow .map-party.crowd { --badge-top: calc(var(--avatar) * ${badge.top - top}); }`);
     }
     for (const extra of [1, 10, 100]) {
       const { badge } = partySlots(1, 1, narrow, extra);
@@ -4572,10 +4643,19 @@ function initFriendsMap() {
       }`);
     }
   }
+  for (const [col, dx] of columns) {
+    sheet.insertRule(`.crowd [data-col="${col}"] { left: calc(50% + var(--avatar) * ${dx - .5}); }`);
+  }
+  for (const [row, dy] of rows) {
+    sheet.insertRule(`.crowd [data-row="${row}"] { bottom: calc(var(--avatar) * ${-dy}); }`);
+  }
+  for (let i = 1; i <= MAP_HEADLINERS; i++) {
+    sheet.insertRule(`.crowd .map-avatar:nth-child(${i}) { --depth: ${MAP_HEADLINERS - i}; }`);
+  }
   for (const width of [MAP_PILL_WIDTH, MAP_RANGE_WIDTH]) {
     sheet.insertRule(`.map-region[data-width="${width}"] { --pill-width: ${width / 7.2}cqw; }`);
   }
-  for (let size = MAP_AVATAR_MIN; size <= MAP_PHONE_AVATAR_MAX; size += 2) {
+  for (let size = MAP_CROWD_AVATAR_MIN; size <= MAP_PHONE_AVATAR_MAX; size += 2) {
     sheet.insertRule(`.map-region[data-size="${size}"] { --avatar: ${size / 7.2}cqw; }`);
   }
   document.adoptedStyleSheets.push(sheet);
@@ -4734,7 +4814,7 @@ function renderMapExportCanvas(canvas, atlas, { title, times, friends, showEmpty
     box(x - 7, y - 7, 14, 14, 7, "#fff4d7");
     box(x - 4, y - 4, 8, 8, 4, orange);
   }
-  for (const { zone, friends, party, x, y, size, count, label: tag, width } of layout) {
+  for (const { zone, friends, party, shift, x, y, size, count, label: tag, width } of layout) {
     const { time, isDay } = getZoneClockParts(now, zone.tz);
     const stacked = dense && times;
     const w = Math.round((times ? width : MAP_PILL_WIDTH) * scale);
@@ -4751,10 +4831,11 @@ function renderMapExportCanvas(canvas, atlas, { title, times, friends, showEmpty
     }
 
     const diameter = size * scale;
+    const crowd = count >= MAP_CROWD_START;
     const anchor = y - h - 3;
     for (const { dx, dy, rank } of party.slots) {
       const friend = friends[rank];
-      const cx = Math.round(x + dx * scale);
+      const cx = Math.round(x + (shift + dx) * scale);
       const bottom = Math.round(anchor + dy * scale);
       const image = allowSprites && state.classicRankSprites && getFriendSprite(friend.name, state.classicRankWorld).image;
       if (image && !image.complete) onSprite(image);
@@ -4765,10 +4846,10 @@ function renderMapExportCanvas(canvas, atlas, { title, times, friends, showEmpty
         box(cx - w / 4, bottom - 4, w / 2, 5, 3, "#50332040");
         ctx.drawImage(image, Math.round(cx - w / 2), bottom - h, w, h);
       } else {
-        const r = Math.floor(diameter * .38);
+        const r = Math.floor(diameter * (crowd ? .27 : .38));
         const cy = bottom - diameter / 2;
         box(cx - r, cy - r, r * 2, r * 2, r, "#fff");
-        label(Array.from(friend.name)[0].toUpperCase(), cx, cy, r, orange);
+        label(Array.from(friend.name)[0].toUpperCase(), cx, cy, crowd ? diameter * .36 : r, orange);
       }
       if (isSeenFriend(friend)) {
         const r = diameter * .11, sx = cx - diameter * .2, sy = bottom - diameter * .78;
@@ -4778,7 +4859,7 @@ function renderMapExportCanvas(canvas, atlas, { title, times, friends, showEmpty
     }
     if (party.badge) {
       const { left, top, width, height } = party.badge;
-      const bx = x + left * scale, by = anchor + top * scale;
+      const bx = x + (shift + left) * scale, by = anchor + top * scale;
       const bw = width * scale, bh = height * scale;
       box(bx, by, bw, bh, 14, orange);
       label(`+${friends.length - count}`, bx + bw / 2, by + bh / 2, bh * .7, "#fff", "center", bw - 4);
