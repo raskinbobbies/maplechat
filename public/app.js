@@ -882,7 +882,7 @@ async function startCapture(evt, signal) {
     stream = await mediaDevices.getDisplayMedia({
       video: {
         displaySurface: "window",
-        frameRate: { ideal: 30, max: 60 },
+        frameRate: { ideal: 10, max: 15 },
         cursor: "never",
       },
       audio: false,
@@ -2186,7 +2186,8 @@ function startPreviewLoop() {
 
   const tick = (now) => {
     if (loopGen !== state.previewLoopGen || !state.stream) return;
-    if (now - lastPreviewDraw >= 33) {
+    const previewIntervalMs = state.draftCrop ? 33 : 100;
+    if (now - lastPreviewDraw >= previewIntervalMs) {
       lastPreviewDraw = now;
       const pipVisible = Boolean(
         state.pipWindow && !state.pipWindow.closed && !state.pipWindow.document?.hidden
