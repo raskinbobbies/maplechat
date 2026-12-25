@@ -3779,6 +3779,64 @@ test("The friend atlas gives every SVG ID and paint, filter and clip reference i
   }
 });
 
+function twilightFixture(date, prefix = "") {
+  const { document } = friendsMapFixture([]);
+  const layer = document.createElement("g"), shade = document.createElement("path");
+  document.getElementById = id => ({ [prefix + "twilight"]: layer, [prefix + "shade"]: shade })[id];
+  const render = runInNewContext(APP_JS.match(/function renderTwilight[\s\S]*?\n\}/)[0] + "\nrenderTwilight", { document });
+  render(new Date(date), prefix);
+  return layer.children.map(path => ({
+    opacity: Number(path.opacity), stars: path.d === shade.d,
+    contours: path.d.match(/M[^Z]+Z/g).map(d => d.slice(1, -1).split("L").map(point => point.split(",").map(Number))),
+  }));
+}
+
+test("Twilight builds from light dusk to a dark midnight core and confines stars to true night", () => {
+  const bands = twilightFixture("2026-03-20T00:00:00Z");
+  let darkness = 0, previous = 0;
+  const curve = {};
+  for (const { opacity, stars, contours } of bands) {
+    // Near the equator at equinox, two atlas units span one degree from the horizon.
+    const [[left], [right]] = contours[1].filter(([, y]) => y === 243);
+    const altitude = Math.round((right - left) / 4 - 90);
+    assert.ok(opacity > previous);
+    previous = opacity;
+    darkness += (1 - darkness) * opacity;
+    curve[altitude] = darkness;
+    assert.equal(stars, altitude === -16);
+  }
+  for (const [degrees, target] of [[2, .025], [-7, .125], [-10, .17], [-16, .28], [-20, .34], [-46, .59]]) {
+    assert.ok(Math.abs(curve[degrees] - target) <= .01, "cumulative opacity at " + degrees + "°");
+  }
+  assert.match(HTML, /id="softEdge" x="-10%" y="-10%" width="120%" height="120%"[^>]*><feGaussianBlur stdDeviation="[67]"/);
+  assert.match(HTML, /clip-path="url\(#dark\)" fill="url\(#sky\)" opacity="\.8"/);
+});
+
+test("Seasonal night contours close without zero-width tails and wrap full polar rows at the date line", () => {
+  for (const day of ["03-20", "06-21", "12-21"]) {
+    const bands = twilightFixture("2026-" + day + "T23:59:00Z", "fm-");
+    assert.ok(bands.some(band => band.stars));
+    for (const { contours } of bands) {
+      assert.equal(contours.length, 3);
+      for (const points of contours) {
+        for (let i = 0; i < points.length / 2; i++) {
+          const [left, y] = points[i], [right, otherY] = points.at(-1 - i);
+          assert.equal(y, otherY);
+          assert.ok(right - left > .4, "no hairline on " + day + " at y=" + y);
+        }
+      }
+    }
+    if (day === "03-20") continue;
+    const pole = day === "06-21" ? 405 : 0;
+    const rows = bands[0].contours.map(points => points.filter(([, y]) => y === pole).map(([x]) => x));
+    assert.ok(rows[0][0] <= 0 && rows[2][1] >= 720);
+    for (const [i, [left, right]] of rows.entries()) {
+      assert.equal(right - left, 720);
+      if (i) assert.equal(rows[i - 1][1], left);
+    }
+  }
+});
+
 test("Map is the default clock view and the toggle persists both layouts", () => {
   const { keys, el, storage } = friendsMapFixture([]);
   assert.equal(el.worldClockBar.dataset.view, "map");
