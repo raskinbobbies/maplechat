@@ -419,7 +419,7 @@
             </section>
           </div>
           <div class="clock-import-actions">
-            <button id="clockImportBtn" class="btn btn-primary btn-sm" type="button" title="Scan or upload your MapleStory Buddy or Guild list" aria-expanded="false" aria-controls="buddyImportPanel">Import Buddies / Guild</button>
+            <button id="clockImportBtn" class="btn btn-primary btn-sm" type="button" title="Scan your MapleStory Buddy or Guild list" aria-expanded="false" aria-controls="buddyImportPanel">Import Buddies / Guild</button>
           </div>
           <section class="buddy-import-panel" id="buddyImportPanel" hidden aria-labelledby="buddyTitle" data-stage="before">
             <form>
@@ -437,7 +437,14 @@
               <div class="buddy-scanner-body">
                 <div class="buddy-monitor" data-scan-state="disconnected" data-detected="none" data-zoomed="false">
                   <canvas id="buddyPreviewCanvas" width="768" height="432" role="img" aria-label="Live MapleStory window preview"></canvas>
-                  <span id="buddyPlaceholder"></span>
+                  <button id="buddyPlaceholder" type="button">
+                    <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <rect x="2" y="3" width="20" height="15" rx="2" />
+                      <path d="M8 21h8M12 18v3M12 14V7m-3 3 3-3 3 3" />
+                    </svg>
+                    <strong>Click to share your MapleStory window</strong>
+                    <small>Local preview — 0 API calls until you scan</small>
+                  </button>
                   <div class="buddy-monitor-tools">
                     <span id="buddyLiveBadge"></span>
                     <button id="buddyViewToggle" type="button" hidden>Full view</button>
@@ -452,16 +459,10 @@
                   <span id="buddyAnnouncement" class="sr-only" role="status"></span>
                   <span id="buddyStats"></span>
                   <div class="map-row">
-                    <button class="btn btn-primary btn-sm" id="buddyRecordBtn" type="button" aria-pressed="false">Record while scrolling</button>
+                    <button class="btn btn-primary btn-sm" id="buddyRecordBtn" type="button" aria-pressed="false" disabled>Start scanning Buddy/Guild list</button>
                     <button class="btn btn-ghost btn-sm" id="buddyScanBtn" type="button" hidden>Capture now</button>
-                    <button id="buddyDiscard" type="button" class="footer-link" hidden>Discard image</button>
                   </div>
-                  <div class="map-row">
-                    <button class="btn btn-ghost btn-sm" id="buddyUpload" type="button">Upload image</button>
-                    <input id="buddyFile" type="file" accept="image/*" hidden />
-                    <span>or paste with Ctrl+V</span>
-                  </div>
-                  <span class="hint">Preview stays local. Gemini reads full frames until the list is located, then just the list (up to 15 scans per recording). <span id="buddyPrivacy">Avatar previews send names and world to ClassicRank.</span></span>
+                  <span class="hint">Preview stays local. Gemini reads full frames until the list is located, then just the list (up to 15 scans per session). <span id="buddyPrivacy">Avatar previews send names and world to ClassicRank.</span></span>
                 </div>
                 <section id="buddyPlayers" aria-labelledby="buddyPlayersTitle">
                   <div class="map-row">
@@ -889,7 +890,7 @@
               <li><strong>World Clock</strong> saves friend names and time zones in your browser's <code>localStorage</code>. By default, it sends each saved or previewed IGN and the selected world to classicrank.com to load that friend's sprite. There are no avatar requests if you turn off <strong>Show ClassicRank avatars</strong> in World Clock → <strong>Customize</strong>. Clicking a friend still opens their ClassicRank profile in a new tab.</li>
               <li><strong>100% browser-only, no backend server:</strong> Screen capture, cropping, change detection, and live preview all run locally in your browser. Raw video is never recorded or streamed to any server.</li>
               <li><strong>Direct to Google Gemini:</strong> Previewing your chat box is 100% local (0 requests). In Manual, click the preview or Scan Chat to translate. Auto scans once and then watches for new player chat. Each scan sends the cropped chat-box image (WebP/JPEG) and recent chat lines directly from your browser over HTTPS to Google's Gemini API. Independently, clicking Translate in the reply bar sends your reply text and recent chat context directly to Google's Gemini API.</li>
-              <li><strong>Translate full screen</strong> and <strong>Scan image</strong> send the entire image directly to Google Gemini. In <strong>Import Buddies / Guild</strong>, check the local preview, then choose <strong>Record while scrolling</strong>. Pause after each scroll until the monitor confirms capture. Recording sends the full window until the list is located, then the padded list area. <strong>Re-detect</strong> returns to full-window scanning. The 15-scan limit includes retries and <strong>Capture now</strong>.</li>
+              <li><strong>Translate full screen</strong> sends the entire image directly to Google Gemini. In <strong>Import Buddies / Guild</strong>, check the local preview, then choose <strong>Start scanning Buddy/Guild list</strong>. Pause after each scroll until the monitor confirms capture. The scanner sends the full window until the list is located, then the padded list area. <strong>Re-detect</strong> returns to full-window scanning. The 15-scan limit includes retries and <strong>Capture now</strong>.</li>
               <li><strong>No server, storage, or tracking:</strong> MapleChat is a static website with no backend proxy, no database, no chat logs, no analytics, and no tracking cookies. Your API key and chat screenshots never touch any server of ours.</li>
               <li>Your browser stores your crop box, language preferences, last 8 translated replies and Gemini API key in <code>localStorage</code>. Only the API key goes in the <code>x-goog-api-key</code> header sent to <code>generativelanguage.googleapis.com</code>.</li>
               <li>Google Fonts loads styles from <code>fonts.googleapis.com</code> and font files from <code>fonts.gstatic.com</code>.</li>
