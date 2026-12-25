@@ -4,9 +4,10 @@ import {
   badgeText, codeExpiry, elapsed, firstWaiter, offerTarget, parseBuddies, parseRoomHash, parseRoomLink,
   pinPositions, recentPath, recentRooms, refreshedRooms, togglePreference, zoneBands,
   submitVerification, updatedPasses, verificationState, verifiedTokenFor, withVerification,
+  verificationBudget, verificationFrameChanged, verificationFrameSize, verificationIssue,
 } from "../public/queue.js";
 
-test("Screenshot verification sends only the current translator key and preserves NO_API_KEY for recovery", async t => {
+test("Window verification sends only the current translator key and preserves NO_API_KEY for recovery", async t => {
   const storage = new Map();
   const requests = [];
   const previous = globalThis.window;
@@ -22,14 +23,18 @@ test("Screenshot verification sends only the current translator key and preserve
       : Response.json({ ok: true, verified: true, verifiedToken: "pass" });
   });
   const identity = { ownerId: "web:test", ign: "Maple", world: "Windia" };
-  const imageDataUrl = "data:image/png;base64,AAAA";
+  const imageDataUrl = "data:image/jpeg;base64,AAAA";
   assert.throws(() => submitVerification(identity, imageDataUrl), { code: "NO_API_KEY" });
   assert.equal(requests.length, 0);
   const key = "mc_translator_api_key_v1";
   storage.set(key, " first-key ");
   await assert.rejects(submitVerification(identity, imageDataUrl), { code: "NO_API_KEY", status: 400 });
   storage.set(key, "replacement-key");
-  assert.ok((await submitVerification(identity, imageDataUrl)).verified);
+  const scan = new AbortController();
+  assert.ok((await submitVerification(identity, imageDataUrl, scan.signal)).verified);
+  scan.abort();
+  assert.ok(requests[1].signal.aborted);
+  assert.ok(!requests[0].signal.aborted);
   assert.equal(requests.length, 2);
   for (const [i, request] of requests.entries()) {
     assert.equal(new URL(request.url).pathname, "/api/web/verify/submit");
@@ -37,6 +42,68 @@ test("Screenshot verification sends only the current translator key and preserve
     assert.equal(request.redirect, "error");
     assert.deepEqual(request.headers, { "Content-Type": "application/json" });
     assert.deepEqual(JSON.parse(request.body), { ...identity, imageDataUrl, geminiApiKey: i ? "replacement-key" : "first-key" });
+  }
+});
+
+test("Window luma comparison ignores an idle scene, low-level noise and isolated pixels", () => {
+  const base = new Uint8Array(240 * 135).fill(120);
+  const next = base.slice();
+  assert.equal(verificationFrameChanged(null, next), false);
+  assert.equal(verificationFrameChanged(base, next.subarray(1)), false);
+  assert.equal(verificationFrameChanged(base, next), false);
+  next.fill(135);
+  next.fill(255, 0, 10);
+  assert.equal(verificationFrameChanged(base, next), false);
+  for (let row = 60; row < 64; row++) next.fill(245, row * 240 + 65, row * 240 + 76);
+  assert.equal(verificationFrameChanged(base, next), true);
+  assert.equal(verificationFrameChanged(next, base), true);
+  assert.equal(verificationFrameChanged(next, next.slice()), false);
+});
+
+test("Frame sizing preserves native resolution through 3.5 MiB and reduces oversized JPEGs proportionally", () => {
+  const limit = 3.5 * 1024 * 1024;
+  for (const bytes of [1, limit]) {
+    assert.deepEqual(verificationFrameSize(5120, 2880, bytes), { width: 5120, height: 2880 });
+  }
+  assert.deepEqual(verificationFrameSize(3840, 2160, limit * 4), { width: 1920, height: 1080 });
+  const { width, height } = verificationFrameSize(1920, 1080, limit + 1);
+  assert.ok(width < 1920 && height < 1080);
+  assert.ok(Math.abs(width / height - 16 / 9) < 0.002);
+  assert.deepEqual(verificationFrameSize(1, 500, limit * 4), { width: 1, height: 250 });
+});
+
+test("Reopening the same challenge preserves checks and cooldown without affecting another character or code", () => {
+  const identity = { ownerId: "web:test", ign: "Maple", world: "Windia" };
+  const challenge = { code: "ML-4829", expiresAt: 123456 };
+  const budget = verificationBudget(identity, { ...challenge, attempts: 2 });
+  assert.equal(budget.checks, 2);
+  budget.checks++;
+  budget.cooldownUntil = 56789;
+  assert.deepEqual(verificationBudget(identity, challenge, budget), budget);
+  assert.equal(verificationBudget(identity, { ...challenge, attempts: 5 }, budget).checks, 5);
+  for (const changed of [{ ownerId: "web:other" }, { ign: "Other" }, { world: "Zenith" }]) {
+    assert.equal(verificationBudget({ ...identity, ...changed }, challenge, budget).checks, 0);
+  }
+  for (const changed of [{ code: "ML-0001" }, { expiresAt: 234567 }]) {
+    const fresh = verificationBudget(identity, { ...challenge, ...changed }, budget);
+    assert.equal(fresh.checks, 0);
+    assert.equal(fresh.cooldownUntil, 0);
+  }
+});
+
+test("Only a vision miss continues watching, never an expired code, key, quota, or service error", () => {
+  for (const error of [{ verified: false }, { status: 422 }, { code: "NO_MATCH" }, { message: "Speech bubble not found" }, { reason: "nameplate mismatch" }]) {
+    assert.equal(verificationIssue(error), "miss");
+  }
+  for (const code of ["INVALID_KEY", "NO_API_KEY", "INVALID_API_KEY"]) {
+    assert.equal(verificationIssue({ code, status: 400 }), "key");
+  }
+  for (const code of ["EXPIRED", "TOO_MANY_ATTEMPTS", "ATTEMPT_LIMIT"]) {
+    assert.equal(verificationIssue({ code, status: 422 }), "renew");
+  }
+  for (const error of [{ code: "GEMINI_QUOTA_DAILY", verified: false }, { status: 429 }, { status: 500, message: "Speech bubble check failed" },
+    { code: "RATE_LIMITED", message: "API key rate limit" }, { status: 409 }, new Error("Offline")]) {
+    assert.equal(verificationIssue(error), "stop");
   }
 });
 

@@ -98,17 +98,19 @@ const QUEUE_API_BASE = (() => {
 const api = `${QUEUE_API_BASE.replace(/\/$/, "")}/api/web`;
 const mapImage = slug => `${api}/maps/${encodeURIComponent(slug)}.png`;
 
-async function request(path, body, token) {
+async function request(path, body, token, signal) {
   const headers = {};
   if (token) headers.Authorization = `Bearer ${token}`;
   if (body) headers["Content-Type"] = "application/json";
   let response;
+  const timeout = AbortSignal.timeout(path === "/verify/submit" ? 60000 : 15000);
   try {
     response = await fetch(api + path, {
       method: body ? "POST" : "GET", headers, body: JSON.stringify(body),
-      signal: AbortSignal.timeout(path === "/verify/submit" ? 60000 : 15000), redirect: "error",
+      signal: signal ? AbortSignal.any([signal, timeout]) : timeout, redirect: "error",
     });
   } catch {
+    signal?.throwIfAborted();
     throw new Error("Couldn’t reach the queue service. Check your connection and try again.");
   }
   const data = await response.json().catch(() => null);
@@ -122,7 +124,7 @@ async function request(path, body, token) {
     };
     const message = data?.error || data?.reply || reasons[data?.reason] || `Queue service error (${response.status}).`;
     const detail = path === "/verify/submit" ? message : message.replaceAll("**", "");
-    throw Object.assign(new Error(detail), { status: response.status, code: data?.code });
+    throw Object.assign(new Error(detail), { status: response.status, code: data?.code, reason: data?.reason });
   }
   return data;
 }
@@ -361,38 +363,79 @@ async function refreshPass(character) {
   return state;
 }
 
-const screenshotTypes = ["image/png", "image/jpeg", "image/webp"];
-const screenshotLimit = 3.5 * 1024 * 1024;
+const maxChecks = 5;
+const checkCooldown = 2500;
+const frameLimit = 3.5 * 1024 * 1024;
+let lastChallenge;
 
-async function prepareScreenshot(file) {
-  if (!file || !screenshotTypes.includes(file.type)) throw new Error("Choose a PNG, JPEG or WebP screenshot.");
-  let blob = file;
-  if (file.size > screenshotLimit) {
-    // Preserve nameplate detail at native resolution first, then scale down if needed.
-    const bitmap = await createImageBitmap(file);
-    try {
-      const canvas = el("canvas");
-      const context = canvas.getContext("2d");
-      let scale = Math.min(1, 4096 / Math.max(bitmap.width, bitmap.height));
-      do {
-        canvas.width = Math.max(1, Math.round(bitmap.width * scale));
-        canvas.height = Math.max(1, Math.round(bitmap.height * scale));
-        context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-        blob = await new Promise(resolve => canvas.toBlob(resolve, "image/jpeg", 0.9));
-        if (!blob) throw new Error("Couldn’t resize this image. Try a closer crop.");
-        scale *= 0.8;
-      } while (blob.size > screenshotLimit);
-    } finally {
-      bitmap.close();
-    }
+// Reopening Your Character may return the same code. Keep the local budget
+// across dialog lifetimes even when /verify/start omits the attempt count.
+export function verificationBudget(identity, result, previous) {
+  const id = JSON.stringify([identity.ownerId, characterKey(identity), result.code, result.expiresAt]);
+  const same = previous?.id === id;
+  const attempts = Number.isInteger(result.attempts) ? result.attempts : 0;
+  return {
+    id, checks: Math.max(attempts, same ? previous.checks : 0),
+    cooldownUntil: same ? previous.cooldownUntil : 0,
+  };
+}
+
+// Small white bubbles occupy only a fraction of a percent of a full window.
+// Ignore compression noise and isolated pixel changes in the 240 × 135 sample.
+export function verificationFrameChanged(before, after) {
+  if (!before || !after || before.length !== after.length) return false;
+  const threshold = Math.max(8, Math.ceil(before.length * 0.0006));
+  let changed = 0;
+  for (let i = 0; i < before.length; i++) {
+    if (Math.abs(before[i] - after[i]) >= 36 && ++changed >= threshold) return true;
   }
-  const dataUrl = await new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(reader.result);
-    reader.onerror = () => reject(new Error("Couldn’t read this screenshot."));
-    reader.readAsDataURL(blob);
-  });
-  return { dataUrl, size: blob.size };
+  return false;
+}
+
+function sampleWindow(video, context) {
+  const { width, height } = context.canvas;
+  context.drawImage(video, 0, 0, width, height);
+  const { data } = context.getImageData(0, 0, width, height);
+  const luma = new Uint8Array(width * height);
+  for (let i = 0, j = 0; i < luma.length; i++, j += 4) {
+    luma[i] = (data[j] + 2 * data[j + 1] + data[j + 2]) >> 2;
+  }
+  return luma;
+}
+
+export function verificationFrameSize(width, height, bytes) {
+  if (bytes <= frameLimit) return { width, height };
+  const scale = Math.min(0.95, Math.sqrt(frameLimit / bytes));
+  return { width: Math.max(1, Math.floor(width * scale)), height: Math.max(1, Math.floor(height * scale)) };
+}
+
+function captureVerificationFrame(video) {
+  // Freeze just one frame. Always try native resolution before reducing nameplate detail.
+  let frame = el("canvas");
+  frame.width = video.videoWidth;
+  frame.height = video.videoHeight;
+  frame.getContext("2d").drawImage(video, 0, 0);
+  while (true) {
+    const url = frame.toDataURL("image/jpeg", 0.92);
+    if (!url.startsWith("data:image/jpeg;base64,")) throw new Error("Couldn’t capture this window. Try sharing it again.");
+    const bytes = (url.length - "data:image/jpeg;base64,".length) * 0.75;
+    if (bytes <= frameLimit) return url;
+    const smaller = Object.assign(el("canvas"), verificationFrameSize(frame.width, frame.height, bytes));
+    smaller.getContext("2d").drawImage(frame, 0, 0, smaller.width, smaller.height);
+    frame = smaller;
+  }
+}
+
+// Only a negative vision result can continue an automatic scan. Service failures
+// and challenges that need user action must never cause background retries.
+export function verificationIssue({ code, status, message, reason, verified }) {
+  const detail = [code, message, reason].join(" ").replaceAll("_", " ");
+  if (/quota|rate limit|too many requests|resource exhausted/i.test(detail)) return "stop";
+  if (/api key|invalid key/i.test(detail) || status === 401) return "key";
+  if (/expired|too many attempts|attempts (?:used|exhausted)|new code|attempt limit|max attempts/i.test(detail)) return "renew";
+  if (status === 429 || status >= 500 || status === 403 || status === 409) return "stop";
+  if (verified === false || status === 422 || /mismatch|no match|not verified|speech bubble|nameplate|not visible|not found/i.test(detail)) return "miss";
+  return "stop";
 }
 
 export function codeExpiry(expiresAt, now = Date.now()) {
@@ -400,16 +443,21 @@ export function codeExpiry(expiresAt, now = Date.now()) {
   return seconds ? `Expires in ${Math.floor(seconds / 60)}m ${seconds % 60}s` : "Code expired";
 }
 
-export function submitVerification({ ownerId, ign, world }, imageDataUrl) {
+export function submitVerification({ ownerId, ign, world }, imageDataUrl, signal) {
   const geminiApiKey = savedGeminiKey();
-  if (!geminiApiKey) throw Object.assign(new Error("Add a Gemini key to verify your screenshot."), { code: "NO_API_KEY" });
-  return request("/verify/submit", { ownerId, ign, world, imageDataUrl, geminiApiKey });
+  if (!geminiApiKey) throw Object.assign(new Error("Add a Gemini key to scan your window."), { code: "NO_API_KEY" });
+  return request("/verify/submit", { ownerId, ign, world, imageDataUrl, geminiApiKey }, undefined, signal);
 }
 
 function verificationPanel(card, character, actions) {
   const { signal } = modalController;
   const { ign, world } = character;
   const identity = { ownerId: `web:${getWebClientId()}`, ign, world };
+  const video = byId("captureVideo");
+  if (!navigator.mediaDevices?.getDisplayMedia) {
+    card.append(span("pill", "Unverified"), el("p", "", "Live window scanning requires desktop Chrome, Edge, or Brave."));
+    return;
+  }
   const error = el("p", "error");
   error.setAttribute("role", "alert");
   const start = button("Verify IGN (15s)", () => getCode(false), "orange");
@@ -434,33 +482,100 @@ function verificationPanel(card, character, actions) {
       error.textContent = "Select the code and copy it manually.";
     }
   }, "small");
-  const file = input("", { type: "file", accept: screenshotTypes.join(","), hidden: true, required: false });
-  const drop = button("Choose Screenshot", () => file.click(), "screenshot-drop");
-  const hint = span("", "Paste (Ctrl+V) or drop here");
-  drop.prepend(hint);
-  const verify = button("Verify Screenshot", send, "orange");
-  verify.hidden = true;
-  let challenge, imageDataUrl, busy = false, interval;
+  const preview = el("canvas");
+  preview.setAttribute("aria-label", "Live MapleStory window preview");
+  const share = button(el("strong", "", "Share MapleStory Window"), pickWindow, "verify-share", "monitor");
+  share.append(el("small", "", "Reuses the same MapleStory window as Chat Translator"));
+  const change = button("Change window", pickWindow, "bare");
+  const disconnect = button("Stop", () => video.dispatchEvent(new Event("capturestop")), "bare");
+  disconnect.setAttribute("aria-label", "Stop sharing window");
+  const tools = div("line verify-tools", span("flex", span("dot"), "Live window"), change, disconnect);
+  const watch = button("Start Scanning", () => run ? stop("Scanning stopped.") : begin(true), "orange");
+  const now = button("Scan Now", () => begin(false));
+  const status = el("p", "verify-status");
+  status.setAttribute("role", "status");
+  const sample = Object.assign(el("canvas"), { width: 240, height: 135 });
+  const context = sample.getContext("2d", { willReadFrequently: true });
+  let challenge, budget, interval, previewTimer, expiryTimer, run;
+  let busy = false, picking = false;
+  const expired = () => challenge && Date.now() >= challenge.expiresAt;
+  const live = () => video.srcObject?.getVideoTracks().some(track => track.readyState === "live")
+    && video.videoWidth > 0 && video.videoHeight > 0 && video.readyState >= 2;
 
   function update() {
-    const expired = challenge && challenge.expiresAt <= Date.now();
+    if (signal.aborted) return;
     if (challenge) clock.textContent = codeExpiry(challenge.expiresAt);
-    copy.disabled = busy || expired;
+    const blocked = !live() || needsKey || picking || busy || !challenge || expired()
+      || budget.checks >= maxChecks || Date.now() < budget.cooldownUntil;
+    copy.disabled = busy || expired();
     keyPrompt.hidden = !needsKey;
     start.hidden = needsKey;
-    verify.disabled = needsKey || busy || expired || !imageDataUrl;
-    for (const control of [start, renew, drop, ...actions]) control.disabled = busy;
+    watch.disabled = !run && blocked;
+    watch.textContent = run ? "Stop Scanning" : "Start Scanning";
+    now.disabled = !!run || blocked;
+    share.disabled = change.disabled = picking;
+    for (const control of [start, renew, ...actions]) control.disabled = busy || !!run;
+  }
+
+  function stop(message) {
+    if (run) {
+      clearTimeout(run.timer);
+      run.controller.abort();
+      run = null;
+      video.dispatchEvent(new CustomEvent("verificationactivity", { detail: false }));
+    }
+    if (message) status.textContent = message;
+    update();
   }
 
   function refreshKey() {
     needsKey = !savedGeminiKey();
-    update();
+    if (!needsKey) error.textContent = "";
+    stop(run ? "Key changed. Start a new scan when ready." : "");
   }
   drawer.addEventListener("geminikeychange", refreshKey, { signal });
   window.addEventListener("storage", ({ key }) => {
     if (key === null || key === geminiKey) refreshKey();
   }, { signal });
   update();
+
+  function pickWindow() {
+    if (picking) return;
+    picking = true;
+    error.textContent = "";
+    stop(run ? "Scanning stopped." : "");
+    video.dispatchEvent(new CustomEvent("capturerequest", { detail: signal }));
+  }
+
+  function drawPreview() {
+    if (!live()) return syncWindow();
+    preview.getContext("2d").drawImage(video, 0, 0, preview.width, preview.height);
+  }
+
+  function syncWindow(event) {
+    if (!challenge) return;
+    if (event?.type === "capturechange") {
+      picking = false;
+      error.textContent = event.detail;
+    }
+    const connected = live();
+    preview.hidden = tools.hidden = !connected;
+    share.hidden = !!connected;
+    if (connected) {
+      preview.width = Math.min(760, video.videoWidth);
+      preview.height = Math.round(preview.width * video.videoHeight / video.videoWidth);
+      drawPreview();
+      previewTimer ??= setInterval(drawPreview, 100);
+      if (run && event?.type === "resize") run.baseline = sampleWindow(video, context);
+    } else {
+      clearInterval(previewTimer);
+      previewTimer = null;
+      preview.width = 0;
+      if (run) stop("Window sharing ended. Share MapleStory to scan again.");
+    }
+    update();
+  }
+  for (const event of ["capturechange", "resize", "loadeddata"]) video.addEventListener(event, syncWindow, { signal });
 
   async function getCode(regenerate) {
     busy = true;
@@ -470,22 +585,25 @@ function verificationPanel(card, character, actions) {
     control.textContent = "Getting code…";
     update();
     try {
-      challenge = await request("/verify/start", { ...identity, regenerate });
+      const result = await request("/verify/start", { ...identity, regenerate }, undefined, signal);
       if (signal.aborted) return;
-      imageDataUrl = null;
-      verify.hidden = true;
-      drop.replaceChildren(hint, "Choose Screenshot");
+      challenge = result;
+      budget = lastChallenge = verificationBudget(identity, challenge, lastChallenge);
+      status.textContent = budget.checks >= maxChecks ? "5/5 checks used. Get a new code." : "";
       copy.replaceChildren(icon("copy"), "Copy");
       code.textContent = challenge.code;
       card.replaceChildren(
-        el("h3", "", span("num", "1"), "Send your code in All Chat"),
+        el("h3", "", span("num", "1"), "Type your code in All Chat"),
         div("line verify-code", code, copy), div("line", clock, renew),
-        el("p", "", "Type ", el("strong", "", challenge.code),
-          " in MapleStory Classic All Chat so your character’s white speech bubble and nameplate appear together."),
-        el("h3", "", span("num", "2"), "Capture both in one screenshot"),
-        error, file, drop, keyPrompt, verify,
-        el("p", "verify-note", "Crop out private chat. MapleLounge forwards this image and your key to Gemini for this check only. Your key is never stored on our server."));
+        el("h3", "", span("num", "2"), "Scan your live MapleStory window"),
+        div("verify-monitor", preview, share, tools),
+        el("p", "verify-guide", "Start Scanning before you Alt‑Tab and send the code. If your white speech bubble and nameplate are already visible, use Scan Now."),
+        keyPrompt, div("pair", watch, now), status, error,
+        el("p", "verify-note", "Preview stays local. Each check sends one full window frame and your key to Gemini via MapleLounge. Hide private chat first."));
       interval ??= setInterval(update, 1000);
+      clearTimeout(expiryTimer);
+      expiryTimer = setTimeout(() => stop("Code expired. Get a new code to scan again."), Math.max(0, challenge.expiresAt - Date.now()));
+      syncWindow();
     } catch (err) {
       if (err.code === "NO_API_KEY") needsKey = true;
       else error.textContent = err.message;
@@ -496,81 +614,78 @@ function verificationPanel(card, character, actions) {
     }
   }
 
-  async function selectImage(image) {
-    if (busy || !challenge) return;
-    busy = true;
+  function begin(automatic) {
+    if (run || watch.disabled || !live() || expired()) return;
     error.textContent = "";
-    imageDataUrl = null;
-    verify.hidden = true;
-    drop.replaceChildren("Preparing screenshot…");
+    run = { automatic, controller: new AbortController() };
+    video.dispatchEvent(new CustomEvent("verificationactivity", { detail: true }));
     update();
-    try {
-      const { dataUrl, size } = await prepareScreenshot(image);
-      const preview = el("img");
-      preview.alt = "Screenshot preview";
-      preview.src = dataUrl;
-      await preview.decode();
-      if (signal.aborted) return;
-      imageDataUrl = dataUrl;
-      const label = `${image.name || "Screenshot"} · ${Math.max(1, Math.round(size / 1024))} KB`;
-      drop.replaceChildren(preview, span("", label), "Replace screenshot");
-      verify.hidden = false;
-    } catch (err) {
-      error.textContent = err.name === "EncodingError" || err.name === "InvalidStateError"
-        ? "Couldn’t read this image. Try another screenshot." : err.message;
-      drop.replaceChildren(hint, "Choose Screenshot");
-    } finally {
-      busy = false;
-      update();
+    if (!automatic) return checkFrame();
+    status.textContent = `Watching MapleStory… Alt‑Tab and say ${challenge.code} in All Chat · ${budget.checks}/${maxChecks} checks`;
+    run.baseline = sampleWindow(video, context);
+    run.timer = setTimeout(poll, 250);
+  }
+
+  function poll() {
+    if (!live()) return syncWindow();
+    if (expired()) return stop("Code expired. Get a new code.");
+    if (verificationFrameChanged(run.baseline, sampleWindow(video, context))) {
+      run.timer = setTimeout(checkFrame, 450);
+    } else {
+      run.timer = setTimeout(poll, 250);
     }
   }
 
-  async function send() {
-    if (busy || !imageDataUrl || challenge.expiresAt <= Date.now()) return;
-    busy = true;
-    error.textContent = "";
-    verify.replaceChildren(span("verify-spinner"), "Checking screenshot…");
-    update();
+  async function checkFrame() {
+    if (!live()) return syncWindow();
+    if (expired()) return stop("Code expired. Get a new code.");
+    const { controller, automatic } = run;
+    let failure;
     try {
-      const result = await submitVerification(identity, imageDataUrl);
-      if (!result.verified || !validPass(result.verifiedToken)) throw new Error("Verification pass missing. Please try again.");
-      // A successful claim still needs its pass saved if the dialog closed mid-request.
-      savePass(character, result.verifiedToken);
-      if (!signal.aborted && byId("queueDialog").open) characterDialog(true);
+      // Compare against the submitted scene after cooldown. A bubble can appear
+      // while Gemini is checking the previous frame and disappear seconds later.
+      if (automatic) run.baseline = sampleWindow(video, context);
+      const imageDataUrl = captureVerificationFrame(video);
+      budget.checks++;
+      status.textContent = `Checking frame ${budget.checks}/${maxChecks}…`;
+      const result = await submitVerification(identity, imageDataUrl, controller.signal);
+      if (controller.signal.aborted) return;
+      if (result.verified && validPass(result.verifiedToken)) {
+        savePass(character, result.verifiedToken);
+        if (byId("queueDialog").open) characterDialog(true);
+        return;
+      }
+      const message = result.error || result.reply || result.reason ||
+        (result.verified === false ? "Speech bubble not found yet." : "Verification pass missing. Please try again.");
+      failure = { message, code: result.code, verified: result.verified };
     } catch (err) {
-      if (err.code === "NO_API_KEY") needsKey = true;
-      else error.textContent = err.message;
-    } finally {
-      verify.textContent = "Verify Screenshot";
-      busy = false;
-      update();
+      if (controller.signal.aborted) return;
+      failure = err;
     }
+
+    const issue = verificationIssue(failure);
+    if (issue !== "miss") {
+      if (issue === "key") needsKey = true;
+      if (issue === "renew") challenge.expiresAt = 0;
+      error.textContent = failure.message;
+      return stop(issue === "renew" || budget.checks >= maxChecks ? "Get a new code to continue." : "Scanning stopped.");
+    }
+    const reason = String(failure.reason || failure.message || "Speech bubble not found yet.").slice(0, 140);
+    const feedback = `Check ${budget.checks}/${maxChecks} — ${reason}`;
+    if (budget.checks >= maxChecks) return stop(`${feedback} Get a new code for more checks.`);
+    budget.cooldownUntil = Date.now() + checkCooldown;
+    if (!automatic) return stop(feedback);
+    status.textContent = `${feedback} Still watching…`;
+    run.timer = setTimeout(poll, checkCooldown);
   }
 
-  file.onchange = () => {
-    if (file.files[0]) selectImage(file.files[0]);
-    file.value = "";
-  };
-  drop.ondragover = event => {
-    event.preventDefault();
-    drop.classList.add("over");
-  };
-  drop.ondragleave = () => drop.classList.remove("over");
-  drop.ondrop = event => {
-    event.preventDefault();
-    drop.classList.remove("over");
-    selectImage(event.dataTransfer.files[0]);
-  };
-  document.addEventListener("paste", event => {
-    if (drawer.open || !drop.isConnected || !byId("queueDialog").open) return;
-    const data = event.clipboardData;
-    const image = [...(data?.files ?? [])].find(f => f.type.startsWith("image/"))
-      ?? [...(data?.items ?? [])].find(item => item.type.startsWith("image/"))?.getAsFile();
-    if (!image) return;
-    event.preventDefault();
-    selectImage(image);
-  }, { signal });
-  signal.addEventListener("abort", () => clearInterval(interval), { once: true });
+  signal.addEventListener("abort", () => {
+    stop();
+    for (const action of actions) action.disabled = false;
+    clearInterval(previewTimer);
+    clearInterval(interval);
+    clearTimeout(expiryTimer);
+  }, { once: true });
 }
 
 function confirmRelease(unlink) {
@@ -614,7 +729,10 @@ function characterDialog(approved = false) {
   if (!approved) refreshPass(character).then(state => {
     if (!card.isConnected || !byId("queueDialog").open) return;
     if (character !== profile) return characterDialog();
-    if (state === "locked") card.replaceChildren(el("p", "error", lockedWarning));
+    if (state === "locked") {
+      modalController.abort();
+      card.replaceChildren(el("p", "error", lockedWarning));
+    }
   }).catch(() => { /* Keep the saved pass available during a service outage. */ });
 }
 

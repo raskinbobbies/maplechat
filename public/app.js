@@ -130,6 +130,7 @@ const state = {
   captureGen: 0,
   abortController: null,
   autoScanInFlight: false,
+  verifyingIgn: false,
   captureMode: "manual",
   live: false, // true when captureMode === "auto"
   retrying: false,
@@ -873,11 +874,15 @@ function waitForVideoReady(videoEl) {
   });
 }
 
-async function startCapture(evt) {
+async function startCapture(evt, signal) {
+  function failed(message, cancelled = false) {
+    setStatus(message, !cancelled, cancelled);
+    notifyCapture(message);
+  }
   const callerWin = evt?.view || window;
   const mediaDevices = callerWin.navigator?.mediaDevices || navigator.mediaDevices;
   if (!mediaDevices?.getDisplayMedia) {
-    setStatus("Screen capture requires Chrome, Edge, or Brave desktop.", true);
+    failed("Screen capture requires Chrome, Edge, or Brave desktop.");
     return;
   }
 
@@ -897,18 +902,18 @@ async function startCapture(evt) {
     });
   } catch (err) {
     if (err.name === "NotAllowedError") {
-      setStatus("Window selection cancelled or blocked by browser.", false, true);
+      failed("Window selection cancelled or blocked by browser.", true);
     } else {
-      setStatus(`Capture error: ${err.message}`, true);
+      failed(`Capture error: ${err.message}`);
     }
     return;
   }
 
   const [track] = stream.getVideoTracks();
   const surface = track.getSettings?.().displaySurface;
-  if (surface === "browser") {
+  if (signal?.aborted || surface === "browser") {
     stream.getTracks().forEach((t) => t.stop());
-    setStatus("Please select your MapleStory PC Window or Screen (not a browser tab).", true);
+    if (!signal?.aborted) failed("Please select your MapleStory PC Window or Screen (not a browser tab).");
     return;
   }
 
@@ -927,6 +932,7 @@ async function startCapture(evt) {
   state.lastDiffSnap = null;
 
   track.addEventListener("ended", () => {
+    if (state.stream !== stream) return;
     stopCapture();
     setStatus("Stopped sharing");
   });
@@ -942,7 +948,7 @@ async function startCapture(evt) {
       el.video.srcObject = null;
       buddyImporter.syncCapture();
     }
-    setStatus(`Could not start video preview: ${err.message}`, true);
+    failed(`Could not start video preview: ${err.message}`);
     updateControlsUI();
     return;
   }
@@ -959,6 +965,12 @@ async function startCapture(evt) {
     updateCropOverlay();
   }
   setCaptureMode("manual");
+  notifyCapture();
+}
+
+// Queue verification shares the same video, including captures started in the pop-out.
+function notifyCapture(error = "") {
+  el.video.dispatchEvent(new CustomEvent("capturechange", { detail: error }));
 }
 
 function cancelChatScan() {
@@ -979,6 +991,7 @@ function clearAutoTimers() {
 }
 
 function stopCapture() {
+  const wasSharing = Boolean(state.stream);
   cancelChatScan();
   clearAutoTimers();
   state.previewLoopGen++;
@@ -992,6 +1005,7 @@ function stopCapture() {
   }
   state.streamOwnerWin = null;
   el.video.srcObject = null;
+  if (wasSharing) notifyCapture();
   buddyImporter.syncCapture();
   clearLivePreview();
   updateControlsUI();
@@ -1613,7 +1627,7 @@ async function scanFrame({ force = false, refresh = false, allowUpdate = false, 
     }
   }
   if (!hasSource() || state.inFlight) return;
-  if (!force && buddyImporter.isRecording()) return;
+  if (!force && (buddyImporter.isRecording() || state.verifyingIgn)) return;
   if (!force && !state.live) return;
   if (!force && !refresh && Date.now() - state.lastScanAt < MIN_LIVE_SCAN_GAP_MS) return;
   if (!state.customApiKey) {
@@ -2528,6 +2542,15 @@ function handleClearChat() {
 }
 
 el.captureBtn.addEventListener("click", startCapture);
+el.video.addEventListener("capturerequest", event => startCapture(event, event.detail));
+el.video.addEventListener("capturestop", handleDisconnect);
+el.video.addEventListener("verificationactivity", event => {
+  state.verifyingIgn = event.detail;
+  if (state.verifyingIgn && state.autoScanInFlight) {
+    cancelChatScan();
+    updateControlsUI();
+  }
+});
 el.sharingStop.addEventListener("click", handleDisconnect);
 el.stopCaptureBtn.addEventListener("click", handleDisconnect);
 el.modeSwitch?.querySelectorAll("[data-mode]").forEach((btn) => {
@@ -2555,7 +2578,7 @@ el.drawerBtn.addEventListener("click", () => {
   }
 });
 
-// Stack Settings over Your Character so adding a key keeps the challenge and screenshot.
+// Stack Settings over Your Character so adding a key keeps the challenge and window.
 el.settingsDrawer.addEventListener("verificationkeyrequest", () => {
   openSettingsTab("apikey", document.getElementById("queueDialog"));
   el.apiKeyInput.focus();

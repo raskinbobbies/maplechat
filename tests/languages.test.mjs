@@ -2172,9 +2172,11 @@ test("Failed playback after a live resize disconnects the importer and restores 
     importerFixture({ startCapture: event => startCapture(event) });
   state.stream = null;
   importer.syncCapture();
+  const changes = [];
+  video.dispatchEvent = event => changes.push([event.type, event.detail]);
   const startCapture = runInNewContext(
     APP_JS.match(/async function startCapture[\s\S]*?(?=function setCaptureMode)/)[0] + "\nstartCapture",
-    { state, el: { video }, buddyImporter: importer, clearInterval, clearTimeout, STORAGE_KEYS: {}, safeStorageGet: () => "1",
+    { state, el: { video }, buddyImporter: importer, CustomEvent, clearInterval, clearTimeout, STORAGE_KEYS: {}, safeStorageGet: () => "1",
       resetAutoReplyLanguage() {}, clearLivePreview() {}, updateControlsUI() {}, setStatus() {} },
   );
   const track = { addEventListener() {}, stop() { this.stopped = true; } };
@@ -2190,6 +2192,7 @@ test("Failed playback after a live resize disconnects the importer and restores 
   await share.click({ view });
   assert.deepEqual(playback, ["LIVE", false, true]);
   assert.ok(track.stopped && !state.stream && !video.srcObject);
+  assert.deepEqual(changes, [["capturechange", "Could not start video preview: Playback failed"]]);
   assert.equal(badge.textContent, "OFFLINE");
   assert.ok(record.disabled && !share.hidden);
   assert.equal(document.activeElement, share);
@@ -2447,7 +2450,7 @@ function captureFixture() {
 
 test("Window sharing defaults to Manual and only a connected Auto selection enables polling", () => {
   assert.match(APP_JS, /captureMode: "manual"/);
-  assert.match(APP_JS, /async function startCapture[\s\S]*?setCaptureMode\("manual"\);\s*\}/);
+  assert.match(APP_JS, /async function startCapture[\s\S]*?setCaptureMode\("manual"\);\s*notifyCapture\(\);\s*\}/);
   const { state, calls, setCaptureMode } = captureFixture();
   for (const mode of [undefined, "manual", "paused", "live", "unknown"]) {
     setCaptureMode(mode);
@@ -2599,6 +2602,19 @@ test("Switching modes during Buddy recording blocks even the initial Auto scan a
   assert.ok(importer.isRecording() && !calls[0].signal.aborted);
   calls[0].resolve({ ok: true, messages: [] });
   await manual;
+});
+
+test("IGN verification pauses automatic chat scans until the scanner stops", async () => {
+  const { state, calls, setCaptureMode, scanFrame } = captureFixture();
+  state.verifyingIgn = true;
+  setCaptureMode("auto");
+  await scanFrame({ refresh: true, settled: true });
+  assert.equal(calls.length, 0);
+  state.verifyingIgn = false;
+  const resumed = scanFrame({ refresh: true, settled: true });
+  assert.equal(calls.length, 1);
+  calls[0].resolve({ ok: true, messages: [] });
+  await resumed;
 });
 
 test("Recording pauses automatic chat scans but lets a manual scan read the frame", async () => {
