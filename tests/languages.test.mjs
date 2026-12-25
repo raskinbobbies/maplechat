@@ -297,7 +297,7 @@ function makeMockGeminiFetch(responseObj) {
 
 test("Site cleanliness: static-only public/ with no test files or test UI", () => {
   const files = fs.readdirSync(PUBLIC_DIR);
-  assert.deepEqual(files.sort(), ["_headers", "app.js", "gemini.js", "guide.css", "guide.js", "index.html", "queue.css", "queue.js", "styles.css", "world-map.webp"]);
+  assert.deepEqual(files.sort(), ["_headers", "app.js", "gemini.js", "guide.css", "guide.js", "index.html", "privacy.html", "queue.css", "queue.js", "styles.css", "terms.html", "world-map.webp"]);
   for (const file of files) assert.ok(fs.lstatSync(path.join(PUBLIC_DIR, file)).isFile(), file);
   assert.doesNotMatch(HTML, /<[^>]+\s(?:style|on[a-z]+)\s*=/i);
   assert.doesNotMatch(HTML, /test-sets|TEST_SETS|Test Sets/i);
@@ -1650,7 +1650,7 @@ test("Map and List share one Import button in the World Clock toolbar", () => {
   assert.equal(bar.match(/id="clockImportBtn"/g).length, 1);
   const toolbar = bar.slice(bar.indexOf('class="world-clock-actions"'), bar.indexOf('id="buddyConfirmation"'));
   assert.match(toolbar, /id="clockImportBtn"[^>]*aria-controls="buddyImportPanel">Import Buddies \/ Guild<\/button>/);
-  assert.match(bar, /id="buddyImportPanel" hidden.*class="buddy-hud".*id="buddyAddKey"[^>]*>Add Free Gemini Key/s);
+  assert.match(bar, /id="buddyImportPanel" hidden.*class="buddy-hud".*id="buddyAddKey"[^>]*>Add Gemini Key/s);
   assert.match(css, /\[data-view="list"\] :is\(#clockMapView, \.map-legend, #mapRegionRoster\) \{ display: none/);
   assert.doesNotMatch(css, /\[data-view="list"\] #mapExportBtn \{ visibility: hidden/);
   assert.match(css, /\.clock-grid \{ grid-template-columns: repeat\(3, minmax\(0, 1fr\)\)/);
@@ -6388,4 +6388,42 @@ test("World Clock uses live DST offsets, calendar days and fractional hours", ()
   const iran = parts(winter, "Asia/Tehran");
   assert.equal(iran.tag, "UTC+3:30");
   assert.equal((iran.offset - parts(winter, "Asia/Singapore").offset) / 60, -4.5);
+});
+
+test("Gemini eligibility gates both verification and storage, with a pre-check for existing keys", async () => {
+  assert.match(HTML, /id="geminiEligibilityChk" type="checkbox" required[\s\S]*?18\+[\s\S]*?EEA, UK, or Switzerland[\s\S]*?personal data[\s\S]*?id="saveKeyBtn"/);
+  const code = APP_JS.slice(APP_JS.indexOf("el.apiKeyInput.value = state.customApiKey;"), APP_JS.indexOf("el.continueWatch.addEventListener"));
+  const el = { apiKeyInput: {}, saveKeyBtn: {}, geminiEligibilityChk: { focus() {} }, quickGuideDetails: {}, settingsDrawer: {} };
+  const calls = [];
+  const state = { customApiKey: "", keyVerifyGen: 0 };
+  const env = { el, state, STORAGE_KEYS: { apiKey: "key" }, setKeyFeedback() {}, setStatus() {}, updateKeyBadge() {}, updateControlsUI() {},
+    verifyGeminiKey(key) { calls.push(["verify", key]); return { ok: true }; },
+    safeStorageSet(...args) { calls.push(args); }, safeStorageGet() { return state.customApiKey; } };
+  const save = runInNewContext(code + "saveAndVerifyKey", env);
+  el.apiKeyInput.value = "test";
+  await save();
+  assert.deepEqual(calls, []);
+  el.geminiEligibilityChk.checked = true;
+  await save();
+  assert.deepEqual(calls, [["verify", "test"], ["key", "test"]]);
+  el.geminiEligibilityChk.checked = false;
+  runInNewContext(code, env);
+  assert.equal(el.geminiEligibilityChk.checked, true);
+});
+
+test("local deletion confirms, removes only MapleLounge keys in both stores and reloads the lobby", () => {
+  const storage = { removeItem(key) { delete this[key]; } };
+  const localStorage = Object.assign(Object.create(storage), { ml_character: "Leaf", mc_translator_api_key_v1: "secret", other: 1 });
+  const sessionStorage = Object.assign(Object.create(storage), { ml_queue_token_test: "signed", mc_translator_quick_guide_v1: "1", other: 1 });
+  let confirmed = false, reloaded = false;
+  const code = APP_JS.slice(APP_JS.indexOf("function clearLocalData()"), APP_JS.indexOf('document.getElementById("clearLocalDataBtn")'));
+  const clear = runInNewContext(code + "clearLocalData", { localStorage, sessionStorage, window: { confirm: () => confirmed },
+    history: { replaceState(_, __, path) { assert.equal(path, "/"); } }, location: { pathname: "/", reload() { reloaded = true; } } });
+  clear();
+  assert.equal(reloaded, false);
+  assert.equal(localStorage.ml_character, "Leaf");
+  confirmed = true;
+  clear();
+  assert.ok(reloaded);
+  for (const store of [localStorage, sessionStorage]) assert.deepEqual(Object.keys(store), ["other"]);
 });

@@ -1,19 +1,20 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { runInNewContext } from "node:vm";
 import {
   badgeText, codeExpiry, elapsed, findAdoptableGuest, spotQueue, parseBuddies, parseRoomHash, parseRoomLink,
   detectTurnAlert, dropAction, mapCard, minimapPin, pinPositions, recentPath, recentRooms, refreshedRooms,
-  roomSyncStatus, roomRoster, togglePreference, zoneBands,
+  channelNumber, fetchRoom, roomHeader, thumbnail, updateRoomSession, roomSyncStatus, roomRoster, togglePreference, zoneBands,
   submitVerification, updatedPasses, verificationState, verifiedTokenFor, withVerification,
   verificationBudget, verificationFrameChanged, verificationFrameSize, verificationIssue,
 } from "../public/queue.js";
 
-test("Window verification sends only the current translator key and preserves NO_API_KEY for recovery", async t => {
-  const storage = new Map();
+test("IGN verification never reads or sends the translator key and reports server outages", async t => {
   const requests = [];
   const previous = globalThis.window;
-  globalThis.window = { localStorage: { getItem: key => storage.get(key) } };
+  const reads = [];
+  globalThis.window = { localStorage: { getItem(key) { reads.push(key); return "secret"; } } };
   t.after(() => {
     if (previous === undefined) delete globalThis.window;
     else globalThis.window = previous;
@@ -21,29 +22,27 @@ test("Window verification sends only the current translator key and preserves NO
   t.mock.method(globalThis, "fetch", async (url, options) => {
     requests.push({ url, ...options });
     return requests.length === 1
-      ? Response.json({ ok: false, code: "NO_API_KEY", error: "Key required" }, { status: 400 })
+      ? Response.json({ ok: false, code: "VERIFY_UNAVAILABLE" }, { status: 503 })
       : Response.json({ ok: true, verified: true, verifiedToken: "pass" });
   });
   const identity = { ownerId: "web:test", ign: "Maple", world: "Windia" };
   const imageDataUrl = "data:image/jpeg;base64,AAAA";
-  assert.throws(() => submitVerification(identity, imageDataUrl), { code: "NO_API_KEY" });
-  assert.equal(requests.length, 0);
-  const key = "mc_translator_api_key_v1";
-  storage.set(key, " first-key ");
-  await assert.rejects(submitVerification(identity, imageDataUrl), { code: "NO_API_KEY", status: 400 });
-  storage.set(key, "replacement-key");
+  await assert.rejects(submitVerification(identity, imageDataUrl), {
+    code: "VERIFY_UNAVAILABLE", status: 503, message: /temporarily unavailable.*passes still work/,
+  });
   const scan = new AbortController();
   assert.ok((await submitVerification(identity, imageDataUrl, scan.signal)).verified);
   scan.abort();
   assert.ok(requests[1].signal.aborted);
   assert.ok(!requests[0].signal.aborted);
   assert.equal(requests.length, 2);
-  for (const [i, request] of requests.entries()) {
+  assert.deepEqual(reads, []);
+  for (const request of requests) {
     assert.equal(new URL(request.url).pathname, "/api/web/verify/submit");
     assert.equal(request.method, "POST");
     assert.equal(request.redirect, "error");
     assert.deepEqual(request.headers, { "Content-Type": "application/json" });
-    assert.deepEqual(JSON.parse(request.body), { ...identity, imageDataUrl, geminiApiKey: i ? "replacement-key" : "first-key" });
+    assert.deepEqual(JSON.parse(request.body), { ...identity, imageDataUrl });
   }
 });
 
@@ -97,8 +96,8 @@ test("Only a vision miss continues watching, never an expired code, key, quota, 
   for (const error of [{ verified: false }, { status: 422 }, { code: "NO_MATCH" }, { message: "Speech bubble not found" }, { reason: "nameplate mismatch" }]) {
     assert.equal(verificationIssue(error), "miss");
   }
-  for (const code of ["INVALID_KEY", "NO_API_KEY", "INVALID_API_KEY"]) {
-    assert.equal(verificationIssue({ code, status: 400 }), "key");
+  for (const code of ["INVALID_KEY", "NO_API_KEY", "INVALID_API_KEY", "VERIFY_UNAVAILABLE"]) {
+    assert.equal(verificationIssue({ code, status: 400 }), "stop");
   }
   for (const code of ["EXPIRED", "TOO_MANY_ATTEMPTS", "ATTEMPT_LIMIT"]) {
     assert.equal(verificationIssue({ code, status: 422 }), "renew");
@@ -357,7 +356,7 @@ function mockDocument(t) {
   });
 }
 
-function editingMap(t, mapSlug, last = {}) {
+function editingMap(t, mapSlug, last = {}, canManage = true) {
   mockDocument(t);
   const previous = globalThis.ResizeObserver;
   globalThis.ResizeObserver = class { observe() {} disconnect() {} };
@@ -365,11 +364,9 @@ function editingMap(t, mapSlug, last = {}) {
     if (previous === undefined) delete globalThis.ResizeObserver;
     else globalThis.ResizeObserver = previous;
   });
-  const draft = ["Top", "Upper", "Lower", "Bot"].map((label, i) => ({ label, x: 0.5, y: 0.15 + i * 0.23 }));
-  const spots = structuredClone(draft);
+  const spots = ["Top", "Upper", "Lower", "Bot"].map((label, index) => ({ index, label, x: 0.5, y: 0.15 + index * 0.23 }));
   Object.assign(spots.at(-1), last);
-  const current = { state: { mapSlug, spots }, draft };
-  return { card: mapCard(current), draft, spots };
+  return { card: mapCard({ state: { mapSlug, spots }, canManage }), spots };
 }
 
 function descendants(node, selector) {
@@ -380,54 +377,105 @@ function descendants(node, selector) {
   });
 }
 
-test("shaft labels edit the draft and pin names inline with one last-spot control", t => {
-  const { card, draft, spots } = editingMap(t, "rotting2");
+test("all six lobby schematics use preset coordinates without any image requests", t => {
+  mockDocument(t);
+  for (const [slug, count] of Object.entries({ pd3: 5, rotting2: 4, sleepy3: 4, sleepy4: 3, dv2: 4, tomb: 5 })) {
+    const tile = thumbnail(slug);
+    assert.equal(descendants(tile, "img").length, 0);
+    assert.equal(descendants(tile, ".platform").length, count);
+    assert.equal(descendants(tile, ".zone").length, slug === "rotting2" ? 4 : 0);
+    for (const ledge of descendants(tile, ".platform")) {
+      assert.ok(parseFloat(ledge.style.left) > 0 && parseFloat(ledge.style.top) > 0);
+    }
+  }
+});
+
+test("shaft managers can rename directly with Enter, reposition pins and accept player drops", t => {
+  const { card, spots } = editingMap(t, "rotting2");
   const labels = descendants(card, ".zone-label");
   const pins = descendants(card, ".pin");
-  assert.equal(labels.length, draft.length);
-  assert.equal(descendants(descendants(card, ".editor")[0], "input").length, 0);
+  assert.equal(labels.length, spots.length);
+  assert.equal(descendants(card, ".editor").length, 0);
+  assert.equal(descendants(card, ".remove-spot").length, 1);
+  assert.ok(descendants(card, "button").some(b => b.children.includes("Add Spot")));
   labels.forEach((label, i) => {
-    const [badge] = descendants(label, "b");
     const [name] = descendants(label, "input");
-    const [remove] = descendants(label, "button");
-    assert.deepEqual(badge.children, [i + 1]);
-    assert.equal(name.tag, "input");
-    assert.equal(name.type, "text");
     assert.equal(name.maxLength, 24);
     assert.equal(name["aria-label"], `Spot ${i + 1} label`);
     assert.equal(name.value, spots[i].label);
-    name.value = `Platform ${i + 1}`;
-    name.oninput();
-    assert.equal(draft[i].label, name.value);
-    assert.notEqual(spots[i].label, name.value);
-    assert.equal(pins[i]["aria-label"], `${i + 1} · ${name.value} · Move pin`);
-    if (i < draft.length - 1) assert.equal(remove, undefined);
-    else {
-      assert.equal(remove["aria-label"], "Remove last spot");
-      assert.equal(remove.disabled, false);
-    }
+    assert.equal(typeof name.onblur, "function");
+    let blurred = false;
+    name.blur = () => { blurred = true; };
+    name.onkeydown({ key: "Enter", preventDefault() {} });
+    assert.ok(blurred);
+    for (const event of ["onpointerdown", "onpointerup", "onkeydown", "ondrop"]) assert.equal(typeof pins[i][event], "function");
+    assert.equal(descendants(label, ".remove-spot").length, Number(i === spots.length - 1));
   });
 });
 
+test("ordinary players have read-only labels and cannot move pins", t => {
+  const { card } = editingMap(t, "rotting2", {}, false);
+  assert.equal(descendants(card, "input").length, 0);
+  assert.equal(descendants(card, ".map-tools").length, 0);
+  for (const pin of descendants(card, ".pin")) assert.equal(pin.onpointerdown, undefined);
+});
+
 for (const last of [{ occupant: user }, { pendingOffer: { user } }]) {
-  test(`shaft inline removal is disabled for a last spot with ${Object.keys(last)[0]}`, t => {
-    const { card } = editingMap(t, "rotting2", last);
-    const label = descendants(card, ".zone-label").at(-1);
-    const [remove] = descendants(label, "button");
-    assert.equal(remove.disabled, true);
-    assert.match(remove.title, /player or pending offer/);
+  test(`shaft removal is hidden for a last spot with ${Object.keys(last)[0]}`, t => {
+    assert.equal(descendants(editingMap(t, "rotting2", last).card, ".remove-spot").length, 0);
   });
 }
 
-for (const slug of ["pd3", "dv2", "sleepy3", "sleepy4", "custom"]) {
-  test(`${slug} keeps one label input per spot below the minimap`, t => {
-    const { card, draft } = editingMap(t, slug);
+for (const slug of ["pd3", "dv2", "sleepy3", "sleepy4", "tomb", "custom"]) {
+  test(`${slug} keeps one label input per spot under Rename spots`, t => {
+    const { card, spots } = editingMap(t, slug);
     const [editor] = descendants(card, ".editor");
+    assert.deepEqual(descendants(card, "summary")[0].children, ["Rename spots"]);
     assert.equal(descendants(descendants(card, ".minimap")[0], "input").length, 0);
-    assert.deepEqual(descendants(editor, "input").map(node => node.value), draft.map(spot => spot.label));
+    assert.deepEqual(descendants(editor, "input").map(node => node.value), spots.map(spot => spot.label));
     assert.equal(descendants(editor, ".remove-spot").length, 1);
   });
 }
+
+test("Manage has only channel, leadership and end actions, no room switcher", t => {
+  mockDocument(t);
+  const header = roomHeader({ state: { source: "web" }, canManage: true });
+  assert.deepEqual(descendants(header, "summary").map(s => s.children[0]), ["Manage"]);
+  assert.deepEqual(descendants(descendants(header, ".menu")[0], "button").map(b => b.children[0]),
+    ["Edit Channel", "Pass Leadership", "End Queue"]);
+});
+
+test("only whole channels 1 through 40 are valid", () => {
+  for (const ch of ["1", "19", "40"]) assert.equal(channelNumber(ch), Number(ch));
+  for (const ch of ["", "0", "41", "1.5", "-1", "99", "NaN"]) assert.throws(() => channelNumber(ch), /1–40/);
+});
+
+test("signed room identities prefer session tokens, rotate per room and authenticate reloads", async t => {
+  const previous = globalThis.window;
+  const store = new Map();
+  globalThis.window = { sessionStorage: { setItem: (k, v) => store.set(k, v), getItem: k => store.get(k) } };
+  t.after(() => {
+    if (previous === undefined) delete globalThis.window;
+    else globalThis.window = previous;
+  });
+  const current = { code: "test" };
+  updateRoomSession(current, { leaderToken: "legacy", userId: "p_leader" });
+  assert.equal(current.token, "legacy");
+  updateRoomSession(current, { sessionToken: "signed", leaderToken: "old", userId: "p_new" });
+  updateRoomSession(current, {});
+  assert.equal(current.token, "signed");
+  assert.equal(current.userId, "p_new");
+  assert.equal(store.get("ml_queue_token_test"), "signed");
+  const headers = [];
+  t.mock.method(globalThis, "fetch", async (_, options) => {
+    headers.push(options.headers.Authorization);
+    return Response.json({ ok: true, userId: "p_new" });
+  });
+  await fetchRoom({ code: "test" });
+  await fetchRoom({ code: "test", token: "invite" });
+  await fetchRoom({ code: "other" });
+  assert.deepEqual(headers, ["Bearer signed", "Bearer invite", undefined]);
+});
 
 test("the roster places all matching rows under each platform and counts flexible players once", t => {
   mockDocument(t);
@@ -445,7 +493,7 @@ test("the roster places all matching rows under each platform and counts flexibl
     assert.deepEqual(heading.children[1].children, ["1/3 filled · 6 waiting"]);
     assert.equal(descendants(roster, ".waitlist").length, 0);
     assert.equal(descendants(roster, ".friends").length, Number(canManage));
-    assert.equal(descendants(heading, "button")[0]?.children[1], canManage ? "Add Player" : undefined);
+    assert.equal(descendants(heading, "button").length, 0);
     const groups = descendants(roster, ".spot-group");
     assert.equal(groups.length, 3);
     const keys = new Set();
@@ -518,7 +566,7 @@ test("occupied and offered pins render ClassicRank, keep the fallback initial an
     assert.ok(crown.classList.has("royal"));
     assert.deepEqual(name.children, ["Leaf"]);
     assert.equal(pin.classList.has("pending"), Boolean(spot.pendingOffer));
-    assert.equal(Boolean(pin.draggable), Boolean(spot.occupant));
+    assert.equal(Boolean(pin.draggable), false);
   }
   const open = minimapPin(current, { index: 0, label: "Top" });
   assert.ok(open.classList.has("open"));
@@ -587,4 +635,95 @@ test("findAdoptableGuest matches only verified characters in the same world not 
     findAdoptableGuest(roomState, { ign: "bobopotato", world: "Windia", verified: true }, "web_lead"),
     null,
   );
+});
+
+// Run the module with a live room but no document bootstrap or external service.
+function liveRoom(current, request, timers = {}) {
+  const source = readFileSync(new URL("../public/queue.js", import.meta.url), "utf8");
+  const storage = new Map();
+  const shared = { getItem: key => storage.get(key), setItem: (key, value) => storage.set(key, value) };
+  const env = { current, send: request, setTimeout, clearTimeout, ...timers,
+    crypto, window: { localStorage: shared, sessionStorage: shared } };
+  const api = runInNewContext(source.replaceAll("export ", "") + `
+    room = current;
+    request = send;
+    renderRoom = () => { current.renders = (current.renders || 0) + 1; };
+    ({ action, dragPin, spotControls });
+  `, env);
+  env.document = globalThis.document;
+  return { ...api, storage };
+}
+
+for (const operation of ["join", "adopt_guest"]) {
+  test(`${operation} installs its bearer and opaque ID even when a socket update wins the race`, async () => {
+    const current = { code: "party", selected: [], token: "invite", state: {
+      roomId: "room", source: "web", world: "Windia", status: "active", revision: 4, spots: [], queue: [],
+      leaderId: "p_leaf",
+    } };
+    const calls = [];
+    const { action, storage } = liveRoom(current, async (path, body, token) => {
+      calls.push([path, body.action, token]);
+      return { userId: "p_leaf", sessionToken: "signed", state: { ...current.state, revision: 3, leaderId: "stale" } };
+    });
+    await action(current, operation);
+    assert.equal(current.state.revision, 4);
+    assert.equal(current.canManage, true);
+    assert.equal(current.userId, "p_leaf");
+    assert.equal(storage.get("ml_queue_token_party"), "signed");
+    assert.equal(current.renders, 1);
+    await action(current, "leave");
+    assert.deepEqual(calls, [["/rooms/party/action", operation, "invite"], ["/rooms/party/action", "leave", "signed"]]);
+  });
+}
+
+test("rapid arrow nudges batch into one edit and preserve concurrent changes to the layout", async () => {
+  const current = { canManage: true, code: "test", state: { status: "active", revision: 4, spots: [
+    { index: 0, label: "Top", x: .5, y: .2, occupant: user },
+  ] } };
+  const edits = [], timers = new Set();
+  const { dragPin } = liveRoom(current, async (_, body) => {
+    edits.push(body);
+    return { state: current.state };
+  }, {
+    setTimeout(fn, ms) { assert.ok(ms > 0); timers.add(fn); return fn; },
+    clearTimeout(fn) { timers.delete(fn); },
+  });
+  const pin = { classList: new Set(), offsetWidth: 50, offsetHeight: 30 };
+  dragPin(current, pin, { clientWidth: 400, clientHeight: 500 }, { ...current.state.spots[0] }, () => {});
+  for (let i = 0; i < 4; i++) pin.onkeydown({ key: "ArrowRight", preventDefault() {} });
+  assert.equal(edits.length, 0);
+  assert.equal(timers.size, 1);
+  current.state.spots[0].label = "Peak";
+  [...timers][0]();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(edits.length, 1);
+  assert.equal(edits[0].action, "edit_spots");
+  assert.deepEqual(structuredClone(edits[0].spots), [{ label: "Peak", x: .54, y: .2 }]);
+});
+
+test("shaft label blur and Enter save only a changed non-empty name", async t => {
+  mockDocument(t);
+  const spot = { index: 0, label: "Top", x: .5, y: .2 };
+  const current = { canManage: true, code: "test", state: { status: "active", revision: 4, spots: [spot] } };
+  const edits = [];
+  const { spotControls } = liveRoom(current, async (_, body) => {
+    edits.push(body);
+    return { state: current.state };
+  });
+  const row = spotControls(current, { ...spot }, true);
+  assert.equal(descendants(row, ".remove-spot").length, 0);
+  const [name] = descendants(row, "input");
+  name.blur = name.onblur;
+  name.value = " Top ";
+  name.blur();
+  name.value = "Peak";
+  name.onkeydown({ key: "Escape", preventDefault() {} });
+  assert.equal(edits.length, 0);
+  name.value = " Hill ";
+  name.onkeydown({ key: "Enter", preventDefault() {} });
+  await new Promise(resolve => setImmediate(resolve));
+  name.blur();
+  assert.equal(edits.length, 1);
+  assert.equal(edits[0].action, "edit_spots");
+  assert.deepEqual(structuredClone(edits[0].spots), [{ label: "Hill", x: .5, y: .2 }]);
 });

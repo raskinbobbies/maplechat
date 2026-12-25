@@ -1658,6 +1658,26 @@ body.pip-mode .ms-reply-list { max-height: none; }
   cursor: pointer;
 }
 
+.inline-check.eligibility {
+  align-items: flex-start;
+  padding: 10px;
+  margin: 10px 0;
+  border-radius: 8px;
+  background: var(--accent-soft);
+  color: var(--text);
+  font-size: 13px;
+}
+
+.local-data {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin-top: 20px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+}
+
 .inline-check input {
   accent-color: var(--accent);
 }
@@ -3347,8 +3367,15 @@ body.pip-mode .ms-reply-list { max-height: none; }
 #aboutModal { width: min(420px, 92%); }
 #aboutModal .modal-close { font-size: 20px; }
 .site-footer .footer-link { color: inherit; font-weight: 500; text-decoration: none; }
+.site-footer .credit { color: var(--accent); font-weight: 650; }
+.site-footer .footer-links { justify-content: center; }
 .site-footer .footer-link:hover { text-decoration: underline; }
-@media (max-width: 600px) { .site-footer { flex-direction: column; } }
+@media (max-width: 600px) {
+  .site-footer { flex-direction: column; }
+  .site-footer .footer-links { max-width: 285px; gap: 6px 10px; }
+  .site-footer .footer-links > span { display: none; }
+  .site-footer .footer-links > .footer-link { padding: 4px 6px; }
+}
 
 .modal-title {
   margin: 0;
@@ -3523,3 +3550,25 @@ body.pip-mode .ms-reply-input {
   padding: 3px 6px;
   font-size: 11.5px;
 }
+
+/* Standalone privacy and terms pages */
+body.legal {
+  width: min(740px, 90%);
+  margin: 0 auto 4rem;
+  font-size: 16px;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+.legal nav { display: flex; justify-content: space-between; padding: 1.5rem 0; font-weight: 650; }
+.legal a, .privacy-body a, #pane-apikey .hint a { color: var(--accent); text-underline-offset: 3px; }
+.legal main {
+  padding: clamp(20px, 5vw, 48px);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 18px;
+}
+.legal h1 { margin: 0; font-size: clamp(30px, 5vw, 40px); letter-spacing: -.04em; line-height: 1.15; }
+.legal h2 { margin: 1.6em 0 .4em; font-size: 21px; line-height: 1.25; }
+.legal p, .legal li { margin: .6em 0; }
+.legal :is(ul,ol) { padding-left: 1.3em; }
+.legal code, .privacy-body code { font-size: .9em; overflow-wrap: anywhere; }

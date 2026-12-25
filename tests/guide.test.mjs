@@ -87,3 +87,27 @@ test("the spotlight and coach stay separate for tall maps, scrolled rooms and sh
     }
   }
 });
+
+test("footer links CSP-safe legal pages and credits ClassicRank", () => {
+  const footer = html.match(/<footer class="site-footer">[\s\S]*?<\/footer>/)[0];
+  assert.match(footer, /Character data &amp; avatars by ClassicRank/);
+  for (const file of ["privacy.html", "terms.html"]) {
+    assert.ok(footer.includes(`href="/${file}"`));
+    const page = readFileSync(new URL(`../public/${file}`, import.meta.url), "utf8");
+    assert.doesNotMatch(page, /<script|<style|\s(?:style|on[a-z]+)\s*=/i);
+    assert.match(page, /href="\/styles.css"/);
+    assert.match(page, /ClassicRank/);
+    for (const term of file === "privacy.html" ?
+      ["ml_player_id", "ml_character", "ml_verified_tokens", "ml_recent_rooms", "ml_queue_alerts", "sessionStorage",
+        "Clear all local data", "Unverify", "24 hours", "1 year", "/map deletedata", "fonts.gstatic.com"] :
+      ["Nexon", "anti-cheat", "18+", "EEA", "Switzerland", "paid tier", "AS IS"]) assert.ok(page.includes(term), term);
+  }
+});
+
+test("guides describe Discord permissions, deletion and fallback requests without outdated promises", () => {
+  assert.match(html, /Open in Web<\/b> on any Discord queue card/);
+  assert.match(html, /Read Message History/);
+  assert.match(html, /Model fallbacks can make more than one request/);
+  assert.doesNotMatch(html, /Edit Pins|Release verification|500 (free )?scans|1 API call|your own Gemini key to Google/i);
+  assert.ok(readFileSync(new URL("../public/guide.js", import.meta.url), "utf8").includes("/map deletedata"));
+});

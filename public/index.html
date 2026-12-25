@@ -131,7 +131,7 @@
             class="btn btn-primary hidden"
             type="button"
             disabled
-            title="Translate the current chat box (1 API call)"
+            title="Translate the current chat box"
           >
             <svg class="ico" viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="M10 3v2.5M10 14.5V17M3 10h2.5M14.5 10H17" />
@@ -237,7 +237,7 @@
               <button id="pipCaptureBtn" class="mini-btn mini-btn-accent pip-only" type="button" title="Pick MapleStory window">
                 Watch
               </button>
-              <button id="pipScanOnceBtn" class="mini-btn mini-btn-accent pip-only hidden" type="button" aria-label="Scan chat" disabled title="Scan current chat box (1 API call)">
+              <button id="pipScanOnceBtn" class="mini-btn mini-btn-accent pip-only hidden" type="button" aria-label="Scan chat" disabled title="Scan current chat box">
                 Scan
               </button>
               <div class="pip-mode-switch pip-only hidden" id="pipModeSwitch" role="group" aria-label="Capture mode">
@@ -317,7 +317,7 @@
               </div>
               <div class="chat-setup desktop-only">
                 <h2>Set up Chat Translator</h2>
-                <button type="button" id="emptyAddKeyBtn"><span>1</span>Add Free Gemini Key</button>
+                <button type="button" id="emptyAddKeyBtn"><span>1</span>Add Gemini Key</button>
                 <button type="button" id="emptyWatchBtn"><span>2</span>Watch MapleStory Window</button>
                 <button type="button" id="emptyScanBtn"><span>3</span>Scan Chat</button>
               </div>
@@ -546,7 +546,7 @@
                 <div class="buddy-hud">
                   <strong class="buddy-prompt">Open Buddy (R) or Guild (G)</strong>
                   <strong id="buddyStatus"></strong>
-                  <button id="buddyAddKey" type="button" class="btn btn-secondary btn-sm" hidden>Add Free Gemini Key</button>
+                  <button id="buddyAddKey" type="button" class="btn btn-secondary btn-sm" hidden>Add Gemini Key</button>
                   <span id="buddyAnnouncement" class="sr-only" role="status"></span>
                   <span id="buddyStats"></span>
                   <div class="map-row">
@@ -754,7 +754,7 @@
               <button id="copyScreenshot" class="btn btn-ghost" type="button" disabled>Copy PNG</button>
               <button id="saveScreenshot" class="btn btn-ghost" type="button" disabled>Save PNG</button>
             </div>
-            <p class="hint">Only Translate full screen sends this entire image to Gemini (1 API call). Check for private details first.</p>
+            <p class="hint">Only Translate full screen sends this entire image to Gemini. Check for private details first.</p>
             <div id="screenshotStatus" role="status"></div>
           </div>
         </dialog>
@@ -817,6 +817,10 @@
                 </label>
               </div>
             </div>
+            <div class="local-data">
+              <button id="clearLocalDataBtn" class="btn btn-danger-ghost btn-sm" type="button">Clear all local data</button>
+              <span class="hint">Use Unverify in Your Character first to release an IGN claim.</span>
+            </div>
           </div>
 
           <!-- Tab 2: Chat Box Crop -->
@@ -864,10 +868,10 @@
           <div class="drawer-pane hidden" id="pane-apikey">
             <div class="drawer-two-col">
               <div>
-                <h2 class="subhead">Free Gemini API key setup</h2>
+                <h2 class="subhead">Gemini API key setup</h2>
                 <ol class="step-list">
                   <li>
-                    Open Google AI Studio and sign in with any Google account:
+                    Open Google AI Studio and sign in with an eligible Google account.
                     <div class="step-action">
                       <a class="btn btn-primary btn-sm" href="https://aistudio.google.com/apikey" target="_blank" rel="noreferrer">
                         Open aistudio.google.com/apikey
@@ -875,14 +879,18 @@
                     </div>
                   </li>
                   <li>Click <strong>Create API key</strong> (pick a new project or the default project if prompted).</li>
-                  <li>Copy the key (starts with <code>AIza...</code>) and paste it on the right.</li>
+                  <li>Copy the key (starts with <code>AIza...</code>) and paste it into the key field.</li>
                 </ol>
               </div>
               <div>
                 <div class="field">
                   <label for="apiKeyInput">Your Gemini API key (saved only in this browser)</label>
+                  <input id="apiKeyInput" type="password" placeholder="Paste your Gemini key" autocomplete="off" />
+                  <label class="inline-check eligibility">
+                    <input id="geminiEligibilityChk" type="checkbox" required />
+                    <span>I confirm I am <strong>18+</strong> and understand Google’s Gemini API free tier is not available for this app in the EEA, UK, or Switzerland (paid tier required) and must not be used for personal data.</span>
+                  </label>
                   <div class="input-row">
-                    <input id="apiKeyInput" type="password" placeholder="AIza... (paste your free Gemini key)" autocomplete="off" />
                     <button id="saveKeyBtn" class="btn btn-primary btn-sm" type="button">Save &amp; Verify</button>
                     <button id="clearKeyBtn" class="btn btn-ghost btn-sm hidden" type="button">Remove</button>
                   </div>
@@ -890,7 +898,8 @@
                   <button id="continueWatch" type="button" class="btn btn-primary btn-sm hidden">Continue · Watch Window</button>
                 </div>
                 <p class="hint">
-                  Google's free tier requires no credit card and allows roughly ~500 scans a day (around 15 per minute).
+                  Limits vary by Google account and model. Model fallbacks can make more than one request.
+                  Review <a href="https://ai.google.dev/gemini-api/terms" target="_blank" rel="noopener noreferrer">Google’s Gemini API terms</a> before use.
                 </p>
               </div>
             </div>
@@ -953,19 +962,24 @@
           <div class="guide-footnotes">
             <span>Sharing starts in <strong>Manual</strong> with 0 API calls until you click <strong>Scan Chat</strong> or the preview. <strong>Auto</strong> translates new player chat as it arrives and uses API quota. Switch to Manual to keep previewing, or click <strong>Stop</strong> to end sharing.</span>
             <span><strong>Reply:</strong> Type in your language in the reply bar and press Enter for ASCII Pinyin, unaccented Vietnamese, Hangul, or other languages. Click any line to reply in that language.</span>
-            <span><strong>Quota:</strong> Requires a free Google Gemini API key (30s setup in <strong>Settings</strong>, ~500 free scans/day). Previewing your chat box uses 0 API calls.</span>
+            <span><strong>Quota:</strong> Add your Gemini API key in <strong>Settings</strong>. Limits vary by Google account and model. Model fallbacks can make more than one request.</span>
           </div>
         </details>
         </section>
 
         <footer class="site-footer">
           <span>Independent fan tool, not affiliated with Nexon.</span>
+          <a class="footer-link credit" href="https://classicrank.com/" target="_blank" rel="noopener noreferrer">Character data &amp; avatars by ClassicRank</a>
           <div class="footer-links">
             <button id="footerGuideBtn" class="footer-link" type="button" aria-haspopup="dialog" aria-controls="guideModal">Guide</button>
             <span aria-hidden="true">·</span>
             <button id="reopenIntroBtn" class="footer-link" type="button">About</button>
             <span aria-hidden="true">·</span>
             <button id="openPrivacyBtn" class="footer-link" type="button">Safety &amp; Privacy</button>
+            <span aria-hidden="true">·</span>
+            <a class="footer-link" href="/privacy.html">Privacy Policy</a>
+            <span aria-hidden="true">·</span>
+            <a class="footer-link" href="/terms.html">Terms</a>
             <span aria-hidden="true">·</span>
             <a class="footer-link" href="https://github.com/raskinbobbies/maplechat" target="_blank" rel="noopener noreferrer">GitHub</a>
           </div>
@@ -994,21 +1008,18 @@
           </div>
           <div class="drawer-pane privacy-body">
             <h2>Game safety</h2>
-            <p>This site uses your browser's built-in screen capture API (<code>getDisplayMedia</code>), the same mechanism used by Discord screen share and OBS. It never reads game memory, modifies files, injects code into MapleStory, or sends keyboard or mouse input.</p>
-            <p>This is an independent fan-made utility and is not affiliated with or endorsed by Nexon. As with any third-party tool, use it at your own discretion.</p>
-
+            <p>MapleLounge is an independent fan tool with no Nexon affiliation or endorsement. Browser screen capture is read-only. It does not access game memory, modify files, inject code or control your game. Anti-cheat compatibility is not guaranteed.</p>
             <h2>Privacy and data handling</h2>
             <ul>
-              <li><strong>World Clock</strong> saves friend names and time zones in your browser's <code>localStorage</code>. By default, it sends each saved or previewed IGN and the selected world to classicrank.com to load that friend's sprite. There are no avatar requests if you turn off <strong>Show ClassicRank avatars</strong> in World Clock → <strong>Customize</strong>. Clicking a friend still opens their ClassicRank profile in a new tab.</li>
-              <li><strong>Local preview</strong> Screen capture, cropping, change detection, and live preview all run locally in your browser. Raw video is never recorded or streamed to any server.</li>
-              <li><strong>Direct to Google Gemini:</strong> Previewing your chat box is 100% local (0 requests). In Manual, click the preview or Scan Chat to translate. Auto scans once and then watches for new player chat. Each scan sends the cropped chat-box image (WebP/JPEG) and recent chat lines directly from your browser over HTTPS to Google's Gemini API. Independently, clicking Translate in the reply bar sends your reply text and recent chat context directly to Google's Gemini API.</li>
-              <li><strong>Translate full screen</strong> sends the entire image directly to Google Gemini. In <strong>Import Buddies / Guild</strong>, check the local preview, then choose <strong>Start scanning Buddy/Guild list</strong>. Pause after each scroll until the monitor confirms capture. The scanner sends the full window until the list is located, then the padded list area. <strong>Re-detect</strong> returns to full-window scanning. The 15-scan limit includes retries and <strong>Capture now</strong>.</li>
-              <li><strong>Chat privacy</strong> Chat translation sends your key and chat screenshots directly to Google without passing through our servers.</li>
-              <li><strong>Map Queues</strong> uses maplelounge.app for ClassicRank lookups and live room data. Room visitors can see player names, spot preferences and activity. Only people with the link or room code can open a queue. Your Queues lists only rooms opened or created in this browser. Keep personal Discord sign-in links private.</li>
-              <li><strong>IGN verification</strong> is optional. Your live MapleStory window preview and change detection stay in your browser. Hide private information before scanning. For each check, maplelounge.app forwards one captured frame and your own Gemini key to Google Gemini once. MapleLounge never stores or logs either on its servers. This browser saves your verification pass in local storage. Use <strong>Release verification</strong> in Your Character before clearing browser data or moving to another device or Discord.</li>
-              <li>Your browser stores your crop box, language preferences, last 8 translated replies and Gemini API key in <code>localStorage</code>. For chat and buddy scans, the key goes in the <code>x-goog-api-key</code> header sent to <code>generativelanguage.googleapis.com</code>.</li>
-              <li>Google Fonts loads styles from <code>fonts.googleapis.com</code> and font files from <code>fonts.gstatic.com</code>.</li>
-              <li><strong>Google Gemini terms:</strong> Google's free-tier Gemini API may use submitted prompts and images to improve Google products and allow human reviewers to inspect them (paid API tiers do not train on your data). Avoid scanning private or sensitive chat, and check <a href="https://ai.google.dev/gemini-api/terms" target="_blank" rel="noopener noreferrer">Google's Gemini API Terms</a> for age and regional rules.</li>
+              <li><strong>Screen sharing.</strong> Preview, cropping and change detection run locally. Hide private information before scanning. Several tools can share the same window.</li>
+              <li><strong>Chat Translator and Buddy/Guild Importer.</strong> Your browser sends your Gemini API key only to <code>generativelanguage.googleapis.com</code>, never to MapleLounge servers. Google receives chat crops or reply text with recent context, the entire image for full-screen translation, and full window frames for imports until the list is located, then the padded list area. Re-detect resumes full-window scans.</li>
+              <li><strong>Gemini eligibility.</strong> You must be 18+. This app requires paid Gemini service in the EEA, UK and Switzerland. Google may use free-tier submissions for product improvement and human review. Never submit personal, confidential or sensitive data on the free tier. Read <a href="https://ai.google.dev/gemini-api/terms" target="_blank" rel="noopener noreferrer">Google’s terms</a>.</li>
+              <li><strong>Map Queues and Discord.</strong> Cloudflare hosts MapleLounge. Durable Objects store room activity with opaque per-room web IDs, Discord profiles linked via <code>/map ign</code> and verified IGN claims that expire after 1 year. Visitors can see names, timers and preferences. Closed rooms are automatically purged after 24 hours. Keep personal sign-in links private.</li>
+              <li><strong>Optional IGN verification.</strong> Each check sends a full window frame and character details to MapleLounge for analysis by Gemini using the server’s key. Use <strong>Unverify</strong> in Your Character to release your claim before clearing data.</li>
+              <li><strong>ClassicRank.</strong> Buddies &amp; Guild and Map Queues request avatars from ClassicRank by IGN and world or photo ID. Disable Show ClassicRank avatars in Customize to stop new image requests. Queue character lookups still use the ClassicRank API through MapleLounge.</li>
+              <li><strong>Browser storage.</strong> <code>localStorage</code> keeps your Gemini API key, crop box, languages, last 8 unpinned and up to 6 pinned replies, display and scan settings, daily counts, buddies, guild, tags, time zones, world clock and avatar settings, player ID, character, verification passes, recent rooms, queue alerts, active tab and tour flag. <code>sessionStorage</code> keeps per-room session tokens and Quick Guide state in this tab.</li>
+              <li><strong>Google Fonts.</strong> The app requests styles from <code>fonts.googleapis.com</code> and fonts from <code>fonts.gstatic.com</code>.</li>
+              <li><strong>Data deletion.</strong> In Chat Translator, choose Settings → General → <strong>Clear all local data</strong>. For Discord bot data, run <code>/map deletedata</code>. See the <a href="/privacy.html">Privacy Policy</a> and <a href="/terms.html">Terms</a>.</li>
             </ul>
           </div>
         </dialog>
@@ -1074,7 +1085,7 @@
                 <li>Drag and drop players to seat them or move them between spots.</li>
                 <li>On an open platform, choose <b>Offer</b> to call a waiting player or <b>Seat</b> to seat them immediately.</li>
                 <li>Drag a buddy or guildmate onto an open platform to seat them, or onto a taken or reserved platform to queue them there. Use <b>Add Player</b> to enter an in-game name.</li>
-                <li>Open <b>Manage</b> to <b>Edit Pins</b> or <b>Pass Leadership</b> before you leave.</li>
+                <li>Drag pins or use arrow keys to move them. Edit shaft labels directly or choose <b>Rename spots</b>. Changes save automatically. Use <b>Manage</b> to <b>Pass Leadership</b>.</li>
               </ol>
             </section>
           </div>
@@ -1093,7 +1104,7 @@
                 <li>Run <code>/map panel</code> once in a dedicated queue channel to post the <b>Party Launcher</b>. For a single queue, run <code>/map open</code> in any channel.</li>
                 <li>Click <b>Link Maple IGN</b> or run <code>/map ign</code> once.</li>
                 <li>Pick a map to open a live queue thread with a tactical card.</li>
-                <li>Choose <b>Map Settings → Open Synced Web Room</b> or <b>Open in Web</b> after joining. You’ll open maplelounge.app signed in with Discord. Edits sync live both ways.</li>
+                <li>Click <b>Open in Web</b> on any Discord queue card for one-click access. Keep personal sign-in links private. Edits sync live both ways.</li>
               </ol>
             </section>
             <section class="panel">
@@ -1108,7 +1119,7 @@
           <section class="panel guide-commands">
             <h3>Discord commands <small role="status" id="commandStatus"></small></h3>
             <div id="commandList"></div>
-            <p><b>Required bot permissions</b> · View Channel, Send Messages, Create Public Threads, Send Messages in Threads, Attach Files.</p>
+            <p><b>Required bot permissions</b> · View Channel, Send Messages, Create Public Threads, Send Messages in Threads, Read Message History, Attach Files.</p>
           </section>
         </section>
 
@@ -1139,16 +1150,16 @@
 
         <section id="guide-gemini" class="stack" role="tabpanel" tabindex="0" hidden>
           <section class="panel">
-            <h3><svg aria-hidden="true"><use href="#ml-key"/></svg>Free Gemini API key · 30 seconds</h3>
+            <h3><svg aria-hidden="true"><use href="#ml-key"/></svg>Gemini API key</h3>
             <div class="guide-detail">
               <div class="guide-art guide-key" aria-hidden="true"><svg><use href="#ml-key"/></svg><code>AIza••••••••</code><b>✓ Save &amp; Verify</b></div>
               <ol>
                 <li>Sign in to <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">aistudio.google.com</a> with Google.</li>
                 <li>Choose <b>Create API key</b>, select a project and copy the key.</li>
-                <li>Open <b>Settings → API Key &amp; Guide</b>, paste your key and choose <b>Save &amp; Verify</b>.</li>
+                <li>Open <b>Settings → API Key &amp; Guide</b>, paste your key, confirm eligibility and choose <b>Save &amp; Verify</b>.</li>
               </ol>
             </div>
-            <p>The free tier allows roughly 500 scans a day. Limits can vary. Your key is stored only in this browser. MapleLounge servers never store it.</p>
+            <p>Limits vary by Google account and model. Model fallbacks can make more than one request. Your browser sends your key directly to Google. MapleLounge servers never receive it.</p>
             <button type="button" id="guideApiKeyBtn" class="orange">Open API Key Settings</button>
           </section>
           <section class="panel">
@@ -1156,7 +1167,7 @@
             <div class="guide-detail">
               <div class="guide-art guide-key" aria-hidden="true"><span>ML-7K2P</span><svg><use href="#ml-people"/></svg><b>✓ Verified</b></div>
               <ol>
-                <li>Choose <b>Link IGN</b>, find your character and choose <b>Verify IGN</b>. Share your MapleStory window to get a fresh <code>ML-XXXX</code> code.</li>
+                <li>Choose <b>Link IGN</b>, find your character and choose <b>Verify IGN</b>. Get a fresh <code>ML-XXXX</code> code, then share your MapleStory window. When available, verification sends full frames to MapleLounge for Gemini analysis using the server’s key.</li>
                 <li>Click <b>Start Scanning</b>, then Alt-Tab and send the code in <b>All Chat</b>. Keep your white speech bubble and nameplate visible together for automatic detection.</li>
                 <li>If both are already visible, use <b>Scan Now</b>. A match adds a <b>✓ Verified</b> badge and a one-to-one IGN lock so only you can claim that name.</li>
               </ol>

@@ -418,7 +418,7 @@ async function requestImageJson({ apiKey: rawKey, image, signal, fullScreen, pro
       ok: false,
       status: 401,
       code: "NO_API_KEY",
-      error: "Please add your free Gemini API key in Settings → API Key & Guide.",
+      error: "Please add your Gemini API key in Settings → API Key & Guide.",
     };
   }
 
@@ -555,7 +555,7 @@ function parseGeminiResponse({ ok, status, json: geminiJson, model }, prefix) {
         code: rl.code,
         retryAfterMs: rl.retryAfterMs,
         error: rl.isDaily
-          ? "Daily Gemini free quota (500/day) reached — resets at midnight Pacific Time."
+          ? "Daily Gemini quota reached. Check your Google account and model limits."
           : geminiJson?.error?.message || "Gemini rate limit reached (15 requests/min)." +
             (prefix === "Reply" ? " Try again in a few seconds." : ""),
       };
@@ -748,7 +748,7 @@ export async function translateReplyText({
       ok: false,
       status: 401,
       code: "NO_API_KEY",
-      error: "Please add your free Gemini API key in Settings → API Key & Guide.",
+      error: "Please add your Gemini API key in Settings → API Key & Guide.",
     };
   }
 
