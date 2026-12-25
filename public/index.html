@@ -33,6 +33,17 @@
   <body data-tab="queues">
     <svg hidden aria-hidden="true" width="0" height="0">
       <symbol id="ml-plus" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></symbol>
+      <symbol id="ml-hills" viewBox="0 0 100 100" preserveAspectRatio="none">
+      <g shape-rendering="crispEdges">
+      <path fill="var(--ridge,#392e44)" d="M0 40h5v9h3v7h4v-5h2v16h3v-6h4v10h3v6h7v6h7v6h8v3h13v-7h11v-6h4v-8h6V57h3v9h4V52h4v6h4V44h5v56H0z"/>
+      <path fill="var(--rock,#191825)" d="M0 0h100v28h-3v-8h-2v-6h-4v-4h-3v8h-2V9h-5V6h-6V4h-9v3h-2V3H29v2h-4v5h-2V6h-6v4h-5v9h-2v-5H7v8H4v10H0zm0 62h4v8h3v-4h2v9h3v4h5v7h8v4h8v5h10v2h19v-3h9v-5h5v-4h6v-5h4v-6h3v-8h2v6h3v-8h3v-7h3v43H0z"/>
+      <path fill="#ffc982" opacity=".55" d="M11 38h1v1h-1zM21 73h1v1h-1zM85 30h1v1h-1zM92 60h1v1h-1zM78 83h1v1h-1zM31 12h1v1h-1z"/>
+      </g>
+      </symbol>
+      <symbol id="ml-leaf" viewBox="0 0 32 32"><path d="M16 1.2 19 7l2.5-1.5-1.6 9 4.4-4.8 1.3 2.7 5.2-1.1-1.9 5.3 2.1.9-7.8 6.1.9 2.7-7.4-1 .4 5.6h-2.2l.4-5.6-7.4 1 .9-2.7L1 17.5l2.1-.9-1.9-5.3 5.2 1.1 1.3-2.7 4.4 4.8-1.6-9L13 7z"/></symbol>
+      <symbol id="ml-right" viewBox="0 0 24 24"><path d="M3 12h17m-7-7 7 7-7 7"/></symbol>
+      <symbol id="ml-left" viewBox="0 0 24 24"><path d="M21 12H4m7-7-7 7 7 7"/></symbol>
+      <symbol id="ml-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="13" height="13" rx="3"/><path d="M15 5V4q0-1-2-1H5Q3 3 3 5v8q0 2 2 2"/></symbol>
       <symbol id="ml-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.5"/><ellipse cx="12" cy="12" rx="4" ry="9.5"/><path d="M3 12h18"/></symbol>
       <symbol id="ml-edit" viewBox="0 0 24 24"><path d="m15 5 4 4M4 16 17 3q2-2 4 0t0 4L8 20l-5 1z"/></symbol>
       <symbol id="ml-link" viewBox="0 0 24 24"><path d="m10 14 4-4M8.5 10 5 13.5a4 4 0 1 0 5.5 5.5l3.5-3.5m-4-7L13.5 5a4 4 0 1 1 5.5 5.5L15.5 14"/></symbol>
@@ -49,26 +60,73 @@
       <header class="topbar">
         <div class="brand">
           <span class="brand-mark" aria-hidden="true">
-            <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor">
-              <path d="M12 2.4 14 6.8l3.2-1.3-.9 3.5 3.9.8-2.8 2.6 1.2 2-4-.4.6 3.4-2.4-1.3V21h-1.6v-4.9L8.8 17.4l.6-3.4-4 .4 1.2-2-2.8-2.6 3.9-.8-.9-3.5 3.2 1.3L12 2.4Z" />
-            </svg>
+            <svg width="28" height="28" fill="currentColor"><use href="#ml-leaf"/></svg>
           </span>
           <h1>MapleLounge</h1>
         </div>
         <nav class="ml ml-tabs" aria-label="MapleLounge tools">
           <button type="button" data-tool="queues" aria-current="page">Map Queues</button>
-          <button type="button" data-tool="buddies">Buddies &amp; Guild <span class="ml-count" id="savedBuddyCount">0</span></button>
+          <button type="button" data-tool="buddies">Buddies &amp; Guild <span class="ml-count" id="savedBuddyCount" hidden>0</span></button>
           <button type="button" data-tool="chat">Chat Translator</button>
         </nav>
-        <button type="button" class="ml ml-profile" id="queueProfile">Link IGN</button>
+        <div class="profile-actions">
+          <button id="sharingStop" class="hidden" type="button" aria-label="Stop sharing window"><span>Sharing · </span>Stop</button>
+          <button type="button" class="ml ml-profile" id="queueProfile">Link IGN</button>
+        </div>
+      </header>
+
+      <!-- Main MapleStory Chat Surface (mirrored into floating PiP overlay while main UI stays intact) -->
+      <main class="stage">
+        <section id="queueHub" class="ml" aria-label="Map Queues">
+          <div id="queueView"></div>
+        </section>
+        <dialog id="queueDialog" class="ml" aria-labelledby="queueDialogTitle"></dialog>
+        <div id="queueNotice" class="ml" role="status" hidden></div>
+        <!-- First-visit visual "Why" banner (dismissible, remembered in localStorage) -->
+        <section class="intro-banner hidden" id="introBanner" aria-label="About MapleLounge">
+          <div class="intro-copy">
+            <h2>Read and reply in any language</h2>
+            <p>
+              Players from all over the world share the same servers, while game chat only accepts English letters and Korean. When someone types in Pinyin, Korean, Spanish, Hebrew, or any other language, this reads your chat box and translates both ways without switching apps.
+            </p>
+          </div>
+
+          <div class="intro-visual" aria-hidden="true">
+            <div class="demo-line ch-purple">
+              <span class="demo-orig">[18:10] XiaoLong : q1 nai ma you hua ma</span>
+              <span class="demo-tr"><span class="ms-lang-pill">ZH-Pinyin</span>LF1M Priest, do you have HS?</span>
+            </div>
+            <div class="demo-line ch-white">
+              <span class="demo-orig">[18:11] HaruKR : 안녕하세요 파티 자리 있나요?</span>
+              <span class="demo-tr"><span class="ms-lang-pill">KO</span>Hello, is there a party spot?</span>
+            </div>
+            <div class="demo-line ch-orange">
+              <span class="demo-orig">[18:12] MateoES : tienen espacio para pq?</span>
+              <span class="demo-tr"><span class="ms-lang-pill">ES</span>Do you have room for PQ?</span>
+            </div>
+            <div class="demo-reply">
+              <span class="demo-reply-in">"wait 1 min, coming"</span>
+              <span class="demo-reply-arrow">→</span>
+              <span class="demo-reply-out">deng yi xia, lai le</span>
+            </div>
+          </div>
+
+          <div class="intro-footer">
+            <button id="dismissIntroBtn" class="mini-dismiss" type="button" title="Dismiss intro">
+              Got it
+            </button>
+          </div>
+        </section>
+
+        <div class="workspace-grid">
         <div class="controls">
           <button
-            class="key-pill hidden"
+            class="hidden"
             id="keyStatusBadge"
             type="button"
             title="API Key & Setup Guide"
           ></button>
-          <button id="captureBtn" class="btn btn-primary" type="button">
+          <button id="captureBtn" class="btn btn-secondary" type="button">
             <svg class="ico" viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <rect x="2.5" y="3.5" width="15" height="10.5" rx="2.2" />
               <path d="M7 17h6M10 14v3" />
@@ -140,53 +198,6 @@
             <span>Settings</span>
           </button>
         </div>
-      </header>
-
-      <!-- Main MapleStory Chat Surface (mirrored into floating PiP overlay while main UI stays intact) -->
-      <main class="stage">
-        <section id="queueHub" class="ml" aria-label="Map Queues">
-          <nav id="queueRooms" aria-label="Queue rooms"></nav>
-          <div id="queueView"></div>
-        </section>
-        <dialog id="queueDialog" class="ml" aria-labelledby="queueDialogTitle"></dialog>
-        <div id="queueNotice" class="ml" role="status" hidden></div>
-        <!-- First-visit visual "Why" banner (dismissible, remembered in localStorage) -->
-        <section class="intro-banner hidden" id="introBanner" aria-label="About MapleLounge">
-          <div class="intro-copy">
-            <h2>Read and reply in any language</h2>
-            <p>
-              Players from all over the world share the same servers, while game chat only accepts English letters and Korean. When someone types in Pinyin, Korean, Spanish, Hebrew, or any other language, this reads your chat box and translates both ways without switching apps.
-            </p>
-          </div>
-
-          <div class="intro-visual" aria-hidden="true">
-            <div class="demo-line ch-purple">
-              <span class="demo-orig">[18:10] XiaoLong : q1 nai ma you hua ma</span>
-              <span class="demo-tr"><span class="ms-lang-pill">ZH-Pinyin</span>LF1M Priest, do you have HS?</span>
-            </div>
-            <div class="demo-line ch-white">
-              <span class="demo-orig">[18:11] HaruKR : 안녕하세요 파티 자리 있나요?</span>
-              <span class="demo-tr"><span class="ms-lang-pill">KO</span>Hello, is there a party spot?</span>
-            </div>
-            <div class="demo-line ch-orange">
-              <span class="demo-orig">[18:12] MateoES : tienen espacio para pq?</span>
-              <span class="demo-tr"><span class="ms-lang-pill">ES</span>Do you have room for PQ?</span>
-            </div>
-            <div class="demo-reply">
-              <span class="demo-reply-in">"wait 1 min, coming"</span>
-              <span class="demo-reply-arrow">→</span>
-              <span class="demo-reply-out">deng yi xia, lai le</span>
-            </div>
-          </div>
-
-          <div class="intro-footer">
-            <button id="dismissIntroBtn" class="mini-dismiss" type="button" title="Dismiss intro">
-              Got it
-            </button>
-          </div>
-        </section>
-
-        <div class="workspace-grid">
         <section class="ms-chat-shell" id="chatShell">
           <div class="ms-tabs-row">
             <div class="ms-left-group">
@@ -338,7 +349,7 @@
               placeholder="Type your reply… (Enter to translate)"
               autocomplete="off"
             />
-            <button id="replyBtn" class="mini-btn mini-btn-accent" type="button">Translate</button>
+            <button id="replyBtn" class="mini-btn" type="button">Translate</button>
           </div>
 
           <div class="ms-reply-output hidden" id="replyOutputRow">
@@ -374,9 +385,11 @@
                 <button data-clock-format="24" class="clock-action-btn" type="button" aria-pressed="false">24h</button>
               </div>
               <button id="mapExportBtn" class="clock-action-btn" type="button" aria-haspopup="dialog" aria-controls="mapExportModal">Export PNG</button>
+              <button id="clockImportBtn" class="btn btn-primary btn-sm" type="button" title="Scan your MapleStory Buddy or Guild list" aria-expanded="false" aria-controls="buddyImportPanel">Import Buddies / Guild</button>
               <button id="clockCustomizeBtn" class="clock-action-btn" type="button" aria-haspopup="dialog" aria-controls="clockCustomizeModal">Customize</button>
             </div>
           </div>
+          <p id="buddyEmpty" hidden>No buddies yet. Import your Buddy or Guild list, or use + on a region to add a friend.</p>
           <div id="buddyConfirmation" role="status"></div>
           <template id="clockCard">
             <div class="clock-chip">
@@ -438,7 +451,6 @@
                 <strong id="mapCount"></strong>
               </div>
             </div>
-            <button id="clockImportBtn" class="btn btn-primary btn-sm" type="button" title="Scan your MapleStory Buddy or Guild list" aria-expanded="false" aria-controls="buddyImportPanel">Import Buddies / Guild</button>
           </div>
           <section class="buddy-import-panel" id="buddyImportPanel" hidden aria-labelledby="buddyTitle" data-stage="before">
             <form>
@@ -475,6 +487,7 @@
                 <div class="buddy-hud">
                   <strong class="buddy-prompt">Open Buddy (R) or Guild (G)</strong>
                   <strong id="buddyStatus"></strong>
+                  <button id="buddyAddKey" type="button" class="btn btn-secondary btn-sm" hidden>Add Free Gemini Key</button>
                   <span id="buddyAnnouncement" class="sr-only" role="status"></span>
                   <span id="buddyStats"></span>
                   <div class="map-row">
@@ -831,7 +844,7 @@
         <!-- Visual Quick Guide below the chat box -->
         <section class="guide-below" aria-label="How to use">
         <details class="guide-details" id="quickGuideDetails">
-          <summary>Quick Guide · Setup, Reply &amp; World Clock</summary>
+          <summary>Quick Guide · Setup &amp; Reply</summary>
           <div class="visual-steps">
             <div class="vstep">
               <div class="vstep-art" aria-hidden="true">
@@ -884,8 +897,6 @@
           <div class="guide-footnotes">
             <span>Sharing starts in <strong>Manual</strong> with 0 API calls until you click <strong>Scan Chat</strong> or the preview. <strong>Auto</strong> translates new player chat as it arrives and uses API quota. Switch to Manual to keep previewing, or click <strong>Stop</strong> to end sharing.</span>
             <span><strong>Reply:</strong> Type in your language in the reply bar and press Enter for ASCII Pinyin, unaccented Vietnamese, Hangul, or other languages. Click any line to reply in that language.</span>
-            <span><strong>World Clock &amp; Friends:</strong> Compare <strong>Your Time</strong> with other regions in 12h or 24h format. Use <strong>Customize</strong> to pick up to 10 of 30 zones on the world map. On the map, click a region for its roster, or use <strong>Place</strong> to sort friends. Search saved friends across all zones, including hidden ones. Click <strong>+</strong> on a zone or <strong>+ Friend</strong> beside a chat sender to save their IGN locally by time zone. A green dot marks friends seen in chat. Click a saved name to open their ClassicRank profile (Windia or Zenith).</span>
-            <span>By default, MapleLounge loads saved and preview sprites from classicrank.com using each IGN and the selected world. Hover or focus to see a larger view. Closing the importer clears unsaved previews. MapleLounge makes no avatar requests if you turn off <strong>Show ClassicRank avatars</strong> in World Clock → <strong>Customize</strong>.</span>
             <span><strong>Quota:</strong> Requires a free Google Gemini API key (30s setup in <strong>Settings</strong>, ~500 free scans/day). Previewing your chat box uses 0 API calls.</span>
           </div>
         </details>
@@ -899,10 +910,19 @@
             <button id="openPrivacyBtn" class="footer-link" type="button">Safety &amp; Privacy</button>
             <span aria-hidden="true">·</span>
             <a class="footer-link" href="https://github.com/raskinbobbies/maplechat" target="_blank" rel="noopener noreferrer">GitHub</a>
-            <span aria-hidden="true">·</span>
-            <a class="footer-link" href="https://github.com/raskinbobbies" target="_blank" rel="noopener noreferrer">@raskinbobbies</a>
           </div>
         </footer>
+
+        <dialog class="settings-modal" id="aboutModal" aria-labelledby="aboutTitle">
+          <div class="modal-head">
+            <h2 class="modal-title" id="aboutTitle">About MapleLounge</h2>
+            <form method="dialog"><button class="modal-close" aria-label="Close About">×</button></form>
+          </div>
+          <div class="drawer-pane">
+            <p>MapleLounge is an independent fan tool for MapleStory Classic.</p>
+            <p>Share a private map queue with your party, compare local times with buddies and guildmates, or translate game chat and replies with your own Gemini key.</p>
+          </div>
+        </dialog>
 
         <!-- Safety & Privacy Popup Modal -->
         <dialog class="settings-modal" id="privacyModal" aria-label="Safety and Privacy">
@@ -926,7 +946,7 @@
               <li><strong>Direct to Google Gemini:</strong> Previewing your chat box is 100% local (0 requests). In Manual, click the preview or Scan Chat to translate. Auto scans once and then watches for new player chat. Each scan sends the cropped chat-box image (WebP/JPEG) and recent chat lines directly from your browser over HTTPS to Google's Gemini API. Independently, clicking Translate in the reply bar sends your reply text and recent chat context directly to Google's Gemini API.</li>
               <li><strong>Translate full screen</strong> sends the entire image directly to Google Gemini. In <strong>Import Buddies / Guild</strong>, check the local preview, then choose <strong>Start scanning Buddy/Guild list</strong>. Pause after each scroll until the monitor confirms capture. The scanner sends the full window until the list is located, then the padded list area. <strong>Re-detect</strong> returns to full-window scanning. The 15-scan limit includes retries and <strong>Capture now</strong>.</li>
               <li><strong>Chat privacy</strong> The translator sends requests directly to Gemini. Your API key and chat screenshots never touch any server of ours.</li>
-              <li><strong>Map Queues</strong> uses queue.maplelounge.app for ClassicRank lookups and live room data. Room visitors can see player names, spot preferences and activity. Public rooms appear in the lobby. Anyone with an unlisted link can view that room. Keep personal Discord sign-in links private.</li>
+              <li><strong>Map Queues</strong> uses queue.maplelounge.app for ClassicRank lookups and live room data. Room visitors can see player names, spot preferences and activity. Only people with the link or room code can open a queue. Your Queues lists only rooms opened or created in this browser. Keep personal Discord sign-in links private.</li>
               <li>Your browser stores your crop box, language preferences, last 8 translated replies and Gemini API key in <code>localStorage</code>. Only the API key goes in the <code>x-goog-api-key</code> header sent to <code>generativelanguage.googleapis.com</code>.</li>
               <li>Google Fonts loads styles from <code>fonts.googleapis.com</code> and font files from <code>fonts.gstatic.com</code>.</li>
               <li><strong>Google Gemini terms:</strong> Google's free-tier Gemini API may use submitted prompts and images to improve Google products and allow human reviewers to inspect them (paid API tiers do not train on your data). Avoid scanning private or sensitive chat, and check <a href="https://ai.google.dev/gemini-api/terms" target="_blank" rel="noopener noreferrer">Google's Gemini API Terms</a> for age and regional rules.</li>

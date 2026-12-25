@@ -204,6 +204,7 @@ const el = {
   modeSwitch: document.getElementById("modeSwitch"),
   scanOnceBtn: document.getElementById("scanOnceBtn"),
   scanOnceLabel: document.getElementById("scanOnceLabel"),
+  sharingStop: document.getElementById("sharingStop"),
   stopCaptureBtn: document.getElementById("stopCaptureBtn"),
   pipBtn: document.getElementById("pipBtn"),
   pipBtnLabel: document.getElementById("pipBtnLabel"),
@@ -697,12 +698,7 @@ function updateEmptyMessage(shellRefs) {
     );
   } else if (needsKey && !shellRefs.isPip) {
     setRichEmptyMessage(shellRefs.emptyMsg, [
-      { strong: "Step 1:" },
-      " Add your free Gemini API key (30s) · ",
-      { strong: "Step 2:" },
-      " Click ",
-      { strong: "Watch Window" },
-      " to pick MapleStory Classic.",
+      "Add a Gemini key to translate chat. You can preview your window without one.",
     ]);
   } else {
     setRichEmptyMessage(
@@ -723,11 +719,14 @@ function updateControlsUI() {
   el.captureBtn.classList.toggle("hidden", watching);
   el.scanOnceBtn.classList.toggle("hidden", !ready);
   el.modeSwitch?.classList.toggle("hidden", !watching);
+  el.sharingStop.classList.toggle("hidden", !watching);
   el.stopCaptureBtn.classList.toggle("hidden", !watching);
   el.retakeScreenshot.classList.toggle("hidden", !watching || !el.video.videoWidth);
 
-  el.scanOnceBtn.classList.toggle("btn-primary", !state.live);
-  el.scanOnceBtn.classList.toggle("btn-ghost", state.live);
+  el.captureBtn.classList.toggle("btn-primary", !!state.customApiKey && !ready);
+  el.captureBtn.classList.toggle("btn-secondary", !state.customApiKey || ready);
+  el.scanOnceBtn.classList.toggle("btn-primary", !!state.customApiKey && !state.live);
+  el.scanOnceBtn.classList.toggle("btn-ghost", !state.customApiKey || state.live);
   el.scanOnceBtn.disabled = !ready;
   el.scanOnceBtn.setAttribute("aria-disabled", String(!ready || state.inFlight));
   el.scanOnceBtn.setAttribute("aria-busy", String(state.inFlight));
@@ -884,13 +883,13 @@ function openSettingsTab(tabName) {
 }
 
 function updateKeyBadge() {
-  // Never clutter the title with a "Your key" pill; only show when action is needed
+  document.getElementById("buddyAddKey").hidden = !!state.customApiKey;
   if (state.customApiKey) {
-    el.keyStatusBadge.className = "key-pill hidden";
+    el.keyStatusBadge.className = "hidden";
     el.clearKeyBtn.classList.remove("hidden");
   } else {
-    el.keyStatusBadge.textContent = "Add API Key";
-    el.keyStatusBadge.className = "key-pill warn";
+    el.keyStatusBadge.textContent = "Add Free Gemini Key";
+    el.keyStatusBadge.className = "btn btn-primary";
     el.clearKeyBtn.classList.add("hidden");
   }
   for (const s of getAllShells()) {
@@ -2558,6 +2557,7 @@ function handleClearChat() {
 }
 
 el.captureBtn.addEventListener("click", startCapture);
+el.sharingStop.addEventListener("click", handleDisconnect);
 el.stopCaptureBtn.addEventListener("click", handleDisconnect);
 el.modeSwitch?.querySelectorAll("[data-mode]").forEach((btn) => {
   btn.addEventListener("click", () => setCaptureMode(btn.dataset.mode));
@@ -2603,22 +2603,22 @@ el.openPrivacyBtn.addEventListener("click", () => {
 });
 el.closePrivacyBtn.addEventListener("click", () => el.privacyModal.close());
 
-// First-visit intro banner (dismissible, remembered in localStorage)
 function initQuickGuide() {
   const guide = el.quickGuideDetails;
-  guide.open = !state.customApiKey;
+  guide.open = false;
   try {
     const saved = sessionStorage.getItem(STORAGE_KEYS.quickGuide);
     if (saved !== null) guide.open = saved === "1";
   } catch {}
   guide.addEventListener("toggle", () => {
     try {
-      if (guide.open === !state.customApiKey) sessionStorage.removeItem(STORAGE_KEYS.quickGuide);
-      else sessionStorage.setItem(STORAGE_KEYS.quickGuide, guide.open ? "1" : "0");
+      if (!guide.open) sessionStorage.removeItem(STORAGE_KEYS.quickGuide);
+      else sessionStorage.setItem(STORAGE_KEYS.quickGuide, "1");
     } catch {}
   });
 }
 
+// First-visit intro banner (dismissible, remembered in localStorage)
 function initIntroBanner() {
   const seen = safeStorageGet(STORAGE_KEYS.introSeen, "0") === "1";
   el.introBanner.classList.toggle("hidden", seen);
@@ -2630,8 +2630,7 @@ el.dismissIntroBtn.addEventListener("click", () => {
 });
 
 el.reopenIntroBtn.addEventListener("click", () => {
-  el.introBanner.classList.remove("hidden");
-  el.introBanner.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  document.getElementById("aboutModal").showModal();
 });
 
 el.keyStatusBadge.addEventListener("click", () => {
@@ -2761,6 +2760,7 @@ async function saveAndVerifyKey() {
     state.customApiKey = candidate;
     safeStorageSet(STORAGE_KEYS.apiKey, candidate);
     updateKeyBadge();
+    updateControlsUI();
     setKeyFeedback("Verified & saved in your browser!", "ok");
     setStatus("Your Gemini key is active");
   } catch (err) {
@@ -2793,6 +2793,7 @@ el.clearKeyBtn.addEventListener("click", () => {
   safeStorageRemove(STORAGE_KEYS.apiKey);
   if (state.live) setCaptureMode("manual");
   updateKeyBadge();
+  updateControlsUI();
   setKeyFeedback("Key removed.");
 });
 
@@ -5569,6 +5570,12 @@ function initBuddyImporter() {
   const scan = panel.querySelector("#buddyScanBtn");
   const record = panel.querySelector("#buddyRecordBtn");
   const status = panel.querySelector("#buddyStatus");
+  const addKey = panel.querySelector("#buddyAddKey");
+  addKey.hidden = !!state.customApiKey;
+  addKey.addEventListener("click", () => {
+    openSettingsTab("apikey");
+    el.apiKeyInput.focus();
+  });
   const announcement = panel.querySelector("#buddyAnnouncement");
   const monitor = panel.querySelector(".buddy-monitor");
   const canvas = panel.querySelector("#buddyPreviewCanvas");
@@ -6377,6 +6384,7 @@ function initBuddyImporter() {
       if (!result.ok) {
         if (state.live && result.code === "GEMINI_QUOTA_DAILY") setCaptureMode("manual");
         if (["INVALID_KEY", "GEMINI_QUOTA_DAILY", "NO_API_KEY"].includes(result.code)) {
+          if (result.code !== "GEMINI_QUOTA_DAILY") addKey.hidden = false;
           stopRecording();
           return phase("warning", result.error);
         }
@@ -6668,6 +6676,13 @@ initIntroBanner();
 initQuickGuide();
 initChatThemes();
 initScreenshot();
+// queue.js initializes the profile before the clock, then signals later changes.
+const character = document.getElementById("queueProfile");
+if (character.dataset.world) setClassicRankWorld(character.dataset.world);
+character.addEventListener("worldchange", () => {
+  setClassicRankWorld(character.dataset.world);
+  refreshClockFriends();
+});
 initWorldClock();
 const buddyImporter = initBuddyImporter();
 renderReplyHistory();

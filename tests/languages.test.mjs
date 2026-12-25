@@ -863,7 +863,7 @@ function importerFixture(overrides = {}) {
     "const buddyImporter = initBuddyImporter(); ({ importer: buddyImporter, submitFriend })",
   ].join("\n"), {
     matchMedia: () => ({ matches: false }), document, state, AbortController, AbortSignal,
-    el: { video, buddyImportPanel: panel, friendName: control("friendName"), friendZone: control("friendZone"),
+    el: { video, buddyImportPanel: panel, apiKeyInput: control("apiKeyInput"), friendName: control("friendName"), friendZone: control("friendZone"),
       friendWorld: {}, friendDialog: { close() {} },
       unsortedZoneSelect: control("unsortedZoneSelect"), unsortedMove: control("unsortedMove") },
     ...clockFixture(), Option: class {}, performance: { now: () => clock.now },
@@ -1206,13 +1206,15 @@ test("Clipping alone permits exact banner completion but a job or failed avatar 
 
 test("Transient page failures warn and continue draining, while credential and quota failures stop", async () => {
   for (const code of ["PARSE_ERROR", "BLOCKED", "GEMINI_ERROR", "fetch", "INVALID_KEY", "GEMINI_QUOTA_DAILY", "NO_API_KEY"]) {
-    const { record, scan, clock, importer, calls, shots, monitor } = importerFixture();
+    const { record, scan, clock, importer, calls, shots, monitor, control } = importerFixture();
+    control("#buddyAddKey").hidden = true;
     record.click();
     scan.click();
     if (code === "fetch") calls[0].reject(new TypeError("network"));
     else calls[0].resolve({ ok: false, code, error: code });
     await nextTick();
     assert.equal(monitor.scanState, "warning");
+    assert.equal(control("#buddyAddKey").hidden, !["INVALID_KEY", "NO_API_KEY"].includes(code));
     if (["INVALID_KEY", "GEMINI_QUOTA_DAILY", "NO_API_KEY"].includes(code)) {
       assert.ok(!importer.isRecording());
       assert.equal(shots[1].width, 0);
@@ -1592,13 +1594,37 @@ test("One complete page auto-stops unless an enabled ClassicRank preview fails",
   }
 });
 
-test("Map and List share an Import button in the footer directly above the importer", () => {
+test("the importer links missing keys directly to the API key pane", () => {
+  let opened;
+  const { control } = importerFixture({ openSettingsTab(tab) { opened = tab; } });
+  const add = control("#buddyAddKey");
+  assert.equal(add.hidden, false);
+  add.click();
+  assert.equal(opened, "apikey");
+});
+
+test("Chat controls stay with Chat, and the guide starts collapsed without a key", () => {
+  const toolbar = HTML.indexOf('class="controls"');
+  assert.ok(toolbar > HTML.indexOf('class="workspace-grid"') && toolbar < HTML.indexOf('id="chatShell"'));
+  assert.doesNotMatch(HTML.slice(HTML.indexOf('id="quickGuideDetails"'), HTML.indexOf('class="site-footer"')), /World Clock/);
+  const guide = { addEventListener() {} };
+  runInNewContext(APP_JS.match(/function initQuickGuide[\s\S]*?\n\}/)[0] + "\ninitQuickGuide()", {
+    el: { quickGuideDetails: guide }, state: { customApiKey: "" },
+  });
+  assert.equal(guide.open, false);
+});
+
+test("Map and List share one Import button in the World Clock toolbar", () => {
   const bar = HTML.slice(HTML.indexOf('id="worldClockBar"'), HTML.indexOf('id="clockUnsorted"'));
   const css = fs.readFileSync(path.join(PUBLIC_DIR, "styles.css"), "utf8");
   assert.doesNotMatch(bar + css, /clock-import-actions/);
   assert.equal(bar.match(/id="clockImportBtn"/g).length, 1);
-  assert.match(bar, /id="clockGrid".*id="clockMapView".*class="map-legend".*id="mapRegionHint".*id="mapCount".*id="clockImportBtn".*title="Scan your MapleStory Buddy or Guild list"[^>]*>Import Buddies \/ Guild<\/button>\s*<\/div>\s*<section class="buddy-import-panel" id="buddyImportPanel" hidden/s);
-  assert.match(css, /\[data-view="list"\] :is\(#clockMapView, #mapExportBtn, \.map-legend-info, #mapRegionRoster\) \{ display: none/);
+  const toolbar = bar.slice(bar.indexOf('class="world-clock-actions"'), bar.indexOf('id="buddyConfirmation"'));
+  assert.match(toolbar, /id="clockImportBtn"[^>]*aria-controls="buddyImportPanel">Import Buddies \/ Guild<\/button>/);
+  assert.match(bar, /id="buddyImportPanel" hidden.*class="buddy-hud".*id="buddyAddKey"[^>]*>Add Free Gemini Key/s);
+  assert.match(css, /\[data-view="list"\] :is\(#clockMapView, \.map-legend, #mapRegionRoster\) \{ display: none/);
+  assert.match(css, /\[data-view="list"\] #mapExportBtn \{ visibility: hidden/);
+  assert.match(css, /\.clock-grid \{ grid-template-columns: repeat\(3, minmax\(0, 1fr\)\)/);
   const { panel, control, state } = importerFixture();
   for (const view of ["list", "map"]) {
     control("#buddyCancel").click();
@@ -2357,7 +2383,7 @@ function captureFixture() {
   const label = {};
   const el = {
     video, modeSwitch: modeSwitch(), pipModeSwitch: modeSwitch(), chatShell: element(),
-    captureBtn: element(), scanOnceBtn: element(), stopCaptureBtn: element(), retakeScreenshot: element(),
+    captureBtn: element(), scanOnceBtn: element(), stopCaptureBtn: element(), sharingStop: element(), retakeScreenshot: element(),
     pipCaptureBtn: element(), pipScanOnceBtn: element(), pipStopBtn: element(), autoBanner: element(),
     desktopPreviewToggleBtn: element(), livePreviewBtn: element(), livePreviewMetaText: {},
     liveStatePill: { ...element(), querySelector: () => label },
@@ -2415,6 +2441,7 @@ test("Window sharing defaults to Manual and only a connected Auto selection enab
 test("Capture controls distinguish Manual and Auto and return to Manual after five seconds hidden", () => {
   const { state, document, label, el, setCaptureMode, checkAutoVisibility, updateControlsUI } = captureFixture();
   function verify(auto) {
+    assert.ok(!el.sharingStop.classes.has("hidden"));
     assert.equal(label.textContent, auto ? "AUTO" : "MANUAL");
     assert.equal(el.autoBanner.classes.has("hidden"), !auto);
     assert.equal(el.scanOnceBtn.classes.has("btn-primary"), !auto);
@@ -2442,6 +2469,7 @@ test("Capture controls distinguish Manual and Auto and return to Manual after fi
   state.stream = null;
   state.staticImage = { naturalWidth: 800 };
   updateControlsUI();
+  assert.ok(el.sharingStop.classes.has("hidden"));
   assert.equal(label.textContent, "TEST");
   assert.ok(el.scanOnceBtn.classes.has("btn-primary") && el.pipScanOnceBtn.classes.has("mini-btn-accent"));
 });

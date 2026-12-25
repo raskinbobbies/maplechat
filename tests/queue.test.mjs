@@ -1,6 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { elapsed, parseBuddies, parseRoomHash, parseRoomLink, togglePreference, zoneBands } from "../public/queue.js";
+import {
+  elapsed, firstWaiter, offerTarget, parseBuddies, parseRoomHash, parseRoomLink,
+  pinPositions, recentPath, recentRooms, refreshedRooms, togglePreference, zoneBands,
+} from "../public/queue.js";
 
 test("Discord hash extracts the bearer token and produces a shareable hash", () => {
   const hash = "#queue/dcAbC123?t=encoded%2Esignature&other=ignored";
@@ -49,4 +52,58 @@ test("shaft bands follow dragged pin midpoints without changing spot indices", (
   assert.deepEqual(zoneBands([{ y: 0.75 }, { y: 0.25 }, { y: 0.5 }]), [
     { i: 1, start: 0, end: 0.375 }, { i: 2, start: 0.375, end: 0.625 }, { i: 0, start: 0.625, end: 1 },
   ]);
+});
+
+test("private lookups request only valid saved codes and skip empty lookups", () => {
+  const saved = recentRooms(JSON.stringify([
+    { code: "party1", status: "active" }, { code: "party1", status: "active" },
+    { code: "dc_ab-2", status: "active", expiresAt: 101 },
+    { code: "bad,extra", status: "active" }, { code: "room3", status: "closed" },
+    { code: "gone", status: "active", expiresAt: 100 }, null,
+  ]), 100);
+  assert.equal(recentPath(saved), "/rooms?codes=party1,dc_ab-2");
+  assert.equal(recentPath(saved, "party1"), "/rooms?codes=dc_ab-2");
+  assert.equal(recentPath(saved.slice(0, 1), "party1"), null);
+  for (const value of [null, "{}", "[oops", "[]"]) assert.equal(recentPath(recentRooms(value)), null);
+});
+
+test("live refresh preserves local order, updates counts and prunes missing, expired and closed queues", () => {
+  const saved = ["dc1234", "lost", "ended", "expired", "web88"].map(code => ({ code, status: "active" }));
+  const result = refreshedRooms(saved, [
+    { code: "web88", status: "active", activeCount: 3, spotCount: 4, queueCount: 2, doName: "internal" },
+    { code: "ended", status: "closed" }, { code: "expired", status: "active", expiresAt: 1 },
+    { code: "unknown", status: "active" },
+    { code: "dc1234", status: "active", ch: 5, world: "Zenith", token: "private" },
+  ], 2);
+  assert.deepEqual(result.map(room => room.code), ["dc1234", "web88"]);
+  assert.equal(result[0].world, "Zenith");
+  assert.deepEqual([result[1].activeCount, result[1].spotCount, result[1].queueCount], [3, 4, 2]);
+  assert.ok(!("token" in result[0]) && !("doName" in result[1]));
+  assert.throws(() => refreshedRooms(saved, undefined));
+});
+
+test("spot offers use the first matching waiter and waiter offers use an open preference", () => {
+  const queue = [{ preferredSpots: [0] }, { preferredSpots: [1, 2] }, { preferredSpots: [] }, {}];
+  const spots = [{ index: 0, occupant: {} }, { index: 1, pendingOffer: { user: {} } }, { index: 2 }];
+  assert.equal(firstWaiter(queue, 2), queue[1]);
+  assert.equal(firstWaiter(queue, 3), queue[2]);
+  assert.equal(firstWaiter(queue.slice(0, 2), 3), undefined);
+  assert.equal(offerTarget(spots, queue[0]), undefined);
+  for (const entry of queue.slice(1)) assert.equal(offerTarget(spots, entry), spots[2]);
+});
+
+test("dense minimap labels stay in bounds and apart on narrow and wide frames", () => {
+  const anchors = [{ x: 0, y: 0 }, { x: 0.64, y: 0.74 }, { x: 0.32, y: 0.89 }, { x: 0.74, y: 0.89 }, { x: 1, y: 1 }];
+  for (const width of [228, 300, 397]) {
+    const height = width / 1.27;
+    const size = Math.min(120, width * 0.45);
+    const positions = pinPositions(anchors, width, height, size, 31);
+    for (const [i, point] of positions.entries()) {
+      assert.ok(point.x >= size / 2 && point.x <= width - size / 2);
+      assert.ok(point.y >= 16 && point.y <= height - 16);
+      for (const other of positions.slice(0, i)) {
+        assert.ok(Math.abs(point.x - other.x) >= size || Math.abs(point.y - other.y) >= 31);
+      }
+    }
+  }
 });

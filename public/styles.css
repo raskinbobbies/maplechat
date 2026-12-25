@@ -1,12 +1,12 @@
 :root {
   /* Warm Cream / Maple-Orange / Sky palette (harmonizes with mc-tracker & maplestory.watch) */
-  --bg: #f8f4ec;
-  --surface: #fffdf9;
+  --bg: #faf7f1;
+  --surface: #fffefa;
   --surface-subtle: #f1eadf;
-  --border: #e5dccb;
-  --border-strong: #d4c8b4;
-  --text: #261e18;
-  --muted: #6e6256;
+  --border: #e9e2d8;
+  --border-strong: #dfd7cb;
+  --text: #2c241e;
+  --muted: #70675e;
 
   --accent: #bf4317;
   --accent-hover: #a53710;
@@ -74,8 +74,12 @@ a:focus-visible {
   outline-offset: 2px;
 }
 
+@media (min-width: 720px) {
+  html:has(body[data-tab]) { scrollbar-gutter: stable both-edges; }
+}
+
 .app-shell {
-  max-width: 860px;
+  max-width: 1120px;
   margin: 0 auto;
   padding: 20px 18px 32px;
 }
@@ -87,40 +91,41 @@ a:focus-visible {
   gap: 16px;
 }
 
-@media (min-width: 1120px) {
-  .app-shell { max-width: 1180px; }
-  .workspace-grid { grid-template-columns: minmax(0, 1.55fr) 340px; }
-  .workspace-grid:has(#worldClockBar[data-view="map"]) { grid-template-columns: minmax(0, 1fr); }
-}
-
-/* --- Minimal Topbar --- */
+/* Equal outer tracks keep the navigation fixed as the profile changes. */
 .topbar {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
   align-items: center;
-  justify-content: space-between;
   gap: 12px;
-  margin-bottom: 14px;
+  padding: 0 18px;
+  margin-bottom: 24px;
+  border-radius: 14px 14px 0 0;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
 }
 
-.brand {
+.brand, .brand-mark, .profile-actions {
   display: flex;
   align-items: center;
-  gap: 9px;
+  min-width: 0;
+  gap: 6px;
 }
 
-.brand-mark {
-  width: 30px;
-  height: 30px;
-  border-radius: 9px;
-  background: linear-gradient(150deg, #ef743c 0%, #d44d1e 100%);
-  color: #fffdf9;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  box-shadow: 0 2px 6px rgba(212, 77, 30, 0.25);
-  flex-shrink: 0;
+.profile-actions { justify-content: flex-end; }
+.brand-mark { color: #dc511b; transform: rotate(-9deg); }
+
+#sharingStop {
+  background: var(--live-bg);
+  color: #146c37;
+  border: 1px solid #b6dfc3;
+  font: 650 12px "DM Sans", sans-serif;
+  padding: 7px 9px;
+  border-radius: 99px;
+  white-space: nowrap;
+  cursor: pointer;
 }
+#sharingStop::before { content: "● "; }
+#sharingStop:hover { color: var(--danger); background: #fff1ed; }
 
 .brand h1 {
   margin: 0;
@@ -130,30 +135,8 @@ a:focus-visible {
   color: var(--text);
 }
 
-.key-pill {
-  appearance: none;
-  font: inherit;
-  font-size: 11.5px;
-  font-weight: 600;
-  padding: 3px 9px;
-  border-radius: 999px;
-  border: 1px solid var(--border);
-  background: var(--surface);
-  color: var(--muted);
-  cursor: pointer;
-}
-
-.key-pill.ok {
-  color: var(--live);
-  background: var(--live-bg);
-  border-color: var(--live-border);
-}
-
-.key-pill.warn {
-  color: #a1520a;
-  background: #fef5e7;
-  border-color: #f3d098;
-}
+.workspace-grid:has(#emptyState #emptyAddKeyBtn:not(.hidden)) #keyStatusBadge { display: none; }
+#pipBtn { margin-left: auto; }
 
 .controls {
   display: flex;
@@ -1510,7 +1493,7 @@ body.pip-mode .ms-reply-list { max-height: none; }
 }
 
 /* --- Settings Popup Modal --- */
-.settings-modal {
+.settings-modal, dialog.ml {
   padding: 0;
   width: min(740px, calc(100vw - 28px));
   max-height: calc(100vh - 48px);
@@ -1526,12 +1509,12 @@ body.pip-mode .ms-reply-list { max-height: none; }
   width: min(980px, calc(100vw - 28px));
 }
 
-.settings-modal::backdrop {
-  background: rgba(20, 16, 12, 0.45);
+.settings-modal::backdrop, dialog.ml::backdrop {
+  background: #24160659;
   backdrop-filter: blur(2px);
 }
 
-.settings-modal[open] {
+.settings-modal[open], dialog.ml[open] {
   display: flex;
   flex-direction: column;
 }
@@ -1876,7 +1859,7 @@ body.pip-mode .ms-reply-list { max-height: none; }
   color: var(--danger);
 }
 
-/* --- World Clock rail and stacked grid --- */
+/* --- Buddies & Guild clock views --- */
 .world-clock-bar {
   container: world-clock / inline-size;
   padding: 10px 14px;
@@ -2656,7 +2639,7 @@ body.pip-mode .ms-reply-list { max-height: none; }
 }
 .clock-map-modal :is(header, footer) { justify-content: space-between; flex-wrap: wrap; padding: 15px 16px; }
 .map-row { flex-wrap: wrap; }
-.globe, #clockResetBtn, #clockCue { color: var(--accent); }
+.clock-map-modal .globe, #clockResetBtn, #clockCue { color: var(--accent); }
 #clockMapTitle { margin: 0; font-size: 19px; letter-spacing: -.025em; }
 #clockCount {
   color: var(--accent); background: var(--accent-soft); border: 1px solid #efc7b7;
@@ -2782,15 +2765,23 @@ body.pip-mode .ms-reply-list { max-height: none; }
   }
   .world-clock-title strong { font-size: 21px; }
   .world-clock-title .ico { color: var(--accent); }
-  .world-clock-actions { width: 100%; justify-content: space-between; }
+  .clock-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .clock-chip:not(:nth-child(3n + 1)) { border-left: 1px solid var(--border); }
   .clock-chip { padding: 10px 13px; }
   .clock-drag-handle { top: 5px; }
 }
 
 /* Living World Map */
-.world-clock-actions { flex-wrap: wrap; }
+.world-clock-actions { margin-left: auto; flex-wrap: wrap; }
+#buddyEmpty { margin: 12px 14px; color: var(--muted); font-size: 13px; }
+#buddyAddKey { justify-self: start; color: var(--accent); }
+@media (max-width: 719px) {
+  .world-clock-actions { margin-left: 0; }
+}
 .world-clock-bar [hidden], #worldClockBar[data-view="map"] #clockGrid,
-#worldClockBar[data-view="list"] :is(#clockMapView, #mapExportBtn, .map-legend-info, #mapRegionRoster) { display: none; }
+#worldClockBar[data-view="list"] :is(#clockMapView, .map-legend, #mapRegionRoster) { display: none; }
+/* Reserve Export's place so switching views leaves the toggle under the pointer. */
+#worldClockBar[data-view="list"] #mapExportBtn { visibility: hidden; }
 
 .map-export-modal { width: min(1060px, calc(100vw - 24px)); overflow: hidden; }
 .map-export-modal > form { overflow: auto; min-height: 0; font-size: 13px; }
@@ -3046,7 +3037,7 @@ body.pip-mode .ms-reply-list { max-height: none; }
 @keyframes map-pulse { 50% { box-shadow: 0 0 0 2px white, 0 0 0 4px #e46532, 0 0 0 9px #ffae4e66; } }
 .map-legend {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr);
   align-items: center;
   gap: 4px 16px;
   background: var(--surface);
@@ -3061,7 +3052,6 @@ body.pip-mode .ms-reply-list { max-height: none; }
   border-top: none;
   border-radius: 0 0 13px 13px;
 }
-#clockImportBtn { grid-column: 2; justify-content: center; }
 .map-legend-info { display: grid; align-items: center; overflow-wrap: anywhere; line-height: 1.25; }
 .map-legend-info > * { grid-area: 1 / 1; }
 #mapRegionHint:not([hidden]) + .map-legend-key { visibility: hidden; }
@@ -3120,10 +3110,7 @@ body.pip-mode .ms-reply-list { max-height: none; }
 @media (min-width: 1120px) {
   #clockMapView { margin: 12px 14px 0; }
   .map-legend, #mapRegionRoster { margin-inline: 14px; }
-  #worldClockBar[data-view="map"] .world-clock-actions { width: auto; }
-  #worldClockBar[data-view="map"] .world-clock-actions button { padding: 6px 12px; font-size: 13px; }
-  #worldClockBar[data-view="list"] .world-clock-actions { gap: 4px; }
-  #worldClockBar[data-view="list"] .map-segment button { padding: 3px 6px; }
+  .world-clock-actions button { padding: 6px 12px; font-size: 13px; }
 }
 @container (width < 610px) {
   #clockFriendsMap:not(.dense) .map-time {
@@ -3139,14 +3126,10 @@ body.pip-mode .ms-reply-list { max-height: none; }
   #clockFriendsMap:not(.dense) [data-range="true"] .map-time { font-size: 2.4cqw; }
   .map-legend { font-size: 11px; padding: 6px; gap: 4px 8px; }
   .map-legend-key { gap: 2px 8px; }
-  .map-legend-info { min-height: 3lh; }
+  .map-legend-info { min-height: 2lh; }
 }
 @container (width < 450px) {
-  [data-view="map"] #clockImportBtn {
-    width: 96px; font-size: 11px; padding: 6px 3px; line-height: 1.25; text-wrap: balance;
-  }
   .map-legend-key { flex-direction: column; align-items: start; text-wrap: balance; }
-  .map-legend-info { min-height: 4lh; }
 }
 @container (width < 360px) {
   /* Leave headroom for the badge above the top row of initials. */
@@ -3154,7 +3137,6 @@ body.pip-mode .ms-reply-list { max-height: none; }
     border: 0; outline: 1px solid #693b22; outline-offset: -1px;
   }
   .map-legend { padding-inline: 4px; column-gap: 4px; }
-  .map-legend-info { min-height: 5lh; }
 }
 
 /* --- Visual Quick Guide below the chat box --- */
@@ -3247,7 +3229,9 @@ body.pip-mode .ms-reply-list { max-height: none; }
 }
 
 .site-footer {
-  margin-top: 16px;
+  margin-top: 30px;
+  border-top: 1px solid var(--border);
+  padding: 17px 0;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -3274,7 +3258,14 @@ body.pip-mode .ms-reply-list { max-height: none; }
   color: var(--accent);
 }
 
+#aboutModal { width: min(420px, 92%); }
+#aboutModal .modal-close { font-size: 20px; }
+.site-footer .footer-link { color: inherit; font-weight: 500; text-decoration: none; }
+.site-footer .footer-link:hover { text-decoration: underline; }
+@media (max-width: 600px) { .site-footer { flex-direction: column; } }
+
 .modal-title {
+  margin: 0;
   font-size: 13.5px;
   font-weight: 700;
   color: var(--text);
