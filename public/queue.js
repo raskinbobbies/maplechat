@@ -1207,6 +1207,7 @@ function navigate(route, initial, operation) {
 
 function openRoom(route, initial, operation = "open") {
   clearTurnAlert();
+  stopDragAutoScroll();
   mapObserver?.disconnect();
   if (room) {
     clearTimeout(room.pinTimer);
@@ -1447,6 +1448,52 @@ function chooseMove(current, user) {
   }
 }
 
+export function dragAutoScrollDelta(clientY, viewportHeight) {
+  const top = 110, bottom = 90, max = 18;
+  const fromBottom = viewportHeight - clientY;
+  if (clientY < top) return -Math.ceil(max * Math.min(1, (top - clientY) / top));
+  if (fromBottom < bottom) return Math.ceil(max * Math.min(1, (bottom - fromBottom) / bottom));
+  return 0;
+}
+
+let stopDragAutoScroll = () => {};
+
+// Native HTML5 drags block wheel scrolling, so scroll while the drag nears a viewport edge.
+function startDragAutoScroll(current) {
+  stopDragAutoScroll();
+  const listeners = new AbortController();
+  const { signal } = listeners;
+  let delta = 0, frame = null;
+  function step() {
+    frame = null;
+    if (room !== current || !current.drag) return stopDragAutoScroll();
+    if (!delta) return;
+    window.scrollBy({ top: delta, behavior: "instant" });
+    frame = window.requestAnimationFrame(step);
+  }
+  stopDragAutoScroll = () => {
+    listeners.abort();
+    if (frame !== null) window.cancelAnimationFrame(frame);
+    frame = null;
+    stopDragAutoScroll = () => {};
+  };
+  window.addEventListener("dragover", event => {
+    delta = dragAutoScrollDelta(event.clientY, window.innerHeight);
+    if (delta && frame === null) frame = window.requestAnimationFrame(step);
+  }, { capture: true, signal });
+  // No dragover arrives once the pointer leaves the window.
+  window.addEventListener("dragleave", event => {
+    if (!event.relatedTarget) delta = 0;
+  }, { capture: true, signal });
+  for (const type of ["dragend", "drop"]) {
+    window.addEventListener(type, () => stopDragAutoScroll(), { capture: true, signal });
+  }
+  // visibilitychange bubbles from the document to the window.
+  for (const type of ["blur", "visibilitychange"]) {
+    window.addEventListener(type, () => stopDragAutoScroll(), { signal });
+  }
+}
+
 function makeDraggable(current, node, source) {
   if (!current.canManage) return;
   node.draggable = true;
@@ -1455,8 +1502,10 @@ function makeDraggable(current, node, source) {
     event.dataTransfer.effectAllowed = source.buddy ? "copy" : "move";
     event.dataTransfer.setData("text/plain", displayName(source.buddy || source.user));
     node.classList.add("dragging");
+    startDragAutoScroll(current);
   };
   node.ondragend = () => {
+    stopDragAutoScroll();
     current.drag = null;
     // Keep a click synthesized at the end of a drag from opening the buddy dialog.
     setTimeout(() => node.classList.remove("dragging"), 0);
@@ -1942,6 +1991,7 @@ function renderRoom(current) {
   }
   current.renderPending = false;
   // A live update replaces the drag source and can prevent dragend from firing.
+  stopDragAutoScroll();
   current.drag = null;
   const view = byId("queueView");
   if (state.status !== "active") {

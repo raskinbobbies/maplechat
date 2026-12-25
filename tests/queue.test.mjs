@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 import {
   badgeText, codeExpiry, elapsed, findAdoptableGuest, spotQueue, parseBuddies, parseRoomHash, parseRoomLink,
-  detectTurnAlert, dropAction, mapCard, minimapPin, pinPositions, recentPath, recentRooms, refreshedRooms,
+  detectTurnAlert, dragAutoScrollDelta, dropAction, mapCard, minimapPin, pinPositions, recentPath, recentRooms, refreshedRooms,
   channelNumber, fetchRoom, roomHeader, thumbnail, updateRoomSession, roomSyncStatus, roomRoster, togglePreference, zoneBands,
   submitVerification, updatedPasses, verificationState, verifiedTokenFor, withVerification,
   verificationBudget, verificationFrameChanged, verificationFrameSize, verificationIssue,
@@ -728,7 +728,7 @@ function liveRoom(current, request, timers = {}) {
     notify = message => notices.push(message);
     modalController = new AbortController();
     renderRoom = () => { current.renders = (current.renders || 0) + 1; };
-    ({ action, dragPin, spotControls, tryRender, trackRoomPointer, verificationPanel,
+    ({ action, dragPin, makeDraggable, spotControls, tryRender, trackRoomPointer, verificationPanel,
       adopt(character) { profile = character; return maybeAdoptGuest(current); } });
   `, env);
   env.document = globalThis.document;
@@ -890,4 +890,64 @@ test("a pressed room control survives updates through the click and flushes afte
     callbacks[0]();
     assert.equal(current.renders, 1);
   }
+});
+
+test("drag auto-scroll speeds up toward either viewport edge and idles in the middle", () => {
+  assert.equal(dragAutoScrollDelta(400, 800), 0);
+  assert.equal(dragAutoScrollDelta(110, 800), 0);
+  assert.equal(dragAutoScrollDelta(710, 800), 0);
+  assert.equal(dragAutoScrollDelta(109, 800), -1);
+  assert.equal(dragAutoScrollDelta(55, 800), -9);
+  assert.equal(dragAutoScrollDelta(0, 800), -18);
+  assert.equal(dragAutoScrollDelta(-40, 800), -18);
+  assert.equal(dragAutoScrollDelta(711, 800), 1);
+  assert.equal(dragAutoScrollDelta(800, 800), 18);
+  assert.equal(dragAutoScrollDelta(900, 800), 18);
+});
+
+test("a queue drag owns the only auto-scroll loop and every way of ending it cancels the loop", () => {
+  const current = { canManage: true, state: { status: "active" } };
+  const frames = new Map();
+  const scrolls = [];
+  let ids = 0;
+  const { makeDraggable, events } = liveRoom(current, null);
+  Object.assign(events, {
+    innerHeight: 800,
+    scrollBy({ top }) { scrolls.push(top); },
+    requestAnimationFrame(fn) { frames.set(++ids, fn); return ids; },
+    cancelAnimationFrame(id) { frames.delete(id); },
+  });
+  const node = { classList: { add() {} } };
+  makeDraggable(current, node, { buddy: { name: "Maple" } });
+  const fire = (type, fields) => events.dispatchEvent(Object.assign(new Event(type), fields));
+  const start = () => node.ondragstart({ dataTransfer: { setData() {} } });
+  const tick = () => {
+    const pending = [...frames.values()];
+    frames.clear();
+    pending.forEach(fn => fn());
+  };
+
+  fire("dragover", { clientY: 0 });
+  assert.equal(frames.size, 0);
+  for (const end of ["dragend", "drop", "blur", "visibilitychange", "lost source"]) {
+    start();
+    fire("dragover", { clientY: 0 });
+    fire("dragover", { clientY: 0 });
+    assert.equal(frames.size, 1);
+    tick();
+    assert.equal(scrolls.pop(), -18);
+    // A live update or room change drops the drag without any event.
+    if (end === "lost source") {
+      current.drag = null;
+      tick();
+    } else fire(end);
+    assert.equal(frames.size, 0, end);
+    fire("dragover", { clientY: 0 });
+    assert.equal(frames.size, 0, end);
+  }
+  start();
+  fire("dragover", { clientY: 800 });
+  fire("dragleave", { relatedTarget: null });
+  tick();
+  assert.deepEqual([frames.size, scrolls.length], [0, 0]);
 });
