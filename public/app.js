@@ -73,11 +73,13 @@ const WORLD_CLOCK_ZONES = [
   { id: "us-hawaii", label: "US Hawaii", tz: "Pacific/Honolulu", fullName: "Hawaii-Aleutian Standard Time", cities: "Honolulu", langs: ["EN"], pin: [45, 194, 45, 256] },
   { id: "us-alaska", label: "US Alaska", tz: "America/Anchorage", fullName: "Alaska Time", cities: "Anchorage", langs: ["EN"], pin: [55, 94, 55, 52], mapTag: "AKT" },
   { id: "us-west", label: "US West", tz: "America/Los_Angeles", fullName: "Pacific Time", cities: "LA · SF · Vancouver", langs: ["EN"], pin: [119, 153, 76, 137], mapTag: "PT" },
-  { id: "us-mountain", label: "US Mountain", tz: "America/Denver", fullName: "Mountain Time", cities: "Denver · Salt Lake · Calgary", langs: ["EN"], pin: [146, 142, 120, 86], pickerPin: [150, 130], mapTag: "MT" },
-  { id: "us-central", label: "US Central", tz: "America/Chicago", fullName: "Central Time", cities: "Chicago · Dallas · Houston", langs: ["EN"], pin: [184, 138, 184, 86], pickerPin: [181, 133], mapTag: "CT" },
+  { id: "us-mountain", label: "US Mountain", tz: "America/Denver", fullName: "Mountain Time", cities: "Denver · Salt Lake · Calgary", langs: ["EN"], pin: [146, 142, 102, 77], pickerPin: [150, 130], mapTag: "MT" },
+  { id: "us-central", label: "US Central", tz: "America/Chicago", fullName: "Central Time", cities: "Chicago · Dallas · Houston", langs: ["EN"], pin: [184, 138, 201, 69], pickerPin: [181, 133], mapTag: "CT" },
   { id: "mx", label: "Mexico", tz: "America/Mexico_City", fullName: "Central Standard Time", cities: "Mexico City · Monterrey", langs: ["ES"], pin: [161, 197, 143, 254] },
-  { id: "us-east", label: "US East", tz: "America/New_York", fullName: "Eastern Time", cities: "NYC · Toronto · Miami", langs: ["EN"], pin: [213, 142, 251, 111], mapTag: "ET" },
+  { id: "us-east", label: "US East", tz: "America/New_York", fullName: "Eastern Time", cities: "NYC · Toronto · Miami", langs: ["EN"], pin: [213, 142, 274, 179], pickerPin: [207, 148], mapTag: "ET" },
   { id: "us-any", label: "US (Any)", tz: "US_RANGE", fullName: "Pacific to Eastern Time", cities: "West to East · Coast unknown", langs: ["EN"], pin: [165, 159, 103, 207], pickerPin: [150, 163], mapTag: "PT–ET" },
+  { id: "ca", label: "Canada", tz: "US_RANGE", fullName: "Pacific to Eastern Time", cities: "Vancouver · Toronto · Montreal", langs: ["EN", "FR"], pin: [154, 99, 151, 38], mapTag: "PT–ET" },
+  { id: "ca-atlantic", label: "Canada Atlantic", tz: "America/Halifax", fullName: "Atlantic Time", cities: "Halifax · Moncton · Charlottetown", langs: ["EN", "FR"], pin: [234, 136, 286, 91], mapTag: "AT" },
   { id: "co-pe", label: "Colombia / Peru", tz: "America/Bogota", fullName: "Colombia Time", cities: "Bogota · Lima", langs: ["ES"], pin: [219, 230, 205, 298] },
   { id: "br", label: "Brazil / Arg", regionName: "Brazil / Argentina", tz: "America/Sao_Paulo", fullName: "Brasilia Time", cities: "Sao Paulo · Buenos Aires", langs: ["PT"], pin: [264, 298, 321, 288] },
   { id: "utc", label: "UTC (Server)", tz: "UTC", fullName: "Coordinated Universal Time", cities: "Server Time", langs: [] },
@@ -91,7 +93,7 @@ const WORLD_CLOCK_ZONES = [
   { id: "sea-east", label: "SEA / China", tz: "Asia/Singapore", fullName: "Singapore Standard Time", cities: "SG · Shanghai · Taipei", langs: ["EN", "ZH", "ZH-TW", "MS", "TL"], pin: [569, 239, 626, 237] },
   { id: "kr-jp", label: "Korea / JP", regionName: "Korea / Japan", tz: "Asia/Seoul", fullName: "Korea Standard Time", cities: "Seoul · Tokyo", langs: ["KO", "JA"], pin: [618, 156, 653, 114] },
   { id: "au", label: "Australia", tz: "Australia/Sydney", fullName: "Australian Eastern Time", cities: "Sydney · Melbourne", langs: ["EN"], pin: [660, 324, 608, 299] },
-  { id: "nz", label: "New Zealand", tz: "Pacific/Auckland", fullName: "New Zealand Time", cities: "Auckland · Wellington", langs: ["EN"], pin: [708, 337, 672, 376] },
+  { id: "nz", label: "New Zealand", tz: "Pacific/Auckland", fullName: "New Zealand Time", cities: "Auckland · Wellington", langs: ["EN"], pin: [708, 337, 672, 376], pickerPin: [702, 337] },
 ];
 
 const LEGACY_CLOCK_IDS = {
@@ -101,7 +103,7 @@ const LEGACY_CLOCK_IDS = {
   my: "sea-east", sg: "sea-east", cn: "sea-east", ph: "sea-east",
   kr: "kr-jp", jp: "kr-jp",
 };
-const DEFAULT_CLOCK_IDS = ["us-west", "us-east", "br", "eu-central", "sea-east", "kr-jp", "au", "nz"];
+const DEFAULT_CLOCK_IDS = ["us-west", "ca", "us-east", "br", "eu-central", "sea-east", "kr-jp", "au", "nz"];
 const MAX_CLOCK_ZONES = 10;
 const CLOCK_ZONE_VISIBLE_FRIENDS = 6;
 const UNSORTED_VISIBLE_FRIENDS = 12;
@@ -452,6 +454,7 @@ function suggestClockZone(lang, fallback) {
   const detected = normalizeDetectedLang(lang) || lang?.toUpperCase();
   const code = detected === "ZH-Pinyin" ? "ZH" : detected;
   if (code === "EN") return "us-west";
+  if (code === "FR") return "eu-central";
   return WORLD_CLOCK_ZONES.find((zone) => zone.langs.includes(code))?.id ?? fallback;
 }
 
@@ -459,6 +462,7 @@ function suggestZoneFromBuddyGroup(group) {
   const hints = {
     "sea-east": "sg singapore my malaysia kl ph manila cn china shanghai tw taiwan taipei hk sgt utc+8 sea-east",
     "sea-west": "th vn id wib sea-west", "kr-jp": "kr korea kst jp japan jst",
+    ca: "canada canadian canadians cad toronto montreal montréal quebec québec ottawa vancouver calgary edmonton winnipeg",
     "us-west": "usw uswest west pt pst pdt la sf cali california pacific", "us-mountain": "mt mst mdt mountain",
     "us-central": "ct cst cdt central", "us-east": "use useast east et est edt ny nyc eastern",
     "us-hawaii": "hi hawaii hst", "us-alaska": "ak alaska akt akst akdt",
@@ -473,6 +477,10 @@ function suggestZoneFromBuddyGroup(group) {
   const label = group.trim().toLowerCase();
   const tokens = label.match(/(?:sea-west|sea-east|eu-east|co-pe)\b|utc[+-]\d+|[\p{L}\d]+/gu) ?? [];
   const social = ["guild", "friends", "friend", "bl", "buddy", "buddies", "party", "crew", "clan", "squad", "team", "maplers", "players"];
+  // Prefer Atlantic even in labels like "Canada Atlantic".
+  if (tokens.some(token => ["atlantic", "halifax", "maritimes", "ast", "adt"].includes(token))) return "ca-atlantic";
+  if (["ca", "can"].includes(label) || (tokens.length === 2 && tokens.some(token => ["ca", "can"].includes(token))
+    && tokens.some(token => social.includes(token)))) return "ca";
   const qualified = tokens.some(token => ["us", "na", "usa"].includes(token));
   const genericUS = tokens.includes("usa") || (qualified && (tokens.length === 1 || tokens.some(token => social.includes(token))));
   let america = false;
@@ -3097,6 +3105,7 @@ const CLOCK_TAGS = {
   "America/Los_Angeles": { "-480": "PST", "-420": "PDT" },
   "America/Mexico_City": { "-360": "CST" },
   "America/New_York": { "-300": "EST", "-240": "EDT" },
+  "America/Halifax": { "-240": "AST", "-180": "ADT" },
   "America/Bogota": { "-300": "UTC-5" },
   "America/Sao_Paulo": { "-180": "BRT" },
   "Europe/London": { 0: "GMT", 60: "BST" },
@@ -3663,6 +3672,7 @@ function renderWorldClocks({ refreshFriends = false } = {}) {
     if (!chip) {
       chip = el.clockCard.content.firstElementChild.cloneNode(true);
       chip.dataset.zoneId = clock.id;
+      if (clock.tz === "US_RANGE") chip.dataset.range = "true";
       const add = chip.querySelector(".clock-friend-add");
       add.title = `Add friend in ${clock.label}`;
       add.setAttribute("aria-label", add.title);
@@ -3698,17 +3708,18 @@ function renderWorldClocks({ refreshFriends = false } = {}) {
 
 // [label, x, y, optional roomy x, y] at the bottom center of each pill.
 const MAP_LABELS = {
-  "us-hawaii": ["Hawaii", 42, 170], "us-alaska": ["Alaska", 45, 82],
-  "us-west": ["US West", 111, 107, 96, 114], "us-mountain": ["US Mtn", 178, 89],
-  "us-central": ["US Ctrl", 246, 80], mx: ["Mexico", 182, 275],
-  "us-east": ["US East", 262, 166, 272, 114], "us-any": ["US (Any)", 94, 250, 106, 275],
-  "co-pe": ["CO/PE", 195, 359], br: ["Brazil", 288, 265, 279, 263],
+  "us-hawaii": ["Hawaii", 42, 160], "us-alaska": ["Alaska", 38, 82],
+  "us-west": ["US West", 103, 110, 76, 114], "us-mountain": ["US Mtn", 85, 238],
+  "us-central": ["US Ctrl", 273, 77], mx: ["Mexico", 184, 290],
+  "us-east": ["US East", 258, 229, 306, 238], "us-any": ["US (Any)", 88, 314, 106, 275],
+  ca: ["Canada", 188, 81, 250, 114], "ca-atlantic": ["Atlantic", 304, 158],
+  "co-pe": ["CO/PE", 200, 366], br: ["Brazil", 310, 306, 345, 366],
   utc: ["UTC", 113, 390, 147, 390],
-  uk: ["UK", 320, 94], "eu-central": ["EU", 387, 84, 448, 106],
-  "eu-east": ["E. EU", 456, 78], il: ["Israel", 373, 217],
-  "msk-tr": ["TR/RU", 526, 76], ir: ["Iran", 513, 154],
+  uk: ["UK", 339, 81], "eu-central": ["EU", 405, 84, 448, 106],
+  "eu-east": ["E. EU", 470, 78], il: ["Israel", 373, 217],
+  "msk-tr": ["TR/RU", 535, 76], ir: ["Iran", 513, 154],
   "sea-west": ["TH/VN", 497, 229], "sea-east": ["SG/CN", 626, 235, 481, 223],
-  "kr-jp": ["KR/JP", 634, 118, 624, 117], au: ["AU", 576, 348, 485, 357],
+  "kr-jp": ["KR/JP", 634, 118, 624, 117], au: ["AU", 576, 348, 498, 357],
   nz: ["NZ", 676, 310, 645, 307],
 };
 const MAP_HEADLINERS = 5;
@@ -3731,7 +3742,7 @@ function mapLayout(regions, dense, narrow = false) {
   const items = regions.map(({ zone, friends }) => {
     const [label, dx, dy, sx, sy] = MAP_LABELS[zone.id];
     const x = dense ? dx : sx, y = dense ? dy : sy;
-    const width = zone.id === "us-any" ? (dense ? MAP_RANGE_WIDTH : 178) : (dense ? MAP_PILL_WIDTH : 112);
+    const width = zone.tz === "US_RANGE" ? (dense ? MAP_RANGE_WIDTH : 178) : (dense ? MAP_PILL_WIDTH : 112);
     const count = Math.min(friends.length, MAP_HEADLINERS);
     return { zone, friends, label, x, y, width, count, size: count ? maxSize : 0 };
   });
@@ -4080,6 +4091,7 @@ function initMapRegion(zone, atlas, sheet) {
   button.type = "button";
   button.className = "map-region";
   button.dataset.zoneId = id;
+  if (zone.tz === "US_RANGE") button.dataset.range = "true";
   button.setAttribute("aria-controls", "mapRegionRoster");
   const party = document.createElement("span");
   party.className = "map-party";
