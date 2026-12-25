@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   badgeText, codeExpiry, elapsed, firstWaiter, offerTarget, parseBuddies, parseRoomHash, parseRoomLink,
-  pinPositions, recentPath, recentRooms, refreshedRooms, togglePreference, zoneBands,
+  detectTurnAlert, minimapPin, pinPositions, recentPath, recentRooms, refreshedRooms, roomSyncStatus, togglePreference, zoneBands,
   submitVerification, updatedPasses, verificationState, verifiedTokenFor, withVerification,
   verificationBudget, verificationFrameChanged, verificationFrameSize, verificationIssue,
 } from "../public/queue.js";
@@ -245,6 +245,114 @@ test("spot offers use the first matching waiter and waiter offers use an open pr
   assert.equal(firstWaiter(queue.slice(0, 2), 3), undefined);
   assert.equal(offerTarget(spots, queue[0]), undefined);
   for (const entry of queue.slice(1)) assert.equal(offerTarget(spots, entry), spots[2]);
+});
+
+test("web rooms stay interactive when linked and native Discord rooms require a signed-in player", () => {
+  for (const signedIn of [true, false]) {
+    assert.deepEqual(roomSyncStatus({ source: "web" }, signedIn),
+      { label: "Web Room", canSync: true, viewOnly: false });
+    assert.deepEqual(roomSyncStatus({ source: "web", discordLinked: true }, signedIn),
+      { label: "Discord · Synced", canSync: false, viewOnly: false });
+  }
+  const native = { source: "discord", discordLinked: true };
+  assert.deepEqual(roomSyncStatus(native, true), { label: "Discord · Connected", canSync: false, viewOnly: false });
+  assert.deepEqual(roomSyncStatus(native, false), { label: "Discord · View only", canSync: false, viewOnly: true });
+});
+
+const user = { id: "web_leaf", ign: "Leaf" };
+const waiting = { roomId: "party", status: "active", queue: [{ user }], spots: [{ index: 0 }] };
+const offered = (offeredAt, index = 0) => ({
+  ...waiting, queue: [], spots: [{ index, pendingOffer: { user, offeredAt } }],
+});
+const seated = { ...waiting, queue: [], spots: [{ index: 0, occupant: user, seatedAt: 200 }] };
+
+test("only live transitions in the same active room alert the intended player", () => {
+  for (const state of [offered(100), seated]) {
+    assert.equal(detectTurnAlert(null, state, user.id), null);
+    assert.equal(detectTurnAlert(waiting, state, null), null);
+    assert.equal(detectTurnAlert(waiting, state, "another"), null);
+    assert.equal(detectTurnAlert(waiting, { ...state, roomId: "elsewhere" }, user.id), null);
+    assert.equal(detectTurnAlert(waiting, { ...state, status: "closed" }, user.id), null);
+  }
+});
+
+test("offers deduplicate socket echoes and replays but a new timestamp or spot alerts again", () => {
+  const first = offered(100);
+  const seen = new Set();
+  const turn = detectTurnAlert(waiting, first, user.id, seen);
+  assert.deepEqual(turn, { type: "offer", spot: first.spots[0], key: "party:offer:0:100" });
+  assert.equal(seen.size, 0);
+  assert.equal(detectTurnAlert(first, { ...offered(100), ch: 7 }, user.id), null);
+  seen.add(turn.key);
+  assert.equal(detectTurnAlert(waiting, first, user.id, seen), null);
+  assert.equal(detectTurnAlert(first, offered(150), user.id, seen).key, "party:offer:0:150");
+  assert.equal(detectTurnAlert(first, offered(100, 1), user.id, seen).key, "party:offer:1:100");
+});
+
+test("seating alerts once from the waitlist and ignores claiming, seat moves and unrelated edits", () => {
+  const turn = detectTurnAlert(waiting, seated, user.id);
+  assert.deepEqual(turn, { type: "seat", spot: seated.spots[0], key: "party:seat:0:200" });
+  assert.equal(detectTurnAlert(waiting, seated, user.id, new Set([turn.key])), null);
+  assert.equal(detectTurnAlert(offered(100), seated, user.id), null);
+  assert.equal(detectTurnAlert(seated, { ...seated, ch: 3 }, user.id), null);
+  const moved = { ...seated, spots: [{ ...seated.spots[0], index: 1, seatedAt: 300 }] };
+  assert.equal(detectTurnAlert(seated, moved, user.id), null);
+  assert.equal(detectTurnAlert(waiting, moved, user.id, new Set([turn.key])).type, "seat");
+});
+
+test("occupied and offered pins render ClassicRank, keep the fallback initial and reserve the crown for the leader", t => {
+  const previous = globalThis.document;
+  const node = tag => ({
+    tag, children: [], classList: new Set(),
+    append(...children) { this.children.push(...children); },
+    setAttribute(name, value) { this[name] = value; },
+    remove() { this.removed = true; },
+  });
+  globalThis.document = { createElement: node, createElementNS: (_, tag) => node(tag) };
+  t.after(() => {
+    if (previous === undefined) delete globalThis.document;
+    else globalThis.document = previous;
+  });
+  const current = { state: { world: "Windia", leaderId: user.id }, canManage: true };
+  for (const spot of [seated.spots[0], offered(100).spots[0]]) {
+    const pin = minimapPin(current, { ...spot, label: "Top" });
+    const [number, frame, crown, name] = pin.children;
+    assert.deepEqual(number.children, [1]);
+    assert.equal(frame.className, "avatar");
+    const [initial, image] = frame.children;
+    assert.equal(initial, "L");
+    assert.equal(image.src, "https://classicrank.com/api/avatar/windia/Leaf");
+    assert.equal(image.draggable, false);
+    image.onerror();
+    assert.ok(image.removed);
+    assert.ok(crown.classList.has("royal"));
+    assert.deepEqual(name.children, ["Leaf"]);
+    assert.equal(pin.classList.has("pending"), Boolean(spot.pendingOffer));
+    assert.equal(Boolean(pin.draggable), Boolean(spot.occupant));
+  }
+  const open = minimapPin(current, { index: 0, label: "Top" });
+  assert.ok(open.classList.has("open"));
+  assert.ok(open.children[1].classList.has("plus"));
+  assert.equal(open.children.some(child => child.className === "avatar"), false);
+  const other = minimapPin(current, { index: 1, occupant: { ...user, id: "other" } });
+  assert.equal(other.children.some(child => child.classList.has("royal")), false);
+});
+
+test("eight avatar pins fit at crowded anchors and edges across phone and desktop map dimensions", () => {
+  for (const [width, height] of [[168, 410], [242, 590], [292, 365], [350, 276], [397, 313], [244, 200]]) {
+    const pinWidth = height > 400 ? 136 : Math.min(136, width / 2 - 11);
+    for (const anchor of [{ x: 0, y: 1 }, { x: 1, y: 0 }, { x: 0.5, y: 0.5 }]) {
+      const points = pinPositions(Array(8).fill(anchor), width, height, pinWidth, 40);
+      assert.equal(points.length, 8);
+      for (const [i, { x, y }] of points.entries()) {
+        assert.ok(x >= pinWidth / 2 + 5 && x <= width - pinWidth / 2 - 5);
+        assert.ok(y >= 25 && y <= height - 25);
+        for (const other of points.slice(0, i)) {
+          assert.ok(Math.abs(x - other.x) >= pinWidth + 9 || Math.abs(y - other.y) >= 49);
+        }
+      }
+    }
+  }
 });
 
 test("dense minimap labels stay in bounds and apart on narrow and wide frames", () => {

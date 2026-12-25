@@ -71,6 +71,7 @@ const spriteKey = "mc_translator_classicrank_sprites_v1";
 const profileKey = "ml_character";
 const passesKey = "ml_verified_tokens";
 const recentKey = "ml_recent_rooms";
+const alertsKey = "ml_queue_alerts";
 const tokenKey = code => `ml_queue_token_${code}`;
 const worlds = ["Windia", "Zenith"];
 const validIgn = /^[A-Za-z0-9]{2,13}$/;
@@ -1009,6 +1010,8 @@ function lobby() {
   list.id = "recentQueues";
   byId("queueView").replaceChildren(div("lobby",
     div("line", el("h2", "flex", span("dot"), "Your Queues"), join), error, list,
+    el("p", "sync-hint", icon("discord"), span("", "Choose ", el("strong", "", "Sync to Discord"),
+      " in a web room or ", el("strong", "", "Open in Web"), " on a Discord queue card.")),
     div("line start", el("h2", "", "Start a queue"), button("Custom map…", () => newQueue("custom"), "bare", "edit")),
     presetCards()));
   renderListings();
@@ -1096,6 +1099,7 @@ function navigate(route, initial) {
 }
 
 function openRoom(route, initial) {
+  clearTurnAlert();
   mapObserver?.disconnect();
   if (room) disconnect(room);
   byId("queueDialog").close();
@@ -1108,7 +1112,7 @@ function openRoom(route, initial) {
   const { code } = route;
   const current = room = {
     code, token: route.token || read(tokenKey(code), "sessionStorage"),
-    status: "Connecting", retries: 0, selected: [], pendingPrefs: null,
+    status: "Connecting", retries: 0, selected: [], pendingPrefs: null, seenTurns: new Set(),
   };
   byId("queueView").replaceChildren(div("panel loading", "Opening room…"));
   selectTool("queues");
@@ -1202,7 +1206,10 @@ function applyState(current, state) {
     disconnect(current);
     mapObserver?.disconnect();
     byId("queueDialog").close();
+  } else if (state.discordLinked && byId("queueDialog").querySelector(".sync-command")) {
+    byId("queueDialog").close();
   }
+  updateTurnAlert(current, previous);
   remember(current);
   renderRoom(current);
 }
@@ -1377,7 +1384,14 @@ export function offerTarget(spots, entry) {
   return spots.find(spot => isOpen(spot) && matchesSpot(entry, spot.index));
 }
 
-const viewOnly = current => current.state.source !== "web" && !current.userId;
+export function roomSyncStatus(state, signedIn) {
+  if (state.source === "web") {
+    return { label: state.discordLinked ? "Discord · Synced" : "Web Room", viewOnly: false, canSync: !state.discordLinked };
+  }
+  return { label: signedIn ? "Discord · Connected" : "Discord · View only", viewOnly: !signedIn, canSync: false };
+}
+
+const viewOnly = current => roomSyncStatus(current.state, current.userId).viewOnly;
 const mySpot = current => current.state.spots.find(s => spotUser(s) && spotUser(s).id === me(current));
 const canSelectSpot = current => !viewOnly(current) && !mySpot(current);
 
@@ -1470,6 +1484,123 @@ function waiter(current, entry, rank) {
   return row;
 }
 
+// The caller records the returned key for the lifetime of this room, across socket retries.
+export function detectTurnAlert(previous, next, userId, seen = new Set()) {
+  if (!userId || !previous || previous.roomId !== next.roomId || (next.status && next.status !== "active")) return null;
+  const offer = next.spots.find(s => s.pendingOffer?.user?.id === userId);
+  if (offer) {
+    const { index, pendingOffer: { offeredAt } } = offer;
+    const key = `${next.roomId}:offer:${index}:${offeredAt}`;
+    if (seen.has(key) || previous.spots.some(s => s.index === index &&
+      s.pendingOffer?.user?.id === userId && s.pendingOffer.offeredAt === offeredAt)) return null;
+    return { type: "offer", spot: offer, key };
+  }
+  if (!previous.queue.some(entry => entry.user.id === userId)) return null;
+  const seat = next.spots.find(s => s.occupant?.id === userId);
+  if (!seat || previous.spots.some(s => s.occupant?.id === userId)) return null;
+  const key = `${next.roomId}:seat:${seat.index}:${seat.seatedAt}`;
+  return seen.has(key) ? null : { type: "seat", spot: seat, key };
+}
+
+let alerts = read(alertsKey);
+let bell;
+let activeTurn;
+
+function unlockBell() {
+  if (alerts === "off") return;
+  try {
+    bell ||= new (window.AudioContext || window.webkitAudioContext)();
+    if (bell.state === "suspended") bell.resume().catch(() => {});
+  } catch { /* Audio can be disabled by browser policy. */ }
+}
+
+function chime() {
+  if (bell?.state !== "running") return;
+  try {
+    for (const [delay, frequency] of [[0, 659], [0.16, 988]]) {
+      const start = bell.currentTime + delay;
+      const tone = bell.createOscillator();
+      const volume = bell.createGain();
+      tone.frequency.value = frequency;
+      volume.gain.setValueAtTime(0, start);
+      volume.gain.linearRampToValueAtTime(0.09, start + 0.012);
+      volume.gain.exponentialRampToValueAtTime(0.0001, start + 0.65);
+      tone.connect(volume).connect(bell.destination);
+      tone.start(start);
+      tone.stop(start + 0.66);
+    }
+  } catch { /* Keep the visual alerts if the audio device is unavailable. */ }
+}
+
+function clearTurnAlert() {
+  if (!activeTurn) return;
+  document.title = activeTurn.originalTitle;
+  clearTimeout(activeTurn.timer);
+  activeTurn.notification?.close();
+  activeTurn = null;
+}
+
+function updateTurnAlert(current, previous) {
+  const { state, seenTurns } = current;
+  if (state.status !== "active") return clearTurnAlert();
+  const event = detectTurnAlert(previous, state, me(current), seenTurns);
+  if (activeTurn) {
+    const spot = mySpot(current);
+    if (event || spot?.index !== activeTurn.index || Boolean(spot?.pendingOffer) !== activeTurn.offer) clearTurnAlert();
+  }
+  if (!event) return;
+  seenTurns.add(event.key);
+  const { spot } = event;
+  const offer = event.type === "offer";
+  const expires = spot.pendingOffer?.expiresAt;
+  if (alerts === "off" || (offer && expires <= Date.now())) return;
+  const title = offer ? `Your turn! ${spot.label}` : `Seated at ${spot.label}`;
+  activeTurn = { originalTitle: document.title, index: spot.index, offer };
+  document.title = `🔔 ${title} — MapleLounge`;
+  if (expires) activeTurn.timer = setTimeout(clearTurnAlert, expires - Date.now());
+  chime();
+  if (window.Notification?.permission !== "granted") return;
+  try {
+    const notification = new Notification(`${title} — ${state.mapName}`, {
+      body: offer ? "Claim your spot within 3 minutes." : "You've been moved into the party!",
+      tag: `ml-turn-${state.roomId}`, requireInteraction: true,
+    });
+    activeTurn.notification = notification;
+    notification.onclick = () => {
+      window.focus();
+      if (activeTurn?.notification === notification) clearTurnAlert();
+    };
+  } catch { /* Some mobile browsers only support service worker notifications. */ }
+}
+
+function updateAlertButton() {
+  const toggle = document.querySelector("#queueView .turn-alerts");
+  if (!toggle) return;
+  const permission = window.Notification?.permission;
+  const on = alerts !== "off" && (alerts === "on" || permission !== "default");
+  toggle.textContent = on ? "🔔 Alerts on" : "🔔 Notify me";
+  toggle.setAttribute("aria-pressed", String(on));
+  toggle.title = on ? "Turn off queue alerts" : "Enable queue alerts for your turn";
+  if (on && permission !== "granted") {
+    toggle.title = `Desktop notifications ${permission === "denied" ? "blocked" : "unavailable"} — sound & tab alert active`;
+  } else if (alerts === null && permission === "default") {
+    toggle.title = "Enable desktop notifications. Sound and tab alerts are on by default.";
+  }
+}
+
+async function toggleAlerts(event) {
+  alerts = event.currentTarget.getAttribute("aria-pressed") === "true" ? "off" : "on";
+  save(alertsKey, alerts);
+  if (alerts === "off") clearTurnAlert();
+  else {
+    unlockBell();
+    if (window.Notification?.permission === "default") {
+      try { await Notification.requestPermission(); } catch { /* Sound and title still work. */ }
+    }
+  }
+  updateAlertButton();
+}
+
 function quickBar(current) {
   const { state } = current;
   const bar = div("quick", el("h3", "", "Your Spot"));
@@ -1480,13 +1611,18 @@ function quickBar(current) {
   }
   const waiting = myEntry(current);
   const spot = mySpot(current);
+  if (!spot) bar.append(button("", toggleAlerts, "small turn-alerts"));
   const leave = button("Leave", () => confirmAction(current, "Leave", "Give up your place in this room?", "leave"), "push");
   if (spot) {
     bar.append(spotPill(spot.index, spot.label), leave);
-    if (spot.pendingOffer) bar.append(button("✓ Claim Spot", () => run(current, "claim", { spotIndex: spot.index }), "orange"));
+    if (spot.pendingOffer) {
+      bar.classList.add("claim");
+      bar.append(button("✓ Claim Spot", () => run(current, "claim", { spotIndex: spot.index }), "orange"));
+    }
     return bar;
   }
   const join = button("", () => {
+    unlockBell();
     const send = () => run(current, "join", { preferredSpots: current.selected });
     if (current.userId || profile?.world === state.world) send();
     else linkProfile(state.world, send);
@@ -1562,15 +1698,15 @@ function roomHeader(current) {
   const { state, canManage, code } = current;
   const live = span("");
   live.id = "queueConnection";
-  const web = state.source === "web";
-  const status = web ? "Web Room" : viewOnly(current) ? "Discord · View only" : "Discord · Connected";
+  const { label, canSync } = roomSyncStatus(state, current.userId);
   const copy = button(span("", "Code: ", el("b", "", code)), () => copyLink(code), "small copy", "copy");
   copy.title = "Copy room link";
   const slot = span("");
   slot.id = "roomSwitch";
   const header = div("room-head", button("Lobby", () => navigate(null), "bare", "left"),
     div("title", el("h2", "", state.mapName), span("meta", `Ch. ${state.ch} · ${state.world}`)),
-    span(`sync ${web ? "web" : ""}`, icon(web ? "globe" : "discord"), status, live), copy, slot);
+    span(`sync ${canSync ? "web" : ""}`, icon(canSync ? "globe" : "discord"), label, live), copy,
+    canSync ? button("Sync to Discord", () => syncDiscord(code), "small sync-button", "discord") : null, slot);
   header.dataset.key = "header";
   if (canManage) header.append(menu("Manage",
     button("Edit Channel", () => editChannel(current), "bare"),
@@ -1618,6 +1754,7 @@ function renderRoom(current) {
     view.replaceChildren(roomHeader(current), quickBar(current), div("desk", mapCard(current), roster));
   }
   updateSwitcher(current);
+  updateAlertButton();
   list.scrollTop = scroll;
   const chips = view.querySelector(".quick .prefs");
   if (chips) chips.scrollLeft = chipScroll;
@@ -1629,6 +1766,30 @@ function renderRoom(current) {
       ?.focus({ preventScroll: true });
   }
   connection(current, status);
+}
+
+function syncDiscord(code) {
+  const command = `/map attach ${code}`;
+  const text = input(command, { readOnly: true, required: false });
+  text.setAttribute("aria-label", "Discord command");
+  text.onclick = () => text.select();
+  const copy = button("Copy Command", async () => {
+    try {
+      await navigator.clipboard.writeText(command);
+      copy.textContent = "Copied!";
+    } catch {
+      text.select();
+      hint.textContent = "Copy the selected command manually.";
+    }
+  }, "orange", "copy");
+  const hint = el("p", "error");
+  hint.setAttribute("role", "status");
+  const form = modal("Sync to Discord", div("sync-command", text, copy), hint,
+    el("ol", "stack sync-steps",
+      el("li", "", "Paste the command in a Discord channel where MapleQueue is installed, or choose ",
+        el("strong", "", "Sync Web Room"), " on the Party Launcher card."),
+      el("li", "", "The Discord board and this room sync automatically. Everyone shares the same queue.")));
+  form.onsubmit = event => event.preventDefault();
 }
 
 async function copyLink(code) {
@@ -1648,37 +1809,53 @@ function place(node, spot) {
   node.style.top = `${spot.y * 100}%`;
 }
 
-// Place compact labels near their anchors. Try adjacent positions before overlapping another pin.
+const pinInset = 5;
+const pinGap = 10;
+const clampPin = (value, size, extent) => {
+  const inset = Math.min(extent / 2, size / 2 + pinInset);
+  return Math.max(inset, Math.min(extent - inset, value));
+};
+
+// Try the nearest free intersection of label edges. If early choices fragment
+// the remaining space, repack all pins on a grid, nearest anchor first.
 export function pinPositions(spots, width, height, pinWidth, pinHeight) {
   const placed = [];
-  const insetX = pinWidth / 2 + 5;
-  const insetY = pinHeight / 2 + 5;
-  for (const spot of spots) {
-    const x = Math.max(insetX, Math.min(width - insetX, spot.x * width));
-    const y = Math.max(insetY, Math.min(height - insetY, spot.y * height));
-    const candidates = [{ x, y }];
-    for (const pin of placed) {
-      for (const direction of [-1, 1]) {
-        candidates.push({ x, y: pin.y + direction * (pinHeight + 6) },
-          { x: pin.x + direction * (pinWidth + 6), y });
-      }
+  const dx = pinWidth + pinGap;
+  const dy = pinHeight + pinGap;
+  const anchors = spots.map(spot => ({
+    x: clampPin(spot.x * width, pinWidth, width),
+    y: clampPin(spot.y * height, pinHeight, height),
+  }));
+  const distance = (a, b) => (a.x - b.x) ** 2 + (a.y - b.y) ** 2;
+  for (const anchor of anchors) {
+    const xs = [anchor.x, ...placed.flatMap(p => [p.x - dx, p.x + dx])];
+    const ys = [anchor.y, ...placed.flatMap(p => [p.y - dy, p.y + dy])];
+    let best;
+    for (const x of xs) for (const y of ys) {
+      if (x !== clampPin(x, pinWidth, width) || y !== clampPin(y, pinHeight, height)) continue;
+      if (placed.some(p => Math.abs(p.x - x) < dx - 0.01 && Math.abs(p.y - y) < dy - 0.01)) continue;
+      if (!best || distance(anchor, { x, y }) < distance(anchor, best)) best = { x, y };
     }
-    const distance = p => (p.x - x) ** 2 + (p.y - y) ** 2;
-    placed.push(candidates.sort((a, b) => distance(a) - distance(b)).find(p =>
-      p.x >= insetX && p.x <= width - insetX && p.y >= insetY && p.y <= height - insetY
-      && placed.every(q => Math.abs(p.x - q.x) >= pinWidth + 5 || Math.abs(p.y - q.y) >= pinHeight + 5))
-      || { x, y });
+    if (!best) {
+      const cols = Math.max(1, Math.floor(width / dx));
+      const rows = Math.ceil(spots.length / cols);
+      const cells = Array.from({ length: cols * rows }, (_, i) => ({
+        x: (i % cols + 0.5) * width / cols,
+        y: (Math.floor(i / cols) + 0.5) * height / rows,
+      }));
+      return anchors.map(a => cells.sort((p, q) => distance(p, a) - distance(q, a)).shift());
+    }
+    placed.push(best);
   }
   return placed;
 }
 
 let mapObserver;
 function dragPin(pin, map, spot, update) {
-  const clamp = (n, inset) => Math.max(inset, Math.min(1 - inset, n));
   function move(x, y) {
-    spot.x = clamp(x, Math.min(0.45, 55 / map.clientWidth));
-    spot.y = clamp(y, Math.min(0.45, 23 / map.clientHeight));
-    place(pin, spot);
+    const { clientWidth: width, clientHeight: height } = map;
+    spot.x = clampPin(x * width, pin.offsetWidth, width) / width;
+    spot.y = clampPin(y * height, pin.offsetHeight, height) / height;
     update();
   }
   pin.onpointerdown = event => {
@@ -1697,6 +1874,30 @@ function dragPin(pin, map, spot, update) {
     event.preventDefault();
     move(spot.x + step[0] / 100, spot.y + step[1] / 100);
   };
+}
+
+export function minimapPin(current, spot) {
+  const { state } = current;
+  const { index } = spot;
+  const user = spotUser(spot);
+  const pin = button(span("num", index + 1), () => {
+    if (!user && canSelectSpot(current)) selectSpot(index);
+    else byId(`queueSpot${index}`).focus();
+  }, `pin color-${index}`);
+  pin.setAttribute("aria-label", `${index + 1} · ${spot.label} · ${user ? displayName(user) : "Open"}`);
+  if (user) {
+    pin.classList.add("filled-pin");
+    pin.append(avatar(user, state.world));
+    if (user.id === state.leaderId) pin.append(icon("royal"));
+    if (spot.pendingOffer) pin.classList.add("pending");
+  } else {
+    pin.classList.add("open");
+    pin.append(icon("plus"));
+  }
+  pin.append(span("pin-name", user ? displayName(user) : spot.label));
+  if (spot.occupant) makeDraggable(current, pin, user);
+  dropTarget(current, pin, spot);
+  return pin;
 }
 
 function minimap(current) {
@@ -1730,51 +1931,34 @@ function minimap(current) {
     map.append(zone);
     return zone;
   }) : [];
+  const pins = spots.map((spot, i) => {
+    if (!draft) return minimapPin(current, spot);
+    const pin = button(span("num", i + 1), null, `pin color-${i}`);
+    pin.setAttribute("aria-label", `${i + 1} · ${spot.label} · Move pin`);
+    dragPin(pin, map, spot, position);
+    return pin;
+  });
+  map.append(...pins);
   function position() {
     platforms.forEach((platform, i) => place(platform, spots[i]));
     if (shaft) for (const { i, start, end } of zoneBands(spots)) {
       zones[i].style.top = `${start * 100}%`;
       zones[i].style.bottom = `${(1 - end) * 100}%`;
     }
+    if (!map.clientWidth || !pins.length) return;
+    const width = Math.max(...pins.map(pin => pin.offsetWidth));
+    const height = Math.max(...pins.map(pin => pin.offsetHeight));
+    const positions = pinPositions(spots, map.clientWidth, map.clientHeight, width, height);
+    positions.forEach(({ x, y }, i) => {
+      pins[i].style.left = `${x}px`;
+      pins[i].style.top = `${y}px`;
+    });
   }
-  position();
-  spots.forEach((spot, i) => {
-    const user = spotUser(spot);
-    const pin = button(span("num", i + 1), () => {
-      if (draft) return;
-      if (!user && canSelectSpot(current)) selectSpot(i);
-      else byId(`queueSpot${i}`).focus();
-    }, `pin color-${i}`);
-    pin.setAttribute("aria-label", `${i + 1} · ${spot.label} · ${draft ? "Move pin" : user ? displayName(user) : "Open"}`);
-    place(pin, spot);
-    if (draft) {
-      dragPin(pin, map, spot, position);
-    } else {
-      if (!user) pin.classList.add("open");
-      if (spot.pendingOffer) pin.classList.add("pending");
-      if (user?.id === state.leaderId) pin.append(icon("royal"));
-      if (!user) pin.append(icon("plus"));
-      if (spot.occupant) makeDraggable(current, pin, user);
-      dropTarget(current, pin, spot);
-      pin.append(span("pin-name", user ? displayName(user) : spot.label));
-    }
-    map.append(pin);
-  });
   const cavern = div(`cavern${shaft ? " shaft" : ""}`, icon("hills"), map);
   cavern.dataset.map = state.mapSlug;
-  if (!draft) {
-    const pins = [...map.querySelectorAll(".pin")];
-    mapObserver = new ResizeObserver(() => {
-      if (!map.clientWidth || !pins.length) return;
-      const width = Math.max(...pins.map(pin => pin.offsetWidth));
-      const positions = pinPositions(spots, map.clientWidth, map.clientHeight, width, pins[0].offsetHeight);
-      positions.forEach(({ x, y }, i) => {
-        pins[i].style.left = `${x}px`;
-        pins[i].style.top = `${y}px`;
-      });
-    });
-    mapObserver.observe(map);
-  }
+  mapObserver = new ResizeObserver(position);
+  mapObserver.observe(map);
+  for (const pin of pins) mapObserver.observe(pin);
   return cavern;
 }
 
@@ -1849,7 +2033,14 @@ async function loadPresets() {
 }
 
 function init() {
+  window.addEventListener("focus", clearTurnAlert);
+  window.addEventListener("pagehide", clearTurnAlert);
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) clearTurnAlert();
+  });
   document.addEventListener("click", event => {
+    // Returning waiters may have reloaded since clicking Join Queue.
+    if (room?.state?.status === "active" && bell?.state !== "running" && myEntry(room)) unlockBell();
     for (const menu of document.querySelectorAll(".room-head details[open]")) {
       if (!menu.contains(event.target)) menu.open = false;
     }
@@ -1878,6 +2069,11 @@ function init() {
     renderBuddies();
   }));
   window.addEventListener("storage", ({ key }) => {
+    if (key === null || key === alertsKey) {
+      alerts = read(alertsKey);
+      if (alerts === "off") clearTurnAlert();
+      updateAlertButton();
+    }
     if (key === null || key === recentKey) {
       if (room?.state) updateSwitcher(room);
       else if (!room) renderListings();
