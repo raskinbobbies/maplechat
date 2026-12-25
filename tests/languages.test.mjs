@@ -3268,12 +3268,12 @@ function clockFixture(savedIds = [], clock24h = true) {
   return { ...clock, storedIds: () => JSON.parse(stored) };
 }
 
-test("World Clock covers all 21 languages in 22 distinct zones with eight defaults", () => {
+test("World Clock covers all 21 languages in 24 distinct regions with nine defaults", () => {
   const { WORLD_CLOCK_ZONES: zones, DEFAULT_CLOCK_IDS: defaults } = clockFixture();
   const ids = new Set(zones.map((z) => z.id));
-  assert.equal(zones.length, 22);
+  assert.equal(zones.length, 24);
   assert.equal(ids.size, zones.length);
-  assert.equal(new Set(zones.map((z) => z.tz)).size, zones.length);
+  assert.equal(new Set(zones.map((z) => z.tz)).size, zones.length - 1);
   assert.ok(zones.some((z) => z.id === "utc" && z.tz === "UTC"));
   const pins = new Set();
   for (const zone of zones) {
@@ -3283,12 +3283,16 @@ test("World Clock covers all 21 languages in 22 distinct zones with eight defaul
       assert.ok(zone.pin.every((n, i) => Number.isFinite(n) && n > 0 && n < (i % 2 ? 405 : 720)), zone.id);
       pins.add(zone.pin.slice(0, 2).join(","));
     }
-    if (zone.id === "us-any") assert.equal(zone.tz, "US_RANGE");
+    if (["us-any", "ca"].includes(zone.id)) assert.equal(zone.tz, "US_RANGE");
     else assert.doesNotThrow(() => new Intl.DateTimeFormat("en-US", { timeZone: zone.tz }));
   }
   assert.deepEqual(new Set(zones.flatMap((z) => z.langs)), new Set(Object.keys(USER_LANG_NAMES)));
-  assert.equal(pins.size, 21);
+  assert.equal(pins.size, 23);
   const byId = Object.fromEntries(zones.map(z => [z.id, z]));
+  assert.deepEqual([...byId.ca.pin.slice(0, 2)], [154, 99]);
+  assert.deepEqual([...byId["ca-atlantic"].pin.slice(0, 2)], [234, 136]);
+  assert.equal(byId.ca.cities, "Vancouver · Toronto · Montreal");
+  assert.equal(byId["ca-atlantic"].cities, "Halifax · Moncton · St. John's");
   assert.deepEqual([...byId.mx.pin], [161, 197, 143, 254]);
   assert.deepEqual([...byId["eu-east"].pin], [410, 97, 439, 57]);
   assert.deepEqual([...byId["msk-tr"].pickerPin], [418, 146]);
@@ -3297,7 +3301,7 @@ test("World Clock covers all 21 languages in 22 distinct zones with eight defaul
   assert.equal(byId.nz.cities, "Auckland · Wellington");
   assert.equal(byId.br.cities, "Sao Paulo · Buenos Aires");
   assert.equal(byId["sea-east"].cities, "SG · Shanghai · Taipei");
-  assert.deepEqual([...defaults], ["us-west", "us-east", "br", "eu-central", "sea-east", "kr-jp", "au", "nz"]);
+  assert.deepEqual([...defaults], ["us-west", "ca", "us-east", "br", "eu-central", "sea-east", "kr-jp", "au", "nz"]);
   assert.ok(defaults.every((id) => ids.has(id)));
 });
 
@@ -3316,7 +3320,7 @@ test("World Clock pairs live tags with full names across both seasons and all si
     const winter = getZoneClockParts(new Date("2026-01-15T12:00Z"), zone.tz);
     const summer = getZoneClockParts(new Date("2026-07-15T12:00Z"), zone.tz);
     for (const parts of [winter, summer]) {
-      if (zone.id === "us-any") assert.equal(parts.tag, "PT–ET");
+      if (zone.tz === "US_RANGE") assert.equal(parts.tag, "PT–ET");
       else assert.match(parts.tag, /^(?:[A-Z]{2,5}|UTC[+-][0-9]+(:30)?)$/);
       assert.match(parts.fullName, / Time$/, zone.id);
     }
@@ -4154,27 +4158,43 @@ test("PNG draws the art before the overlay and bounds missing or stalled art to 
   assert.deepEqual(revoked, Array(4).fill("blob:sky"));
 });
 
-test("All 22 exported parties keep their pills, badges and pins clear inside the atlas", async () => {
+test("All 24 exported parties keep their pills, badges and pins clear inside the atlas", async () => {
   const friends = clockFixture().WORLD_CLOCK_ZONES.flatMap(zone =>
     Array.from({ length: 6 }, (_, i) => ({ name: zone.id + i, zoneId: zone.id })));
-  const ui = await mapExportFixture(friends);
+  const ui = await mapExportFixture(friends, true);
+  const spriteZones = new Map();
+  for (const { name, zoneId } of friends) {
+    const sprite = ui.state.spriteCache.get("windia:" + name);
+    if (!sprite) continue;
+    Object.assign(sprite.image, { complete: true, naturalWidth: 96, naturalHeight: 96 });
+    spriteZones.set(sprite.image, zoneId);
+  }
   for (const times of [false, true]) {
+    ui.draws.length = 0;
     ui.boxes.length = 0;
     ui.strokes.length = 0;
     ui.Times.checked = times;
     ui.Times.change();
-    assert.deepEqual(ui.strokes, Array.from({ length: 21 }, () =>
+    assert.deepEqual(ui.strokes, Array.from({ length: 23 }, () =>
       [["round", 5, "#fff4d7"], ["round", 2, "#673b25"]]).flat());
     const pills = ui.boxes.filter(box => box.radius === 17 && box.color === "#fff");
     const badges = ui.boxes.filter(box => box.radius === 14 && box.color === "#c94d1b");
-    assert.equal(pills.length, 22);
-    assert.equal(badges.length, 22);
+    assert.equal(pills.length, 24);
+    assert.equal(badges.length, 24);
     const pins = ui.boxes.filter(box => box.radius === 9 && box.width === 18);
-    assert.equal(pins.length, 21);
-    const boxes = [...pills, ...badges, ...pins];
+    assert.equal(pins.length, 23);
+    // Avatars intentionally overlap others in their own party and its badge.
+    const sprites = ui.draws.filter(draw => spriteZones.has(draw.image));
+    assert.equal(sprites.length, spriteZones.size);
+    const ids = [...new Set(sprites.map(draw => spriteZones.get(draw.image)))];
+    assert.equal(ids.length, 24);
+    const boxes = [...pills, ...pins,
+      ...badges.map((box, i) => ({ ...box, party: ids[i] })),
+      ...sprites.map(({ image, x, y, width, height }) => ({ x, y, width, height, party: spriteZones.get(image) }))];
     for (const [i, a] of boxes.entries()) {
       assert.ok(a.x >= 0 && a.y >= 0 && a.x + a.width <= 1360 && a.y + a.height <= 765);
       for (const b of boxes.slice(i + 1)) {
+        if (a.party && a.party === b.party) continue;
         assert.ok(a.x + a.width <= b.x || b.x + b.width <= a.x ||
           a.y + a.height <= b.y || b.y + b.height <= a.y, JSON.stringify({ a, b }));
       }
@@ -4368,7 +4388,7 @@ test("Map quick-pick places only the active friend and keeps their group tag", (
   ]);
   el.unsortedFriends.querySelectorAll(".map-place")[0].click();
   const select = el.mapPlaceSelect;
-  assert.equal(select.children.length, 22);
+  assert.equal(select.children.length, 24);
   assert.equal(select.children.find(option => option.value === "us-any").textContent, "US (Any)");
   assert.ok(el.mapPlaceConfirm.disabled);
   select.value = "us-hawaii";
@@ -4416,13 +4436,14 @@ test("Map hint follows pointer and focus, ticks live and restores the legend", (
   assert.equal(hint.textContent, "");
 });
 
-test("Customize keeps neighboring map pins separately clickable, including US (Any)", () => {
+test("Customize keeps all 23 pins separately clickable, including both Canadian regions", () => {
   const { mapRegions, mapPinSize } = friendsMapFixture([]);
   const pins = [...mapRegions.values()].map(region => region.zone).filter(zone => zone.pin);
-  assert.equal(pins.length, 21); // UTC is a separate button below the Pacific.
+  assert.equal(pins.length, 23); // UTC is a separate button below the Pacific.
   for (const [i, a] of pins.entries()) {
     const [ax, ay] = a.pickerPin ?? a.pin;
     assert.ok(mapPinSize(a) >= 18);
+    assert.ok((720 - ax) * 256 / 720 >= 4.5, a.id + " clips the selected marker");
     if (["us-mountain", "us-any"].includes(a.id)) assert.ok(mapPinSize(a) * 330 / 720 >= 14);
     for (const b of pins.slice(i + 1)) {
       const distance = (mapPinSize(a) + mapPinSize(b)) / 2;
@@ -4433,7 +4454,7 @@ test("Customize keeps neighboring map pins separately clickable, including US (A
   }
 });
 
-test("All 22 dense targets and parties fit without overlaps on desktop, narrow and PNG maps", () => {
+test("All 24 dense targets and parties fit without overlaps on desktop, narrow and PNG maps", () => {
   const { mapRegions, mapLayout, MAP_PILL_HEIGHT, MAP_AVATAR_STEP } = friendsMapFixture([]);
   for (const width of [1112, 780, 1360]) {
     for (const count of [0, 1, 5, 6]) {
@@ -4455,7 +4476,7 @@ test("All 22 dense targets and parties fit without overlaps on desktop, narrow a
         return { id: zone.id, left: (x - half) * scale, right: (x + half) * scale,
           top: (y - MAP_PILL_HEIGHT - size) * scale, bottom: y * scale };
       });
-      assert.equal(boxes.length, 22);
+      assert.equal(boxes.length, 24);
       for (const [i, a] of boxes.entries()) {
         assert.ok(a.left >= 3 && a.right <= width - 3 && a.top >= 3 && a.bottom <= 405 * scale, a.id);
         for (const b of boxes.slice(i + 1)) {
@@ -4481,29 +4502,33 @@ test("The map observer matches the fractional CSS breakpoint even when clientWid
   }
 });
 
-test("Eight defaults stay roomy with five readable avatars and a badge per zone on desktop and phone", () => {
-  const ids = [...clockFixture().DEFAULT_CLOCK_IDS];
-  const friends = ids.flatMap(zoneId => Array.from({ length: 6 }, (_, i) => ({ name: zoneId + i, zoneId })));
-  const { state, el, renderWorldClocks, region } = friendsMapFixture(friends, { sprites: false });
-  state.clockIds = ids;
-  const map = el.clockFriendsMap;
-  for (const width of [1112, 610, 609, 322, 316, 260]) {
-    map.clientWidth = width;
-    for (const clock24h of [false, true]) {
-      state.clock24h = clock24h;
-      renderWorldClocks({ refreshFriends: true });
-      assert.ok(!map.classList.contains("dense"));
-      assert.equal(map.classList.contains("narrow"), width < 610);
-      for (const id of ids) {
-        const { button, party } = region(id);
-        const diameter = Number(button.dataset.size) * width / 720;
-        assert.ok(!button.hidden && diameter >= Math.min(20.5, 46 * width / 720), id);
-        assert.equal(party.children.length, 6);
-        assert.equal(party.children.at(-1).textContent, "+1");
+for (const extras of [[], ["us-any", "utc"]]) {
+  const defaults = [...clockFixture().DEFAULT_CLOCK_IDS];
+  const ids = [...defaults, ...extras];
+  test(`${ids.length} roomy regions show five readable avatars and a badge each on desktop and phone`, () => {
+    const friends = ids.flatMap(zoneId => Array.from({ length: 6 }, (_, i) => ({ name: zoneId + i, zoneId })));
+    const { state, el, renderWorldClocks, region } = friendsMapFixture(friends, { sprites: false });
+    state.clockIds = defaults;
+    const map = el.clockFriendsMap;
+    for (const width of [1280, 1112, 610, 609, 322, 316, 260]) {
+      map.clientWidth = width;
+      for (const clock24h of [false, true]) {
+        state.clock24h = clock24h;
+        renderWorldClocks({ refreshFriends: true });
+        assert.ok(!map.classList.contains("dense"));
+        assert.equal(map.classList.contains("narrow"), width < 610);
+        for (const id of ids) {
+          const { button, party } = region(id);
+          if (["ca", "us-any"].includes(id)) assert.equal(button.dataset.range, "true");
+          const diameter = Number(button.dataset.size) * width / 720;
+          assert.ok(!button.hidden && diameter >= Math.min(20.5, 46 * width / 720), id);
+          assert.equal(party.children.length, 6);
+          assert.equal(party.children.at(-1).textContent, "+1");
+        }
       }
     }
-  }
-});
+  });
+}
 
 test("Roomy maps keep parties, badges and pins clear with defaults and the optional US range and UTC", () => {
   const { mapRegions, mapLayout, MAP_AVATAR_STEP, MAP_PHONE_AVATAR_STEP } = friendsMapFixture([]);
@@ -4516,7 +4541,7 @@ test("Roomy maps keep parties, badges and pins clear with defaults and the optio
         const regions = ids.map(id => ({ zone: mapRegions.get(id).zone, friends: Array(n) }));
         const layout = mapLayout(regions, false, narrow);
         const boxes = layout.map(({ zone, x, y, size, count, width }) => {
-          if (n) assert.ok(size >= (narrow ? 46 : 28) && count >= 1, zone.id);
+          if (n) assert.ok(size >= (narrow ? 46 : 28) && count === Math.min(n, 5), zone.id);
           const party = size * (1 + (count - 1) * step) / 2;
           const half = Math.max(width / 2, party);
           const top = y - height - size - 6; // Badge and gap above the pill.
@@ -4556,7 +4581,7 @@ test("US (Any) keeps the default map roomy and uses the correct headliner count 
   assert.equal(party.children.at(-1).textContent, "+1");
 });
 
-test("Map click and drag placement preserve tags, expose 22 zones and support Escape", () => {
+test("Map click and drag placement preserve tags, expose 24 zones and support Escape", () => {
   const { el, state, region, document, mapRegions, frame } = friendsMapFixture([
     { name: "BabyMilo", zoneId: "", tag: "Raiders" }, { name: "Zed", zoneId: "", tag: "Night" },
   ]);
@@ -4564,7 +4589,7 @@ test("Map click and drag placement preserve tags, expose 22 zones and support Es
   const place = first.children.find(node => node.textContent === "Place");
   place.click();
   assert.equal(state.placingFriend, "BabyMilo");
-  assert.equal([...mapRegions.values()].filter(r => !r.button.hidden).length, 22);
+  assert.equal([...mapRegions.values()].filter(r => !r.button.hidden).length, 24);
   document.keydown({ key: "Escape", preventDefault() {}, stopPropagation() {} });
   assert.equal(state.placingFriend, null);
   assert.equal(document.activeElement, place);
@@ -4774,9 +4799,9 @@ test("World Clock picker guards the last clock and the ten-clock limit", () => {
   assert.ok(limit("au"));
 });
 
-test("World Clock restores the eight defaults for empty, corrupt or invalid storage", () => {
-  const defaults = ["us-west", "us-east", "br", "eu-central", "sea-east", "kr-jp", "au", "nz"];
-  const previous = ["us-west", "us-east", "eu-central", "sea-east", "kr-jp"];
+test("World Clock restores the nine defaults for empty, corrupt or invalid storage", () => {
+  const defaults = ["us-west", "ca", "us-east", "br", "eu-central", "sea-east", "kr-jp", "au", "nz"];
+  const previous = defaults.filter(id => id !== "ca");
   assert.deepEqual([...clockFixture(previous).loadClockIds()], previous);
   for (const saved of ["", [], "{broken", ["unknown", null, 42]]) {
     assert.deepEqual([...clockFixture(saved).loadClockIds()], defaults);
@@ -5040,6 +5065,11 @@ test("Buddy group suggestions match region tokens without guessing generic group
   for (const [group, zone] of Object.entries({
     sg: "sea-east", "UTC+8": "sea-east", "sea-west": "sea-west", kr: "kr-jp", JP: "kr-jp",
     usw: "us-west", est: "us-east", "EU Guild": "eu-central", au: "au", uk: "uk", utc: "utc",
+    Canada: "ca", Canadian: "ca", Canadians: "ca", CAD: "ca", CA: "ca", CAN: "ca", "CA guild": "ca",
+    "CAN friends": "ca", "Guild CA": "ca", Toronto: "ca", Montreal: "ca", Ottawa: "ca", Vancouver: "ca",
+    Calgary: "ca", Edmonton: "ca", Winnipeg: "ca", California: "us-west", "Canada Atlantic": "ca-atlantic",
+    Halifax: "ca-atlantic", Atlantic: "ca-atlantic", Maritimes: "ca-atlantic", Newfoundland: "ca-atlantic",
+    AST: "ca-atlantic", ADT: "ca-atlantic",
     us: "us-any", usa: "us-any", America: "us-any", "NA Guild": "us-any",
     na: "us-any", "US HI": "us-hawaii", "US friends": "us-any", "Buddy USA": "us-any",
     "US West": "us-west", "USA LA": "us-west", "NA PST": "us-west", "US East": "us-east", "America NYC": "us-east",
@@ -5055,7 +5085,7 @@ test("Buddy group suggestions match region tokens without guessing generic group
   for (const group of [
     "Default Group", "LPQ", "Friends", "Guild", "Boss", "Besties", "", "My Friends", "My Guild",
     "Meet up", "Targets", "Lizards", "NZombies", "Zakum", "Knights", "Mages",
-    "South America", "Latin America", "Central America", "Just Us", "Join Us", "Na Na",
+    "Can do", "Can we", "Can we guild", "At home", "AT", "Candy", "South America", "Latin America", "Central America", "Just Us", "Join Us", "Na Na",
     "Boss PT", "LPQ PT", "Use Mules", "Amigos de LPQ", "Hi Friends", "Do It", "Guild ID", "La Guild", "ES Guild", "ET Friends",
   ]) assert.equal(suggest(group), "", group);
 });
@@ -5064,16 +5094,34 @@ test("Chat suggests the first matching clock zone or the first visible clock", (
   const { suggestClockZone } = clockFixture();
   for (const [lang, zone] of Object.entries({
     KO: "kr-jp", "ZH-Pinyin": "sea-east", VI: "sea-west", EN: "us-west", ES: "mx",
-    "pt-BR": "br", DE: "eu-central", unknown: "utc",
+    "pt-BR": "br", DE: "eu-central", FR: "eu-central", unknown: "utc",
   })) {
     assert.equal(suggestClockZone(lang, "utc"), zone, lang);
   }
 });
 
-test("US (Any) spans live Pacific and Eastern time, using Chicago for day and night", () => {
+test("Canada Atlantic uses Halifax standard and daylight time one hour ahead of US East in winter and summer", () => {
+  const clock = clockFixture();
+  const atlantic = clock.WORLD_CLOCK_ZONES.find(z => z.id === "ca-atlantic");
+  assert.equal(atlantic.tz, "America/Halifax");
+  assert.equal(atlantic.mapTag, "AT");
+  for (const [iso, time, offset, tag] of [
+    ["2026-01-15T12:45Z", "08:45", -240, "AST"],
+    ["2026-07-15T12:45Z", "09:45", -180, "ADT"],
+  ]) {
+    const now = new Date(iso);
+    const parts = clock.getZoneClockParts(now, atlantic.tz);
+    assert.deepEqual([parts.time, parts.offset, parts.tag], [time, offset, tag]);
+    assert.equal(parts.offset, clock.getZoneClockParts(now, "America/New_York").offset + 60);
+  }
+});
+
+test("Canada and US (Any) span live Pacific and Eastern time, using Chicago for day and night", () => {
   const twelve = clockFixture([], false);
   const twentyFour = clockFixture();
   const zone = twelve.WORLD_CLOCK_ZONES.find(zone => zone.id === "us-any");
+  const canada = twelve.WORLD_CLOCK_ZONES.find(zone => zone.id === "ca");
+  assert.equal(canada.tz, zone.tz);
   assert.deepEqual([...zone.pin.slice(0, 2)], [165, 159]);
   for (const [iso, ampm, military] of [
     ["2026-01-01T16:00Z", "8–11 AM", "08–11"],
@@ -5085,7 +5133,8 @@ test("US (Any) spans live Pacific and Eastern time, using Chicago for day and ni
     ["2026-01-01T12:00Z", "4–7 AM", "04–07"],
   ]) {
     const now = new Date(iso);
-    const range = twelve.getZoneClockParts(now, zone.tz);
+    const range = twelve.getZoneClockParts(now, canada.tz);
+    assert.deepEqual(range, twelve.getZoneClockParts(now, zone.tz));
     const central = twelve.getZoneClockParts(now, "America/Chicago");
     assert.equal(range.time, ampm);
     assert.equal(range.tag, "PT–ET");
@@ -5093,7 +5142,7 @@ test("US (Any) spans live Pacific and Eastern time, using Chicago for day and ni
     assert.equal(range.isDay, central.isDay);
     assert.deepEqual([...range.offsets], ["America/Los_Angeles", "America/New_York"].map(tz =>
       twelve.getZoneClockParts(now, tz).offset));
-    assert.equal(twentyFour.getZoneClockParts(now, zone.tz).time, military);
+    assert.equal(twentyFour.getZoneClockParts(now, canada.tz).time, military);
   }
 });
 
