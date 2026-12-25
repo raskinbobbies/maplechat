@@ -3307,11 +3307,12 @@ test("World Clock covers all 21 languages in 30 geographic regions with ten defa
     ["id", "Asia/Jakarta", "Jakarta", ["ID"]],
     ["kr", "Asia/Seoul", "Seoul", ["KO"]], ["jp", "Asia/Tokyo", "Tokyo", ["JA"]],
     ["tr", "Europe/Istanbul", "Istanbul", ["TR"]], ["ru", "Europe/Moscow", "Moscow", ["RU"]],
-    ["sa", "Asia/Riyadh", "Riyadh · Dubai", ["AR"]],
+    ["sa", "Asia/Riyadh", "Riyadh · Kuwait City · Doha", ["AR"]],
   ]) {
     const zone = byId[id];
     assert.deepEqual([zone.tz, zone.cities, [...zone.langs]], [tz, cities, langs], id);
   }
+  assert.equal(byId.sa.regionName, "Saudi Arabia / Kuwait / Qatar");
   assert.equal(defaults.length, MAX_CLOCK_ZONES);
   assert.deepEqual([...defaults], ["us-west", "ca", "us-east", "br", "eu-central", "cn-tw", "sea-east", "jp", "au", "nz"]);
   assert.ok(defaults.every((id) => ids.has(id)));
@@ -3356,7 +3357,7 @@ test("World Clock migrates, deduplicates and caps saved country selections", () 
   const groups = {
     "eu-central": ["fr", "es", "it", "de", "nl", "pl"],
     "sea-west": ["th", "vn"], "sea-east": ["my", "sg"], "cn-tw": ["cn"],
-    kr: ["kr-jp"], tr: ["msk-tr"],
+    tr: ["msk-tr"],
   };
   for (const [target, oldIds] of Object.entries(groups)) {
     for (const oldId of oldIds) {
@@ -4853,10 +4854,26 @@ test("World Clock picker guards the last clock and the ten-clock limit", () => {
   assert.ok(limit("au"));
 });
 
+test("The previous nine clocks stay roomy via Japan while kr-jp friends retain Korea", () => {
+  const previous = ["us-west", "ca", "us-east", "br", "eu-central", "sea-east", "kr-jp", "au", "nz"];
+  const clock = clockFixture(previous);
+  const { state, el, region, renderWorldClocks } = friendsMapFixture([]);
+  state.clockIds = [...clock.loadClockIds()];
+  assert.deepEqual(state.clockIds, ["us-west", "ca", "us-east", "br", "eu-central", "sea-east", "jp", "au", "nz"]);
+  assert.deepEqual(clock.storedIds(), state.clockIds);
+  assert.deepEqual([...clockFixture(["kr-jp", "kr", "jp"]).loadClockIds()], ["jp", "kr"]);
+  for (const width of [316, 260]) {
+    el.clockFriendsMap.clientWidth = width;
+    renderWorldClocks({ refreshFriends: true });
+    assert.ok(!el.clockFriendsMap.classList.contains("dense"));
+    assert.ok(!region("jp").button.hidden && region("kr").button.hidden);
+  }
+  const friend = { name: "Milo", tag: "Raid", zoneId: "kr-jp" };
+  assert.deepEqual({ ...clockFixture([friend]).loadClockFriends()[0] }, { ...friend, zoneId: "kr" });
+});
+
 test("World Clock restores the ten defaults for empty, corrupt or invalid storage", () => {
   const defaults = ["us-west", "ca", "us-east", "br", "eu-central", "cn-tw", "sea-east", "jp", "au", "nz"];
-  const previous = ["us-west", "ca", "us-east", "br", "eu-central", "sea-east", "kr-jp", "au", "nz"];
-  assert.deepEqual([...clockFixture(previous).loadClockIds()], previous.map(id => id === "kr-jp" ? "kr" : id));
   for (const saved of ["", [], "{broken", ["unknown", null, 42]]) {
     assert.deepEqual([...clockFixture(saved).loadClockIds()], defaults);
   }
@@ -5124,7 +5141,7 @@ test("Buddy group hints distinguish geographic regions sharing an offset", () =>
     id: "id indonesia indo jakarta wib",
     kr: "kr korea korean seoul kst", jp: "jp japan japanese tokyo jst",
     tr: "tr turkey istanbul trt", ru: "ru russia moscow msk",
-    sa: "sa saudi riyadh dubai uae gulf",
+    sa: "sa saudi riyadh doha kuwait",
   })) {
     for (const hint of hints.split(" ")) assert.equal(suggest(hint.toUpperCase()), zone, hint);
   }
@@ -5134,6 +5151,9 @@ test("Buddy group suggestions match region tokens without guessing generic group
   const { suggestZoneFromBuddyGroup: suggest } = clockFixture();
   for (const [group, zone] of Object.entries({
     "CST-CN Guild": "cn-tw", "CST Guild": "us-central",
+    "Hong Kong": "cn-tw", "Hong Kong friends": "cn-tw", Chinese: "cn-tw", Taiwanese: "cn-tw",
+    Singaporean: "sea-east", Malaysian: "sea-east", Filipino: "ph", Indonesian: "id",
+    Thai: "sea-west", Viet: "sea-west", Vietnamese: "sea-west", "Kuwait City": "sa",
     sg: "sea-east", "UTC+8": "sea-east", "sea-west": "sea-west", kr: "kr", JP: "jp",
     usw: "us-west", est: "us-east", "EU Guild": "eu-central", au: "au", uk: "uk", utc: "utc",
     Canada: "ca", Canadian: "ca", Canadians: "ca", CAD: "ca", CA: "ca", CAN: "ca", "CA guild": "ca",
@@ -5159,6 +5179,7 @@ test("Buddy group suggestions match region tokens without guessing generic group
     "Meet up", "Targets", "Lizards", "NZombies", "Zakum", "Knights", "Mages",
     "Newfoundland", "Newfoundland friends", "Can do", "Can we", "Can we guild", "At home", "AT", "Candy",
     "South America", "Latin America", "Central America", "Just Us", "Join Us", "Na Na",
+    "Dubai", "UAE", "Gulf Coast", "Hong", "Kong",
     "Boss PT", "LPQ PT", "Use Mules", "Amigos de LPQ", "Hi Friends", "Do It", "Guild ID", "La Guild", "ES Guild", "ET Friends",
   ]) assert.equal(suggest(group), "", group);
 });

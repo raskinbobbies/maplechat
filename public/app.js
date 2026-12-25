@@ -89,7 +89,7 @@ const WORLD_CLOCK_ZONES = [
   { id: "il", label: "Israel", tz: "Asia/Jerusalem", fullName: "Israel Time", cities: "Tel Aviv · Jerusalem", langs: ["HE"], pin: [429, 170, 371, 218] },
   { id: "tr", label: "Turkey", tz: "Europe/Istanbul", fullName: "Turkey Time", cities: "Istanbul", langs: ["TR"], pin: [424, 151, 368, 164], pickerPin: [420, 148] },
   { id: "ru", label: "Russia", tz: "Europe/Moscow", fullName: "Moscow Time", cities: "Moscow", langs: ["RU"], pin: [434, 108, 499, 64] },
-  { id: "sa", label: "Middle East", regionName: "Saudi Arabia / UAE", tz: "Asia/Riyadh", fullName: "Arabia Standard Time", cities: "Riyadh · Dubai", langs: ["AR"], pin: [454, 190, 430, 263] },
+  { id: "sa", label: "Middle East", regionName: "Saudi Arabia / Kuwait / Qatar", tz: "Asia/Riyadh", fullName: "Arabia Standard Time", cities: "Riyadh · Kuwait City · Doha", langs: ["AR"], pin: [454, 190, 430, 263] },
   { id: "ir", label: "Iran", tz: "Asia/Tehran", fullName: "Iran Standard Time", cities: "Tehran", langs: ["FA"], pin: [464, 161, 509, 120], mapTag: "IRST" },
   { id: "sea-west", label: "TH / VN", regionName: "Thailand / Vietnam", tz: "Asia/Bangkok", fullName: "Indochina Time", cities: "Bangkok · Hanoi", langs: ["TH", "VI"], pin: [559, 210, 495, 211] },
   { id: "id", label: "Indonesia", tz: "Asia/Jakarta", fullName: "Western Indonesia Time", cities: "Jakarta", langs: ["ID"], pin: [574, 259, 549, 310], pickerPin: [577, 260] },
@@ -387,7 +387,9 @@ function loadClockIds() {
     if (raw) {
       const parsed = JSON.parse(raw);
       if (Array.isArray(parsed)) {
-        const ids = parsed.filter((id) => typeof id === "string").map((id) => LEGACY_CLOCK_IDS[id] ?? id);
+        // Japan keeps the old UTC+9 clock in the roomy layout. Friends retain the original Seoul assignment.
+        const ids = parsed.filter((id) => typeof id === "string")
+          .map((id) => id === "kr-jp" ? "jp" : LEGACY_CLOCK_IDS[id] ?? id);
         const cleaned = [...new Set(ids.filter((id) => valid.has(id)))].slice(0, MAX_CLOCK_ZONES);
         if (cleaned.length) {
           const migrated = JSON.stringify(cleaned);
@@ -464,11 +466,11 @@ function suggestClockZone(lang, fallback) {
 
 function suggestZoneFromBuddyGroup(group) {
   const hints = {
-    "sea-east": "sg singapore my malaysia kl sgt utc+8 sea-east",
-    "cn-tw": "cn china shanghai beijing tw taiwan taipei hk hongkong cst-cn",
-    ph: "ph philippines pinoy manila pht",
-    "sea-west": "th thailand bkk bangkok vn vietnam hanoi sea-west",
-    id: "id indonesia indo jakarta wib",
+    "sea-east": "sg singapore singaporean my malaysia malaysian kl sgt utc+8 sea-east",
+    "cn-tw": "cn china chinese shanghai beijing tw taiwan taiwanese taipei hk hongkong cst-cn",
+    ph: "ph philippines filipino pinoy manila pht",
+    "sea-west": "th thai thailand bkk bangkok vn viet vietnam vietnamese hanoi sea-west",
+    id: "id indonesia indonesian indo jakarta wib",
     kr: "kr korea korean seoul kst", jp: "jp japan japanese tokyo jst",
     ca: "canada canadian canadians cad toronto montreal montréal quebec québec ottawa vancouver calgary edmonton winnipeg",
     "us-west": "usw uswest west pt pst pdt la sf cali california pacific", "us-mountain": "mt mst mdt mountain",
@@ -479,7 +481,7 @@ function suggestZoneFromBuddyGroup(group) {
     "eu-east": "eu-east eet eest helsinki finland greece", "co-pe": "co-pe colombia peru bogota lima",
     br: "br brazil brt argentina arg", mx: "mx mexico", il: "il israel",
     tr: "tr turkey istanbul trt", ru: "ru russia moscow msk",
-    sa: "sa saudi riyadh dubai uae gulf", ir: "ir iran", utc: "utc server",
+    sa: "sa saudi riyadh doha kuwait", ir: "ir iran", utc: "utc server",
   };
   // Short codes like MY and PT also occur in ordinary names like "My Guild" and "LPQ PT".
   const exactOnly = ["my", "pt", "use", "hi", "it", "id", "de", "la", "es", "et"];
@@ -495,6 +497,7 @@ function suggestZoneFromBuddyGroup(group) {
   let america = false;
   for (let i = 0; i < tokens.length; i++) {
     const token = tokens[i];
+    if (token === "hong" && tokens[i + 1] === "kong") return "cn-tw";
     // Skip the pair so "Central America" doesn't match US Central either.
     if (["south", "latin", "central"].includes(token) && tokens[i + 1] === "america") {
       i++;
