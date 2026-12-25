@@ -402,25 +402,16 @@
                   <img class="clock-atlas-art" src="world-map.webp" alt="" aria-hidden="true" width="1344" height="756" />
                 </div>
               </div>
-              <div class="map-legend">
-                <span id="mapRegionHint" role="status" hidden></span>
+            </div>
+          </div>
+          <div class="map-legend">
+            <div class="map-legend-info">
+              <span id="mapRegionHint" role="status" hidden></span>
+              <div class="map-legend-key">
                 <span><i class="clock-friend-seen"></i>Seen in chat · ☀ Day · ☾ Night</span>
                 <strong id="mapCount"></strong>
               </div>
             </div>
-            <section id="mapRegionRoster" hidden aria-labelledby="mapRegionName">
-              <header>
-                <div><h3 id="mapRegionName" tabindex="-1"></h3><small id="mapRegionCities"></small></div>
-                <div><strong id="mapRegionTime"></strong><small id="mapRegionCount"></small></div>
-                <button type="button" class="clock-action-btn" id="mapRegionAdd">+ Add</button>
-                <button type="button" class="clock-action-btn" id="mapRegionClose" aria-label="Close region roster">×</button>
-              </header>
-              <input type="search" hidden id="mapRegionFilter" placeholder="Filter this region…" autocomplete="off" aria-label="Filter this region" />
-              <div id="mapRegionFriends"></div>
-              <button type="button" class="clock-friend-more" id="mapRegionMore" aria-controls="mapRegionFriends" hidden></button>
-            </section>
-          </div>
-          <div class="clock-import-actions">
             <button id="clockImportBtn" class="btn btn-primary btn-sm" type="button" title="Scan your MapleStory Buddy or Guild list" aria-expanded="false" aria-controls="buddyImportPanel">Import Buddies / Guild</button>
           </div>
           <section class="buddy-import-panel" id="buddyImportPanel" hidden aria-labelledby="buddyTitle" data-stage="before">
@@ -499,6 +490,17 @@
                 <button id="buddySave" class="btn btn-primary" type="submit" disabled>Import 0 friends</button>
               </footer>
             </form>
+          </section>
+          <section id="mapRegionRoster" hidden aria-labelledby="mapRegionName">
+            <header>
+              <div><h3 id="mapRegionName" tabindex="-1"></h3><small id="mapRegionCities"></small></div>
+              <div><strong id="mapRegionTime"></strong><small id="mapRegionCount"></small></div>
+              <button type="button" class="clock-action-btn" id="mapRegionAdd">+ Add</button>
+              <button type="button" class="clock-action-btn" id="mapRegionClose" aria-label="Close region roster">×</button>
+            </header>
+            <input type="search" hidden id="mapRegionFilter" placeholder="Filter this region…" autocomplete="off" aria-label="Filter this region" />
+            <div id="mapRegionFriends"></div>
+            <button type="button" class="clock-friend-more" id="mapRegionMore" aria-controls="mapRegionFriends" hidden></button>
           </section>
           <section id="clockUnsorted" hidden aria-label="Unsorted friends">
             <div class="unsorted-head">

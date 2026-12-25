@@ -3196,7 +3196,7 @@ const CLOCK_PLACES = {
   "us-alaska": "Alaska, Anchorage, Fairbanks, Juneau, Sitka, Nome",
   "us-west": "California, Washington, Oregon, Nevada, Seattle, Tacoma, Spokane, Bellevue, Portland, Eugene, Salem, "
     + "San Francisco, SF, Bay Area, Oakland, San Jose, Sacramento, Fresno, Los Angeles, LA, San Diego, Anaheim, Irvine, "
-    + "Long Beach, Riverside, San Bernardino, Santa Barbara, Santa Monica, Las Vegas, Reno, Vancouver, British Columbia, BC",
+    + "Long Beach, Riverside, San Bernardino, Santa Barbara, Santa Monica, Las Vegas, Reno, Vancouver, Victoria, British Columbia, BC",
   "us-mountain": "Colorado, Utah, Montana, Wyoming, New Mexico, Idaho, Alberta, Denver, Colorado Springs, Boulder, "
     + "Fort Collins, Salt Lake City, Salt Lake, Provo, Boise, Billings, Cheyenne, Albuquerque, Santa Fe, El Paso, "
     + "Calgary, Edmonton, Red Deer, Banff, Yellowknife, Northwest Territories",
@@ -3260,7 +3260,11 @@ function normalizeClockPlace(text) {
 
 // Some places observe different daylight saving rules from the regional clock.
 const CLOCK_LOCAL_ZONES = {
-  vancouver: "America/Vancouver", britishcolumbia: "America/Vancouver", bc: "America/Vancouver",
+  // Use the permanent 2026 offsets even with older browser time zone data.
+  vancouver: "Etc/GMT+7", victoria: "Etc/GMT+7", britishcolumbia: "Etc/GMT+7", bc: "Etc/GMT+7",
+  alberta: "Etc/GMT+6", calgary: "Etc/GMT+6", edmonton: "Etc/GMT+6", reddeer: "Etc/GMT+6",
+  banff: "Etc/GMT+6", yellowknife: "Etc/GMT+6", northwestterritories: "Etc/GMT+6",
+  manitoba: "Etc/GMT+5", winnipeg: "Etc/GMT+5",
   brisbane: "Australia/Brisbane",
 };
 
@@ -3275,7 +3279,7 @@ function searchClockPlaces(query, now = new Date()) {
   let best = null, rank = 3;
   for (const place of clockPlaceIndex) {
     const index = place.key.indexOf(key);
-    if (index < 0) continue;
+    if (index < 0 || (index > 0 && key.length < 4)) continue;
     const score = place.key === key ? 0 : index === 0 ? 1 : 2;
     if (score < rank) {
       best = place;
@@ -3333,6 +3337,7 @@ function openFriendDialog(zoneId, name = "") {
   state.friendZoneBeforeSearch = null;
   el.friendName.value = name;
   el.friendCitySearch.value = "";
+  el.friendCitySearch.setCustomValidity("");
   el.friendCityHint.textContent = "";
   el.friendZone.value = saved?.zoneId ?? zoneId ?? "";
   el.friendWorld.value = state.classicRankWorld;
@@ -3386,6 +3391,7 @@ function previewFriendCity(now = new Date()) {
   const query = el.friendCitySearch.value.trim();
   const place = searchClockPlaces(query, now);
   el.friendZone.value = place?.zone.id ?? state.friendZoneBeforeSearch;
+  el.friendCitySearch.setCustomValidity(query && !place ? "No matching region" : "");
   el.friendCityHint.textContent = place ? clockPlaceReading(place, now) : query ? "No matching region" : "";
   updateFriendDialog();
 }
@@ -3401,6 +3407,7 @@ function initFriendDialog() {
   el.friendZone.addEventListener("change", () => {
     state.friendZoneBeforeSearch = null;
     el.friendCitySearch.value = "";
+    el.friendCitySearch.setCustomValidity("");
     el.friendCityHint.textContent = "";
     state.friendZoneChanged = true;
     updateFriendDialog();
@@ -4205,6 +4212,8 @@ function renderMapTargets() {
   if (!el.mapPlaceSearch.value) el.mapPlacementText.textContent = placing ? `Place ${placing} on the map or choose a region` : "";
   el.mapPlaceConfirm.disabled = !placing || !mapRegions.has(el.mapPlaceSelect.value);
   el.clockFriendsMap.classList.toggle("placing", !!placing);
+  const placementId = placing && el.mapPlaceSearch.value && el.mapPlaceSelect.value;
+  const query = !placing && state.clockFriendQuery;
   let total = 0;
   const matches = [], visible = [];
   for (const [id, { zone, button, leader, friends }] of mapRegions) {
@@ -4212,9 +4221,8 @@ function renderMapTargets() {
     button.hidden = !show;
     leader.classList.toggle("hidden", !show);
     button.classList.remove("over");
-    const query = !placing && state.clockFriendQuery;
     const match = query && (state.clockPlaceId === id || friends.some(friend => friend.name.toLowerCase().includes(query)));
-    button.classList.toggle("found", !!match);
+    button.classList.toggle("found", placementId === id || !!match);
     button.classList.toggle("dim", !!show && !!query && !match);
     if (!show) continue;
     total += friends.length;
@@ -4239,11 +4247,7 @@ function renderMapTargets() {
   if (state.clockFriendQuery && !placing) {
     if (matches.length === 1) {
       selectMapRegion(matches[0]);
-      const viewport = el.clockFriendsMap.parentElement;
-      if (dense && viewport.scrollWidth > viewport.clientWidth) {
-        // The pin's left edge before its translateX(-50%) is its visual center.
-        viewport.scrollLeft = mapRegions.get(state.mapRegion).button.offsetLeft - viewport.clientWidth / 2;
-      }
+      if (dense) centerMapRegion(matches[0]);
     } else if (!matches.includes(state.mapRegion)) selectMapRegion(null);
   }
   const summary = state.clockTagFilter
@@ -4477,10 +4481,22 @@ function initMapRegion(zone, atlas, sheet) {
   button.addEventListener("blur", () => updateMapHint("keyboard"));
 }
 
+function centerMapRegion(id) {
+  const viewport = el.clockFriendsMap.parentElement;
+  if (viewport.scrollWidth > viewport.clientWidth) {
+    viewport.scrollLeft = mapRegions.get(id).button.offsetLeft - viewport.clientWidth / 2;
+  }
+}
+
+function highlightMapPlace(zoneId) {
+  for (const [id, { button }] of mapRegions) button.classList.toggle("found", id === zoneId);
+}
+
 function previewMapPlace(now = new Date()) {
   const query = el.mapPlaceSearch.value.trim();
   const place = searchClockPlaces(query, now);
   el.mapPlaceSelect.value = place?.zone.id ?? "";
+  highlightMapPlace(el.mapPlaceSelect.value);
   el.mapPlaceConfirm.disabled = !place;
   el.mapPlacementText.textContent = `Place ${state.placingFriend} · `
     + (place ? clockPlaceReading(place, now) : query ? "No matching region" : "Choose a region");
@@ -4507,7 +4523,10 @@ function initFriendsMap() {
     option.textContent = zone.label;
     el.mapPlaceSelect.append(option);
   }
-  el.mapPlaceSearch.addEventListener("input", () => previewMapPlace());
+  el.mapPlaceSearch.addEventListener("input", () => {
+    previewMapPlace();
+    if (el.mapPlaceSelect.value) centerMapRegion(el.mapPlaceSelect.value);
+  });
   el.mapPlaceSearch.addEventListener("keydown", event => {
     if (event.key !== "Enter" || event.isComposing) return;
     event.preventDefault();
@@ -4515,6 +4534,7 @@ function initFriendsMap() {
   });
   el.mapPlaceSelect.addEventListener("change", () => {
     el.mapPlaceSearch.value = "";
+    highlightMapPlace(null);
     el.mapPlacementText.textContent = `Place ${state.placingFriend}`;
     el.mapPlaceConfirm.disabled = !mapRegions.has(el.mapPlaceSelect.value);
   });
@@ -5070,7 +5090,7 @@ function initClockCitySearch() {
     if (event.key !== "Enter" || event.isComposing) return;
     event.preventDefault();
     const place = searchClockPlaces(input.value);
-    if (place) toggleClock(place.zone.id);
+    if (place && !state.clockIds.includes(place.zone.id)) toggleClock(place.zone.id);
   });
 }
 

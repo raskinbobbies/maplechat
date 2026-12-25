@@ -1592,10 +1592,25 @@ test("One complete page auto-stops unless an enabled ClassicRank preview fails",
   }
 });
 
+test("Map and List share an Import button in the footer directly above the importer", () => {
+  const bar = HTML.slice(HTML.indexOf('id="worldClockBar"'), HTML.indexOf('id="clockUnsorted"'));
+  const css = fs.readFileSync(path.join(PUBLIC_DIR, "styles.css"), "utf8");
+  assert.doesNotMatch(bar + css, /clock-import-actions/);
+  assert.equal(bar.match(/id="clockImportBtn"/g).length, 1);
+  assert.match(bar, /id="clockGrid".*id="clockMapView".*class="map-legend".*id="mapRegionHint".*id="mapCount".*id="clockImportBtn".*title="Scan your MapleStory Buddy or Guild list"[^>]*>Import Buddies \/ Guild<\/button>\s*<\/div>\s*<section class="buddy-import-panel" id="buddyImportPanel" hidden/s);
+  assert.match(css, /\[data-view="list"\] :is\(#clockMapView, #mapExportBtn, \.map-legend-info, #mapRegionRoster\) \{ display: none/);
+  const { panel, control, state } = importerFixture();
+  for (const view of ["list", "map"]) {
+    control("#buddyCancel").click();
+    state.clockView = view;
+    assert.ok(panel.hidden);
+    control("clockImportBtn").click();
+    assert.ok(!panel.hidden);
+  }
+});
+
 test("Opening Import previews a contained live frame locally and stays ready in Manual until disconnect or close", () => {
   const { importer, panel, document, state, video, clock, calls, draws, monitor, badge, scan, record, control } = importerFixture();
-  const bar = HTML.slice(HTML.indexOf('id="worldClockBar"'), HTML.indexOf('id="clockUnsorted"'));
-  assert.match(bar, /id="clockGrid".*id="clockMapView".*id="clockImportBtn".*title="Scan your MapleStory Buddy or Guild list"[^>]*>Import Buddies \/ Guild<\/button>\s*<\/div>\s*<section class="buddy-import-panel" id="buddyImportPanel" hidden/s);
   assert.equal(panel.hidden, false);
   assert.equal(panel.dataset.stage, "before");
   assert.equal(document.activeElement, record);
@@ -3416,6 +3431,7 @@ function clockSearchControls() {
       value: "", children: [], dataset: {}, focus() {}, addEventListener(type, handler) { this[type] = handler; },
       append(...children) { this.children.push(...children); }, replaceChildren() { this.children = []; },
       setAttribute(key, value) { this[key] = value; },
+      setCustomValidity(message) { this.validationMessage = message; },
       querySelector() { return this.children.find(child => child["aria-pressed"] === "true"); },
     };
   }
@@ -3431,7 +3447,7 @@ test("Offline place search resolves cities, aliases and accents across all 30 cl
   const { searchClockPlaces, CLOCK_PLACES } = clockFixture();
   const examples = {
     "us-hawaii": "Maui, Honolulu", "us-alaska": "Anchorage", "us-west": "Seattle, Washington, San Jose, LA, SF",
-    "us-mountain": "Calgary, Alberta, Salt Lake City", "us-central": "Texas, Winnipeg, Minneapolis",
+    "us-mountain": "Denver, Salt Lake City", "us-central": "Texas, Minneapolis",
     "us-east": "Toronto, Ottawa, Montréal, Quebec, Québec, NYC, Washington D.C.", "us-any": "USA",
     ca: "Canada", "ca-atlantic": "Halifax, Moncton, Nova Scotia, Charlottetown", utc: "Server",
     mx: "Mexico City", "co-pe": "Bogotá, Bogota, Medellin", br: "São Paulo, sao paulo, Buenos Aires",
@@ -3452,9 +3468,28 @@ test("Offline place search resolves cities, aliases and accents across all 30 cl
   assert.equal(searchClockPlaces("port").name, "Portland");
   assert.equal(searchClockPlaces("Porto").name, "Porto");
   assert.equal(searchClockPlaces("tor").name, "Toronto");
+  assert.equal(searchClockPlaces("lea"), null);
+  assert.equal(searchClockPlaces("lean").name, "New Orleans");
   for (const query of ["", " ", "Dubai", "Perth", "St. John's", "St John’s", "Phoenix", "Arizona", "Adelaide", "India", "Oman"]) {
     assert.equal(searchClockPlaces(query), null, query);
   }
+});
+
+test("Canadian places with permanent offsets match US clocks only while the offsets agree", () => {
+  const { searchClockPlaces } = clockFixture();
+  const summer = new Date("2027-07-15T12:00Z");
+  const winter = new Date("2027-01-15T12:00Z");
+  for (const [id, names] of [
+    ["us-west", "Vancouver, Victoria, British Columbia, BC"],
+    ["us-mountain", "Alberta, Calgary, Edmonton, Red Deer, Banff, Yellowknife, Northwest Territories"],
+    ["us-central", "Manitoba, Winnipeg"],
+  ]) {
+    for (const name of names.split(", ")) {
+      assert.equal(searchClockPlaces(name, summer)?.zone.id, id, name);
+      assert.equal(searchClockPlaces(name, winter), null, name);
+    }
+  }
+  assert.equal(searchClockPlaces("Victoria Australia", winter)?.zone.id, "au");
 });
 
 test("Place matches follow local IANA offsets in winter and summer", () => {
@@ -3462,11 +3497,8 @@ test("Place matches follow local IANA offsets in winter and summer", () => {
   for (const month of [0, 6]) {
     const now = new Date(Date.UTC(2027, month, 15));
     for (const [name, city, region] of [
-      ["Vancouver", "America/Vancouver", "America/Los_Angeles"],
       ["Brisbane", "Australia/Brisbane", "Australia/Sydney"],
       ["Toronto", "America/Toronto", "America/New_York"],
-      ["Edmonton", "America/Edmonton", "America/Denver"],
-      ["Winnipeg", "America/Winnipeg", "America/Chicago"],
       ["Taipei", "Asia/Taipei", "Asia/Shanghai"],
       ["Melbourne", "Australia/Melbourne", "Australia/Sydney"],
       ["Ho Chi Minh", "Asia/Ho_Chi_Minh", "Asia/Bangkok"],
@@ -3620,7 +3652,7 @@ test("Friend dialog assigns and unsorts a tagged friend without ever pinning a b
   const tagged = { name: "Maple", zoneId: "", tag: "Guild: Delulu" };
   const state = { clockIds: ["utc"], clockFriends: [tagged] };
   const el = {
-    friendName: { setCustomValidity() {}, select() {} }, friendZone: {}, friendCitySearch: {}, friendCityHint: {}, friendWorld: {},
+    friendName: { setCustomValidity() {}, select() {} }, friendZone: {}, friendCitySearch: { setCustomValidity() {} }, friendCityHint: {}, friendWorld: {},
     friendTitle: {}, friendZoneNote: {}, friendDialog: { showModal() {}, close() {} },
   };
   const { open, submit, update } = runInNewContext([
@@ -5114,17 +5146,22 @@ test("City lookup shows a live unpinned clock with no friends and restores the m
 });
 
 test("City times accompany friend matches while the matching friend's region keeps priority", () => {
-  const { el, state, region } = friendsMapFixture([{ name: "SeattleLeaf", zoneId: "jp" }]);
+  const { el, state, region } = friendsMapFixture([{ name: "SeattleSky", zoneId: "jp" }]);
   el.clockFriendSearch.value = "Seattle";
   el.clockFriendSearch.input();
   assert.match(el.clockSearchMeta.textContent, /Seattle → US West · 21:59 PST · 1 match/);
   assert.equal(state.mapRegion, "jp");
   assert.ok(region("us-west").button.hidden);
+  el.clockFriendSearch.value = "lea";
+  el.clockFriendSearch.input();
+  assert.equal(el.clockSearchMeta.textContent, 'No saved friends match "lea"');
+  assert.ok(region("us-central").button.hidden);
 });
 
 test("Placement accepts a city by Enter or click and clears a stale match before placing", () => {
   for (const enter of [true, false]) {
-    const { el, state } = friendsMapFixture([{ name: "Leaf", zoneId: "", tag: "Guild" }]);
+    const { el, state, mapRegions, renderWorldClocks } = friendsMapFixture([{ name: "Leaf", zoneId: "", tag: "Guild" }]);
+    const found = () => [...mapRegions.keys()].filter(id => mapRegions.get(id).button.classList.contains("found"));
     el.unsortedFriends.querySelectorAll(".map-place")[0].click();
     const input = el.mapPlaceSearch;
     for (const [name, id] of [["Seattle", "us-west"], ["Perth", ""], ["Munich", "eu-central"], ["Cebu", "ph"]]) {
@@ -5132,6 +5169,9 @@ test("Placement accepts a city by Enter or click and clears a stale match before
       input.input();
       assert.equal(el.mapPlaceSelect.value, id);
       assert.equal(el.mapPlaceConfirm.disabled, !id);
+      assert.deepEqual(found(), id ? [id] : []);
+      renderWorldClocks({ refreshFriends: true });
+      assert.deepEqual(found(), id ? [id] : []);
     }
     assert.match(el.mapPlacementText.textContent, /Cebu → Philippines · 13:59 PHT/);
     if (enter) input.keydown({ key: "Enter", preventDefault() {} });
@@ -5139,6 +5179,23 @@ test("Placement accepts a city by Enter or click and clears a stale match before
     assert.equal(state.clockFriends[0].zoneId, "ph");
     assert.equal(state.clockFriends[0].tag, "Guild");
     assert.ok(el.mapPlacement.hidden);
+    assert.deepEqual(found(), []);
+  }
+});
+
+test("Changing the placement dropdown or canceling clears the city highlight", () => {
+  const { el, region } = friendsMapFixture([{ name: "Leaf", zoneId: "" }]);
+  el.unsortedFriends.querySelectorAll(".map-place")[0].click();
+  for (const manual of [true, false]) {
+    el.mapPlaceSearch.value = "Cebu";
+    el.mapPlaceSearch.input();
+    assert.ok(region("ph").button.classList.contains("found"));
+    if (manual) {
+      el.mapPlaceSelect.value = "jp";
+      el.mapPlaceSelect.change();
+    } else el.mapCancel.click();
+    assert.ok(!region("ph").button.classList.contains("found"));
+    assert.equal(el.mapPlaceSearch.value, "");
   }
 });
 
@@ -5149,6 +5206,7 @@ test("Friend city lookup previews the live clock, restores the previous choice a
   const input = el.friendCitySearch;
   input.value = "München";
   input.input();
+  assert.equal(input.validationMessage, "");
   assert.equal(el.friendZone.value, "eu-central");
   assert.match(el.friendCityHint.textContent, /Central EU · 06:59 CET/);
   tick();
@@ -5157,15 +5215,22 @@ test("Friend city lookup previews the live clock, restores the previous choice a
   input.input();
   assert.equal(el.friendZone.value, "utc");
   assert.match(el.friendCityHint.textContent, /No matching/);
+  assert.equal(input.validationMessage, "No matching region");
   el.friendZone.value = "nz";
   el.friendZone.change();
   assert.equal(input.value, "");
   assert.equal(el.friendCityHint.textContent, "");
+  assert.equal(input.validationMessage, "");
   tick();
   assert.equal(el.friendZone.value, "nz");
+  input.value = "Dubai";
+  input.input();
+  el.friendCancel.click();
+  el.mapRegionAdd.click();
+  assert.equal(input.validationMessage, "");
 });
 
-test("Customize city lookup inspects the matching pin and Enter toggles only that clock", () => {
+test("Customize city lookup inspects the matching pin and Enter only adds new clocks", () => {
   const clock = clockFixture();
   const { createElement } = clockSearchControls();
   const state = { clockIds: ["utc"] };
@@ -5184,6 +5249,9 @@ test("Customize city lookup inspects the matching pin and Enter toggles only tha
   assert.deepEqual(state.clockIds, ["utc"]);
   el.clockCitySearch.keydown({ key: "Enter", preventDefault() {} });
   assert.deepEqual([...state.clockIds], ["utc", "cn-tw"]);
+  const pinned = state.clockIds;
+  el.clockCitySearch.keydown({ key: "Enter", preventDefault() {} });
+  assert.equal(state.clockIds, pinned);
   el.clockCitySearch.value = "Perth";
   el.clockCitySearch.input();
   assert.equal(controls.get("cn-tw").pin["aria-current"], undefined);
