@@ -3783,7 +3783,7 @@ function partySlots(count, size, narrow, extra = 0) {
   if (extra) {
     top -= size * (count < 3 ? .2 : .06);
     const width = size * Math.min(1, (narrow ? .84 : .64) + .18 * (String(extra).length - 1));
-    badge = { left: right - width, top, width, height: size * (narrow ? .48 : .36) };
+    badge = { left: right - width, top, width, height: size * .36 };
   }
   return { slots, badge, left: -right, right, top, bottom: 0 };
 }
@@ -3957,6 +3957,7 @@ function refreshMapHeadliners() {
       party.append(more);
     }
   }
+  updateMapHint();
 }
 
 function isNarrowMap() {
@@ -4003,7 +4004,6 @@ function renderMapTargets() {
       leader.setAttribute("d", `M${x} ${y - 10}L${px} ${py}m-3 0a3 3 0 1 0 6 0a3 3 0 1 0 -6 0`);
     }
   }
-  updateMapHint();
   if (state.clockFriendQuery && !placing) {
     if (matches.length === 1) {
       selectMapRegion(matches[0]);

@@ -2944,6 +2944,7 @@ body.pip-mode .ms-reply-list { max-height: none; }
   font: 800 calc(var(--badge-height) * .74)/1 "Segoe UI", sans-serif;
   box-shadow: 0 0 0 1px white, 0 1px 3px #68261544;
 }
+.narrow .map-extra { font-size: var(--badge-height); }
 .map-time {
   display: flex;
   align-items: center;

@@ -3895,7 +3895,7 @@ test("Map prioritizes seen friends, caps headliners at seven and makes no avatar
 
 test("Arrow keys highlight every headliner without leaving the region or selecting its badge", () => {
   const friends = Array.from({ length: 10 }, (_, i) => ({ name: "Leaf" + i, zoneId: "br" }));
-  const { el, state, region } = friendsMapFixture(friends, { sprites: false });
+  const { el, state, region, refreshSeenFriends } = friendsMapFixture(friends, { sprites: false });
   const { button, party } = region("br");
   button.focus();
   for (const [key, i] of [["ArrowLeft", 6], ["ArrowRight", 0], ["ArrowRight", 1]]) {
@@ -3907,6 +3907,10 @@ test("Arrow keys highlight every headliner without leaving the region or selecti
     assert.ok(el.mapRegionHint.textContent.startsWith("Leaf" + i + " · "));
     assert.ok(el.mapRegionRoster.hidden);
   }
+  state.seenSenders.add("leaf9");
+  refreshSeenFriends();
+  assert.ok(party.children[0].classList.contains("highlight"));
+  assert.ok(el.mapRegionHint.textContent.startsWith("Leaf9 · "));
   button.click({ detail: 0 });
   assert.equal(state.mapRegion, "br");
 });
@@ -4685,6 +4689,24 @@ for (const extras of [[], ["us-any", "utc"]]) {
     }
   });
 }
+
+test("Narrow map badges clear the back-right initial at 320px, 390px and 676px", () => {
+  const { partySlots, mapLayout, mapRegions } = friendsMapFixture([], { sprites: false });
+  const regions = [...clockFixture().DEFAULT_CLOCK_IDS].map(id => ({
+    zone: mapRegions.get(id).zone, friends: Array(10),
+  }));
+  for (const [viewport, width] of [[320, 260], [390, 316], [676, 602]]) {
+    for (const { zone, size, count } of mapLayout(regions, false, true)) {
+      const diameter = size * width / 720;
+      const { slots, badge } = partySlots(count, diameter, true, 10 - count);
+      // Narrow initials have a centered, single-line box with a 7px minimum.
+      const lineHeight = Math.max(7, diameter * .44);
+      const backRight = slots.find(slot => slot.dx > 0 && slot.dy < -diameter / 2);
+      const initialTop = backRight.dy - (diameter + lineHeight) / 2;
+      assert.ok(badge.top + badge.height <= initialTop, zone.id + " at " + viewport + "px");
+    }
+  }
+});
 
 test("Roomy maps keep parties, badges and pins clear with defaults and the optional US range and UTC", () => {
   const { mapRegions, mapLayout } = friendsMapFixture([]);
