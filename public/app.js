@@ -179,9 +179,11 @@ const state = {
   draggedClock: null,
   pendingClockFriendRefresh: false,
   friendZoneChanged: false,
+  friendZoneBeforeSearch: null,
   editingFriendKey: null,
   clockFriends: loadClockFriends(),
   clockFriendQuery: "",
+  clockPlaceId: "",
   clockTagFilter: "",
   unsortedTag: "",
   unsortedExpanded: false,
@@ -272,6 +274,7 @@ const el = {
   clockFriendsMap: document.getElementById("clockFriendsMap"),
   mapPlacement: document.getElementById("mapPlacement"),
   mapPlacementText: document.getElementById("mapPlacementText"),
+  mapPlaceSearch: document.getElementById("mapPlaceSearch"),
   mapPlaceSelect: document.getElementById("mapPlaceSelect"),
   mapPlaceConfirm: document.getElementById("mapPlaceConfirm"),
   mapRegionHint: document.getElementById("mapRegionHint"),
@@ -288,7 +291,6 @@ const el = {
   mapRegionAdd: document.getElementById("mapRegionAdd"),
   mapRegionClose: document.getElementById("mapRegionClose"),
   mapExportModal: document.getElementById("mapExportModal"),
-  clockSearchBar: document.getElementById("clockSearchBar"),
   clockFriendSearch: document.getElementById("clockFriendSearch"),
   clockSearchClear: document.getElementById("clockSearchClear"),
   clockSearchMeta: document.getElementById("clockSearchMeta"),
@@ -310,6 +312,8 @@ const el = {
   buddyImportPanel: document.getElementById("buddyImportPanel"),
   clockCustomizeModal: document.getElementById("clockCustomizeModal"),
   clockMap: document.getElementById("clockMap"),
+  clockCitySearch: document.getElementById("clockCitySearch"),
+  clockCityHint: document.getElementById("clockCityHint"),
   clockSelection: document.getElementById("clockSelection"),
   clockChoose: document.getElementById("clockChoose"),
   clockInspector: document.getElementById("clockInspector"),
@@ -326,6 +330,8 @@ const el = {
   friendTitle: document.getElementById("friendTitle"),
   friendName: document.getElementById("friendName"),
   friendZone: document.getElementById("friendZone"),
+  friendCitySearch: document.getElementById("friendCitySearch"),
+  friendCityHint: document.getElementById("friendCityHint"),
   friendZoneNote: document.getElementById("friendZoneNote"),
   friendWorld: document.getElementById("friendWorld"),
   friendCancel: document.getElementById("friendCancel"),
@@ -3183,6 +3189,114 @@ function getZoneClockParts(now, tz) {
   return { time, day, offset, tag, fullName, weekday: parts.weekday, isDay: hour >= 6 && hour < 19 };
 }
 
+// Broad state and country names use their main population center. Keep cities
+// on the specific clock they observe, including within multi-zone countries.
+const CLOCK_PLACES = {
+  "us-hawaii": "Hawaii, Honolulu, Maui, Hilo, Oahu, Kauai, Waikiki",
+  "us-alaska": "Alaska, Anchorage, Fairbanks, Juneau, Sitka, Nome",
+  "us-west": "California, Washington, Oregon, Nevada, Seattle, Tacoma, Spokane, Bellevue, Portland, Eugene, Salem, "
+    + "San Francisco, SF, Bay Area, Oakland, San Jose, Sacramento, Fresno, Los Angeles, LA, San Diego, Anaheim, Irvine, "
+    + "Long Beach, Riverside, San Bernardino, Santa Barbara, Santa Monica, Las Vegas, Reno, Vancouver, Victoria, British Columbia, BC",
+  "us-mountain": "Colorado, Utah, Montana, Wyoming, New Mexico, Idaho, Alberta, Denver, Colorado Springs, Boulder, "
+    + "Fort Collins, Salt Lake City, Salt Lake, Provo, Boise, Billings, Cheyenne, Albuquerque, Santa Fe, El Paso, "
+    + "Calgary, Edmonton, Red Deer, Banff, Yellowknife, Northwest Territories",
+  "us-central": "Texas, Illinois, Minnesota, Wisconsin, Oklahoma, Iowa, Missouri, Arkansas, Louisiana, Mississippi, "
+    + "Alabama, Kansas, Nebraska, North Dakota, South Dakota, Tennessee, Manitoba, Chicago, Dallas, Fort Worth, Houston, "
+    + "Austin, San Antonio, Minneapolis, Saint Paul, St Paul, Milwaukee, Madison, Green Bay, Oklahoma City, Tulsa, "
+    + "Des Moines, St Louis, Saint Louis, Kansas City, Little Rock, New Orleans, Baton Rouge, Wichita, Omaha, Fargo, "
+    + "Sioux Falls, Nashville, Memphis, Pensacola, Winnipeg",
+  "us-east": "New York, New York City, NYC, Buffalo, Brooklyn, Manhattan, Queens, Rochester, Boston, Miami, Orlando, "
+    + "Tampa, Jacksonville, Tallahassee, Atlanta, Savannah, Philadelphia, Pittsburgh, Washington DC, District of Columbia, "
+    + "DC, Baltimore, Detroit, Ann Arbor, Indianapolis, Cleveland, Columbus, Cincinnati, Charlotte, Raleigh, Durham, "
+    + "Richmond, Louisville, Charleston, Hartford, Providence, Newark, Jersey City, Burlington, Toronto, Montréal, "
+    + "Ottawa, Québec City, Hamilton, Waterloo, Mississauga, Windsor, Kitchener, Brampton, Laval, London Ontario, "
+    + "Florida, Georgia, Virginia, West Virginia, Massachusetts, New Jersey, Ohio, Pennsylvania, Maryland, Delaware, "
+    + "Michigan, Indiana, Kentucky, North Carolina, South Carolina, Connecticut, Rhode Island, Vermont, Maine, "
+    + "New Hampshire, Ontario, Québec",
+  "us-any": "US, USA, United States, United States of America",
+  ca: "Canada",
+  "ca-atlantic": "Halifax, Nova Scotia, Moncton, Charlottetown, Fredericton, Saint John, New Brunswick, Prince Edward Island, PEI",
+  mx: "Mexico, Mexico City, CDMX, Monterrey, Guadalajara, Puebla, Mérida, León, Querétaro, Toluca",
+  "co-pe": "Colombia, Peru, Bogotá, Medellín, Lima, Cali, Cartagena, Barranquilla, Cusco, Arequipa",
+  br: "Brazil, Brasil, Argentina, Uruguay, São Paulo, Rio de Janeiro, Rio, Buenos Aires, Montevideo, Brasília, "
+    + "Salvador, Fortaleza, Belo Horizonte, Curitiba, Recife, Porto Alegre, Córdoba Argentina, Rosario",
+  utc: "UTC, Server, Server Time, Coordinated Universal Time",
+  uk: "UK, United Kingdom, Britain, Great Britain, England, Scotland, Wales, Northern Ireland, Ireland, London, "
+    + "Manchester, Birmingham, Edinburgh, Glasgow, Dublin, Belfast, Cardiff, Liverpool, Leeds, Bristol, Oxford, "
+    + "Cambridge, Newcastle, York, Nottingham, Sheffield, Cork, Portugal, Lisbon, Porto",
+  "eu-central": "France, Germany, Netherlands, Holland, Belgium, Spain, Italy, Austria, Switzerland, Czechia, Czech Republic, "
+    + "Poland, Sweden, Norway, Denmark, Hungary, Croatia, Serbia, Slovakia, Slovenia, Luxembourg, Malta, "
+    + "Paris, Lyon, Marseille, Toulouse, Nice, Berlin, Munich, München, Frankfurt, Hamburg, Cologne, Köln, Düsseldorf, "
+    + "Stuttgart, Dresden, Leipzig, Amsterdam, Rotterdam, Utrecht, The Hague, Brussels, Antwerp, Madrid, Barcelona, "
+    + "Valencia, Seville, Bilbao, Rome, Roma, Milan, Milano, Naples, Florence, Venice, Turin, Vienna, Wien, Zurich, "
+    + "Geneva, Basel, Bern, Prague, Praha, Warsaw, Kraków, Gdansk, Stockholm, Gothenburg, Oslo, Bergen, Copenhagen, "
+    + "Budapest, Zagreb, Belgrade, Bratislava, Ljubljana",
+  "eu-east": "Finland, Greece, Romania, Bulgaria, Estonia, Latvia, Lithuania, Helsinki, Tampere, Athens, Thessaloniki, "
+    + "Bucharest, Sofia, Tallinn, Riga, Vilnius",
+  il: "Israel, Tel Aviv, Jerusalem, Haifa, Beersheba",
+  tr: "Turkey, Türkiye, Istanbul, Ankara, Izmir, Antalya, Bursa",
+  ru: "Russia, Moscow, Saint Petersburg, St Petersburg, Kazan, Sochi",
+  sa: "Saudi Arabia, KSA, Riyadh, Jeddah, Mecca, Medina, Dammam, Doha, Kuwait, Kuwait City, Qatar, Bahrain, Manama",
+  ir: "Iran, Tehran, Mashhad, Isfahan, Shiraz",
+  "sea-west": "Thailand, Vietnam, Bangkok, BKK, Chiang Mai, Phuket, Pattaya, Hanoi, Ho Chi Minh, "
+    + "Ho Chi Minh City, HCMC, Saigon, Da Nang, Hai Phong, Hue, Cambodia, Phnom Penh, Laos, Vientiane",
+  id: "Indonesia, Jakarta, Bandung, Surabaya, Medan, Semarang, Yogyakarta, Palembang, Batam, Java, Sumatra",
+  "sea-east": "Singapore, SG, Malaysia, MY, Kuala Lumpur, KL, Penang, Johor Bahru, JB, Malacca, Melaka, Ipoh, "
+    + "Selangor, Petaling Jaya, Kota Kinabalu, Kuching, Sabah, Sarawak, Brunei",
+  "cn-tw": "China, Taiwan, Hong Kong, HK, Macau, Macao, Beijing, Peking, Shanghai, Shenzhen, Guangzhou, Canton, "
+    + "Chengdu, Hangzhou, Nanjing, Wuhan, Chongqing, Tianjin, Xi'an, Suzhou, Qingdao, Xiamen, Fuzhou, Harbin, "
+    + "Shenyang, Dalian, Changsha, Zhengzhou, Taipei, New Taipei, Kaohsiung, Taichung, Tainan, Taoyuan, Hsinchu",
+  ph: "Philippines, Manila, Metro Manila, Cebu, Cebu City, Davao, Davao City, Quezon City, Makati, Pasig, "
+    + "Baguio, Iloilo, Bacolod, Taguig, Caloocan, Cagayan de Oro",
+  kr: "Korea, South Korea, Seoul, Busan, Incheon, Daegu, Daejeon, Gwangju, Suwon, Jeju",
+  jp: "Japan, Tokyo, Osaka, Kyoto, Nagoya, Sapporo, Fukuoka, Yokohama, Kobe, Hiroshima, Sendai, Okinawa",
+  au: "Australia, Sydney, Melbourne, Brisbane, Canberra, Hobart, New South Wales, NSW, Victoria Australia, Tasmania",
+  nz: "New Zealand, Auckland, Wellington, Christchurch, Hamilton NZ, Queenstown, Dunedin",
+};
+
+function normalizeClockPlace(text) {
+  return text.normalize("NFD").toLowerCase().replace(/đ/g, "d").replace(/[\p{M}\s.'’()/\-]/gu, "");
+}
+
+// Some places observe different daylight saving rules from the regional clock.
+const CLOCK_LOCAL_ZONES = {
+  // Use the permanent 2026 offsets even with older browser time zone data.
+  vancouver: "Etc/GMT+7", victoria: "Etc/GMT+7", britishcolumbia: "Etc/GMT+7", bc: "Etc/GMT+7",
+  alberta: "Etc/GMT+6", calgary: "Etc/GMT+6", edmonton: "Etc/GMT+6", reddeer: "Etc/GMT+6",
+  banff: "Etc/GMT+6", yellowknife: "Etc/GMT+6", northwestterritories: "Etc/GMT+6",
+  manitoba: "Etc/GMT+5", winnipeg: "Etc/GMT+5",
+  brisbane: "Australia/Brisbane",
+};
+
+const clockPlaceIndex = WORLD_CLOCK_ZONES.flatMap(zone =>
+  [...CLOCK_PLACES[zone.id].split(", "), zone.label, zone.id, zone.fullName].map(name =>
+    ({ name, zone, key: normalizeClockPlace(name) })));
+
+function searchClockPlaces(query, now = new Date()) {
+  const key = normalizeClockPlace(query);
+  // Avoid suggesting Indiana or Romania for countries without a matching clock.
+  if (key.length < 2 || key === "india" || key === "oman") return null;
+  let best = null, rank = 3;
+  for (const place of clockPlaceIndex) {
+    const index = place.key.indexOf(key);
+    if (index < 0 || (index > 0 && key.length < 4)) continue;
+    const score = place.key === key ? 0 : index === 0 ? 1 : 2;
+    if (score < rank) {
+      best = place;
+      rank = score;
+      if (!rank) break;
+    }
+  }
+  const local = CLOCK_LOCAL_ZONES[best?.key];
+  if (local && getZoneClockParts(now, local).offset !== getZoneClockParts(now, best.zone.tz).offset) return null;
+  return best;
+}
+
+function clockPlaceReading({ name, zone }, now) {
+  const { time, tag } = getZoneClockParts(now, zone.tz);
+  return `${name} → ${zone.label} · ${time} ${tag}`;
+}
+
 function clockDayDiff(zoneDay, localDay) {
   const days = (zoneDay - localDay) / 86400000;
   return days ? `${days > 0 ? "+" : ""}${days}d` : "";
@@ -3220,7 +3334,11 @@ function openFriendDialog(zoneId, name = "") {
   const saved = findClockFriend(name);
   state.editingFriendKey = saved?.name.toLowerCase() ?? null;
   state.friendZoneChanged = false;
+  state.friendZoneBeforeSearch = null;
   el.friendName.value = name;
+  el.friendCitySearch.value = "";
+  el.friendCitySearch.setCustomValidity("");
+  el.friendCityHint.textContent = "";
   el.friendZone.value = saved?.zoneId ?? zoneId ?? "";
   el.friendWorld.value = state.classicRankWorld;
   updateFriendDialog();
@@ -3269,9 +3387,28 @@ function submitFriend(event) {
   el.friendDialog.close();
 }
 
+function previewFriendCity(now = new Date()) {
+  const query = el.friendCitySearch.value.trim();
+  const place = searchClockPlaces(query, now);
+  el.friendZone.value = place?.zone.id ?? state.friendZoneBeforeSearch;
+  el.friendCitySearch.setCustomValidity(query && !place ? "No matching region" : "");
+  el.friendCityHint.textContent = place ? clockPlaceReading(place, now) : query ? "No matching region" : "";
+  updateFriendDialog();
+}
+
 function initFriendDialog() {
   el.friendName.addEventListener("input", updateFriendDialog);
+  el.friendCitySearch.addEventListener("input", () => {
+    state.friendZoneBeforeSearch ??= el.friendZone.value;
+    state.friendZoneChanged = true;
+    previewFriendCity();
+    if (!el.friendCitySearch.value.trim()) state.friendZoneBeforeSearch = null;
+  });
   el.friendZone.addEventListener("change", () => {
+    state.friendZoneBeforeSearch = null;
+    el.friendCitySearch.value = "";
+    el.friendCitySearch.setCustomValidity("");
+    el.friendCityHint.textContent = "";
     state.friendZoneChanged = true;
     updateFriendDialog();
   });
@@ -3633,12 +3770,7 @@ function initClockSearch() {
   });
 }
 
-function getClockView() {
-  el.clockSearchBar.hidden = state.clockFriends.length === 0;
-  if (el.clockSearchBar.hidden) {
-    el.clockFriendSearch.value = "";
-    state.clockFriendQuery = "";
-  }
+function getClockView(now = new Date()) {
   const query = state.clockFriendQuery;
   el.clockSearchClear.hidden = !query;
   // Buddy Search still covers Unsorted. Live presets only scope assigned friends.
@@ -3651,7 +3783,10 @@ function getClockView() {
     return { ids: state.clockIds, friends: group, group };
   }
   const friends = group.filter(friend => friend.name.toLowerCase().includes(query));
+  const place = searchClockPlaces(query, now);
+  const placeId = !friends.length && place ? place.zone.id : "";
   const zones = new Set(friends.map(friend => friend.zoneId).filter(Boolean));
+  if (placeId) zones.add(placeId);
   // Preserve pinned order, then show matching unpinned zones temporarily.
   const ids = state.clockIds.filter(id => zones.has(id));
   for (const id of zones) {
@@ -3665,8 +3800,10 @@ function getClockView() {
     summary += ` in ${clockTagLabel(filter)}`;
     if (friends.length > count) summary += ` · ${friends.length - count} unsorted`;
   }
+  if (place) summary = clockPlaceReading(place, now) + (friends.length ? ` · ${summary}` : "");
+  else if (!state.clockFriends.length) summary = "No matching region";
   if (el.clockSearchMeta.textContent !== summary) el.clockSearchMeta.textContent = summary;
-  return { ids, friends, group };
+  return { ids, friends: placeId ? group.filter(friend => friend.zoneId === placeId) : friends, group, placeId };
 }
 
 function clockTagCategory(tag) {
@@ -3755,7 +3892,14 @@ function renderWorldClocks({ refreshFriends = false } = {}) {
 
   const customizing = el.clockCustomizeModal?.open;
   if (state.pendingClockFriendRefresh) renderClockTagFilter();
-  const { ids, friends, group } = getClockView();
+  const { ids, friends, group, placeId = "" } = getClockView(now);
+  if (state.clockPlaceId !== placeId) {
+    if (state.clockPlaceId && state.mapRegion === state.clockPlaceId) selectMapRegion(null);
+    state.clockPlaceId = placeId;
+    state.pendingClockFriendRefresh = true;
+  }
+  if (el.friendDialog?.open && el.friendCitySearch.value.trim()) previewFriendCity(now);
+  if (state.placingFriend && el.mapPlaceSearch.value) previewMapPlace(now);
   const map = state.clockView === "map";
   const clocks = WORLD_CLOCK_ZONES.filter((z) => customizing || map || ids.includes(z.id))
     .map((z) => ({ ...z, ...getZoneClockParts(now, z.tz) }));
@@ -3831,13 +3975,13 @@ const MAP_LABELS = {
   ca: ["Canada", 188, 81, 250, 119], "ca-atlantic": ["Atlantic", 304, 158],
   "co-pe": ["CO/PE", 200, 366], br: ["Brazil", 296, 360, 278, 398],
   utc: ["UTC", 113, 390, 142, 394],
-  uk: ["UK", 339, 81], "eu-central": ["EU", 405, 84, 450, 119],
+  uk: ["UK", 339, 81], "eu-central": ["EU", 405, 84, 405, 116],
   "eu-east": ["E. EU", 470, 78], il: ["Israel", 361, 277],
-  tr: ["Turkey", 369, 210], ru: ["Russia", 537, 76], sa: ["Gulf", 436, 270],
-  ir: ["Iran", 499, 148], "sea-west": ["TH/VN", 504, 222],
-  id: ["ID", 544, 373], "sea-east": ["SG/MY", 505, 297, 402, 363],
-  "cn-tw": ["CN/TW", 563, 148, 474, 238], ph: ["PH", 665, 233],
-  kr: ["Korea", 605, 81], jp: ["Japan", 673, 123, 625, 119],
+  tr: ["Turkey", 369, 210], ru: ["Russia", 537, 76], sa: ["Gulf", 433, 270],
+  ir: ["Iran", 499, 148], "sea-west": ["TH/VN", 624, 240],
+  id: ["ID", 544, 373], "sea-east": ["SG/MY", 514, 297, 402, 363],
+  "cn-tw": ["China/TW", 563, 148, 528, 148], ph: ["PH", 686, 228],
+  kr: ["Korea", 605, 81], jp: ["Japan", 673, 123, 652, 119],
   au: ["AU", 620, 308, 650, 296], nz: ["NZ", 675, 399, 526, 396],
 };
 const MAP_HEADLINERS = 7;
@@ -3889,7 +4033,7 @@ function mapLayout(regions, dense, narrow = false) {
     const width = zone.tz === "US_RANGE" ? (dense ? MAP_RANGE_WIDTH : 178) : (dense ? MAP_PILL_WIDTH : 112);
     const count = Math.min(friends.length, MAP_HEADLINERS);
     // Allow for the stacked range and phone pills, including the gap above them.
-    const height = dense ? MAP_PILL_HEIGHT : narrow ? 47 : zone.tz === "US_RANGE" ? 33 : 25;
+    const height = dense ? MAP_PILL_HEIGHT : narrow ? 45 : zone.tz === "US_RANGE" ? 33 : 25;
     return { zone, friends, label, x, y, width, height, count, size: count ? maxSize : 0 };
   });
   function position(item) {
@@ -4061,25 +4205,29 @@ function isNarrowMap() {
 function renderMapTargets() {
   const placing = state.placingFriend;
   el.mapPlacement.hidden = !placing;
-  el.mapPlacementText.textContent = placing ? `Click a region on the map to place ${placing} — or pick:` : "";
-  if (!placing) el.mapPlaceSelect.value = "";
+  if (!placing) {
+    el.mapPlaceSearch.value = "";
+    el.mapPlaceSelect.value = "";
+  }
+  if (!el.mapPlaceSearch.value) el.mapPlacementText.textContent = placing ? `Place ${placing} on the map or choose a region` : "";
   el.mapPlaceConfirm.disabled = !placing || !mapRegions.has(el.mapPlaceSelect.value);
   el.clockFriendsMap.classList.toggle("placing", !!placing);
+  const placementId = placing && el.mapPlaceSearch.value && el.mapPlaceSelect.value;
+  const query = !placing && state.clockFriendQuery;
   let total = 0;
   const matches = [], visible = [];
   for (const [id, { zone, button, leader, friends }] of mapRegions) {
-    const show = placing || friends.length || state.clockIds.includes(id);
+    const show = placing || friends.length || state.clockIds.includes(id) || state.clockPlaceId === id;
     button.hidden = !show;
     leader.classList.toggle("hidden", !show);
     button.classList.remove("over");
+    const match = query && (state.clockPlaceId === id || friends.some(friend => friend.name.toLowerCase().includes(query)));
+    button.classList.toggle("found", placementId === id || !!match);
+    button.classList.toggle("dim", !!show && !!query && !match);
     if (!show) continue;
     total += friends.length;
     visible.push({ zone, friends });
-    const query = !placing && state.clockFriendQuery;
-    const match = query && friends.some(friend => friend.name.toLowerCase().includes(query));
     if (match) matches.push(id);
-    button.classList.toggle("found", !!match);
-    button.classList.toggle("dim", !!query && !match);
   }
   const dense = visible.some(({ zone }) => MAP_LABELS[zone.id].length === 3);
   el.clockFriendsMap.classList.toggle("dense", dense);
@@ -4099,11 +4247,7 @@ function renderMapTargets() {
   if (state.clockFriendQuery && !placing) {
     if (matches.length === 1) {
       selectMapRegion(matches[0]);
-      const viewport = el.clockFriendsMap.parentElement;
-      if (dense && viewport.scrollWidth > viewport.clientWidth) {
-        // The pin's left edge before its translateX(-50%) is its visual center.
-        viewport.scrollLeft = mapRegions.get(state.mapRegion).button.offsetLeft - viewport.clientWidth / 2;
-      }
+      if (dense) centerMapRegion(matches[0]);
     } else if (!matches.includes(state.mapRegion)) selectMapRegion(null);
   }
   const summary = state.clockTagFilter
@@ -4139,7 +4283,8 @@ function renderMapRoster() {
   filter.hidden = friends.length <= 12;
   if (filter.hidden) filter.value = "";
   const query = filter.value.trim().toLowerCase();
-  const matches = seenFirst(friends).filter(({ name }) => name.toLowerCase().includes(state.clockFriendQuery)
+  const nameQuery = state.clockPlaceId === zone.id ? "" : state.clockFriendQuery;
+  const matches = seenFirst(friends).filter(({ name }) => name.toLowerCase().includes(nameQuery)
     && name.toLowerCase().includes(query));
   for (const friend of state.mapExpanded ? matches : matches.slice(0, MAP_ROSTER_LIMIT)) {
     el.mapRegionFriends.append(createFriendPill(friend, el.mapRegionAdd, true));
@@ -4195,7 +4340,7 @@ function cancelMapPlacement(restoreFocus = true) {
   if (restoreFocus) {
     const buttons = el.unsortedFriends.querySelectorAll(".map-place");
     const place = [...buttons].find(button => button.dataset.name === name);
-    (place ?? (el.clockUnsorted.hidden && !el.clockSearchBar.hidden ? el.clockFriendSearch : el.unsortedZoneSelect)).focus();
+    (place ?? (el.clockUnsorted.hidden ? el.clockFriendSearch : el.unsortedZoneSelect)).focus();
   }
 }
 
@@ -4222,12 +4367,13 @@ function enableFriendPlacement(pill, link, friend) {
   function start() {
     hideFriendHover();
     state.placingFriend = friend.name;
+    el.mapPlaceSearch.value = "";
     el.mapPlaceSelect.value = "";
   }
   place.addEventListener("click", () => {
     start();
     renderMapTargets();
-    el.mapPlaceSelect.focus({ preventScroll: true });
+    el.mapPlaceSearch.focus({ preventScroll: true });
     el.mapPlacement.scrollIntoView({ block: "nearest" });
   });
   pill.append(place);
@@ -4335,6 +4481,27 @@ function initMapRegion(zone, atlas, sheet) {
   button.addEventListener("blur", () => updateMapHint("keyboard"));
 }
 
+function centerMapRegion(id) {
+  const viewport = el.clockFriendsMap.parentElement;
+  if (viewport.scrollWidth > viewport.clientWidth) {
+    viewport.scrollLeft = mapRegions.get(id).button.offsetLeft - viewport.clientWidth / 2;
+  }
+}
+
+function highlightMapPlace(zoneId) {
+  for (const [id, { button }] of mapRegions) button.classList.toggle("found", id === zoneId);
+}
+
+function previewMapPlace(now = new Date()) {
+  const query = el.mapPlaceSearch.value.trim();
+  const place = searchClockPlaces(query, now);
+  el.mapPlaceSelect.value = place?.zone.id ?? "";
+  highlightMapPlace(el.mapPlaceSelect.value);
+  el.mapPlaceConfirm.disabled = !place;
+  el.mapPlacementText.textContent = `Place ${state.placingFriend} · `
+    + (place ? clockPlaceReading(place, now) : query ? "No matching region" : "Choose a region");
+}
+
 function initFriendsMap() {
   for (const art of document.querySelectorAll(".clock-atlas-art")) {
     if (art.complete && !art.naturalWidth) art.hidden = true;
@@ -4356,7 +4523,19 @@ function initFriendsMap() {
     option.textContent = zone.label;
     el.mapPlaceSelect.append(option);
   }
+  el.mapPlaceSearch.addEventListener("input", () => {
+    previewMapPlace();
+    if (el.mapPlaceSelect.value) centerMapRegion(el.mapPlaceSelect.value);
+  });
+  el.mapPlaceSearch.addEventListener("keydown", event => {
+    if (event.key !== "Enter" || event.isComposing) return;
+    event.preventDefault();
+    if (!el.mapPlaceConfirm.disabled) el.mapPlaceConfirm.click();
+  });
   el.mapPlaceSelect.addEventListener("change", () => {
+    el.mapPlaceSearch.value = "";
+    highlightMapPlace(null);
+    el.mapPlacementText.textContent = `Place ${state.placingFriend}`;
     el.mapPlaceConfirm.disabled = !mapRegions.has(el.mapPlaceSelect.value);
   });
   el.mapPlaceConfirm.addEventListener("click", () => {
@@ -4897,6 +5076,22 @@ function toggleClock(id) {
   if (clockLimit(id)) return;
   const ids = state.clockIds;
   setClockIds(ids.includes(id) ? ids.filter((item) => item !== id) : [...ids, id]);
+}
+
+function initClockCitySearch() {
+  const input = el.clockCitySearch;
+  input.addEventListener("input", () => {
+    const place = searchClockPlaces(input.value);
+    el.clockCityHint.textContent = !place && input.value.trim() ? "No matching region" : "";
+    if (place) inspectClock(place.zone.id);
+    else inspectClock(state.clockIds[0]);
+  });
+  input.addEventListener("keydown", event => {
+    if (event.key !== "Enter" || event.isComposing) return;
+    event.preventDefault();
+    const place = searchClockPlaces(input.value);
+    if (place && !state.clockIds.includes(place.zone.id)) toggleClock(place.zone.id);
+  });
 }
 
 function initClockControl(zone) {
@@ -6283,7 +6478,7 @@ function syncClockStorage({ key }) {
   if (inMap && (state.clockView !== "map" || !focused.isConnected || focused.hidden || (inPlacement && el.mapPlacement.hidden))) {
     const destination = placing && mapRegions.get(findClockFriend(placing)?.zoneId)?.button;
     if (state.clockView === "map" && destination && !destination.hidden) destination.focus();
-    else (el.clockSearchBar.hidden ? el.clockCustomizeBtn : el.clockFriendSearch).focus();
+    else el.clockFriendSearch.focus();
   }
   if (el.friendDialog.open) {
     const saved = findClockFriend(state.editingFriendKey || cleanFriendName(el.friendName.value));
@@ -6338,12 +6533,15 @@ function initWorldClock() {
     initClockControl(zone);
   }
   el.clockInspector.prepend(el.clockCard.content.querySelector("svg").cloneNode(true));
+  initClockCitySearch();
   el.clockChoose.addEventListener("change", () => {
     if (el.clockChoose.value) toggleClock(el.clockChoose.value);
     el.clockChoose.value = "";
   });
   el.clockCustomizeBtn.addEventListener("click", () => {
     hideFriendHover();
+    el.clockCitySearch.value = "";
+    el.clockCityHint.textContent = "";
     el.clockCustomizeModal.showModal();
     inspectedClock ??= state.clockIds[0];
     renderWorldClocks();
