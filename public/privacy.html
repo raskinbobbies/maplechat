@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Privacy Policy · MapleLounge</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body class="legal">
+    <nav aria-label="Site">
+      <a href="/">← MapleLounge</a>
+      <a href="/terms.html">Terms</a>
+    </nav>
+    <main>
+      <h1>Privacy Policy</h1>
+      <p>MapleLounge stores preferences in your browser. Sharing a window starts a local preview. Scans send images to the services described below, so hide private information first.</p>
+
+      <h2>What stays in your browser</h2>
+      <p>We use <code>localStorage</code> to remember the following across visits on this device.</p>
+      <ul>
+        <li><strong>Chat Translator</strong> saves your Gemini API key, eligibility confirmation (<code>ml_gemini_eligibility_ok</code>), crop box, languages, display and sound preferences, scan settings, daily usage counts, the last 8 unpinned replies and up to 6 pinned replies.</li>
+        <li><strong>Buddies &amp; Guild</strong> saves names, guild and group tags, time zones, world clock settings, ClassicRank world and avatar preferences.</li>
+        <li><strong>Map Queues</strong> saves your browser player ID (<code>ml_player_id</code>), linked character (<code>ml_character</code>), verification passes (<code>ml_verified_tokens</code>), recent rooms (<code>ml_recent_rooms</code>) and alert preferences (<code>ml_queue_alerts</code>).</li>
+        <li>We remember the active tool (<code>ml_active_tab</code>) and whether you’ve seen the tour (<code>ml_tour_seen</code>).</li>
+      </ul>
+      <p>When you create or join a web room or claim a guest spot, <code>localStorage</code> saves a web-room session token (<code>ml_room_session_…</code>) so you can reopen the room in another tab. Tokens expire locally after 24 hours. The app removes them when it detects a closed or missing room or an expired token.</p>
+      <p>In this tab, <code>sessionStorage</code> holds Discord sign-in tokens and the Quick Guide’s open or closed state. Keep personal Discord sign-in links and tokens private. Use the room’s Code button to copy a shareable link.</p>
+
+      <h2>Google Gemini</h2>
+      <p><strong>Your Gemini API key never reaches MapleLounge servers.</strong> Your browser sends it directly to <code>generativelanguage.googleapis.com</code> for key checks, Chat Translator and the Buddy/Guild Importer.</p>
+      <p>Chat scans send a crop of your chat box. Reply translations send your text. Both can include recent chat context. Auto mode scans as chat changes. Translate full screen sends the entire image. The importer sends full window frames until it finds the list, then a crop with a small margin. Re-detect resumes full-window scans.</p>
+      <p>Google may use free-tier inputs and outputs to improve products, including through human review. Never send personal, confidential or sensitive data on that tier. Review <a href="https://ai.google.dev/gemini-api/terms">Google’s Gemini API terms</a> and our <a href="/terms.html">eligibility requirements</a>.</p>
+
+      <h2>Map Queues and Discord</h2>
+      <p>Cloudflare hosts the site and queue service and processes network information such as IP addresses to deliver and protect them. Cloudflare Durable Objects store room and player IDs internally, along with names, preferences, timers and activity. The service receives your browser player ID for web actions and shows web visitors opaque per-room IDs. Room visitors and people with access to a synced Discord card can see player names and queue activity. Closed rooms are automatically purged after 24 hours (older rooms closed before this policy update are purged the next time they wake).</p>
+      <p>The Discord bot stores profiles linked through <code>/map ign</code>, including your Discord ID, character and world. Verified IGN claims expire after 1 year. Optional web IGN verification sends a full window frame per check, your player identifier, IGN and world to MapleLounge. When enabled, the service uses its own key for Gemini to check the image against your challenge.</p>
+
+      <h2>ClassicRank and Google Fonts</h2>
+      <p>Map Queues looks up your IGN and world through MapleLounge and the <a href="https://classicrank.com/">ClassicRank</a> API. Buddies &amp; Guild and Map Queues request avatar images directly from ClassicRank using an IGN and world or a photo ID. Turn off Show ClassicRank avatars in Customize to stop new avatar requests. Opening a character profile still takes you to ClassicRank.</p>
+      <p>The app loads Google Fonts styles from <code>fonts.googleapis.com</code> and font files from <code>fonts.gstatic.com</code>. Direct requests to other sites expose network information such as your IP address to those sites.</p>
+
+      <h2>Data deletion</h2>
+      <ol>
+        <li>To release an IGN claim, choose <strong>Unverify</strong> in Your Character before removing your pass.</li>
+        <li>Close other MapleLounge tabs, then open Chat Translator and choose <strong>Settings → General → Clear all local data</strong> and confirm. Repeat on other browsers or devices. This clears local copies only. To revoke a Gemini key, use Google AI Studio.</li>
+        <li>Run <code>/map deletedata</code> in each Discord server where you linked an IGN. This deletes your Discord bot profile in that server and releases your verified IGN claims globally. For other deletion requests or questions, contact us via <a href="https://github.com/raskinbobbies/maplechat">github.com/raskinbobbies/maplechat</a>. Keep tokens, keys and personal details out of public posts.</li>
+      </ol>
+    </main>
+  </body>
+</html>

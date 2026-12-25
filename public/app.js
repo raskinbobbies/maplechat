@@ -32,6 +32,7 @@ function safeStorageRemove(key) {
 const STORAGE_KEYS = {
   crop: "mc_translator_crop_v1",
   apiKey: "mc_translator_api_key_v1",
+  geminiEligibility: "ml_gemini_eligibility_ok",
   pollMs: "mc_translator_poll_ms_v1",
   soundAlert: "mc_translator_sound_alert_v1",
   dailyUsage: "mc_translator_daily_usage_v1",
@@ -115,7 +116,6 @@ const MAX_CLOCK_FRIENDS = 500;
 
 const MAX_REPLY_HISTORY = 8;
 const MAX_PINNED_REPLIES = 6;
-const DAILY_QUOTA_SOFT = 500;
 const MAX_DISMISSED_KEYS = 500;
 const AUTO_SETTLE_MS = 250;
 
@@ -267,6 +267,7 @@ const el = {
   pollIntervalSelect: document.getElementById("pollIntervalSelect"),
   soundAlertSelect: document.getElementById("soundAlertSelect"),
   apiKeyInput: document.getElementById("apiKeyInput"),
+  geminiEligibilityChk: document.getElementById("geminiEligibilityChk"),
   saveKeyBtn: document.getElementById("saveKeyBtn"),
   clearKeyBtn: document.getElementById("clearKeyBtn"),
   keyFeedback: document.getElementById("keyFeedback"),
@@ -779,20 +780,10 @@ function updateControlsUI() {
 
 function updateQuotaUI(usage = getDailyUsage()) {
   const dailyTotal = usage.scans + usage.replies;
-  const quotaClass =
-    dailyTotal >= Math.round(DAILY_QUOTA_SOFT * 0.95)
-      ? "danger"
-      : dailyTotal >= Math.round(DAILY_QUOTA_SOFT * 0.75)
-        ? "warn"
-        : "";
   const metricsTooltip = `Today (resets midnight PT): ${usage.scans} scan${usage.scans === 1 ? "" : "s"}, ${usage.replies} repl${usage.replies === 1 ? "y" : "ies"} · This session: ${state.scanCount} scan${state.scanCount === 1 ? "" : "s"}`;
   for (const s of getAllShells()) {
-    s.metricsText.textContent = s.isPip
-      ? `${dailyTotal}/${DAILY_QUOTA_SOFT}`
-      : `${dailyTotal} / ~${DAILY_QUOTA_SOFT} today`;
+    s.metricsText.textContent = `${dailyTotal} today`;
     s.metricsText.title = metricsTooltip;
-    s.metricsText.classList.toggle("warn", quotaClass === "warn");
-    s.metricsText.classList.toggle("danger", quotaClass === "danger");
   }
 }
 
@@ -828,9 +819,9 @@ function closeSettings() {
   el.drawerBtn.setAttribute("aria-expanded", "false");
 }
 
-function openSettingsTab(tabName, keepDialog = null) {
+function openSettingsTab(tabName) {
   if (!el.settingsDrawer.open) {
-    for (const dialog of document.querySelectorAll("dialog[open]")) if (dialog !== keepDialog) dialog.close();
+    for (const dialog of document.querySelectorAll("dialog[open]")) dialog.close();
     el.settingsDrawer.showModal();
   }
   el.drawerBtn.setAttribute("aria-expanded", "true");
@@ -1668,7 +1659,7 @@ async function scanFrame({ force = false, refresh = false, allowUpdate = false, 
       }
       return;
     }
-    // Brief settle debounce so multi-line bursts coalesce into 1 API call
+    // Brief settle debounce so multi-line bursts coalesce into a single scan
     if (!settled) {
       if (!state.settleTimerId) {
         const settleGen = state.captureGen;
@@ -1725,7 +1716,7 @@ async function scanFrame({ force = false, refresh = false, allowUpdate = false, 
       }
       if (data.code === "GEMINI_QUOTA_DAILY") {
         if (state.live) setCaptureMode("manual");
-        setStatus(data.error || "Daily Gemini free quota (500/day) reached — resets midnight PT.", true);
+        setStatus(data.error || "Daily Gemini quota reached. Check your Google account and model limits.", true);
         return;
       }
       if (data.code === "PARSE_ERROR" || data.code === "BLOCKED") {
@@ -2575,11 +2566,24 @@ el.drawerBtn.addEventListener("click", () => {
   }
 });
 
-// Stack Settings over Your Character so adding a key keeps the challenge and window.
-el.settingsDrawer.addEventListener("verificationkeyrequest", () => {
-  openSettingsTab("apikey", document.getElementById("queueDialog"));
-  el.apiKeyInput.focus();
-});
+function clearLocalData() {
+  if (!window.confirm("Clear all MapleLounge data in this browser and this tab? This removes keys, replies, buddies, settings and room access. It won’t release IGN claims or delete Discord data.")) return;
+  try {
+    for (const storage of [localStorage, sessionStorage]) {
+      for (const key of Object.keys(storage)) {
+        if (key.startsWith("mc_translator_") || key.startsWith("ml_")) storage.removeItem(key);
+      }
+    }
+  } catch {
+    window.alert("Couldn’t clear all data. Clear site data in your browser settings.");
+    return;
+  }
+  // Drop the room route too, so opening the lobby doesn't restore a recent room.
+  history.replaceState(null, "", location.pathname);
+  location.reload();
+}
+
+document.getElementById("clearLocalDataBtn").addEventListener("click", clearLocalData);
 document.addEventListener("openmlapikey", () => {
   openSettingsTab("apikey");
   el.apiKeyInput.focus();
@@ -2720,6 +2724,7 @@ if (el.soundAlertSelect) {
 }
 
 el.apiKeyInput.value = state.customApiKey;
+el.geminiEligibilityChk.checked = safeStorageGet(STORAGE_KEYS.geminiEligibility) === "1";
 
 async function saveAndVerifyKey() {
   if (el.saveKeyBtn.disabled) return;
@@ -2729,6 +2734,11 @@ async function saveAndVerifyKey() {
     return;
   }
 
+  if (!el.geminiEligibilityChk.checked) {
+    setKeyFeedback("Confirm Gemini eligibility before saving a key.", "error");
+    el.geminiEligibilityChk.focus();
+    return;
+  }
   const verifyGen = ++state.keyVerifyGen;
   el.saveKeyBtn.disabled = true;
   el.saveKeyBtn.textContent = "Verifying…";
@@ -2737,6 +2747,10 @@ async function saveAndVerifyKey() {
   try {
     const data = await verifyGeminiKey(candidate);
     if (verifyGen !== state.keyVerifyGen) return;
+    if (!el.geminiEligibilityChk.checked) {
+      setKeyFeedback("Key not saved. Confirm Gemini eligibility first.", "error");
+      return;
+    }
     if (!data.ok) {
       setKeyFeedback(data.error || "Key check failed. Double-check you copied the full AIza... key.", "error");
       return;
@@ -2745,16 +2759,15 @@ async function saveAndVerifyKey() {
     if (!state.customApiKey) el.quickGuideDetails.open = false;
     state.customApiKey = candidate;
     safeStorageSet(STORAGE_KEYS.apiKey, candidate);
+    safeStorageSet(STORAGE_KEYS.geminiEligibility, "1");
     updateKeyBadge();
     updateControlsUI();
     if (safeStorageGet(STORAGE_KEYS.apiKey) !== candidate) {
-      setKeyFeedback("Key verified for this session. Enable browser storage to use it for IGN verification.", "error");
+      setKeyFeedback("Key verified for this session. Enable browser storage to keep it after reloading.", "error");
       return;
     }
-    el.settingsDrawer.dispatchEvent(new Event("geminikeychange"));
     setKeyFeedback("Verified & saved in your browser!", "ok");
-    if (document.getElementById("queueDialog").open) closeSettings();
-    else if (el.settingsDrawer.open && document.body.dataset.tab === "chat" && !hasSource()) el.continueWatch.classList.remove("hidden");
+    if (el.settingsDrawer.open && document.body.dataset.tab === "chat" && !hasSource()) el.continueWatch.classList.remove("hidden");
     setStatus("Your Gemini key is active");
   } catch (err) {
     if (verifyGen !== state.keyVerifyGen) return;
@@ -2789,7 +2802,8 @@ el.clearKeyBtn.addEventListener("click", () => {
   state.customApiKey = "";
   el.apiKeyInput.value = "";
   safeStorageRemove(STORAGE_KEYS.apiKey);
-  el.settingsDrawer.dispatchEvent(new Event("geminikeychange"));
+  safeStorageRemove(STORAGE_KEYS.geminiEligibility);
+  el.geminiEligibilityChk.checked = false;
   if (state.live) setCaptureMode("manual");
   updateKeyBadge();
   updateControlsUI();

@@ -119,22 +119,18 @@ button.ml-profile { border-radius: 99px; gap: 6px; background: var(--bg); overfl
 .ml .preset:hover .thumb { box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px #d36434; }
 .ml .thumb, .ml .cavern {
   display: grid; place-items: center; overflow: hidden; position: relative; isolation: isolate;
-  background: radial-gradient(ellipse at 51% 55%,var(--glow,#54404a),#282333 60%,#1f1c2b);
+  background: radial-gradient(ellipse at 48% 35%,var(--glow,#594252),#302432 68%,#1d1928);
   border-radius: 10px; color: #ffc49e;
 }
 .ml .thumb { width: 100%; height: clamp(143px,17vw,192px); transition: box-shadow .16s; }
 .ml .listing .thumb { height: 74px; border-radius: 8px; }
-.ml .thumb img { position: absolute; inset: 4px; width: calc(100% - 8px); height: calc(100% - 8px); }
 .ml .hills { position: absolute; inset: 0; width: 100%; height: 100%; stroke: none; z-index: -1; pointer-events: none; }
-.ml .thumb img, .ml .terrain {
-  object-fit: contain; image-rendering: pixelated;
-  filter: brightness(2.25) saturate(1.18) drop-shadow(0 1px 1px #0a0516aa);
-}
-.ml :is([data-map=sleepy3],[data-map=sleepy4]) { --glow: #48544b; --rock: #17242a; --ridge: #233537; }
-.ml [data-map=dv2] { --glow: #705247; --rock: #281e24; --ridge: #412e31; }
-.ml [data-map=dv2] :is(.terrain,.thumb img) { filter: brightness(1.1) drop-shadow(0 2px 2px #120b1280); }
-.ml :is([data-map=rotting2],[data-map=pd3]) { --glow: #302030; }
-.ml :is([data-map=rotting2],[data-map=pd3]) :is(.terrain,.thumb img) { mix-blend-mode: screen; filter: brightness(2.45) saturate(1.05); }
+.ml [data-map=pd3] { --glow: #744339; --rock: #271a22; --ridge: #44282b; }
+.ml [data-map=rotting2] { --glow: #613c48; --ledge: 62%; }
+.ml [data-map=sleepy3] { --glow: #415e54; --rock: #152428; --ridge: #223a39; --ledge: 52%; }
+.ml [data-map=sleepy4] { --glow: #494c72; --rock: #191e32; --ridge: #272d44; --ledge: 46%; }
+.ml [data-map=dv2] { --glow: #805332; --rock: #281e24; --ridge: #412e31; }
+.ml [data-map=tomb] { --glow: #584264; --rock: #211928; --ridge: #34223b; --ledge: 30%; }
 .ml .field { display: grid; gap: 6px; font-weight: 670; min-width: 0; }
 .ml .field :is(input,select) { width: 100%; font-size: 14px; font-weight: 500; background: white; min-height: 40px; }
 
@@ -149,28 +145,41 @@ button.ml-profile { border-radius: 99px; gap: 6px; background: var(--bg); overfl
 .ml .color-7 { --zone: #a1a9ff; --pale: #e6eaff; --deep: #3e469e; }
 .ml .desk { display: grid; grid-template-columns: minmax(0,39fr) minmax(0,61fr); gap: 24px; align-items: start; }
 .ml .map-card { position: sticky; top: 12px; min-width: 0; }
-.ml .map-card.editing { position: static; }
 .ml .cavern { container-type: inline-size; padding: 8px; border-radius: 12px; }
 /* Reserve four rows of two 40px pins, including outlines and gaps. */
 .ml .minimap { position: relative; width: min(100%,calc(540px * var(--aspect))); aspect-ratio: var(--aspect); min-height: 200px; }
 .ml .shaft { padding: 7px 0; }
 .ml .shaft .minimap { width: min(100%,calc(590px * var(--aspect))); min-height: 400px; }
-.ml .terrain, .ml .schematic { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 .ml .schematic {
-  overflow: hidden; background: repeating-linear-gradient(90deg,#ffffff06 0 1px,transparent 1px 24px),
-    repeating-linear-gradient(#ffffff06 0 1px,transparent 1px 24px);
+  position: absolute; inset: 0; pointer-events: none; border-radius: 8px;
+  background: repeating-linear-gradient(90deg,#fff6dc0c 0 1px,transparent 1px 22px),
+    repeating-linear-gradient(#fff6dc0c 0 1px,transparent 1px 22px),
+    linear-gradient(180deg,#ffb16609,transparent 40%,#0a061635);
 }
 .ml .platform {
-  position: absolute; height: 8px; width: 40%; border-radius: 4px; background: #6b5566;
-  border-top: 3px solid var(--zone); transform: translate(-50%,23px); box-shadow: 0 4px #1c1526;
+  position: absolute; width: var(--ledge,36%); height: 8px; border-radius: 3px;
+  transform: translate(-50%,21px); border-top: 3px solid var(--zone);
+  background: linear-gradient(90deg,#140f1d66,transparent,#140f1d66),color-mix(in srgb,var(--zone) 38%,#2b1c29);
+  box-shadow: 0 3px 0 #140f1d, 0 -2px 12px color-mix(in srgb,var(--zone) 42%,transparent);
 }
+.ml .thumb .platform { transform: translate(-50%,-50%); height: 6px; border-top-width: 2px; }
+.ml .thumb .platform::before {
+  content: ""; position: absolute; bottom: 6px; left: 50%; transform: translateX(-50%);
+  width: 5px; height: 5px; border-radius: 50%; background: #fff3da;
+  box-shadow: 0 0 0 1px var(--zone), 0 0 8px 2px var(--zone);
+}
+.ml .thumb .platform::after {
+  content: ""; position: absolute; inset: 4px 12% auto; height: 5px;
+  background: repeating-linear-gradient(90deg,#130e19aa 0 3px,transparent 3px 8px);
+}
+.ml .listing .thumb .platform::before { display: none; }
+.ml .thumb .zone { inset-inline: 4px; border-radius: 4px; margin-block: 1px; }
 .ml .zone {
   position: absolute; left: calc(50% - 50cqw + 6px); right: calc(50% - 50cqw + 6px);
   border: 1px solid color-mix(in srgb,var(--zone) 66%,transparent); border-radius: 8px; margin-block: 2px;
   background: linear-gradient(115deg,color-mix(in srgb,var(--zone) 20%,transparent),transparent 55%,color-mix(in srgb,var(--zone) 19%,transparent));
   box-shadow: inset 0 0 30px #0d061c80; pointer-events: none;
 }
-.ml .zone.open { --zone: #55e190; border-style: dashed; }
 .ml .zone-label {
   position: absolute; top: 7px; left: 7px; font-size: 11px; font-weight: 650; color: white;
   display: flex; align-items: center; gap: 5px; background: #17131dcf; border-radius: 20px;
@@ -179,7 +188,7 @@ button.ml-profile { border-radius: 99px; gap: 6px; background: var(--bg); overfl
 .ml .zone-label b { background: var(--zone); color: #251722; font-weight: 800; border-radius: 50%; width: 17px; line-height: 17px; text-align: center; flex: none; }
 .ml .zone-name { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .ml .zone-label.editable {
-  pointer-events: auto; max-width: calc(50% - 28px); padding: 3px 6px 3px 4px;
+  pointer-events: auto; z-index: 2; max-width: calc(100% - 14px); padding: 3px 6px 3px 4px;
   font-size: 12px; background: #17131de0; backdrop-filter: blur(5px); border-color: #ffffff42;
 }
 .ml .zone-label.editable:hover { border-color: #ffffff9c; }
@@ -197,7 +206,6 @@ button.ml-profile { border-radius: 99px; gap: 6px; background: var(--bg); overfl
   flex: none; width: 22px; min-height: 22px; margin-right: -3px; padding: 0; border-radius: 50%; color: #ffb4ab;
 }
 .ml .zone-label .remove-spot:hover { background: #ffffff1c; }
-.ml .zone-label .remove-spot:disabled { cursor: not-allowed; background: transparent; }
 .ml button.pin {
   position: absolute; transform: translate(-50%,-50%); border-radius: 22px; padding: 3px 9px 3px 3px;
   width: max-content; max-width: min(136px,50% - 11px); min-height: 32px; gap: 4px; z-index: 1;
@@ -220,8 +228,18 @@ button.ml-profile { border-radius: 99px; gap: 6px; background: var(--bg); overfl
 .ml .pin.open { background: #102e28f5; border-color: #77efb8; color: #9bf3cb; }
 .ml .pin.open svg { width: 13px; height: 13px; }
 .ml .pin.pending { outline: 2px dashed #ffbb40; outline-offset: 2px; }
-.ml .editing .pin { cursor: move; touch-action: none; padding: 3px; }
-.ml .editor { padding: 10px; }
+.ml .movable-pin { cursor: grab; touch-action: none; user-select: none; }
+.ml .movable-pin:active { cursor: grabbing; }
+.ml .map-tools { margin-top: 6px; align-items: flex-start; }
+.ml .map-tools:empty { display: none; }
+.ml .map-card:has(.rename[open]) { position: static; }
+.ml .rename { flex: 1; min-width: 0; }
+.ml .rename summary {
+  margin-left: auto; width: fit-content; padding: 6px; cursor: pointer;
+  color: var(--muted); font-size: 12.5px; font-weight: 670;
+}
+.ml .rename summary:hover { color: var(--accent); }
+.ml .editor { padding-top: 6px; gap: 6px; }
 .ml .editor input { flex: 1; }
 .ml .actions button { flex: 1; }
 
@@ -301,6 +319,10 @@ button.ml-profile { border-radius: 99px; gap: 6px; background: var(--bg); overfl
 .ml .wait .time { font-size: 11.5px; }
 .ml .tools { gap: 4px; flex: none; }
 .ml .tools .bare { min-width: 28px; }
+.ml .tools .queue-label { font-size: 12px; }
+@container (max-width: 335px) {
+  .ml .tools .queue-label { display: none; }
+}
 .ml .tools .small { min-height: 28px; padding-inline: 8px; white-space: nowrap; }
 @container (max-width: 470px) {
   .ml .roster h3 { font-size: 14px; gap: 4px; }
@@ -386,17 +408,13 @@ dialog.ml:has(.verify-card) { width: min(420px,94%); }
 .ml .verify-status { border-left: 3px solid #ed9653; padding-left: 8px; font-weight: 650; }
 .ml .verify-status:empty { display: none; }
 .ml .verify-note { font-size: 11.5px; }
+.ml .verify-note a { color: var(--accent); text-underline-offset: 2px; }
 @media (max-height: 820px) {
   dialog.ml form:has(.verify-monitor) { gap: 8px; padding: 12px 16px; }
   .ml .verify-card:has(.verify-monitor) { gap: 7px; padding: 11px; }
   .ml .verify-card h3:not(:first-child) { margin-top: 0; padding-top: 8px; }
   .ml .verify-monitor canvas { height: clamp(108px, 18vh, 148px); }
 }
-.ml .verify-key {
-  display: grid; justify-items: start; gap: 8px; padding: 12px;
-  border: 1px solid #f1d2ae; background: #fff8ec; border-radius: 10px;
-}
-.ml .verify-key p { color: #674326; }
 #queueNotice:not([hidden]) {
   position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%); background: #30251e; color: #fffdf9;
   border-radius: 10px; padding: 10px 16px; box-shadow: 0 3px 12px #47260525; z-index: 10; width: max-content; max-width: 90%; pointer-events: none;
@@ -444,8 +462,7 @@ dialog.ml:has(.verify-card) { width: min(420px,94%); }
   .ml .sync { font-size: 10.5px; padding-inline: 6px; }
   .ml .copy { margin-left: 0; margin-right: auto; }
   .ml .room-head::after { content: ""; flex-basis: 100%; order: 1; }
-  .ml .room-head > :is(.copy,.sync-button,#roomSwitch,.menu) { order: 2; }
-  .ml #roomSwitch .panel { right: -45px; max-width: 62vw; }
+  .ml .room-head > :is(.copy,.sync-button,.menu) { order: 2; }
   #queueView:has(.desk) { display: flex; flex-direction: column; }
   .ml .quick {
     order: 3; position: sticky; z-index: 4; bottom: env(safe-area-inset-bottom,0);
@@ -454,7 +471,7 @@ dialog.ml:has(.verify-card) { width: min(420px,94%); }
   .ml .quick .prefs { order: 3; flex-basis: 100%; flex-wrap: nowrap; overflow-x: auto; padding: 2px; }
   .ml .quick .pref { flex: none; }
   .ml .desk :is(button,input,.cavern) { scroll-margin-bottom: 110px; }
-  .ml .quick:has(p), .ml .quick:has(+ .desk .editing) { position: static; order: 0; margin: 0 0 12px; }
+  .ml .quick:has(p) { position: static; order: 0; margin: 0 0 12px; }
   .ml .kind { min-width: 65px; }
   .ml .spot, .ml .wait { gap: 6px; }
   .ml .player { font-size: 13px; }

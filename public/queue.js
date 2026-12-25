@@ -1,4 +1,4 @@
-// Keep room credentials out of shareable URLs and persistent storage.
+// Keep personal Discord credentials out of shareable URLs and persistent storage.
 export function parseRoomHash(hash) {
   const match = /^#queue\/([a-z0-9_-]{4,24})(?:\?([^#]*))?$/i.exec(hash);
   if (!match) return null;
@@ -72,8 +72,6 @@ export function zoneBands(spots) {
   }));
 }
 
-const geminiKey = "mc_translator_api_key_v1";
-const savedGeminiKey = () => read(geminiKey)?.trim() || "";
 const buddyKey = "mc_translator_clock_friends_v1";
 const spriteKey = "mc_translator_classicrank_sprites_v1";
 const profileKey = "ml_character";
@@ -81,6 +79,8 @@ const passesKey = "ml_verified_tokens";
 const recentKey = "ml_recent_rooms";
 const alertsKey = "ml_queue_alerts";
 const tokenKey = code => `ml_queue_token_${code}`;
+const webSessionPrefix = "ml_room_session_";
+const webSessionLifetime = 24 * 60 * 60 * 1000;
 const worlds = ["Windia", "Zenith"];
 const validIgn = /^[A-Za-z0-9]{2,13}$/;
 const byId = id => document.getElementById(id);
@@ -105,8 +105,6 @@ const QUEUE_API_BASE = (() => {
   return "https://queue.maplelounge.app";
 })();
 const api = `${QUEUE_API_BASE.replace(/\/$/, "")}/api/web`;
-const mapImage = slug => `${api}/maps/${encodeURIComponent(slug)}.png`;
-
 async function request(path, body, token, signal) {
   const headers = {};
   if (token) headers.Authorization = `Bearer ${token}`;
@@ -123,7 +121,7 @@ async function request(path, body, token, signal) {
     throw new Error("Couldn’t reach the queue service. Check your connection and try again.");
   }
   const data = await response.json().catch(() => null);
-  if (!response.ok || !data?.ok || data.code === "NO_API_KEY") {
+  if (!response.ok || !data?.ok || data.code === "VERIFY_UNAVAILABLE") {
     const reasons = {
       invalid_ign: "Use 2–13 letters or numbers.",
       not_found: "Character not found. Check the spelling and world.",
@@ -131,7 +129,9 @@ async function request(path, body, token, signal) {
       unavailable: "ClassicRank is unavailable. Try again shortly.",
       rate_limited: "ClassicRank is busy. Try again shortly.",
     };
-    const message = data?.error || data?.reply || reasons[data?.reason] || `Queue service error (${response.status}).`;
+    const message = data?.code === "VERIFY_UNAVAILABLE"
+      ? "Automated IGN verification is temporarily unavailable. Existing verification passes still work. Please try again later."
+      : data?.error || data?.reply || reasons[data?.reason] || `Queue service error (${response.status}).`;
     const detail = path === "/verify/submit" ? message : message.replaceAll("**", "");
     throw Object.assign(new Error(detail), { status: response.status, code: data?.code, reason: data?.reason, verified: data?.verified });
   }
@@ -336,7 +336,14 @@ function renderProfile() {
 
 const ignInput = name => input(name, { placeholder: "Character name", pattern: "[A-Za-z0-9]{2,13}", maxLength: 13 });
 const worldSelect = world => select(worlds.map(name => [name, name]), world || "Windia");
-const channelInput = ch => input(ch, { type: "number", min: 1, max: 99 });
+const channelInput = ch => input(ch, { type: "number", min: 1, max: 40, placeholder: "1–40" });
+
+export function channelNumber(value) {
+  const ch = Number(value);
+  if (!Number.isInteger(ch) || ch < 1 || ch > 40) throw new Error("Enter a channel from 1–40.");
+  return ch;
+}
+
 const lookup = (ign, world) => request(`/classicrank?${new URLSearchParams({ ign, world })}`);
 
 function setProfile(character) {
@@ -439,9 +446,10 @@ function captureVerificationFrame(video) {
 // Only a negative vision result can continue an automatic scan. Service failures
 // and challenges that need user action must never cause background retries.
 export function verificationIssue({ code, status, message, reason, verified }) {
+  if (code === "VERIFY_UNAVAILABLE") return "stop";
   const detail = [code, message, reason].join(" ").replaceAll("_", " ");
   if (/quota|rate limit|too many requests|resource exhausted/i.test(detail)) return "stop";
-  if (/api key|invalid key/i.test(detail) || status === 401) return "key";
+  if (/api key|invalid key/i.test(detail) || status === 401) return "stop";
   if (/expired|too many attempts|attempts (?:used|exhausted)|new code|attempt limit|max attempts/i.test(detail)) return "renew";
   if (status === 429 || status >= 500 || status === 403 || status === 409) return "stop";
   if (verified === false || status === 422 || /mismatch|no match|not verified|speech bubble|nameplate|not visible|not found/i.test(detail)) return "miss";
@@ -454,9 +462,7 @@ export function codeExpiry(expiresAt, now = Date.now()) {
 }
 
 export function submitVerification({ ownerId, ign, world }, imageDataUrl, signal) {
-  const geminiApiKey = savedGeminiKey();
-  if (!geminiApiKey) throw Object.assign(new Error("Add a Gemini key to scan your window."), { code: "NO_API_KEY" });
-  return request("/verify/submit", { ownerId, ign, world, imageDataUrl, geminiApiKey }, undefined, signal);
+  return request("/verify/submit", { ownerId, ign, world, imageDataUrl }, undefined, signal);
 }
 
 function verificationPanel(card, character, actions) {
@@ -470,16 +476,14 @@ function verificationPanel(card, character, actions) {
   }
   const error = el("p", "error");
   error.setAttribute("role", "alert");
+  const terms = el("a", "", "Gemini eligibility terms");
+  terms.href = "/terms.html";
+  terms.target = "_blank";
+  terms.rel = "noopener noreferrer";
+  const eligibility = el("p", "verify-note", "18+ only. Gemini requires paid service in the EEA, UK and Switzerland. ", terms);
   const start = button("Verify IGN (15s)", () => getCode(false), "orange");
-  const drawer = byId("settingsDrawer");
-  const addKey = button("Add Free Gemini Key (30s)", () => {
-    drawer.dispatchEvent(new Event("verificationkeyrequest"));
-  }, "orange");
-  const keyPrompt = div("verify-key",
-    el("p", "", "Uses your own free Gemini API key (same key as Chat Translator — never stored on our server)."), addKey);
-  let needsKey = !savedGeminiKey();
   card.append(span("pill", "Unverified"),
-    el("p", "", "Verify once (~15s) to get a ✓ badge and lock your IGN so nobody else can claim it."), keyPrompt, error, start);
+    el("p", "", "Verify once (~15s) to get a ✓ badge and lock your IGN so nobody else can claim it."), eligibility, error, start);
 
   const code = el("code");
   const clock = span("expires");
@@ -515,11 +519,9 @@ function verificationPanel(card, character, actions) {
   function update() {
     if (signal.aborted) return;
     if (challenge) clock.textContent = codeExpiry(challenge.expiresAt);
-    const blocked = !live() || needsKey || picking || busy || !challenge || expired()
+    const blocked = !live() || picking || busy || !challenge || expired()
       || budget.checks >= maxChecks || Date.now() < budget.cooldownUntil;
     copy.disabled = busy || expired();
-    keyPrompt.hidden = !needsKey;
-    start.hidden = needsKey;
     watch.disabled = !run && blocked;
     watch.textContent = run ? "Stop Scanning" : "Start Scanning";
     now.disabled = !!run || blocked;
@@ -538,15 +540,6 @@ function verificationPanel(card, character, actions) {
     update();
   }
 
-  function refreshKey() {
-    needsKey = !savedGeminiKey();
-    if (!needsKey) error.textContent = "";
-    stop(run ? "Key changed. Start a new scan when ready." : "");
-  }
-  drawer.addEventListener("geminikeychange", refreshKey, { signal });
-  window.addEventListener("storage", ({ key }) => {
-    if (key === null || key === geminiKey) refreshKey();
-  }, { signal });
   update();
 
   function pickWindow() {
@@ -608,15 +601,22 @@ function verificationPanel(card, character, actions) {
         el("h3", "", span("num", "2"), "Scan your live MapleStory window"),
         div("verify-monitor", preview, share, tools),
         el("p", "verify-guide", "Start Scanning before you Alt‑Tab and send the code. If your white speech bubble and nameplate are already visible, use Scan Now."),
-        keyPrompt, div("pair", watch, now), status, error,
-        el("p", "verify-note", "Preview stays local. Each check sends one full window frame and your key to Gemini via MapleLounge. Hide private chat first."));
+        eligibility, div("pair", watch, now), status, error,
+        el("p", "verify-note", "Preview stays local. Each check sends a full window frame to MapleLounge for Gemini analysis using the server’s key. Hide private chat first."));
       interval ??= setInterval(update, 1000);
       clearTimeout(expiryTimer);
       expiryTimer = setTimeout(() => stop("Code expired. Get a new code to scan again."), Math.max(0, challenge.expiresAt - Date.now()));
       syncWindow();
     } catch (err) {
-      if (err.code === "NO_API_KEY") needsKey = true;
-      else error.textContent = err.message;
+      if (signal.aborted) return;
+      if (err.code === "VERIFY_UNAVAILABLE") {
+        clearTimeout(expiryTimer);
+        challenge = null;
+        clearInterval(previewTimer);
+        previewTimer = null;
+        status.textContent = err.message;
+        card.replaceChildren(span("pill", "Unverified"), eligibility, status, error, start);
+      } else error.textContent = err.message;
     } finally {
       control.textContent = label;
       busy = false;
@@ -673,9 +673,9 @@ function verificationPanel(card, character, actions) {
       failure = err;
     }
 
+    if (failure.code === "VERIFY_UNAVAILABLE") return stop(failure.message);
     const issue = verificationIssue(failure);
     if (issue !== "miss") {
-      if (issue === "key") needsKey = true;
       if (issue === "renew") challenge.expiresAt = 0;
       error.textContent = failure.message;
       return stop(issue === "renew" || budget.checks >= maxChecks ? "Get a new code to continue." : "Scanning stopped.");
@@ -703,7 +703,7 @@ function confirmRelease(unlink) {
   const title = unlink ? "Unlink Character" : "Remove Verification";
   const actionLabel = unlink ? "Unverify & Unlink" : "Remove Verification";
   const form = modal(title, el("p", "",
-    `Release verification for ${character.ign} (${character.world})? Another player could claim this IGN until you verify it again.`));
+    `Unverify ${character.ign} (${character.world})? Another player could claim this IGN until you verify it again.`));
   form.classList.add("release-confirm");
   const cancel = button("Cancel", () => characterDialog(), "bare");
   submit(form, actionLabel, async () => {
@@ -756,7 +756,7 @@ function characterLookup(form, name, server) {
   const release = el("input");
   release.type = "checkbox";
   const option = el("label", "flex release-option", release,
-    `Release verification for ${previous?.ign} (${previous?.world}) when switching`);
+    `Unverify ${previous?.ign} (${previous?.world}) when switching`);
   form.append(warning, option);
   let timer, revision = 0;
   async function resolve() {
@@ -850,14 +850,14 @@ function preferences(spots, initial, onChange) {
 
 // The lobby stays usable while the preset and recent room requests settle.
 let presets = [
-  ["pd3", "Perilous Descent III", 0.8, "Top,Mid-Right,Lower,Bot-Left,Bot-Right"],
-  ["rotting2", "Rotting Shaft II", 0.41, "Top,Upper,Lower,Bot"],
-  ["sleepy3", "Sleepy Dungeon III", 0.42, "Top,Mid,Lower,Bot"],
-  ["sleepy4", "Sleepy Dungeon IV", 0.53, "Top,Mid,Bot"],
-  ["dv2", "Dangerous Valley II", 1.27, "Top,Mid,Bot-Left,Bot-Right"],
-  ["tomb", "Dilapidated Tomb", 1.17, "Top,Mid-Left,Lower-Left,Lower-Right,Bot"],
-].map(([slug, name, aspect, labels]) => ({
-  slug, name, aspect, spots: labels.split(",").map(label => ({ label })), hasImage: true,
+  ["pd3", "Perilous Descent III", 0.8, [["Top", .36, .22], ["Mid-Right", .8, .38], ["Lower", .64, .74], ["Bot-Left", .32, .89], ["Bot-Right", .74, .89]]],
+  ["rotting2", "Rotting Shaft II", 0.41, [["Top", .5, .16], ["Upper", .5, .39], ["Lower", .5, .62], ["Bot", .5, .86]]],
+  ["sleepy3", "Sleepy Dungeon III", 0.42, [["Top", .54, .37], ["Mid", .54, .52], ["Lower", .54, .69], ["Bot", .5, .85]]],
+  ["sleepy4", "Sleepy Dungeon IV", 0.53, [["Top", .35, .39], ["Mid", .35, .61], ["Bot", .5, .81]]],
+  ["dv2", "Dangerous Valley II", 1.27, [["Top", .44, .22], ["Mid", .5, .54], ["Bot-Left", .28, .89], ["Bot-Right", .74, .89]]],
+  ["tomb", "Dilapidated Tomb", 1.17, [["Top", .56, .28], ["Mid-Left", .37, .46], ["Lower-Left", .26, .65], ["Lower-Right", .65, .7], ["Bot", .5, .9]]],
+].map(([slug, name, aspect, points]) => ({
+  slug, name, aspect, spots: points.map(([label, x, y]) => ({ label, x, y })),
 }));
 const custom = { slug: "custom", name: "Custom Map" };
 let recentError = "";
@@ -906,6 +906,7 @@ export function recentPath(saved, currentCode) {
 }
 
 function remember({ code, state }) {
+  if (state?.status !== "active") forgetRoomSession(code);
   const entries = recents().filter(item => item.code !== code);
   if (state?.status === "active") {
     const { mapName, mapSlug, ch, world, source, status, spots, queue } = state;
@@ -924,6 +925,10 @@ async function refreshRooms() {
     const results = path ? (await request(path)).rooms : [];
     if (id !== refreshId) return;
     const refreshed = refreshedRooms(saved, results);
+    for (const { code, status, expiresAt } of results) {
+      if (code !== room?.code && saved.some(entry => entry.code === code) &&
+        (status === "closed" || expiresAt <= Date.now())) forgetRoomSession(code);
+    }
     const entries = recents().flatMap(entry => {
       if (entry.code === room?.code || !saved.some(item => item.code === entry.code)) return [entry];
       return refreshed.filter(item => item.code === entry.code);
@@ -934,20 +939,35 @@ async function refreshRooms() {
     if (id !== refreshId) return;
     recentError = err.message;
   }
-  if (room?.state) updateSwitcher(room);
-  else if (!room) renderListings();
+  if (!room) renderListings();
 }
 
-function thumbnail(slug) {
+function schematic(spots) {
+  const base = span("schematic");
+  base.setAttribute("aria-hidden", "true");
+  const platforms = spots.map((spot, i) => {
+    const platform = span(`platform color-${i}`);
+    place(platform, spot);
+    base.append(platform);
+    return platform;
+  });
+  return { base, platforms };
+}
+
+export function thumbnail(slug) {
   const tile = span("thumb", icon("hills"));
   tile.dataset.map = slug;
   const preset = presets.find(p => p.slug === slug);
-  if (preset?.hasImage) {
-    const image = el("img");
-    image.alt = "";
-    image.onerror = () => image.replaceWith(icon("layers"));
-    image.src = mapImage(slug);
-    tile.append(image);
+  if (preset) {
+    if (slug === "rotting2") {
+      for (const { i, start, end } of zoneBands(preset.spots)) {
+        const band = span(`zone color-${i}`);
+        band.style.top = `${start * 100}%`;
+        band.style.bottom = `${(1 - end) * 100}%`;
+        tile.append(band);
+      }
+    }
+    tile.append(schematic(preset.spots).base);
   } else tile.append(icon("layers"));
   return tile;
 }
@@ -1064,7 +1084,7 @@ function newQueue(slug = presets[0].slug) {
     field("Map", map), preview, fields, div("pair", field("Channel", ch), field("World", world)), character);
   const link = characterLookup(form, ign, world);
   const create = async () => {
-    const body = { mapSlug: map.value, ch: Number(ch.value), world: world.value, isPublic: false };
+    const body = { mapSlug: map.value, ch: channelNumber(ch.value), world: world.value, isPublic: false };
     if (body.mapSlug === "custom") {
       const spots = labels.value.split(",").map(s => s.trim());
       if (!name.value.trim() || spots.length > 8 || spots.some(s => !s || s.length > 24)
@@ -1081,7 +1101,7 @@ function newQueue(slug = presets[0].slug) {
     }
     if (!ign.disabled && !await link()) return;
     const result = await request("/rooms", { ...body, creator: actor(body.world) });
-    navigate({ code: result.code, token: result.leaderToken }, result);
+    navigate({ code: result.code }, result, "create");
   };
   submit(form, "Create Queue", create);
 }
@@ -1105,21 +1125,94 @@ function selectTool(tab, preview = false) {
   }
 }
 
-function fetchRoom({ code, token }) {
-  return request(`/rooms/${code}`, undefined, token || read(tokenKey(code), "sessionStorage"));
+// Separate keys avoid concurrent tabs overwriting sessions for unrelated rooms.
+function removeStored(key, storage = "localStorage") {
+  try { window[storage].removeItem(key); } catch { /* Storage may be blocked. */ }
 }
 
-function navigate(route, initial) {
+function forgetRoomSession(code) {
+  removeStored(tokenKey(code), "sessionStorage");
+  removeStored(webSessionPrefix + code);
+}
+
+function webSession(code) {
+  const key = webSessionPrefix + code;
+  const raw = read(key);
+  if (raw == null) return null;
+  const entry = json(raw);
+  const age = Date.now() - entry?.savedAt;
+  if (Number.isFinite(entry?.savedAt) && age >= 0 && age < webSessionLifetime && validPass(entry.token)) {
+    return entry.token;
+  }
+  removeStored(key);
+  return null;
+}
+
+function pruneWebSessions() {
+  let keys;
+  try { keys = Object.keys(window.localStorage); } catch { return; }
+  for (const key of keys) {
+    if (key.startsWith(webSessionPrefix)) webSession(key.slice(webSessionPrefix.length));
+  }
+}
+
+export function updateRoomSession(current, data, operation) {
+  const token = data.sessionToken || data.leaderToken;
+  if (operation === "open") {
+    current.token = data.roomToken;
+  } else if (token) {
+    current.token = token;
+    const web = (data.state || current.state)?.source === "web";
+    if (web && ["create", "join", "adopt_guest"].includes(operation) &&
+      token !== read(tokenKey(current.code), "sessionStorage")) {
+      save(webSessionPrefix + current.code, JSON.stringify({ token, savedAt: Date.now() }));
+    }
+  }
+  if (data.userId) current.userId = data.userId;
+  if (data.isMod != null) current.isMod = data.isMod;
+}
+
+export async function fetchRoom({ code, token }) {
+  // A link is only a candidate until the GET confirms who it signs in.
+  const tabToken = read(tokenKey(code), "sessionStorage");
+  const candidates = [...new Set([token, tabToken, webSession(code)].filter(Boolean))];
+  for (const candidate of [...candidates, null]) {
+    if (candidate && !/^[\x21-\x7e]+$/.test(candidate)) continue;
+    let data;
+    try {
+      data = await request(`/rooms/${code}`, undefined, candidate);
+    } catch (err) {
+      if (candidate && [400, 401, 403].includes(err.status)) continue;
+      if (err.status === 404 || err.status === 410) {
+        if (candidate && candidate === token && candidates.length > 1) continue;
+        forgetRoomSession(code);
+      }
+      throw err;
+    }
+    if (data.state?.status === "closed") {
+      forgetRoomSession(code);
+      return { ...data, roomToken: null };
+    }
+    if (!candidate) return { ...data, roomToken: null };
+    if (!validPass(data.userId)) continue;
+    if (candidate === token) save(tokenKey(code), candidate, "sessionStorage");
+    return { ...data, roomToken: candidate };
+  }
+}
+
+function navigate(route, initial, operation) {
   history.pushState(null, "", route ? `#queue/${route.code}` : location.pathname + location.search);
-  openRoom(route, initial);
+  openRoom(route, initial, operation);
 }
 
-function openRoom(route, initial) {
+function openRoom(route, initial, operation = "open") {
   clearTurnAlert();
   mapObserver?.disconnect();
-  if (room) disconnect(room);
+  if (room) {
+    clearTimeout(room.pinTimer);
+    disconnect(room);
+  }
   byId("queueDialog").close();
-  if (route?.token) save(tokenKey(route.code), route.token, "sessionStorage");
   if (route?.hash && location.hash !== route.hash) history.replaceState(null, "", route.hash);
   if (!route) {
     room = null;
@@ -1127,18 +1220,17 @@ function openRoom(route, initial) {
   }
   const { code } = route;
   const current = room = {
-    code, token: route.token || read(tokenKey(code), "sessionStorage"),
+    code, token: null,
     status: "Connecting", retries: 0, selected: [], pendingPrefs: null, seenTurns: new Set(),
   };
   byId("queueView").replaceChildren(div("panel loading", "Opening room…"));
   selectTool("queues");
   async function start() {
     try {
-      const data = initial || await fetchRoom(current);
+      const data = initial || await fetchRoom(route);
       if (room !== current) return;
-      current.userId = data.userId;
-      current.isMod = data.isMod;
-      current.canManage = data.canManage || data.role === "leader";
+      updateRoomSession(current, data, operation);
+      current.canManage = current.isMod || data.canManage || data.role === "leader";
       applyState(current, data.state);
       if (data.state.status === "active") connect(current);
     } catch (err) {
@@ -1223,19 +1315,31 @@ function maybeAdoptGuest(current) {
   if (current.adoptingRev === state.revision) return;
   if (!findAdoptableGuest(state, profile, me(current))) return;
   current.adoptingRev = state.revision;
-  action(current, "adopt_guest").catch(() => {});
+  return action(current, "adopt_guest").catch(err => {
+    if (room !== current || err.status === 404 || /already[ _-]claimed/i.test([err.code, err.reason, err.message].join(" "))) return;
+    notify(`Couldn’t claim your guest spot. ${err.message}`);
+  });
 }
 
-function applyState(current, state) {
+function applyState(current, state, identityChanged = false) {
   if (room !== current) return;
   const previous = current.state;
-  if (previous && previous.roomId === state.roomId && previous.revision >= state.revision) return;
   if (previous && previous.roomId !== state.roomId) return openRoom({ code: current.code });
+  // A socket echo can arrive before the signed join or adoption response.
+  // Refresh controls for the new identity without replaying older room data.
+  if (previous && previous.revision >= state.revision) {
+    if (!identityChanged) return;
+    state = previous;
+  }
   current.state = state;
   if (previous || state.source === "web") {
     current.canManage = current.isMod || Boolean(me(current) && state.leaderId === me(current));
   }
-  if (!current.canManage) current.draft = null;
+  if (!current.canManage || state.status !== "active") {
+    clearTimeout(current.pinTimer);
+    current.pinTimer = current.movingPin = null;
+    current.spotChanges = [];
+  }
   current.selected = current.selected.filter(i => i < state.spots.length);
   if (state.status !== "active") {
     disconnect(current);
@@ -1244,20 +1348,29 @@ function applyState(current, state) {
   } else if (state.discordLinked && byId("queueDialog").querySelector(".sync-command")) {
     byId("queueDialog").close();
   }
-  updateTurnAlert(current, previous);
-  remember(current);
+  if (state !== previous) {
+    updateTurnAlert(current, previous);
+    remember(current);
+  }
   renderRoom(current);
   maybeAdoptGuest(current);
 }
 
 async function action(current, action, fields = {}) {
   if (room !== current) return;
-  const data = await request(`/rooms/${current.code}/action`, { action, actor: actor(current.state.world), ...fields }, current.token);
-  if (data.leaderToken) {
-    current.token = data.leaderToken;
-    save(tokenKey(current.code), data.leaderToken, "sessionStorage");
+  let data;
+  try {
+    data = await request(`/rooms/${current.code}/action`, { action, actor: actor(current.state.world), ...fields }, current.token);
+  } catch (err) {
+    // A missing guest is a normal adoption race, not a missing room.
+    if (err.status === 410 || (err.status === 404 && action !== "adopt_guest")) forgetRoomSession(current.code);
+    throw err;
   }
-  applyState(current, data.state);
+  if (room !== current) return;
+  const previousId = current.userId;
+  const previousMod = current.isMod;
+  updateRoomSession(current, data, action);
+  applyState(current, data.state, previousId !== current.userId || previousMod !== current.isMod);
 }
 
 function run(current, name, fields) {
@@ -1293,8 +1406,8 @@ function confirmAction(current, title, description, name, fields) {
 
 function editChannel(current) {
   const ch = channelInput(current.state.ch);
-  const form = modal("Edit Channel", field("Channel · 1–99", ch));
-  submit(form, "Save Channel", () => action(current, "edit_ch", { newCh: Number(ch.value) }));
+  const form = modal("Edit Channel", field("Channel · 1–40", ch));
+  submit(form, "Save Channel", () => action(current, "edit_ch", { newCh: channelNumber(ch.value) }));
 }
 
 function addGuest(current, initial = "", spotIndex = null, preferredSpots = []) {
@@ -1335,7 +1448,7 @@ function chooseMove(current, user) {
 }
 
 function makeDraggable(current, node, source) {
-  if (!current.canManage || current.draft) return;
+  if (!current.canManage) return;
   node.draggable = true;
   node.ondragstart = event => {
     current.drag = source;
@@ -1365,7 +1478,7 @@ export function dropAction(source, spot, queue) {
 }
 
 function dropTarget(current, node, spot) {
-  if (!current.canManage || current.draft) return;
+  if (!current.canManage) return;
   const route = () => dropAction(current.drag, spot, current.state.queue);
   node.ondragenter = node.ondragover = event => {
     const drop = route();
@@ -1455,6 +1568,7 @@ function selectSpot(index) {
 
 function queueButton(current, spot) {
   const add = button(icon("plus"), () => addGuest(current, "", null, [spot.index]), "bare");
+  add.append(span("queue-label", "Queue"));
   add.setAttribute("aria-label", `Queue player for ${spot.label}`);
   add.title = `Add player to ${spot.label} queue`;
   return add;
@@ -1767,50 +1881,26 @@ function menu(title, ...items) {
   return details;
 }
 
-function updateSwitcher(current) {
-  const slot = byId("roomSwitch");
-  if (!slot) return;
-  const others = recents().filter(entry => entry.code !== current.code);
-  const open = slot.firstChild?.open;
-  const focused = document.activeElement;
-  const index = [...slot.querySelectorAll("summary,button")].indexOf(focused);
-  slot.replaceChildren();
-  slot.hidden = !others.length;
-  if (!others.length) return;
-  const switcher = menu("Switch", ...others.map(({ code, mapName, world, ch }) =>
-    button(`${mapName} · Ch. ${ch} · ${world}`, () => navigate({ code }), "bare")));
-  switcher.open = !!open;
-  slot.append(switcher);
-  if (index >= 0) slot.querySelectorAll("summary,button")[index]?.focus({ preventScroll: true });
-}
-
-function roomHeader(current) {
+export function roomHeader(current) {
   const { state, canManage, code } = current;
   const live = span("");
   live.id = "queueConnection";
   const { label, canSync } = roomSyncStatus(state, current.userId);
   const copy = button(span("", "Code: ", el("b", "", code)), () => copyLink(code), "small copy", "copy");
   copy.title = "Copy room link";
-  const slot = span("");
-  slot.id = "roomSwitch";
   const header = div("room-head", button("Lobby", () => navigate(null), "bare", "left"),
     div("title", el("h2", "", state.mapName), span("meta", `Ch. ${state.ch} · ${state.world}`)),
     span(`sync ${canSync ? "web" : ""}`, icon(canSync ? "globe" : "discord"), label, live), copy,
-    canSync ? button("Sync to Discord", () => syncDiscord(code), "small sync-button", "discord") : null, slot);
+    canSync ? button("Sync to Discord", () => syncDiscord(code), "small sync-button", "discord") : null);
   header.dataset.key = "header";
   if (canManage) header.append(menu("Manage",
     button("Edit Channel", () => editChannel(current), "bare"),
-    button("Edit Pins", () => {
-      current.draft = state.spots.map(({ label, x, y }) => ({ label, x, y }));
-      renderRoom(current);
-      byId("queueView").querySelector(".pin").focus();
-    }, "bare"),
     button("Pass Leadership", () => passLeadership(current), "bare"),
     button("End Queue", () => confirmAction(current, "End Queue", "Close this queue for everyone?", "close"), "bare danger")));
   return header;
 }
 
-function addPlayerButton(current, spotIndex = null) {
+function addPlayerButton(current, spotIndex) {
   return button("Add Player", () => addGuest(current, "", spotIndex), "bare push", "plus");
 }
 
@@ -1818,15 +1908,39 @@ export function roomRoster(current) {
   const { spots, queue } = current.state;
   const filled = `${spots.filter(s => s.occupant).length}/${spots.length} filled`;
   const heading = el("h3", "", "Platform Spots", span("ml-count", queue.length ? `${filled} · ${queue.length} waiting` : filled));
-  if (current.canManage) heading.append(addPlayerButton(current));
   const roster = el("section", "roster", heading, div("spots", ...spots.map(spot => spotGroup(current, spot))),
     current.canManage ? buddyStrip(current) : null);
   roster.dataset.key = "roster";
   return roster;
 }
 
+// A blur save or socket update can land between pressing a control and its click.
+// Keep the original target mounted until the browser finishes dispatching the click.
+function trackRoomPointer(view) {
+  view.addEventListener("pointerdown", event => {
+    if (room?.state?.status !== "active" || event.button !== 0 || !event.isPrimary) return;
+    room.press = event.pointerId;
+  }, true);
+  function release(event) {
+    const current = room;
+    if (current?.press == null || (event.type !== "blur" && current.press !== event.pointerId)) return;
+    current.press = null;
+    if (current.renderPending) setTimeout(() => {
+      if (room === current && current.renderPending) renderRoom(current);
+    }, 0);
+  }
+  window.addEventListener("pointerup", release, true);
+  window.addEventListener("pointercancel", release, true);
+  window.addEventListener("blur", release);
+}
+
 function renderRoom(current) {
   const { state, canManage, status } = current;
+  if (current.press != null && state.status === "active") {
+    current.renderPending = true;
+    return;
+  }
+  current.renderPending = false;
   // A live update replaces the drag source and can prevent dragend from firing.
   current.drag = null;
   const view = byId("queueView");
@@ -1843,15 +1957,16 @@ function renderRoom(current) {
   const chipScroll = view.querySelector(".quick .prefs")?.scrollLeft || 0;
   const roster = roomRoster(current);
   // Keep the editor mounted through live updates, including during pointer capture.
-  if (current.draft && view.querySelector(".map-card.editing")) {
-    updateRemoveSpot(current, view.querySelector(".remove-spot"));
+  if (canManage && (current.movingPin || current.pinTimer || current.savingSpots || focused.matches(".map-card input"))
+    && view.querySelector(".map-card")) {
+    current.mapStale = true;
     view.querySelector(".room-head").replaceWith(roomHeader(current));
     view.querySelector(".quick").replaceWith(quickBar(current));
     view.querySelector(".roster").replaceWith(roster);
   } else {
+    current.mapStale = false;
     view.replaceChildren(roomHeader(current), quickBar(current), div("desk", mapCard(current), roster));
   }
-  updateSwitcher(current);
   updateAlertButton();
   const chips = view.querySelector(".quick .prefs");
   if (chips) chips.scrollLeft = chipScroll;
@@ -1896,7 +2011,7 @@ function syncDiscord(code) {
 }
 
 async function copyLink(code) {
-  const url = `https://maplelounge.app/queue/${code}`;
+  const url = `https://maplelounge.app/#queue/${code}`;
   try {
     await navigator.clipboard.writeText(url);
     notify("Room link copied");
@@ -1954,28 +2069,95 @@ export function pinPositions(spots, width, height, pinWidth, pinHeight) {
 }
 
 let mapObserver;
-function dragPin(pin, map, spot, update) {
+// Serialize changes and apply just the edited fields to the latest live layout.
+function editSpots(current, change, delay = 0) {
+  if (room !== current || !current.canManage || current.state.status !== "active") return;
+  (current.spotChanges ??= []).push(change);
+  clearTimeout(current.pinTimer);
+  current.pinTimer = delay ? setTimeout(() => {
+    current.pinTimer = null;
+    saveSpots(current);
+  }, delay) : null;
+  if (!delay) saveSpots(current);
+}
+
+async function saveSpots(current) {
+  if (current.savingSpots) return;
+  current.savingSpots = true;
+  try {
+    while (current.spotChanges.length && !current.pinTimer && room === current &&
+      current.canManage && current.state.status === "active") {
+      const spots = current.state.spots.map(({ label, x, y }) => ({ label, x, y }));
+      for (const change of current.spotChanges.splice(0)) change(spots);
+      await action(current, "edit_spots", { spots });
+    }
+  } catch (error) {
+    if (room === current) notify(error.message);
+    current.spotChanges = [];
+  } finally {
+    current.savingSpots = false;
+    if (room === current) renderRoom(current);
+  }
+}
+
+// Let a click or a focus transfer finish before replacing the edited control.
+function refreshMapAfterEdit(current) {
+  if (current.mapStale && !current.savingSpots) setTimeout(() => {
+    if (room === current && current.mapStale) renderRoom(current);
+  }, 0);
+}
+
+function dragPin(current, pin, map, spot, update) {
+  let origin, moved;
+  pin.title = "Drag or use arrow keys to move this pin";
+  pin.classList.add("movable-pin");
   function move(x, y) {
-    const { clientWidth: width, clientHeight: height } = map;
-    spot.x = clampPin(x * width, pin.offsetWidth, width) / width;
-    spot.y = clampPin(y * height, pin.offsetHeight, height) / height;
+    // Only pinPositions accounts for label size. Shared coordinates are device-independent.
+    spot.x = Math.max(0.05, Math.min(0.95, x));
+    spot.y = Math.max(0.05, Math.min(0.95, y));
     update();
   }
+  function commit(delay) {
+    const { index, x, y } = spot;
+    editSpots(current, spots => {
+      if (spots[index]) Object.assign(spots[index], { x, y });
+    }, delay);
+  }
   pin.onpointerdown = event => {
-    if (event.button !== 0) return;
+    if (event.button !== 0 || !event.isPrimary) return;
+    moved = false;
+    origin = { x: spot.x, y: spot.y, left: event.clientX, top: event.clientY };
+    current.movingPin = pin;
     pin.setPointerCapture(event.pointerId);
     pin.focus({ preventScroll: true });
   };
   pin.onpointermove = event => {
-    if (!pin.hasPointerCapture(event.pointerId)) return;
-    const rect = map.getBoundingClientRect();
-    move((event.clientX - rect.left) / rect.width, (event.clientY - rect.top) / rect.height);
+    if (!origin || !pin.hasPointerCapture(event.pointerId)) return;
+    const dx = event.clientX - origin.left, dy = event.clientY - origin.top;
+    if (!moved && Math.hypot(dx, dy) < 4) return;
+    moved = true;
+    move(origin.x + dx / map.clientWidth, origin.y + dy / map.clientHeight);
+  };
+  pin.onpointerup = pin.onpointercancel = pin.onlostpointercapture = event => {
+    if (!origin || !event.isPrimary) return;
+    current.movingPin = null;
+    const changed = origin.x !== spot.x || origin.y !== spot.y;
+    if (event.type !== "pointerup") move(origin.x, origin.y);
+    else if (changed) commit();
+    origin = null;
+    refreshMapAfterEdit(current);
+  };
+  const click = pin.onclick;
+  pin.onclick = event => {
+    if (!moved || !event.detail) click();
   };
   pin.onkeydown = event => {
     const step = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[event.key];
     if (!step) return;
     event.preventDefault();
-    move(spot.x + step[0] / 100, spot.y + step[1] / 100);
+    const { x, y } = spot;
+    move(x + step[0] / 100, y + step[1] / 100);
+    if (x !== spot.x || y !== spot.y) commit(300);
   };
 }
 
@@ -1998,53 +2180,36 @@ export function minimapPin(current, spot) {
     pin.append(icon("plus"));
   }
   pin.append(span("pin-name", user ? displayName(user) : spot.label));
-  if (spot.occupant) makeDraggable(current, pin, { user });
   dropTarget(current, pin, spot);
   return pin;
 }
 
 function minimap(current) {
-  const { state, draft } = current;
-  const spots = draft || state.spots;
+  const { state, canManage } = current;
+  const spots = state.spots.map(spot => ({ ...spot }));
   const preset = presets.find(p => p.slug === state.mapSlug);
   const aspect = preset?.aspect || 0.85;
-  const shaft = state.mapSlug === "rotting2" || aspect < 0.6;
-  // Sleepy Dungeon uses the tall map layout but keeps its label rows below the map.
-  const inline = draft && shaft && !["sleepy3", "sleepy4"].includes(state.mapSlug);
+  const shaft = state.mapSlug === "rotting2";
   mapObserver?.disconnect();
   const map = div("minimap");
   map.style.setProperty("--aspect", aspect);
-  const base = div("schematic");
+  const { base, platforms } = schematic(spots);
   map.append(base);
-  const platforms = spots.map((spot, i) => {
-    const platform = span(`platform color-${i}`);
-    base.append(platform);
-    return platform;
-  });
-  if (state.mapSlug !== "custom" && preset?.hasImage !== false) {
-    const image = el("img", "terrain");
-    image.alt = "";
-    image.draggable = false;
-    image.onload = () => { base.hidden = true; };
-    image.onerror = () => image.remove();
-    image.src = mapImage(state.mapSlug);
-    map.append(image);
-  }
-  const pins = spots.map((spot, i) => {
-    if (!draft) return minimapPin(current, spot);
-    const pin = button(span("num", i + 1), null, `pin color-${i}`);
-    dragPin(pin, map, spot, position);
+  const pins = spots.map(spot => {
+    const pin = minimapPin(current, spot);
+    if (canManage) dragPin(current, pin, map, spot, position);
     return pin;
   });
   const rows = [];
   const zones = [];
   spots.forEach((spot, i) => {
-    const caption = shaft && !inline ? span("zone-name", spot.label) : null;
-    const controls = draft && spotControls(current, i, pins[i], inline, caption);
-    if (controls && !inline) rows.push(controls);
-    if (!shaft) return;
-    const label = inline ? controls : span("zone-label", el("b", "", i + 1), caption);
-    const zone = div(`zone color-${i}${!draft && isOpen(spot) ? " open" : ""}`, label);
+    const controls = canManage && spotControls(current, spot, shaft);
+    if (!shaft) {
+      if (controls) rows.push(controls);
+      return;
+    }
+    const label = controls || span("zone-label", el("b", "", i + 1), span("zone-name", spot.label));
+    const zone = div(`zone color-${i}`, label);
     zones.push(zone);
     map.append(zone);
   });
@@ -2064,99 +2229,90 @@ function minimap(current) {
       pins[i].style.top = `${y}px`;
     });
   }
-  const cavern = div(`cavern${shaft ? " shaft" : ""}`, icon("hills"), map);
+  const cavern = div(`cavern${aspect < 0.6 ? " shaft" : ""}`, icon("hills"), map);
   cavern.dataset.map = state.mapSlug;
   mapObserver = new ResizeObserver(position);
   mapObserver.observe(map);
   for (const pin of pins) mapObserver.observe(pin);
-  return { cavern, rows, inline };
+  return { cavern, rows };
 }
 
-function redrawMap(current) {
-  const card = mapCard(current);
-  byId("queueView").querySelector(".map-card").replaceWith(card);
-  return card;
-}
-
-function updateRemoveSpot(current, remove) {
-  if (!remove) return;
-  const last = current.state.spots[current.draft.length - 1];
-  remove.disabled = Boolean(last && !isOpen(last));
-  remove.title = remove.disabled ? "Cannot remove a spot with a player or pending offer" : "Remove last spot";
-}
-
-function spotControls(current, i, pin, inline, caption) {
-  const { draft } = current;
-  const spot = draft[i];
+function spotControls(current, spot, inline) {
+  const i = spot.index;
   const name = input(spot.label, { type: "text", maxLength: 24 });
   name.setAttribute("aria-label", `Spot ${i + 1} label`);
-  function updateLabel() {
-    pin.setAttribute("aria-label", `${i + 1} · ${spot.label} · Move pin`);
-    if (caption) caption.textContent = spot.label;
-    if (inline) name.size = Math.max(3, spot.label.length);
-  }
-  updateLabel();
-  name.oninput = () => {
-    spot.label = name.value;
-    updateLabel();
-  };
   if (inline) {
-    name.onkeydown = event => {
-      if (event.key !== "Enter" || event.isComposing) return;
-      event.preventDefault();
-      name.blur();
-    };
+    name.oninput = () => { name.size = Math.max(3, name.value.length); };
+    name.oninput();
   }
+  name.onkeydown = event => {
+    if (event.isComposing || !["Enter", "Escape"].includes(event.key)) return;
+    event.preventDefault();
+    if (event.key === "Escape") name.value = spot.label;
+    name.blur();
+  };
+  name.onblur = () => {
+    const label = name.value.trim();
+    if (!label) notify("Give each spot a name.");
+    name.value = label || spot.label;
+    if (label && label !== spot.label) {
+      spot.label = label;
+      editSpots(current, spots => {
+        if (spots[i]) spots[i].label = label;
+      });
+    } else refreshMapAfterEdit(current);
+  };
   const row = inline ? span("zone-label editable", el("label", "", el("b", "", i + 1), name))
     : div(`flex color-${i}`, span("num", i + 1), name);
-  // Occupants and offers are keyed by index. Only remove the last slot to avoid shifting people.
-  if (draft.length > 1 && i === draft.length - 1) {
-    const remove = button(icon("cross"), () => { draft.pop(); redrawMap(current); }, "bare danger remove-spot");
+  // Occupants and offers are keyed by index. Never shift people to another spot.
+  if (i > 0 && i === current.state.spots.length - 1 && isOpen(spot)) {
+    const remove = button(icon("cross"), () => {
+      remove.disabled = true;
+      editSpots(current, spots => {
+        if (spots.length !== i + 1 || !isOpen(current.state.spots[i])) throw new Error("This spot has changed.");
+        spots.pop();
+      });
+    }, "bare danger remove-spot");
     remove.setAttribute("aria-label", "Remove last spot");
-    updateRemoveSpot(current, remove);
     row.append(remove);
   }
   return row;
 }
 
-function pinEditor(current, rows, inline) {
-  const draft = current.draft;
-  const editor = div("stack editor", inline ? "Drag pins or use arrow keys. Click a top-left section label to rename."
-    : "Drag pins or move them with the arrow keys.", ...rows);
-  if (draft.length < 8) editor.append(button("Add Spot", () => {
-    // Put the new pin in the widest gap, including the edges of the map.
-    const ys = [0, ...draft.map(s => s.y), 1].sort((a, b) => a - b);
-    let gap = 1;
-    for (let i = 2; i < ys.length; i++) {
-      if (ys[i] - ys[i - 1] > ys[gap] - ys[gap - 1]) gap = i;
-    }
-    draft.push({ label: `Spot ${draft.length + 1}`, x: 0.5, y: (ys[gap] + ys[gap - 1]) / 2 });
-    const card = redrawMap(current);
-    if (inline) card.querySelectorAll(".zone-label input")[draft.length - 1].select();
-  }, "", "plus"));
-  editor.append(div("actions", button("Cancel", () => {
-    current.draft = null;
-    renderRoom(current);
-  }), button("Save Pins", async () => {
-    if (draft.some(s => !s.label.trim())) return notify("Give each spot a name.");
-    try {
-      await action(current, "edit_spots", { spots: draft });
-      current.draft = null;
-      if (room === current) renderRoom(current);
-    } catch (err) { notify(err.message); }
-  }, "orange")));
-  return editor;
+function mapTools(current, rows) {
+  const tools = div("line map-tools");
+  if (current.state.spots.length < 8) {
+    const add = button("Add Spot", () => {
+      add.disabled = true;
+      editSpots(current, spots => {
+        if (spots.length >= 8) throw new Error("This map already has 8 spots.");
+        // Put the new pin in the widest gap, including the edges of the map.
+        const ys = [0, ...spots.map(s => s.y), 1].sort((a, b) => a - b);
+        let gap = 1;
+        for (let i = 2; i < ys.length; i++) {
+          if (ys[i] - ys[i - 1] > ys[gap] - ys[gap - 1]) gap = i;
+        }
+        let n = spots.length + 1;
+        while (spots.some(s => s.label.toLowerCase() === `spot ${n}`)) n++;
+        spots.push({ label: `Spot ${n}`, x: 0.5, y: (ys[gap] + ys[gap - 1]) / 2 });
+      });
+    }, "bare", "plus");
+    tools.append(add);
+  }
+  if (rows.length) {
+    const rename = el("details", "rename", el("summary", "", "Rename spots"), div("stack editor", ...rows));
+    rename.dataset.key = "rename";
+    tools.append(rename);
+  }
+  return tools;
 }
 
 export function mapCard(current) {
-  const { cavern, rows, inline } = minimap(current);
+  const { cavern, rows } = minimap(current);
   const card = el("aside", "map-card", el("h3", "", icon("layers"), "Minimap"), cavern);
   card.dataset.key = "map";
   card.setAttribute("aria-label", `${current.state.mapName} minimap`);
-  if (current.draft) {
-    card.classList.add("editing");
-    card.append(pinEditor(current, rows, inline));
-  }
+  if (current.canManage) card.append(mapTools(current, rows));
   return card;
 }
 
@@ -2174,6 +2330,8 @@ async function loadPresets() {
 }
 
 function init() {
+  trackRoomPointer(byId("queueView"));
+  pruneWebSessions();
   window.addEventListener("focus", clearTurnAlert);
   window.addEventListener("pagehide", clearTurnAlert);
   document.addEventListener("visibilitychange", () => {
@@ -2219,8 +2377,7 @@ function init() {
       updateAlertButton();
     }
     if (key === null || key === recentKey) {
-      if (room?.state) updateSwitcher(room);
-      else if (!room) renderListings();
+      if (!room) renderListings();
     }
     const identityChanged = key === null || key === profileKey || key === "ml_player_id";
     if (identityChanged) {
@@ -2254,6 +2411,7 @@ function init() {
   }
   window.addEventListener("hashchange", () => openRoom(parseRoomHash(location.hash)));
   setInterval(() => {
+    pruneWebSessions();
     if (!document.hidden && document.body.dataset.tab === "queues") refreshRooms();
   }, 45000);
   setInterval(updateTimers, 15000);
