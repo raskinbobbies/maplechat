@@ -4720,25 +4720,35 @@ function renderTwilight(now, prefix = "") {
   const tilt = 23.44 * rad * Math.sin(2 * Math.PI * (day - 81) / 365.24);
   // Greenwich crosses London at x=352. The dashed equator is at y=242,
   // with roughly 2.4 atlas units per degree between London and Sydney.
-  const midnight = 352 - 30 * (now.getUTCHours() + now.getUTCMinutes() / 60);
+  const midnight = (352 - 30 * (now.getUTCHours() + now.getUTCMinutes() / 60) + 720) % 720;
+  // Solar altitude in degrees and added opacity. Overlapping bands build
+  // from 12% at dusk (-7°) to 28% at -16° and 60% in deep night.
+  const bands = [
+    [2, .025], [-1, .030], [-4, .035], [-7, .040],
+    [-10, .052], [-13, .064], [-16, .075],
+    [-20, .080], [-24, .085], [-29, .090], [-34, .095], [-40, .100], [-46, .105],
+  ];
   layer.replaceChildren();
-  for (let i = 0; i < 9; i++) {
-    const altitude = (6 - i * 2.2) * rad;
+  for (const [degrees, opacity] of bands) {
+    const altitude = degrees * rad;
     const left = [], right = [];
-    for (let y = -12; y <= 417; y += 3) {
+    // Extend three blur radii beyond the atlas to keep polar night solid at the edges.
+    for (let y = -21; y <= 426; y += 3) {
       const lat = Math.min(89, (242 - y) / 2.4) * rad;
       const cosine = (Math.sin(lat) * Math.sin(tilt) - Math.sin(altitude)) / (Math.cos(lat) * Math.cos(tilt));
       const width = 2 * Math.acos(Math.max(-1, Math.min(1, cosine))) / rad;
+      if (width <= 0.2) continue;
       left.push([midnight - width, y]);
       right.push([midnight + width, y]);
     }
+    if (!left.length) continue;
     const points = left.concat(right.reverse());
     const d = [-720, 0, 720].map(dx => "M" + points.map(([x, y]) => `${(x + dx).toFixed(1)},${y}`).join("L") + "Z").join("");
     const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
     path.setAttribute("d", d);
-    path.setAttribute("opacity", ".063");
+    path.setAttribute("opacity", opacity);
     layer.append(path);
-    if (i === 8) document.getElementById(prefix + "shade").setAttribute("d", d);
+    if (degrees === -16) document.getElementById(prefix + "shade").setAttribute("d", d);
   }
 }
 
