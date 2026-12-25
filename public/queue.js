@@ -133,7 +133,7 @@ async function request(path, body, token, signal) {
     };
     const message = data?.error || data?.reply || reasons[data?.reason] || `Queue service error (${response.status}).`;
     const detail = path === "/verify/submit" ? message : message.replaceAll("**", "");
-    throw Object.assign(new Error(detail), { status: response.status, code: data?.code, reason: data?.reason });
+    throw Object.assign(new Error(detail), { status: response.status, code: data?.code, reason: data?.reason, verified: data?.verified });
   }
   return data;
 }
@@ -509,7 +509,7 @@ function verificationPanel(card, character, actions) {
   let busy = false, picking = false;
   const expired = () => challenge && Date.now() >= challenge.expiresAt;
   const live = () => video.srcObject?.getVideoTracks().some(track => track.readyState === "live")
-    && video.videoWidth > 0 && video.videoHeight > 0 && video.readyState >= 2;
+    && video.videoWidth > 0 && video.videoHeight > 0;
 
   function update() {
     if (signal.aborted) return;
@@ -584,7 +584,7 @@ function verificationPanel(card, character, actions) {
     }
     update();
   }
-  for (const event of ["capturechange", "resize", "loadeddata"]) video.addEventListener(event, syncWindow, { signal });
+  for (const event of ["capturechange", "resize", "loadeddata", "playing", "canplay"]) video.addEventListener(event, syncWindow, { signal });
 
   async function getCode(regenerate) {
     busy = true;
@@ -624,7 +624,7 @@ function verificationPanel(card, character, actions) {
   }
 
   function begin(automatic) {
-    if (run || watch.disabled || !live() || expired()) return;
+    if (run || (automatic ? watch.disabled : now.disabled) || !live() || expired()) return;
     error.textContent = "";
     run = { automatic, controller: new AbortController() };
     video.dispatchEvent(new CustomEvent("verificationactivity", { detail: true }));

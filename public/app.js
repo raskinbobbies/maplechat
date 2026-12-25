@@ -1772,10 +1772,7 @@ async function scanFrame({ force = false, refresh = false, allowUpdate = false, 
     const shouldUpdate = allowUpdate || state.pendingRelabel;
     state.pendingRelabel = false;
     const added = ingestMessages(data.messages || [], { allowUpdate: shouldUpdate });
-    if (!state.scannedSource) {
-      state.scannedSource = true;
-      state.desktopShowPreview = false;
-    }
+    state.scannedSource = true;
     const result = !data.messages?.length ? "No readable chat found · Adjust crop"
       : !added ? "Scanned just now · No new messages"
       : `Scanned just now · ${added} new message${added === 1 ? "" : "s"}`;

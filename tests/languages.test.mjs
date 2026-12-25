@@ -2545,15 +2545,15 @@ test("Manual clears Auto timers and stale scans while preserving the window, pre
   assert.deepEqual(results, [["fresh"]]);
 });
 
-test("The first successful scan collapses the preview once and gives feedback on empty scans", async () => {
+test("Successful scans keep the preview visible and give feedback on empty scans", async () => {
   const { state, scanFrame, calls, el } = captureFixture();
   const first = scanFrame({ force: true });
   calls[0].resolve({ ok: true, messages: [] });
   await first;
   assert.equal(state.status, "No readable chat found · Adjust crop");
-  assert.equal(state.desktopShowPreview, false);
-  assert.equal(el.desktopPreviewToggleBtn.textContent, "Preview hidden · Click to expand");
-  state.desktopShowPreview = true;
+  assert.equal(state.desktopShowPreview, true);
+  assert.equal(el.desktopPreviewToggleBtn.textContent, "Hide preview");
+  assert.equal(el.desktopPreviewToggleBtn["aria-expanded"], "true");
   const next = scanFrame({ force: true });
   calls[1].resolve({ ok: true, messages: ["new"] });
   await next;
