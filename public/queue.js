@@ -6,6 +6,14 @@ export function parseRoomHash(hash) {
   return { code, token: new URLSearchParams(match[2]).get("t"), hash: `#queue/${code}` };
 }
 
+export function parseRoomQuery(search) {
+  const params = new URLSearchParams(search);
+  const code = params.get("room");
+  if (!code || code.includes("?")) return null;
+  const route = parseRoomHash(`#queue/${code}`);
+  return route && { ...route, token: params.get("t") };
+}
+
 export function parseRoomLink(value) {
   const input = value.trim();
   if (/^[a-z0-9_-]{4,24}$/i.test(input)) return parseRoomHash(`#queue/${input}`);
@@ -18,7 +26,7 @@ export function parseRoomLink(value) {
         const code = pathMatch[1].toLowerCase();
         return { code, token: url.searchParams.get("t"), hash: `#queue/${code}` };
       }
-      return parseRoomHash(url.hash);
+      return parseRoomHash(url.hash) || parseRoomQuery(url.search);
     }
   } catch { /* Show the validation message in the lobby. */ }
   return null;
@@ -1011,7 +1019,8 @@ function lobby() {
   byId("queueView").replaceChildren(div("lobby",
     div("line", el("h2", "flex", span("dot"), "Your Queues"), join), error, list,
     el("p", "sync-hint", icon("discord"), span("", "Choose ", el("strong", "", "Sync to Discord"),
-      " in a web room or ", el("strong", "", "Open in Web"), " on a Discord queue card.")),
+      " in a web room or ", el("strong", "", "Open in Web"), " on a Discord queue card. ",
+      button("Learn more", openDiscordGuide, "bare discord-guide"))),
     div("line start", el("h2", "", "Start a queue"), button("Custom map…", () => newQueue("custom"), "bare", "edit")),
     presetCards()));
   renderListings();
@@ -1073,19 +1082,22 @@ function newQueue(slug = presets[0].slug) {
   submit(form, "Create Queue", create);
 }
 
-function selectTool(tab) {
+function selectTool(tab, preview = false) {
   document.body.dataset.tab = tab;
   for (const item of document.querySelectorAll("[data-tool]")) {
     if (item.dataset.tool === tab) item.setAttribute("aria-current", "page");
     else item.removeAttribute("aria-current");
   }
-  save("ml_active_tab", tab);
-  document.dispatchEvent(new Event("toolchange"));
+  // Tour previews leave the URL, saved tab and live capture sessions alone.
+  if (!preview) {
+    save("ml_active_tab", tab);
+    document.dispatchEvent(new Event("toolchange"));
+  }
   if (tab === "queues") {
     if (!room && !byId("queueView").querySelector(".lobby")) lobby();
     if (!presetsRequested) loadPresets();
     renderBuddies();
-    refreshRooms();
+    if (!preview) refreshRooms();
   }
 }
 
@@ -1768,6 +1780,11 @@ function renderRoom(current) {
   connection(current, status);
 }
 
+function openDiscordGuide() {
+  byId("queueDialog").close();
+  document.dispatchEvent(new CustomEvent("openmlguide", { detail: { tab: "discord" } }));
+}
+
 function syncDiscord(code) {
   const command = `/map attach ${code}`;
   const text = input(command, { readOnly: true, required: false });
@@ -1788,7 +1805,8 @@ function syncDiscord(code) {
     el("ol", "stack sync-steps",
       el("li", "", "Paste the command in a Discord channel where MapleQueue is installed, or choose ",
         el("strong", "", "Sync Web Room"), " on the Party Launcher card."),
-      el("li", "", "The Discord board and this room sync automatically. Everyone shares the same queue.")));
+      el("li", "", "The Discord board and this room sync automatically. Everyone shares the same queue.")),
+    button("View full Discord Sync tutorial →", openDiscordGuide, "bare discord-guide"));
   form.onsubmit = event => event.preventDefault();
 }
 
@@ -2053,6 +2071,9 @@ function init() {
     }
   });
   const tabs = document.querySelectorAll("[data-tool]");
+  document.addEventListener("previewmltool", ({ detail }) => {
+    if ([...tabs].some(item => item.dataset.tool === detail.tab)) selectTool(detail.tab, true);
+  });
   for (const b of tabs) {
     b.onclick = () => {
       const tab = b.dataset.tool;
@@ -2094,7 +2115,15 @@ function init() {
   renderProfile();
   if (profile?.verified) refreshPass(profile).catch(() => {});
   renderBuddies();
-  const route = parseRoomHash(location.hash);
+  const url = new URL(location.href);
+  const invite = parseRoomQuery(url.search);
+  const route = parseRoomHash(location.hash) || invite;
+  if (invite) {
+    url.searchParams.delete("room");
+    url.searchParams.delete("t");
+    url.hash = route.hash;
+    history.replaceState(null, "", url);
+  }
   const saved = read("ml_active_tab");
   if (route) openRoom(route);
   else {

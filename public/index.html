@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta
       name="description"
-      content="Coordinate MapleStory Classic grinding spots with live Discord queues, find your guild’s local time, and translate game chat in 21 languages."
+      content="Coordinate MapleStory Classic grinding spots with live Discord queues, see local times on the Buddies &amp; Guild World Map, and translate game chat in 21 languages."
     />
     <meta name="theme-color" content="#bf4317" />
     <meta property="og:type" content="website" />
@@ -13,7 +13,7 @@
     <meta property="og:title" content="MapleLounge — MapleStory Classic Map Queues, Buddies &amp; Chat" />
     <meta
       property="og:description"
-      content="Coordinate MapleStory Classic grinding spots with live Discord queues, find your guild’s local time, and translate game chat in 21 languages."
+      content="Coordinate MapleStory Classic grinding spots with live Discord queues, see local times on the Buddies &amp; Guild World Map, and translate game chat in 21 languages."
     />
     <link
       rel="icon"
@@ -29,9 +29,16 @@
     />
     <link rel="stylesheet" href="/styles.css" />
     <link rel="stylesheet" href="/queue.css" />
+    <link rel="stylesheet" href="/guide.css" />
   </head>
   <body data-tab="queues">
     <svg hidden aria-hidden="true" width="0" height="0">
+      <symbol id="ml-ask" viewBox="0 0 24 24"><path d="M9.5 9a2.6 2.6 0 1 1 4 2.2Q12 12 12 14m0 3h.01 M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0"/></symbol>
+      <symbol id="ml-book" viewBox="0 0 24 24"><path d="M12 6q-4-3-10-2v15q6-1 10 2 4-3 10-2V4q-6-1-10 2v15"/></symbol>
+      <symbol id="ml-play" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M5 3q0-2 2-1l15 9q1 1 0 2L7 22q-2 1-2-1Z"/></symbol>
+      <symbol id="ml-bulb" viewBox="0 0 24 24"><path d="M9 18c0-4-4-4-4-10a7 7 0 0 1 14 0c0 6-4 6-4 10zM10 21h4"/></symbol>
+      <symbol id="ml-chat" viewBox="0 0 24 24"><path d="M5 3h14q3 0 3 3v10q0 3-3 3H9l-6 3V6q0-3 2-3M8 9h9M8 13h6"/></symbol>
+      <symbol id="ml-key" viewBox="0 0 24 24"><path d="M14 13a6 6 0 1 0-3-3l-9 9v3h4v-3h3v-2zM17 7h.01"/></symbol>
       <symbol id="ml-plus" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></symbol>
       <symbol id="ml-hills" viewBox="0 0 100 100" preserveAspectRatio="none">
       <g shape-rendering="crispEdges">
@@ -72,6 +79,9 @@
         </nav>
         <div class="profile-actions">
           <button id="sharingStop" class="hidden" type="button" aria-label="Stop sharing window"><span>Sharing · </span>Stop</button>
+          <button id="openGuideBtn" class="ml" type="button" aria-haspopup="dialog" aria-controls="guideModal">
+            <svg aria-hidden="true"><use href="#ml-ask"/></svg>Guide
+          </button>
           <button type="button" class="ml ml-profile" id="queueProfile">Link IGN</button>
         </div>
       </header>
@@ -79,6 +89,29 @@
       <!-- Main MapleStory Chat Surface (mirrored into floating PiP overlay while main UI stays intact) -->
       <main class="stage">
         <section id="queueHub" class="ml" aria-label="Map Queues">
+          <aside id="tourWelcome" aria-labelledby="welcomeTitle" hidden>
+            <svg class="art" viewBox="0 0 86 60" shape-rendering="crispEdges" aria-hidden="true">
+              <path fill="#c6c985" d="M8 50h67v3h-7v2H18v-2H8z"/>
+              <path fill="#83a345" d="M9 50v-6h3v3h3v-8h3v5h3v6zm51 1v-9h3v4h3v-8h4v7h3v-3h3v7h-4v2z"/>
+              <path fill="#703720" d="M31 7h18v3h6v4h5v6h3v6h3v10h-4v3h-6v7h-4v4h-7v2H32v-2h-7v-4h-3v-7h-5v-3h-4V26h3v-6h3v-6h5v-4h7z"/>
+              <path fill="#ff8c26" d="M31 10h18v3h6v4h3v5h3v6h2v6H52v-3H27v3H16v-6h3v-6h3v-5h4v-4h5z"/>
+              <path fill="#e36020" d="M16 31h10v-3h27v2h8v-6h2v11H52v-3H27v3H16z"/>
+              <path fill="#ffe4b0" d="M25 37h5v-3h20v3h3v8h-4v2H30v-2h-5z"/>
+              <path fill="#fff3d9" d="M32 11h10v4h-3v4h-9v-5h2zm-11 9h5v6h-7v-4h2zm29-2h6v3h3v5H49v-6h1zM26 38h24v7H30v-2h-4z"/>
+              <path fill="#4d2a23" d="M32 37h3v5h-3zm11 0h3v5h-3z"/>
+              <path fill="#ff997f" d="M28 42h4v2h-4zm18 0h4v2h-4z"/>
+              <path fill="#ec9b21" d="M70 7h3v5h4v3h-4v5h-3v-5h-4v-3h4zM8 21h2v3h3v2h-3v3H8v-3H5v-2h3zM58 4h3v3h-3z"/>
+            </svg>
+            <div>
+              <h2 id="welcomeTitle">New to MapleLounge?</h2>
+              <p>Take a 45-second tour of Map Queues, Buddies &amp; Guild, and Chat.</p>
+            </div>
+            <div class="actions push">
+              <button type="button" id="startTourBtn" class="orange"><svg aria-hidden="true"><use href="#ml-play"/></svg>Start Tour</button>
+              <button type="button" id="welcomeGuideBtn">Open Guide</button>
+              <button type="button" id="dismissTourBtn" class="bare" aria-label="Dismiss welcome">×</button>
+            </div>
+          </aside>
           <div id="queueView"></div>
         </section>
         <dialog id="queueDialog" class="ml" aria-labelledby="queueDialogTitle"></dialog>
@@ -457,7 +490,7 @@
               <button type="button" class="clock-action-btn" id="mapCancel">Cancel</button>
             </div>
             <div class="friends-atlas-frame" id="friendsAtlas">
-              <div class="friends-atlas-scroll" tabindex="0" role="group" aria-label="World map" aria-keyshortcuts="+ = - 0">
+              <div class="friends-atlas-scroll" tabindex="0" role="group" aria-label="Buddies &amp; Guild World Map" aria-keyshortcuts="+ = - 0">
                 <div id="clockFriendsMap" role="group" aria-label="Friends by region">
                   <img class="clock-atlas-art" src="world-map.webp" alt="" aria-hidden="true" width="1344" height="756" />
                 </div>
@@ -586,14 +619,14 @@
         <dialog class="settings-modal map-export-modal" id="mapExportModal" aria-labelledby="mapExportTitle">
           <form method="dialog">
             <header class="modal-head">
-              <span class="modal-title" id="mapExportTitle">Export World Map PNG</span>
+              <span class="modal-title" id="mapExportTitle">Export Buddies &amp; Guild World Map PNG</span>
               <button id="mapExportClose" class="modal-close" type="button" aria-label="Close export">×</button>
             </header>
             <div class="map-export-body">
               <div class="map-export-options">
-                <canvas id="mapExportCanvas" width="1440" height="950" role="img" aria-label="Exported world map preview"></canvas>
+                <canvas id="mapExportCanvas" width="1440" height="950" role="img" aria-label="Buddies &amp; Guild World Map preview"></canvas>
                 <label for="mapExportHeading">Map title</label>
-                <input id="mapExportHeading" type="text" maxlength="48" placeholder="e.g. Delulu Guild Map" value="MapleLounge World Map" />
+                <input id="mapExportHeading" type="text" maxlength="48" placeholder="e.g. Buddies &amp; Guild World Map" value="MapleLounge World Map" />
                 <div class="map-export-row">
                   <label class="inline-check"><input id="mapExportTimes" type="checkbox" checked /> Show live times</label>
                   <label class="inline-check"><input id="mapExportShowEmpty" type="checkbox" /> Include pinned empty zones</label>
@@ -928,6 +961,8 @@
         <footer class="site-footer">
           <span>Independent fan tool, not affiliated with Nexon.</span>
           <div class="footer-links">
+            <button id="footerGuideBtn" class="footer-link" type="button" aria-haspopup="dialog" aria-controls="guideModal">Guide</button>
+            <span aria-hidden="true">·</span>
             <button id="reopenIntroBtn" class="footer-link" type="button">About</button>
             <span aria-hidden="true">·</span>
             <button id="openPrivacyBtn" class="footer-link" type="button">Safety &amp; Privacy</button>
@@ -981,10 +1016,181 @@
       <div id="friendHoverCard" class="friend-hover-card hidden" role="tooltip"></div>
     </div>
 
+    <dialog id="guideModal" class="ml" aria-labelledby="guideTitle">
+      <div class="guide-head line">
+        <h2 id="guideTitle" class="flex"><svg aria-hidden="true"><use href="#ml-book"/></svg>MapleLounge Guide</h2>
+        <button type="button" class="bare" id="closeGuideBtn" aria-label="Close guide"><svg aria-hidden="true"><use href="#ml-cross"/></svg></button>
+      </div>
+      <div class="guide-tabs" role="tablist" aria-label="Guide sections"></div>
+      <div class="guide-body">
+        <section id="guide-overview" class="stack" role="tabpanel" tabindex="0">
+          <div class="guide-features">
+            <button type="button" data-guide="queues">
+              <span class="guide-art guide-map" aria-hidden="true">
+                <svg viewBox="0 0 240 116" preserveAspectRatio="none">
+                  <use href="#ml-hills" width="100%" height="100%"/>
+                  <path d="M30 51h98v5H30zm85 45h110v5H115z" fill="#db9b54"/>
+                  <path d="M30 51h98m-13 45h110" stroke="#abc86f" stroke-width="4"/>
+                </svg>
+                <span>Mochi</span><span>＋ Open</span>
+              </span>
+              <span><strong>Map Queues</strong>Pick a spot, get a turn alert and keep Discord in sync.</span>
+            </button>
+            <button type="button" data-guide="buddies">
+              <span class="guide-art guide-world" aria-hidden="true"><span>London · 9 AM</span><span>Seoul · 6 PM</span></span>
+              <span><strong>Buddies &amp; Guild</strong>See who’s awake and import your buddies and guildmates.</span>
+            </button>
+            <button type="button" data-guide="buddies">
+              <span class="guide-art guide-chat" aria-hidden="true"><b>Haru · KO</b><span lang="ko">파티 자리 있나요?</span>Is there a party spot?</span>
+              <span><strong>Chat Translator</strong>Read live chat and reply in your party’s language.</span>
+            </button>
+          </div>
+          <div class="guide-note">
+            <svg aria-hidden="true"><use href="#ml-monitor"/></svg>
+            <div><h3>Share MapleStory once, use everywhere</h3>
+              <p>Choose your game window once. Chat Translator, the Buddy/Guild Importer and live IGN verification can all use it until you stop sharing.</p>
+            </div>
+          </div>
+          <div class="line">
+            <small>6 steps · About 45 seconds</small>
+            <button type="button" class="orange" id="replayTourBtn"><svg aria-hidden="true"><use href="#ml-play"/></svg>Replay Interactive Tour</button>
+          </div>
+        </section>
+
+        <section id="guide-queues" class="stack" role="tabpanel" tabindex="0" hidden>
+          <div class="guide-columns">
+            <section class="panel">
+              <h3><svg aria-hidden="true"><use href="#ml-people"/></svg>Players</h3>
+              <ol>
+                <li>Click minimap pins to pick your preferred spots.</li>
+                <li>Join the waitlist with <b>Queue for spots</b>, or choose <b>Join Queue</b> for any spot.</li>
+                <li>Turn on <b>🔔 Notify me</b> and allow browser notifications. Listen for the chime or watch the tab title.</li>
+                <li>Click <b>✓ Claim Spot</b> within <b>3 minutes</b> of the offer.</li>
+              </ol>
+            </section>
+            <section class="panel">
+              <h3><svg aria-hidden="true"><use href="#ml-royal"/></svg>Party Leaders</h3>
+              <ol>
+                <li>Drag and drop players to seat them or move them between spots.</li>
+                <li>Choose <b>Offer Spot</b> to call a waiting player.</li>
+                <li>Use <b>Add IGN</b> for players you meet in-game who haven’t opened the room.</li>
+                <li>Open <b>Manage</b> to <b>Edit Pins</b> or <b>Pass Leadership</b> before you leave.</li>
+              </ol>
+            </section>
+          </div>
+          <div class="guide-note">
+            <svg aria-hidden="true"><use href="#ml-link"/></svg>
+            <div><h3>Private Link-Only Queues</h3><p>Only people with the room link or code can open your queue. Share it with your party.</p></div>
+          </div>
+          <button type="button" class="guide-sync" data-guide="discord"><svg aria-hidden="true"><use href="#ml-discord"/></svg>View full Discord Sync tutorial →</button>
+        </section>
+
+        <section id="guide-discord" class="stack" role="tabpanel" tabindex="0" hidden>
+          <div class="guide-columns">
+            <section class="panel">
+              <h3><svg class="discord" aria-hidden="true"><use href="#ml-discord"/></svg>Start in Discord, open on web</h3>
+              <ol>
+                <li>Run <code>/map panel</code> once in a dedicated queue channel to post the <b>Party Launcher</b>. For a single queue, run <code>/map open</code> in any channel.</li>
+                <li>Click <b>Link Maple IGN</b> or run <code>/map ign</code> once.</li>
+                <li>Pick a map to open a live queue thread with a tactical card.</li>
+                <li>Choose <b>Map Settings → Open Synced Web Room</b> or <b>Open in Web</b> after joining. You’ll open maplelounge.app signed in with Discord. Edits sync live both ways.</li>
+              </ol>
+            </section>
+            <section class="panel">
+              <h3><svg aria-hidden="true"><use href="#ml-globe"/></svg>Start on web, attach to Discord</h3>
+              <ol>
+                <li>Create a room on maplelounge.app. Click <b>Sync to Discord</b> beside the room code (Copy Link).</li>
+                <li>Copy <code>/map attach &lt;code&gt;</code> from your room and paste it in Discord. Or click <b>Sync Web Room</b> on the Party Launcher and paste the code or link.</li>
+                <li>The bot posts a live card. Using the Party Launcher also creates a dedicated thread. Look for <b>Discord · Synced</b> in your room. Web visitors can still join and interact.</li>
+              </ol>
+            </section>
+          </div>
+          <section class="panel guide-commands">
+            <h3>Discord commands <small role="status" id="commandStatus"></small></h3>
+            <div id="commandList"></div>
+            <p><b>Required bot permissions</b> · View Channel, Send Messages, Create Public Threads, Send Messages in Threads, Attach Files.</p>
+          </section>
+        </section>
+
+        <section id="guide-buddies" class="stack" role="tabpanel" tabindex="0" hidden>
+          <section class="panel">
+            <h3><svg aria-hidden="true"><use href="#ml-globe"/></svg>Buddies &amp; Guild World Map</h3>
+            <div class="guide-detail">
+              <span class="guide-art guide-world" aria-hidden="true"><span>London · 9 AM</span><span>Seoul · 6 PM</span></span>
+              <ol>
+                <li>Zoom <b>1×–3×</b> and pan across 30 regions to compare local times for both buddies and guildmates. Filter by group tag or export a <b>1440×950 PNG</b> poster.</li>
+                <li>Choose <b>Import Buddies / Guild</b>. Share your MapleStory window and scroll through your Buddy or Guild list for up to 15 live scans.</li>
+                <li>Open <b>List</b> to search the Directory. Select multiple names to set regions or groups in bulk. You have <b>8 seconds</b> to Undo a change.</li>
+              </ol>
+            </div>
+          </section>
+          <section class="panel">
+            <h3><svg aria-hidden="true"><use href="#ml-chat"/></svg>Chat Translator</h3>
+            <div class="guide-detail">
+              <span class="guide-art guide-chat" aria-hidden="true"><b>Haru · KO</b><span lang="ko">파티 자리 있나요?</span>Is there a party spot?</span>
+              <ol>
+                <li>Run the game in <b>Windowed</b> or <b>Borderless</b> mode. Choose <b>Watch Window</b> and select MapleStory.</li>
+                <li><b>Manual</b> uses 0 API calls until you click <b>Scan Chat</b>. <b>Auto</b> scans new chat as it appears.</li>
+                <li>Use <b>Pop-Out</b> for a floating picture-in-picture overlay. For an instant reply, pick a language, type and press Enter. Copy the Pinyin, Hangul or Vietnamese reply into the game.</li>
+              </ol>
+            </div>
+          </section>
+        </section>
+
+        <section id="guide-gemini" class="stack" role="tabpanel" tabindex="0" hidden>
+          <section class="panel">
+            <h3><svg aria-hidden="true"><use href="#ml-key"/></svg>Free Gemini API key · 30 seconds</h3>
+            <div class="guide-detail">
+              <div class="guide-art guide-key" aria-hidden="true"><svg><use href="#ml-key"/></svg><code>AIza••••••••</code><b>✓ Save &amp; Verify</b></div>
+              <ol>
+                <li>Sign in to <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">aistudio.google.com</a> with Google.</li>
+                <li>Choose <b>Create API key</b>, select a project and copy the key.</li>
+                <li>Open <b>Settings → API Key &amp; Guide</b>, paste your key and choose <b>Save &amp; Verify</b>.</li>
+              </ol>
+            </div>
+            <p>The free tier allows roughly 500 scans a day. Limits can vary. Your key is stored only in this browser. MapleLounge servers never store it.</p>
+            <button type="button" id="guideApiKeyBtn" class="orange">Open API Key Settings</button>
+          </section>
+          <section class="panel">
+            <h3><svg aria-hidden="true"><use href="#ml-link"/></svg>Live Window IGN Verification</h3>
+            <div class="guide-detail">
+              <div class="guide-art guide-key" aria-hidden="true"><span>ML-7K2P</span><svg><use href="#ml-people"/></svg><b>✓ Verified</b></div>
+              <ol>
+                <li>Choose <b>Link IGN</b>, find your character and choose <b>Verify IGN</b>. Share your MapleStory window to get a fresh <code>ML-XXXX</code> code.</li>
+                <li>Click <b>Start Scanning</b>, then Alt-Tab and send the code in <b>All Chat</b>. Keep your white speech bubble and nameplate visible together for automatic detection.</li>
+                <li>If both are already visible, use <b>Scan Now</b>. A match adds a <b>✓ Verified</b> badge and a one-to-one IGN lock so only you can claim that name.</li>
+              </ol>
+            </div>
+          </section>
+        </section>
+      </div>
+    </dialog>
+
+    <dialog id="tourModal" class="ml" aria-labelledby="tourTitle" aria-describedby="tourCopy">
+      <div id="tourRing" aria-hidden="true"></div>
+      <div id="tourCoach" tabindex="-1" autofocus>
+        <div class="flex">
+          <span id="tourProgress"></span><span id="tourDots" aria-hidden="true"></span>
+          <button type="button" class="bare push" id="skipTourBtn">Skip</button>
+        </div>
+        <h2 id="tourTitle" aria-live="polite"></h2>
+        <p id="tourCopy"></p>
+        <div id="tourExample" hidden></div>
+        <div class="tour-tip"><svg aria-hidden="true"><use href="#ml-bulb"/></svg><span id="tourTip"></span></div>
+        <div class="actions">
+          <button type="button" class="bare" id="tourBackBtn"><svg aria-hidden="true"><use href="#ml-left"/></svg>Back</button>
+          <button type="button" class="small push" id="tourGuideBtn" hidden>Open Full Guide</button>
+          <button type="button" class="orange" id="tourNextBtn"></button>
+        </div>
+        <p class="tour-keys"><kbd>←</kbd> <kbd>→</kbd> Navigate · <kbd>Esc</kbd> Skip</p>
+      </div>
+    </dialog>
+
     <video id="captureVideo" autoplay playsinline muted hidden></video>
     <canvas id="workCanvas" hidden></canvas>
 
     <script type="module" src="/queue.js"></script>
     <script type="module" src="/app.js"></script>
+    <script type="module" src="/guide.js"></script>
   </body>
 </html>

@@ -2583,6 +2583,10 @@ el.settingsDrawer.addEventListener("verificationkeyrequest", () => {
   openSettingsTab("apikey", document.getElementById("queueDialog"));
   el.apiKeyInput.focus();
 });
+document.addEventListener("openmlapikey", () => {
+  openSettingsTab("apikey");
+  el.apiKeyInput.focus();
+});
 el.closeSettingsBtn.addEventListener("click", closeSettings);
 el.settingsDrawer.addEventListener("close", () => {
   el.drawerBtn.setAttribute("aria-expanded", "false");
@@ -4351,8 +4355,8 @@ function loadClockView() {
   return safeStorageGet(STORAGE_KEYS.clockView) === "list" ? "list" : "map";
 }
 
-function setClockView(view) {
-  if (view !== state.clockView) {
+function setClockView(view, preview = false) {
+  if (!preview && view !== state.clockView) {
     if (view === "list" && (mapZoom > 1 || mapZoomFrame !== null)) setMapZoom(1, null, false);
     hideFriendHover();
     state.placingFriend = null;
@@ -5015,6 +5019,12 @@ function initFriendsMap() {
   }
   document.adoptedStyleSheets.push(sheet);
   setClockView(state.clockView);
+  // A temporary map preview must preserve Directory selections and the saved view.
+  document.addEventListener("previewmlclock", ({ detail }) => {
+    if (detail.view === state.clockView) return;
+    setClockView(detail.view, true);
+    renderWorldClocks({ refreshFriends: true });
+  });
   const map = el.clockFriendsMap;
   new ResizeObserver(() => {
     if (state.clockView !== "map" || map.classList.contains("dense")) return;

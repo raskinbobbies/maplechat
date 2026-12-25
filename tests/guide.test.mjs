@@ -1,0 +1,89 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import test from "node:test";
+import { GUIDE_TABS, TOUR_STEPS, computePopoverPosition, shouldShowWelcomeBar } from "../public/guide.js";
+import { parseRoomLink, parseRoomQuery } from "../public/queue.js";
+
+const html = readFileSync(new URL("../public/index.html", import.meta.url), "utf8");
+
+test("first visit only offers the tour when the seen key is absent", () => {
+  assert.equal(shouldShowWelcomeBar("", null), true);
+  assert.equal(shouldShowWelcomeBar("#other", undefined, "?from=discord"), true);
+  for (const seen of ["1", "0", "", "true"]) assert.equal(shouldShowWelcomeBar("", seen), false);
+});
+
+test("room invitations suppress the welcome bar even with other parameters or a Discord token", () => {
+  for (const hash of ["#queue/test1234", "#QUEUE/Ab-1_?t=private"]) {
+    assert.equal(shouldShowWelcomeBar(hash, null), false);
+  }
+  for (const search of ["?room=test1234", "?from=party&room=My_Code&t=private"]) {
+    assert.equal(shouldShowWelcomeBar("", null, search), false);
+  }
+  assert.equal(shouldShowWelcomeBar("", null, "?roommate=test1234"), true);
+});
+
+test("query invites use the same canonical room and separate credentials as hash invites", () => {
+  const search = "?room=Test_1234&t=encoded%2Esignature&from=party";
+  const route = { code: "test_1234", token: "encoded.signature", hash: "#queue/test_1234" };
+  assert.deepEqual(parseRoomQuery(search), route);
+  assert.deepEqual(parseRoomLink("https://maplelounge.app/" + search), route);
+  assert.equal(parseRoomLink("https://example.org/" + search), null);
+  for (const invalid of ["", "?room=", "?room=x", "?room=abcd%3Ft%3Dother", "?room=../../rooms"]) {
+    assert.equal(parseRoomQuery(invalid), null);
+  }
+});
+
+test("guide sections have unique accessible panels, with a dedicated Discord tutorial", () => {
+  assert.deepEqual(GUIDE_TABS.map(([, label]) => label),
+    ["Overview", "Map Queues", "Discord Sync", "Buddies & Chat", "Gemini & Verify"]);
+  const panels = [...html.matchAll(/id="guide-([a-z]+)"[^>]*role="tabpanel"/g)].map(match => match[1]);
+  assert.deepEqual(panels, GUIDE_TABS.map(([id]) => id));
+  assert.equal(new Set(panels).size, 5);
+  assert.match(html, /id="guide-discord"[\s\S]*?Sync Web Room[\s\S]*?Discord · Synced/);
+  assert.match(html, /id="guideApiKeyBtn"/);
+  assert.doesNotMatch(html, /(?<!Buddies &amp; )Guild (World )?Map/i);
+});
+
+test("the six steps point at existing controls across all three tools", () => {
+  assert.deepEqual(TOUR_STEPS.map(step => step.tool), ["queues", "queues", "queues", "buddies", "buddies", "chat"]);
+  assert.deepEqual(TOUR_STEPS.map(step => step.target),
+    ["#queueProfile", "#queueHub", "#queueView", "#friendsAtlas", "#clockImportBtn", "#captureBtn"]);
+  for (const step of TOUR_STEPS) {
+    assert.ok(html.includes(`id="${step.target.slice(1)}"`));
+    assert.ok(step.title && step.copy && step.tip);
+  }
+  assert.match(TOUR_STEPS[3].title, /Buddies & Guild World Map/);
+  assert.match(TOUR_STEPS[3].copy, /30 regions.*buddies and guildmates/);
+});
+
+test("the coach prefers below, flips above near the bottom and clamps against both horizontal edges", () => {
+  const viewport = { width: 1440, height: 900 };
+  const size = { width: 370, height: 320 };
+  const first = computePopoverPosition({ left: 1330, right: 1430, top: 10, bottom: 50 }, size, viewport);
+  assert.equal(first.above, false);
+  assert.equal(first.left + size.width, viewport.width - 14);
+  assert.equal(first.top, 72);
+  assert.deepEqual(first.ring, { left: 1324, top: 5, width: 111, height: 51 });
+  const last = computePopoverPosition({ left: 2, right: 100, top: 810, bottom: 850 }, size, viewport);
+  assert.equal(last.above, true);
+  assert.equal(last.left, 14);
+  assert.equal(last.top + size.height, 788);
+  assert.equal(last.ring.left, 5);
+});
+
+test("the spotlight and coach stay separate for tall maps, scrolled rooms and short screens", () => {
+  for (const [width, height] of [[1440, 900], [768, 900], [728, 900], [390, 844], [844, 390], [320, 568]]) {
+    for (const h of [320, 345, 422]) {
+      const size = { width: Math.min(370, width - 28), height: Math.min(h, height - 105) };
+      for (const [top, bottom] of [[-150, height + 120], [20, height - 100], [height - 50, height], [0, 40]]) {
+        const pos = computePopoverPosition({ top, bottom, left: 0, right: width }, size, { width, height });
+        const { ring } = pos;
+        assert.ok(pos.left >= 14 && pos.left + size.width <= width - 14);
+        assert.ok(pos.top >= 14 && pos.top + size.height <= height - 14);
+        assert.ok(ring.height > 0 && ring.top >= 5 && ring.top + ring.height <= height - 5);
+        assert.ok(ring.left >= 5 && ring.left + ring.width <= width - 5);
+        assert.ok(ring.top + ring.height < pos.top || ring.top > pos.top + size.height);
+      }
+    }
+  }
+});

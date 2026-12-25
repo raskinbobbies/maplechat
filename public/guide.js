@@ -1,0 +1,306 @@
+export const GUIDE_TABS = [
+  ["overview", "Overview"],
+  ["queues", "Map Queues"],
+  ["discord", "Discord Sync"],
+  ["buddies", "Buddies & Chat"],
+  ["gemini", "Gemini & Verify"],
+];
+
+export const TOUR_STEPS = [
+  {
+    tool: "queues", target: "#queueProfile", title: "Link & Verify your IGN",
+    copy: "Link your MapleStory Classic character once to show your sprite on maps. A live window scan locks your IGN and adds a ✓ Verified badge.",
+    tip: "Use your exact in-game name and world.",
+  },
+  {
+    tool: "queues", target: "#queueHub", title: "Private Party Queues",
+    copy: "Pick a Classic World map to open a private, link-only queue. Joining friends? Paste their room code or link and choose Join.",
+    tip: "Only share the room link with your party.",
+  },
+  {
+    tool: "queues", target: "#queueView", title: "Spots, Turn Alerts & Discord Sync",
+    copy: "Click open minimap pins to pick spots. Enable 🔔 Notify me for a desktop alert and chime when it’s your turn. Choose Sync to Discord to mirror the queue live.",
+    tip: "Paste /map attach <code> in Discord.",
+  },
+  {
+    tool: "buddies", target: "#friendsAtlas", title: "Interactive Buddies & Guild World Map",
+    copy: "Zoom 1×–3× and pan across 30 regions to see which buddies and guildmates are awake. Filter by group or export a 1440×950 PNG poster.",
+    tip: "Zoom in first, then drag to pan.",
+  },
+  {
+    tool: "buddies", target: "#clockImportBtn", title: "Scan Your Buddy or Guild List",
+    copy: "Share your MapleStory window to scan your in-game Buddy or Guild list automatically. Open List to search the Directory, bulk-edit regions and groups, or Undo changes.",
+    tip: "Open the list in-game before scanning.",
+  },
+  {
+    tool: "chat", target: "#captureBtn", title: "Live Chat & Instant Replies",
+    copy: "Reuse your shared MapleStory window to translate chat in Manual or Auto mode. Pop out a floating overlay above the game and reply in Pinyin, Hangul or Vietnamese.",
+    tip: "Preview uses 0 API calls.",
+  },
+];
+
+const commands = [
+  ["/map panel", "Post the Party Launcher"],
+  ["/map open", "Start a queue"],
+  ["/map attach <code>", "Sync a web room"],
+  ["/map ign", "Link your IGN"],
+  ["/map verify", "Verify your IGN"],
+  ["/map close", "Close the queue"],
+];
+
+export function shouldShowWelcomeBar(hash, seenFlag, search = "") {
+  return seenFlag == null && !/^#queue\//i.test(hash) && !new URLSearchParams(search).has("room");
+}
+
+const clamp = (n, low, high) => Math.max(low, Math.min(n, high));
+const margin = 14;
+const gap = 22;
+
+// Prefer below, then above. For a tall map or room, frame the visible portion
+// on the side with more space, keeping the two surfaces separate.
+export function computePopoverPosition(rect, size, viewport) {
+  const { width, height } = viewport;
+  const left = clamp((rect.left + rect.right - size.width) / 2, margin, width - size.width - margin);
+  const below = height - rect.bottom;
+  const above = below < size.height + gap + margin && rect.top > below;
+  const top = clamp(above ? rect.top - gap - size.height : rect.bottom + gap,
+    margin, height - size.height - margin);
+  const ringLeft = clamp(rect.left - 6, 5, width - 5);
+  const ringRight = clamp(rect.right + 6, 5, width - 5);
+  const ringTop = Math.max(rect.top - 6, above ? top + size.height + gap - 6 : 5);
+  const ringBottom = Math.min(rect.bottom + 6, above ? height - 5 : top - gap + 6);
+  return {
+    left, top, above,
+    ring: { left: ringLeft, top: ringTop, width: ringRight - ringLeft, height: Math.max(0, ringBottom - ringTop) },
+  };
+}
+
+const byId = id => document.getElementById(id);
+const emit = (name, detail) => document.dispatchEvent(new CustomEvent(name, { detail }));
+
+function initCommands() {
+  const status = byId("commandStatus");
+  for (const [command, description] of commands) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.title = "Copy " + command;
+    button.setAttribute("aria-label", button.title + " · " + description);
+    const code = document.createElement("code");
+    code.textContent = command;
+    const icon = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    const use = document.createElementNS(icon.namespaceURI, "use");
+    use.setAttribute("href", "#ml-copy");
+    icon.setAttribute("aria-hidden", "true");
+    icon.append(use);
+    button.append(code, description, icon);
+    button.onclick = async () => {
+      try {
+        await navigator.clipboard.writeText(command);
+        status.textContent = "Copied " + command;
+      } catch {
+        window.getSelection().selectAllChildren(code);
+        status.textContent = "Copy the selected command manually.";
+      }
+    };
+    byId("commandList").append(button);
+  }
+}
+
+function initGuide() {
+  const modal = byId("guideModal");
+  const tabs = modal.querySelector(".guide-tabs");
+  initCommands();
+  for (const [id, label] of GUIDE_TABS) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.id = "guide-tab-" + id;
+    button.dataset.guide = id;
+    button.textContent = label;
+    button.setAttribute("role", "tab");
+    button.setAttribute("aria-controls", "guide-" + id);
+    byId("guide-" + id).setAttribute("aria-labelledby", button.id);
+    tabs.append(button);
+  }
+
+  function openGuide(tab) {
+    const current = GUIDE_TABS.some(([id]) => id === tab) ? tab : "overview";
+    for (const button of tabs.children) {
+      const active = button.dataset.guide === current;
+      button.setAttribute("aria-selected", String(active));
+      button.tabIndex = active ? 0 : -1;
+      byId("guide-" + button.dataset.guide).hidden = !active;
+    }
+    byId("commandStatus").textContent = "";
+    if (!modal.open) modal.showModal();
+    modal.querySelector(".guide-body").scrollTop = 0;
+    byId("guide-tab-" + current).focus({ preventScroll: true });
+  }
+
+  tabs.onkeydown = event => {
+    const index = [...tabs.children].indexOf(event.target);
+    const count = tabs.children.length;
+    const dest = { ArrowRight: (index + 1) % count, ArrowLeft: (index + count - 1) % count, Home: 0, End: count - 1 };
+    if (!Object.hasOwn(dest, event.key)) return;
+    event.preventDefault();
+    openGuide(GUIDE_TABS[dest[event.key]][0]);
+  };
+  modal.onclick = event => {
+    const button = event.target.closest("[data-guide]");
+    if (button) openGuide(button.dataset.guide);
+  };
+  byId("closeGuideBtn").onclick = () => modal.close();
+  byId("guideApiKeyBtn").onclick = () => {
+    modal.close();
+    emit("openmlapikey");
+  };
+  byId("footerGuideBtn").onclick = byId("openGuideBtn").onclick = () => openGuide();
+  document.addEventListener("openmlguide", event => openGuide(event.detail?.tab));
+
+  const welcome = byId("tourWelcome");
+  let seen;
+  try { seen = localStorage.getItem("ml_tour_seen"); } catch { /* Storage may be disabled. */ }
+  welcome.hidden = !shouldShowWelcomeBar(location.hash, seen, location.search);
+  function dismiss() {
+    welcome.hidden = true;
+    try { localStorage.setItem("ml_tour_seen", "1"); } catch { /* Dismiss for this page. */ }
+  }
+  byId("dismissTourBtn").onclick = dismiss;
+  byId("welcomeGuideBtn").onclick = () => {
+    dismiss();
+    openGuide();
+  };
+  byId("startTourBtn").onclick = byId("replayTourBtn").onclick = () => {
+    modal.close();
+    dismiss();
+    startTour();
+  };
+}
+
+function startTour() {
+  const tour = byId("tourModal");
+  const coach = byId("tourCoach");
+  const ring = byId("tourRing");
+  const back = byId("tourBackBtn");
+  const next = byId("tourNextBtn");
+  const guide = byId("tourGuideBtn");
+  const example = byId("tourExample");
+  example.replaceChildren(document.querySelector(".guide-map").cloneNode(true));
+  const startTab = document.body.dataset.tab;
+  const startView = byId("worldClockBar").dataset.view;
+  const startScroll = window.scrollY;
+  const trigger = document.activeElement;
+  const controller = new AbortController();
+  const { signal } = controller;
+  let index;
+  let frame;
+
+  function target() {
+    const step = TOUR_STEPS[index];
+    const element = document.querySelector(step.target);
+    if (step.target === "#queueView") return element.querySelector(".presets") || element;
+    return element;
+  }
+
+  function position() {
+    const rect = target().getBoundingClientRect();
+    const size = coach.getBoundingClientRect();
+    const viewport = { width: tour.clientWidth, height: tour.clientHeight };
+    const pos = computePopoverPosition(rect, size, viewport);
+    coach.style.left = pos.left + "px";
+    coach.style.top = pos.top + "px";
+    coach.classList.toggle("above", pos.above);
+    coach.style.setProperty("--arrow", clamp((rect.left + rect.right) / 2 - pos.left, 24, size.width - 24) + "px");
+    for (const [key, value] of Object.entries(pos.ring)) ring.style[key] = value + "px";
+  }
+
+  function schedule() {
+    frame ??= requestAnimationFrame(() => {
+      frame = null;
+      position();
+    });
+  }
+
+  function reveal(behavior) {
+    const element = target();
+    // On phones the real minimap sits below the roster. Scroll to its pins
+    // while still framing the room, even if the waitlist is very long.
+    const anchor = element.id === "queueView" && matchMedia("(max-width: 719px)").matches
+      ? element.querySelector(".minimap") : null;
+    const rect = (anchor || element).getBoundingClientRect();
+    const available = tour.clientHeight - coach.offsetHeight - gap - margin;
+    const offset = clamp(available - rect.height - 8, 18, 112);
+    window.scrollTo({ top: Math.max(0, window.scrollY + rect.top - offset), behavior });
+    position();
+  }
+
+  const observer = new ResizeObserver(schedule);
+  observer.observe(coach);
+  observer.observe(byId("queueView"));
+  observer.observe(byId("friendsAtlas"));
+  window.addEventListener("resize", () => reveal("instant"), { signal });
+  window.addEventListener("scroll", schedule, { signal });
+
+  function finish(restore = true) {
+    controller.abort();
+    observer.disconnect();
+    cancelAnimationFrame(frame);
+    if (startView === "list") emit("previewmlclock", { view: startView });
+    if (restore) emit("previewmltool", { tab: startTab });
+    tour.close();
+    if (restore) window.scrollTo({ top: startScroll, behavior: "instant" });
+    (trigger?.getClientRects().length ? trigger : byId("openGuideBtn")).focus({ preventScroll: true });
+  }
+
+  function show(i) {
+    if (i < 0) return;
+    if (i >= TOUR_STEPS.length) return finish();
+    index = i;
+    const step = TOUR_STEPS[i];
+    const last = i === TOUR_STEPS.length - 1;
+    if (document.body.dataset.tab !== step.tool) emit("previewmltool", { tab: step.tool });
+    if (step.tool === "buddies" && startView === "list") emit("previewmlclock", { view: "map" });
+    byId("tourProgress").textContent = `Step ${i + 1} of ${TOUR_STEPS.length}`;
+    byId("tourDots").replaceChildren(...TOUR_STEPS.map((_, n) => {
+      const dot = document.createElement("i");
+      dot.className = n === i ? "now" : n < i ? "past" : "";
+      return dot;
+    }));
+    byId("tourTitle").textContent = step.title;
+    byId("tourCopy").textContent = step.copy;
+    example.hidden = step.target !== "#queueView" || !document.querySelector("#queueView .lobby");
+    byId("tourTip").textContent = step.tip;
+    back.disabled = i === 0;
+    guide.hidden = !last;
+    next.textContent = last ? "Finish Tour" : "Next →";
+    if (!tour.open) tour.showModal();
+    coach.focus({ preventScroll: true });
+    coach.scrollTop = 0;
+    reveal(matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth");
+  }
+
+  back.addEventListener("click", () => show(index - 1), { signal });
+  next.addEventListener("click", () => show(index + 1), { signal });
+  guide.addEventListener("click", () => {
+    finish();
+    emit("openmlguide", { tab: "overview" });
+  }, { signal });
+  byId("skipTourBtn").addEventListener("click", () => finish(), { signal });
+  tour.addEventListener("close", () => {
+    if (!tour.open) finish();
+  }, { signal });
+  tour.addEventListener("cancel", event => {
+    event.preventDefault();
+    finish();
+  }, { signal });
+  tour.addEventListener("keydown", event => {
+    if (event.key === "ArrowLeft" || event.key === "ArrowRight" ||
+        (event.key === "Enter" && event.target === coach)) {
+      event.preventDefault();
+      show(index + (event.key === "ArrowLeft" ? -1 : 1));
+    }
+  }, { signal });
+  window.addEventListener("hashchange", () => finish(false), { signal });
+  show(0);
+}
+
+if (typeof document !== "undefined") initGuide();

@@ -297,7 +297,7 @@ function makeMockGeminiFetch(responseObj) {
 
 test("Site cleanliness: static-only public/ with no test files or test UI", () => {
   const files = fs.readdirSync(PUBLIC_DIR);
-  assert.deepEqual(files.sort(), ["_headers", "app.js", "gemini.js", "index.html", "queue.css", "queue.js", "styles.css", "world-map.webp"]);
+  assert.deepEqual(files.sort(), ["_headers", "app.js", "gemini.js", "guide.css", "guide.js", "index.html", "queue.css", "queue.js", "styles.css", "world-map.webp"]);
   for (const file of files) assert.ok(fs.lstatSync(path.join(PUBLIC_DIR, file)).isFile(), file);
   assert.doesNotMatch(HTML, /<[^>]+\s(?:style|on[a-z]+)\s*=/i);
   assert.doesNotMatch(HTML, /test-sets|TEST_SETS|Test Sets/i);
