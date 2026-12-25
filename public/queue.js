@@ -347,6 +347,7 @@ function setProfile(character) {
     catch { notify("Couldn’t remove the saved character from this browser."); }
   }
   renderProfile();
+  if (room?.state?.status === "active") maybeAdoptGuest(room);
 }
 
 const lockedWarning = "This IGN is ✓ Verified by another player and can't be claimed.";
@@ -1206,6 +1207,25 @@ const isOpen = spot => !spot.occupant && !spot.pendingOffer;
 const displayName = user => user.ign || user.name;
 const guest = user => user.id.startsWith("guest_");
 
+export function findAdoptableGuest(state, character, myUserId) {
+  if (!state || state.status !== "active" || !character?.verified || !character.ign) return null;
+  if (character.world !== state.world || !myUserId || guest({ id: myUserId })) return null;
+  const users = [...state.spots.map(spotUser), ...state.queue.map(q => q.user)].filter(Boolean);
+  if (users.some(u => u.id === myUserId)) return null;
+  const target = character.ign.toLowerCase();
+  return users.find(u => guest(u) && displayName(u).toLowerCase() === target) || null;
+}
+
+function maybeAdoptGuest(current) {
+  const { state } = current;
+  if (!state || viewOnly(current)) return;
+  if (state.source === "web" && !profile?.verifiedToken) return;
+  if (current.adoptingRev === state.revision) return;
+  if (!findAdoptableGuest(state, profile, me(current))) return;
+  current.adoptingRev = state.revision;
+  action(current, "adopt_guest").catch(() => {});
+}
+
 function applyState(current, state) {
   if (room !== current) return;
   const previous = current.state;
@@ -1227,6 +1247,7 @@ function applyState(current, state) {
   updateTurnAlert(current, previous);
   remember(current);
   renderRoom(current);
+  maybeAdoptGuest(current);
 }
 
 async function action(current, action, fields = {}) {

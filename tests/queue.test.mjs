@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
-  badgeText, codeExpiry, elapsed, spotQueue, parseBuddies, parseRoomHash, parseRoomLink,
+  badgeText, codeExpiry, elapsed, findAdoptableGuest, spotQueue, parseBuddies, parseRoomHash, parseRoomLink,
   detectTurnAlert, dropAction, mapCard, minimapPin, pinPositions, recentPath, recentRooms, refreshedRooms,
   roomSyncStatus, roomRoster, togglePreference, zoneBands,
   submitVerification, updatedPasses, verificationState, verifiedTokenFor, withVerification,
@@ -559,4 +559,32 @@ test("dense minimap labels stay in bounds and apart on narrow and wide frames", 
       }
     }
   }
+});
+
+test("findAdoptableGuest matches only verified characters in the same world not already seated or waiting", () => {
+  const roomState = {
+    status: "active",
+    world: "Windia",
+    spots: [
+      { index: 0, occupant: { id: "web_lead", name: "RaskinRobbi", ign: "RaskinRobbi" } },
+      { index: 1, occupant: { id: "guest_bobopotato", name: "BoboPotato", ign: "BoboPotato" } },
+    ],
+    queue: [],
+  };
+  assert.equal(
+    findAdoptableGuest(roomState, { ign: "bobopotato", world: "Windia", verified: true }, "web_bobo")?.id,
+    "guest_bobopotato",
+  );
+  assert.equal(
+    findAdoptableGuest(roomState, { ign: "bobopotato", world: "Windia", verified: false }, "web_bobo"),
+    null,
+  );
+  assert.equal(
+    findAdoptableGuest(roomState, { ign: "bobopotato", world: "Zenith", verified: true }, "web_bobo"),
+    null,
+  );
+  assert.equal(
+    findAdoptableGuest(roomState, { ign: "bobopotato", world: "Windia", verified: true }, "web_lead"),
+    null,
+  );
 });
