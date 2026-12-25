@@ -379,8 +379,8 @@
               </div>
             </div>
           </template>
-          <div id="clockSearchBar" hidden>
-            <input id="clockFriendSearch" type="search" placeholder="Search saved friends…" autocomplete="off" aria-label="Search saved friends" aria-controls="clockGrid clockFriendsMap mapRegionRoster clockUnsorted" />
+          <div id="clockSearchBar">
+            <input id="clockFriendSearch" type="search" placeholder="Search friends or cities (e.g. Seattle, Taipei)…" autocomplete="off" aria-label="Search friends or cities" aria-controls="clockGrid clockFriendsMap mapRegionRoster clockUnsorted" />
             <button id="clockSearchClear" type="button" class="clock-action-btn" hidden>Clear</button>
             <span id="clockSearchMeta" role="status"></span>
           </div>
@@ -389,6 +389,7 @@
           <div id="clockMapView">
             <div id="mapPlacement" hidden>
               <strong role="status" id="mapPlacementText"></strong>
+              <input id="mapPlaceSearch" type="search" placeholder="City or region…" autocomplete="off" aria-label="Find a region for placement" aria-controls="mapPlaceSelect" />
               <select id="mapPlaceSelect" aria-label="Choose region for friend">
                 <option value="">Choose region…</option>
               </select>
@@ -574,6 +575,8 @@
               </div>
             </header>
             <div class="map-panel">
+              <input id="clockCitySearch" type="search" placeholder="Search city or country…" autocomplete="off" aria-label="Inspect a city or country" aria-controls="clockMap clockInspector" />
+              <span id="clockCityHint" class="hint" role="status"></span>
               <div id="clockMap" role="group" aria-label="Choose 1 to 10 time zones">
                 <img class="clock-atlas-art" src="world-map.webp" alt="" aria-hidden="true" width="1344" height="756" />
                 <svg class="clock-atlas" viewBox="0 0 720 405" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
@@ -616,6 +619,8 @@
             <label for="friendName" class="field-sub-label">IGN</label>
             <input id="friendName" type="text" required maxlength="32" autocomplete="off" spellcheck="false" autofocus />
             <label for="friendZone" class="field-sub-label">Time zone</label>
+            <input id="friendCitySearch" type="search" placeholder="Search city (e.g. Seattle, Taipei)…" autocomplete="off" aria-label="Find a friend's city" aria-controls="friendZone" />
+            <span id="friendCityHint" class="hint" role="status"></span>
             <select id="friendZone"><option value="">Unsorted (assign later)</option></select>
             <span id="friendZoneNote" class="hint" role="status"></span>
             <label for="friendWorld" class="field-sub-label">ClassicRank world</label>
