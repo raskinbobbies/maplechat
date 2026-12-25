@@ -3435,7 +3435,7 @@ test("World Clock covers all 21 languages in 30 geographic regions with ten defa
   assert.equal(byId.br.cities, "Sao Paulo · Buenos Aires");
   for (const [id, tz, cities, langs] of [
     ["sea-east", "Asia/Singapore", "Singapore · Kuala Lumpur", ["EN", "MS"]],
-    ["cn-tw", "Asia/Shanghai", "Shanghai · Taipei · HK", ["ZH", "ZH-TW"]],
+    ["cn-tw", "Asia/Shanghai", "Shanghai · Beijing · HK", ["ZH", "ZH-TW"]],
     ["ph", "Asia/Manila", "Manila", ["TL"]],
     ["sea-west", "Asia/Bangkok", "Bangkok · Hanoi", ["TH", "VI"]],
     ["id", "Asia/Jakarta", "Jakarta", ["ID"]],
@@ -3596,7 +3596,7 @@ test("Offline place search resolves cities, aliases and accents across all 30 cl
     mx: "Mexico City", "co-pe": "Bogotá, Bogota, Medellin", br: "São Paulo, sao paulo, Buenos Aires",
     uk: "UK, Edinburgh, Dublin", "eu-central": "Munich, München, MUNCHEN, Zurich, Prague",
     "eu-east": "Athens, Tallinn", il: "Tel Aviv", tr: "İstanbul", ru: "Saint Petersburg",
-    sa: "Doha, Saudi Arabia", ir: "Tehran", "cn-tw": "Taipei, Hong Kong, Macau, China, Shenzhen, Taiwan",
+    sa: "Doha, Saudi Arabia", ir: "Tehran", "cn-tw": "Hong Kong, Macau, China, Shenzhen, Shanghai",
     "sea-west": "Ho Chi Minh, Saigon, Đà Nẵng, Bangkok, TH/VN", "sea-east": "Singapore, Penang, Kuala Lumpur",
     id: "Jakarta, Surabaya", ph: "Cebu, Davao, Quezon City", kr: "Seoul, Busan", jp: "Kyoto, Osaka",
     au: "Melbourne, Canberra", nz: "Christchurch, New Zealand",
@@ -3642,7 +3642,7 @@ test("Place matches follow local IANA offsets in winter and summer", () => {
     for (const [name, city, region] of [
       ["Brisbane", "Australia/Brisbane", "Australia/Sydney"],
       ["Toronto", "America/Toronto", "America/New_York"],
-      ["Taipei", "Asia/Taipei", "Asia/Shanghai"],
+      ["Hong Kong", "Asia/Hong_Kong", "Asia/Shanghai"],
       ["Melbourne", "Australia/Melbourne", "Australia/Sydney"],
       ["Ho Chi Minh", "Asia/Ho_Chi_Minh", "Asia/Bangkok"],
     ]) {
@@ -4015,7 +4015,7 @@ test("Directory includes unpinned and unassigned friends, searches guilds and ci
   const search = query => { el.clockFriendSearch.value = query; el.clockFriendSearch.input(); };
   search("delULu");
   assert.deepEqual(names(), ["Alice", "Sky"]);
-  search("Taipei");
+  search("Shanghai");
   assert.deepEqual(names(), ["Sky"]);
   const row = el.directoryRows.children[0];
   const [link, seen] = row.children[1].children[0].children;
@@ -5313,7 +5313,7 @@ test("TH/VN sits east of its pin and leaves SG/MY space for all 16 friends", () 
     const layout = mapLayout(ids.map(id => ({ zone: mapRegions.get(id).zone, friends: Array(16) })), dense);
     assertClearMap(layout, dense);
     const china = layout.find(item => item.zone.id === "cn-tw");
-    assert.equal(china.label, "China/TW");
+    assert.equal(china.label, "China/HK");
     assert.ok(china.x >= 520 && china.x < 600 && china.y <= 175);
     if (dense) {
       const west = layout.find(item => item.zone.id === "sea-west");
@@ -5686,9 +5686,9 @@ test("City lookup shows a live unpinned clock with no friends and restores the m
   const ids = Object.freeze(state.clockIds);
   for (const clear of [() => el.clockSearchClear.click(),
     () => input.keydown({ key: "Escape", preventDefault() {}, stopPropagation() {} })]) {
-    input.value = "taipei";
+    input.value = "shanghai";
     input.input();
-    assert.match(el.clockSearchMeta.textContent, /^Taipei → China \/ TW \/ HK · \d+:\d+ CST$/);
+    assert.match(el.clockSearchMeta.textContent, /^Shanghai → China \/ HK · \d+:\d+ CST$/);
     const before = el.clockSearchMeta.textContent;
     tick();
     assert.notEqual(el.clockSearchMeta.textContent, before);
@@ -5800,7 +5800,7 @@ test("Customize city lookup inspects the matching pin and Enter only adds new cl
     const pin = { ...createElement(), removeAttribute(key) { delete this[key]; } };
     controls.set(zone.id, { pin, clock: { ...zone, ...clock.getZoneClockParts(new Date("2027-01-01T00:00Z"), zone.tz) } });
   }
-  el.clockCitySearch.value = "Taipei";
+  el.clockCitySearch.value = "Shanghai";
   el.clockCitySearch.input();
   assert.equal(controls.get("cn-tw").pin["aria-current"], "true");
   assert.match(el.clockReading.textContent, /08:00 · CST/);
@@ -6231,7 +6231,7 @@ test("Buddy group hints distinguish geographic regions sharing an offset", () =>
   const { suggestZoneFromBuddyGroup: suggest } = clockFixture();
   for (const [zone, hints] of Object.entries({
     "sea-east": "sg singapore my malaysia kl sgt sea-east",
-    "cn-tw": "cn china shanghai beijing tw taiwan taipei hk hongkong cst-cn",
+    "cn-tw": "cn china shanghai beijing hk hongkong cst-cn",
     ph: "ph philippines pinoy manila pht",
     "sea-west": "th thailand bkk bangkok vn vietnam hanoi sea-west",
     id: "id indonesia indo jakarta wib",
@@ -6247,7 +6247,7 @@ test("Buddy group suggestions match region tokens without guessing generic group
   const { suggestZoneFromBuddyGroup: suggest } = clockFixture();
   for (const [group, zone] of Object.entries({
     "CST-CN Guild": "cn-tw", "CST Guild": "us-central",
-    "Hong Kong": "cn-tw", "Hong Kong friends": "cn-tw", Chinese: "cn-tw", Taiwanese: "cn-tw",
+    "Hong Kong": "cn-tw", "Hong Kong friends": "cn-tw", Chinese: "cn-tw",
     Singaporean: "sea-east", Malaysian: "sea-east", Filipino: "ph", Indonesian: "id",
     Thai: "sea-west", Viet: "sea-west", Vietnamese: "sea-west", "Kuwait City": "sa",
     sg: "sea-east", "UTC+8": "sea-east", "sea-west": "sea-west", kr: "kr", JP: "jp",
@@ -6268,7 +6268,7 @@ test("Buddy group suggestions match region tokens without guessing generic group
     nz: "nz", Auckland: "nz", NZST: "nz", NZDT: "nz", eet: "eu-east", eest: "eu-east",
     Helsinki: "eu-east", Finland: "eu-east", Greece: "eu-east", Colombia: "co-pe", Peru: "co-pe",
     bogota: "co-pe", Lima: "co-pe", argentina: "br", arg: "br", shanghai: "cn-tw",
-    Taipei: "cn-tw", Manila: "ph", KL: "sea-east", "eu-east": "eu-east", "co-pe": "co-pe",
+    beijing: "cn-tw", Manila: "ph", KL: "sea-east", "eu-east": "eu-east", "co-pe": "co-pe",
   })) assert.equal(suggest(group), zone, group);
   for (const group of [
     "Default Group", "LPQ", "Friends", "Guild", "Boss", "Besties", "", "My Friends", "My Guild",

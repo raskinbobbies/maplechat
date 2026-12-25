@@ -94,7 +94,7 @@ const WORLD_CLOCK_ZONES = [
   { id: "sea-west", label: "TH / VN", regionName: "Thailand / Vietnam", tz: "Asia/Bangkok", fullName: "Indochina Time", cities: "Bangkok · Hanoi", langs: ["TH", "VI"], pin: [568, 209, 495, 211] },
   { id: "id", label: "Indonesia", tz: "Asia/Jakarta", fullName: "Western Indonesia Time", cities: "Jakarta", langs: ["ID"], pin: [587, 244, 549, 310] },
   { id: "sea-east", label: "SG / MY", regionName: "Singapore / Malaysia", tz: "Asia/Singapore", fullName: "Singapore Standard Time", cities: "Singapore · Kuala Lumpur", langs: ["EN", "MS"], pin: [565, 235, 506, 259] },
-  { id: "cn-tw", label: "China / TW / HK", regionName: "China / Taiwan / Hong Kong", tz: "Asia/Shanghai", fullName: "China Standard Time", cities: "Shanghai · Taipei · HK", langs: ["ZH", "ZH-TW"], pin: [564, 164, 518, 166] },
+  { id: "cn-tw", label: "China / HK", regionName: "China / Hong Kong", tz: "Asia/Shanghai", fullName: "China Standard Time", cities: "Shanghai · Beijing · HK", langs: ["ZH", "ZH-TW"], pin: [564, 164, 518, 166] },
   { id: "ph", label: "Philippines", tz: "Asia/Manila", fullName: "Philippine Time", cities: "Manila", langs: ["TL"], pin: [602, 203, 660, 222] },
   { id: "kr", label: "Korea", tz: "Asia/Seoul", fullName: "Korea Standard Time", cities: "Seoul", langs: ["KO"], pin: [615, 158, 598, 81] },
   { id: "jp", label: "Japan", tz: "Asia/Tokyo", fullName: "Japan Standard Time", cities: "Tokyo", langs: ["JA"], pin: [636, 158, 675, 119] },
@@ -486,7 +486,7 @@ function suggestClockZone(lang, fallback) {
 function suggestZoneFromBuddyGroup(group) {
   const hints = {
     "sea-east": "sg singapore singaporean my malaysia malaysian kl sgt utc+8 sea-east",
-    "cn-tw": "cn china chinese shanghai beijing tw taiwan taiwanese taipei hk hongkong cst-cn",
+    "cn-tw": "cn china chinese shanghai beijing hk hongkong cst-cn",
     ph: "ph philippines filipino pinoy manila pht",
     "sea-west": "th thai thailand bkk bangkok vn viet vietnam vietnamese hanoi sea-west",
     id: "id indonesia indonesian indo jakarta wib",
@@ -3223,9 +3223,9 @@ const CLOCK_PLACES = {
   id: "Indonesia, Jakarta, Bandung, Surabaya, Medan, Semarang, Yogyakarta, Palembang, Batam, Java, Sumatra",
   "sea-east": "Singapore, SG, Malaysia, MY, Kuala Lumpur, KL, Penang, Johor Bahru, JB, Malacca, Melaka, Ipoh, "
     + "Selangor, Petaling Jaya, Kota Kinabalu, Kuching, Sabah, Sarawak, Brunei",
-  "cn-tw": "China, Taiwan, Hong Kong, HK, Macau, Macao, Beijing, Peking, Shanghai, Shenzhen, Guangzhou, Canton, "
+  "cn-tw": "China, Hong Kong, HK, Macau, Macao, Beijing, Peking, Shanghai, Shenzhen, Guangzhou, Canton, "
     + "Chengdu, Hangzhou, Nanjing, Wuhan, Chongqing, Tianjin, Xi'an, Suzhou, Qingdao, Xiamen, Fuzhou, Harbin, "
-    + "Shenyang, Dalian, Changsha, Zhengzhou, Taipei, New Taipei, Kaohsiung, Taichung, Tainan, Taoyuan, Hsinchu",
+    + "Shenyang, Dalian, Changsha, Zhengzhou",
   ph: "Philippines, Manila, Metro Manila, Cebu, Cebu City, Davao, Davao City, Quezon City, Makati, Pasig, "
     + "Baguio, Iloilo, Bacolod, Taguig, Caloocan, Cagayan de Oro",
   kr: "Korea, South Korea, Seoul, Busan, Incheon, Daegu, Daejeon, Gwangju, Suwon, Jeju",
@@ -4188,7 +4188,7 @@ const MAP_LABELS = {
   tr: ["Turkey", 369, 210], ru: ["Russia", 537, 76], sa: ["Gulf", 433, 270],
   ir: ["Iran", 499, 148], "sea-west": ["TH/VN", 624, 286],
   id: ["ID", 544, 373], "sea-east": ["SG/MY", 514, 297, 402, 363],
-  "cn-tw": ["China/TW", 563, 148, 534, 148], ph: ["PH", 686, 228],
+  "cn-tw": ["China/HK", 563, 148, 534, 148], ph: ["PH", 686, 228],
   kr: ["Korea", 605, 81], jp: ["Japan", 673, 123, 656, 119],
   au: ["AU", 607, 397, 646, 284], nz: ["NZ", 670, 397, 526, 396],
 };
