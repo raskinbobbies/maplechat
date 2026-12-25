@@ -3739,6 +3739,8 @@ function friendsMapFixture(friends, { view, sprites = true, atlas, artwork = [],
     const classes = new Set();
     return {
       tag, children: [], dataset: {}, value: "",
+      getBoundingClientRect: () => ({}),
+      removeAttribute(key) { delete this[key]; },
       classList: {
         add: name => classes.add(name), remove: name => classes.delete(name),
         toggle: (name, on) => on ? classes.add(name) : classes.delete(name),
@@ -3772,7 +3774,7 @@ function friendsMapFixture(friends, { view, sprites = true, atlas, artwork = [],
   for (const key of ["worldClockBar", "clockMap", "clockFriendsMap", "clockGrid", "clockLocalTime", "clockLocalZone",
     "clockSpritesToggle", "clockTagFilter", "mapCount", "mapPlacement", "mapPlacementText", "mapPlaceSearch", "mapPlaceSelect", "mapRegionHint",
     "mapCancel", "mapRegionRoster", "mapPlaceConfirm", "clockCustomizeBtn",
-    "mapRegionName", "mapRegionCities", "mapRegionTime", "mapRegionCount", "mapRegionFilter", "mapRegionFriends",
+    "friendHoverCard", "mapRegionName", "mapRegionCities", "mapRegionTime", "mapRegionCount", "mapRegionFilter", "mapRegionFriends",
     "mapRegionMore", "mapRegionAdd", "mapRegionClose", "friendName", "friendDialog", "friendZone", "friendWorld",
     "friendTitle", "friendZoneNote", "friendCitySearch", "friendCityHint", "friendForm", "friendCancel", "unsortedZoneSelect", "clockFriendSearch"]) el[key] = element();
   if (atlas) el.clockMap.querySelector = () => atlas;
@@ -3807,7 +3809,10 @@ function friendsMapFixture(friends, { view, sprites = true, atlas, artwork = [],
     "   refreshSeenFriends, submitFriend, syncClockStorage, renderWorldClocks,",
     "   initMapExport, loadMapExportAtlas, setAtlasLoader(load) { loadMapExportAtlas = load; } })",
   ].join("\n"), {
-    ...clockFixture(), state, el, document, CSSStyleSheet: class { insertRule() {} },
+    ...clockFixture(), state, el, document, setTimeout() {}, clearTimeout() {}, CSSStyleSheet: class {
+      cssRules = [];
+      insertRule() { return this.cssRules.push({ style: { setProperty() {} } }) - 1; }
+    },
     ResizeObserver: class { observe() {} },
     requestAnimationFrame: callback => frames.push(callback),
     cancelAnimationFrame: id => frames.splice(id - 1, 1),
@@ -3993,19 +3998,19 @@ test("Live groups scope huddles, open rosters, search and expanded List rows ind
   const [all, guild, sg] = el.clockTagFilter.children;
   const utc = region("utc");
   utc.button.click();
-  assert.equal(utc.party.children.at(-1).textContent, "+3");
+  assert.equal(utc.party.children.length, 10);
   el.unsortedTags.children[1].click();
   el.unsortedZoneSelect.value = "br";
   guild.click();
   assert.equal(guild["aria-pressed"], "true");
   assert.equal(all["aria-pressed"], "false");
-  assert.equal(utc.party.children.at(-1).textContent, "+2");
+  assert.equal(utc.party.children.length, 9);
   assert.equal(el.mapCount.textContent, "9 of 11 friends · Guild: Maple · 1 region");
   assert.equal(el.mapRegionFriends.children.length, 9);
   assert.ok(region("uk").button.hidden);
   state.seenSenders.add("ash");
   refreshSeenFriends();
-  assert.ok(utc.party.children.slice(0, 7).every(p => p.dataset.name.startsWith("Leaf")));
+  assert.ok(utc.party.children.every(p => p.dataset.name.startsWith("Leaf")));
   sg.click();
   assert.equal(utc.party.children.length, 1);
   assert.equal(utc.party.children[0].dataset.name, "Ash");
@@ -4131,17 +4136,17 @@ test("Live preset deletion, edit and storage sync fall back to All and restore k
   assert.equal(document.activeElement, el.clockCustomizeBtn);
 });
 
-test("Map prioritizes seen friends, caps headliners at seven and makes no avatar requests when disabled", () => {
+test("Map prioritizes seen friends, shows the full crowd and makes no avatar requests when disabled", () => {
   const friends = ["Zed", "Frost", "Alba", "Birch", "Cedar", "Dee", "Elm", "Gem", "Halo"].map(name => ({ name, zoneId: "br" }));
   const { region, state, refreshSeenFriends, requests, el } = friendsMapFixture(friends, { sprites: false });
   const { button, party } = region("br");
   assert.equal(button.hidden, false);
   assert.equal(region("utc").button.hidden, false);
   assert.equal(region("uk").button.hidden, true);
-  assert.deepEqual(party.children.map(child => child.textContent), ["A", "B", "C", "D", "E", "F", "G", "+2"]);
+  assert.deepEqual(party.children.map(child => child.textContent), ["A", "B", "C", "D", "E", "F", "G", "H", "Z"]);
   state.seenSenders.add("zed");
   refreshSeenFriends();
-  assert.deepEqual(party.children.map(child => child.textContent), ["Z", "A", "B", "C", "D", "E", "F", "+2"]);
+  assert.deepEqual(party.children.map(child => child.textContent), ["Z", "A", "B", "C", "D", "E", "F", "G", "H"]);
   assert.ok(party.children[0].classList.contains("seen"));
   button.click();
   assert.equal(el.mapRegionFilter.hidden, true);
@@ -4150,17 +4155,19 @@ test("Map prioritizes seen friends, caps headliners at seven and makes no avatar
 });
 
 test("Arrow keys highlight every headliner without leaving the region or selecting its badge", () => {
-  const friends = Array.from({ length: 10 }, (_, i) => ({ name: "Leaf" + i, zoneId: "br" }));
+  const friends = Array.from({ length: 34 }, (_, i) => ({ name: "Leaf" + i, zoneId: "br" }));
   const { el, state, region, refreshSeenFriends } = friendsMapFixture(friends, { sprites: false });
   const { button, party } = region("br");
   button.focus();
-  for (const [key, i] of [["ArrowLeft", 6], ["ArrowRight", 0], ["ArrowRight", 1]]) {
+  assert.equal(party.children.at(-1).textContent, "+4");
+  const steps = Array.from({ length: 30 }, (_, i) => ["ArrowRight", i]);
+  for (const [key, i] of [["ArrowLeft", 29], ...steps]) {
     let prevented = false;
     button.keydown({ key, preventDefault() { prevented = true; } });
     assert.ok(prevented);
     const lifted = party.children.filter(child => child.classList.contains("highlight"));
     assert.deepEqual(lifted, [party.children[i]]);
-    assert.ok(el.mapRegionHint.textContent.startsWith("Leaf" + i + " · "));
+    assert.ok(el.mapRegionHint.textContent.startsWith(party.children[i].dataset.name + " · "));
     assert.ok(el.mapRegionRoster.hidden);
   }
   state.seenSenders.add("leaf9");
@@ -4169,6 +4176,36 @@ test("Arrow keys highlight every headliner without leaving the region or selecti
   assert.ok(el.mapRegionHint.textContent.startsWith("Leaf9 · "));
   button.click({ detail: 0 });
   assert.equal(state.mapRegion, "br");
+});
+
+test("Crowd hover cards follow the pointer and keyboard without reloading sprites", () => {
+  let showCard;
+  const friends = Array.from({ length: 30 }, (_, i) => ({ name: "Leaf" + i, zoneId: "sea-east" }));
+  const { el, document, requests, region, tick } = friendsMapFixture(friends, { globals: {
+    window: { innerHeight: 800 },
+    setTimeout(callback) { showCard = callback; },
+    clearTimeout() { showCard = null; },
+  } });
+  document.documentElement = { clientWidth: 1280 };
+  const { button, party } = region("sea-east");
+  const back = party.children[29], front = party.children[0];
+  for (const avatar of [back, front]) avatar.closest = selector => selector === ".map-region" ? button : null;
+  const card = el.friendHoverCard;
+  back.mouseenter({ type: "mouseenter" });
+  showCard();
+  assert.equal(card.children[1].children[0].textContent, back.dataset.name);
+  back.mouseleave();
+  assert.ok(card.classList.contains("hidden"));
+  button.focus();
+  showCard();
+  assert.equal(card.children[1].children[0].textContent, front.dataset.name);
+  button.keydown({ key: "ArrowLeft", preventDefault() {} });
+  showCard();
+  tick();
+  assert.equal(card.children[1].children[0].textContent, back.dataset.name);
+  button.blur();
+  assert.ok(card.classList.contains("hidden"));
+  assert.equal(requests.length, 30);
 });
 
 test("Map PNG presets and search only filter assigned friends, with safe titles and filenames", () => {
@@ -4480,11 +4517,14 @@ test("Exported huddles keep pills, badges and pins clear with times on and off",
   for (const zones of [defaults, roomy, WORLD_CLOCK_ZONES]) await checkExportHuddles(zones);
 });
 
-async function checkExportHuddles(zones) {
+async function checkExportHuddles(zones, counts = {}) {
   const pinCount = zones.filter(zone => zone.pin).length;
   const friends = zones.flatMap(zone =>
-    Array.from({ length: 16 }, (_, i) => ({ name: zone.id + i, zoneId: zone.id })));
+    Array.from({ length: counts[zone.id] ?? 20 }, (_, i) => ({ name: zone.id + i, zoneId: zone.id })));
   const ui = await mapExportFixture(friends, true);
+  const layout = ui.mapLayout(zones.map(zone => ({ zone, friends: friends.filter(f => f.zoneId === zone.id) })),
+    zones.some(zone => zone.id === "sea-west"));
+  const overflow = layout.filter(item => item.friends.length > item.count);
   const spriteZones = new Map();
   for (const { name, zoneId } of friends) {
     const sprite = ui.state.spriteCache.get("windia:" + name.toLowerCase());
@@ -4494,6 +4534,7 @@ async function checkExportHuddles(zones) {
   }
   for (const times of [false, true]) {
     ui.draws.length = 0;
+    ui.labels.length = 0;
     ui.boxes.length = 0;
     ui.strokes.length = 0;
     ui.Times.checked = times;
@@ -4504,7 +4545,9 @@ async function checkExportHuddles(zones) {
     const pills = ui.boxes.filter(box => box.radius === 17 && box.color === "#fff");
     const badges = ui.boxes.filter(box => box.radius === 14 && box.color === "#c94d1b");
     assert.equal(pills.length, zones.length);
-    assert.equal(badges.length, zones.length);
+    assert.equal(badges.length, overflow.length);
+    assert.deepEqual(ui.labels.filter(text => /^\+\d+$/.test(text)),
+      Array.from(overflow, item => "+" + (item.friends.length - item.count)));
     const pins = ui.boxes.filter(box => box.radius === 9 && box.width === 18);
     assert.equal(pins.length, pinCount);
     // Avatars intentionally overlap others in their own party and its badge.
@@ -4512,14 +4555,18 @@ async function checkExportHuddles(zones) {
     assert.equal(sprites.length, spriteZones.size);
     const ids = [...new Set(sprites.map(draw => spriteZones.get(draw.image)))];
     assert.equal(ids.length, zones.length);
-    assert.ok(sprites.every(d => d.smoothing && d.quality === "high" && d.width === d.height && d.width >= 52));
+    assert.ok(sprites.every(d => d.smoothing && d.quality === "high" && d.width === d.height && d.width >= 41));
     for (const id of ids) {
       const feet = sprites.filter(d => spriteZones.get(d.image) === id).map(d => d.y + d.height);
-      if (zones.length <= 12 || id === "sea-east") assert.equal(feet.length, 7);
+      const item = layout.find(item => item.zone.id === id);
+      assert.equal(feet.length, item.count);
+      if (id === "sea-east" || !zones.some(zone => zone.id === "sea-west")) {
+        assert.equal(feet.length, counts[id] ?? 20);
+      }
       assert.deepEqual(feet, [...feet].sort((a, b) => a - b), id);
     }
     const boxes = [...pills, ...pins,
-      ...badges.map((box, i) => ({ ...box, party: ids[i] })),
+      ...badges.map((box, i) => ({ ...box, party: overflow[i].zone.id })),
       ...sprites.map(({ image, x, y, width, height }) => ({ x, y, width, height, party: spriteZones.get(image) }))];
     for (const [i, a] of boxes.entries()) {
       assert.ok(a.x >= 0 && a.y >= 0 && a.x + a.width <= 1360 && a.y + a.height <= 765);
@@ -4532,14 +4579,14 @@ async function checkExportHuddles(zones) {
   }
 }
 
-test("Map PNG caps headliners and retries tainted exports with the last atlas during a minute rollover", async () => {
+test("Map PNG draws a full crowd and retries tainted exports with the last atlas during a minute rollover", async () => {
   const friends = ["Zed", "Birch", "Cedar", "Dawn", "Elm", "Ash", "Frost", "Gem"].map(name => ({ name, zoneId: "sea-east" }));
   const ui = await mapExportFixture(friends, true);
   ui.state.seenSenders.add("zed");
   ui.Times.checked = false;
   ui.labels.length = 0;
   ui.Times.change();
-  assert.deepEqual(ui.labels.slice(-9), ["SG/MY", "F", "E", "D", "C", "B", "A", "Z", "+1"]);
+  assert.deepEqual(ui.labels.slice(-9), ["SG/MY", "G", "F", "E", "D", "C", "B", "A", "Z"]);
   assert.ok(ui.boxes.some(box => box.color === "#18b965"), "seen dot on exported monogram");
   const image = ui.state.spriteCache.get("windia:zed").image;
   Object.assign(image, { complete: true, naturalWidth: 48, naturalHeight: 56 });
@@ -4563,7 +4610,7 @@ test("Map PNG caps headliners and retries tainted exports with the last atlas du
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(attempts, 2);
   assert.deepEqual(ui.images, ["atlas"]);
-  assert.deepEqual(ui.labels.slice(-9), ["SG/MY", "F", "E", "D", "C", "B", "A", "Z", "+1"]);
+  assert.deepEqual(ui.labels.slice(-9), ["SG/MY", "G", "F", "E", "D", "C", "B", "A", "Z"]);
   assert.equal(ui.Save.disabled, true);
   finish("clean");
   await saving;
@@ -4608,12 +4655,12 @@ test("Map PNG starts clipboard writes in the click and disables Save until encod
 test("Region roster loads 18 friends lazily, filters, expands and supports adding and removing", () => {
   const friends = Array.from({ length: 150 }, (_, i) => ({ name: "Leaf" + i, zoneId: "utc" }));
   const { el, region, requests, submitFriend, state } = friendsMapFixture(friends);
-  assert.equal(requests.length, 7);
-  assert.equal(region("utc").party.children.at(-1).textContent, "+143");
+  assert.equal(requests.length, 30);
+  assert.equal(region("utc").party.children.at(-1).textContent, "+120");
   region("utc").button.click();
   const rows = el.mapRegionFriends;
   assert.equal(rows.children.length, 18);
-  assert.equal(requests.length, 18);
+  assert.equal(requests.length, 30);
   assert.equal(el.mapRegionFilter.hidden, false);
   assert.equal(el.mapRegionMore.textContent, "+132 more");
   el.mapRegionMore.click();
@@ -4824,7 +4871,7 @@ test("Huddles have exact bounds, staggered faces and front-center priority for s
   const { partySlots, seenFirst, state } = friendsMapFixture([]);
   for (const narrow of [false, true]) {
     const size = narrow ? 40 : 42;
-    for (let count = 1; count <= 7; count++) {
+    for (let count = 1; count <= 30; count++) {
       for (const extra of [0, 3, 25, 493]) {
         const party = partySlots(count, size, narrow, extra);
         const { slots, badge, left, right, top, bottom } = party;
@@ -4834,7 +4881,16 @@ test("Huddles have exact bounds, staggered faces and front-center priority for s
         assert.equal(right, Math.max(...slots.map(s => s.dx + size / 2)));
         assert.equal(bottom, Math.max(...slots.map(s => s.dy)));
         assert.equal(top, Math.min(badge?.top ?? 0, ...slots.map(s => s.dy - size)));
-        assert.ok(right - left < 3.2 * size);
+        assert.ok(right - left < (count > 7 ? 4.4 : 3.2) * size);
+        if (count > 7) {
+          const rows = [...new Set(slots.map(slot => slot.dy))];
+          assert.ok(rows.length >= 3 && rows.length <= 5);
+          for (const [i, y] of rows.entries()) {
+            const row = slots.filter(slot => slot.dy === y);
+            assert.ok(Math.abs(row.at(-1).dx) <= .28 * size + 1e-9);
+            if (i) assert.ok(Math.abs(y - rows[i - 1] - .47 * size) < 1e-9);
+          }
+        }
         assert.equal(!!badge, !!extra);
         if (badge) {
           assert.ok(badge.left >= left && badge.top + badge.height < bottom);
@@ -4847,7 +4903,13 @@ test("Huddles have exact bounds, staggered faces and front-center priority for s
           assert.equal(a.z, i);
           assert.equal(a.rank, count - 1 - i);
           for (const b of slots.slice(i + 1)) {
-            assert.ok(a.dy <= b.dy && a.dx !== b.dx, "front faces stagger between back faces");
+            assert.ok(a.dy <= b.dy);
+            const distance = Math.abs(a.dx - b.dx);
+            if (count <= 7) assert.notEqual(distance, 0);
+            else if (b.dy - a.dy < size * .5) {
+              const steps = distance / (.56 * size);
+              assert.ok(Math.abs(steps % 1 - .5) < 1e-9 || a.dy === b.dy && Math.abs(steps - Math.round(steps)) < 1e-9);
+            }
             assert.ok(Math.hypot(a.dx - b.dx, a.dy - b.dy) > size * .54);
           }
         }
@@ -4864,18 +4926,18 @@ test("Huddles have exact bounds, staggered faces and front-center priority for s
 
 function assertClearMap(layout, dense = false) {
   const boxes = [];
-  for (const { zone, x, y, width, height, party, count, size, left, right, top, bottom } of layout) {
+  for (const { zone, x, y, width, height, party, shift, count, size, left, right, top, bottom } of layout) {
     const id = zone.id;
     boxes.push({ id, left: x - width / 2, right: x + width / 2, top: y - height, bottom: y });
     if (!count) continue;
     assert.equal(party.slots.length, count);
     for (const { dx, dy } of party.slots) {
-      assert.ok(x + dx - size / 2 >= left - 1e-9 && x + dx + size / 2 <= right + 1e-9, id);
+      assert.ok(x + shift + dx - size / 2 >= left - 1e-9 && x + shift + dx + size / 2 <= right + 1e-9, id);
       assert.ok(y - height + dy - size >= top - 1e-9 && y - height + dy <= bottom, id);
     }
     if (party.badge) {
       const badge = party.badge;
-      assert.ok(x + badge.left >= left && x + badge.left + badge.width <= right + 1e-9, id);
+      assert.ok(x + shift + badge.left >= left && x + shift + badge.left + badge.width <= right + 1e-9, id);
       assert.ok(y - height + badge.top >= top && y - height + badge.top + badge.height <= bottom, id);
     }
     // A dense PNG adds a three-pixel gap above the pill. Include that
@@ -4900,7 +4962,51 @@ function assertClearMap(layout, dense = false) {
   }
 }
 
-test("TH/VN sits east of its pin and leaves SG/MY seven slots and a +9 badge", () => {
+test("SG/MY shows every friend in a mixed guild on the live map and 1440x950 export", async () => {
+  const counts = { "us-west": 1, "us-east": 1, "us-any": 6, ca: 1, "eu-central": 1, il: 2,
+    "sea-west": 1, "sea-east": 17, "cn-tw": 1, jp: 1, au: 1, nz: 1 };
+  const zones = clockFixture().WORLD_CLOCK_ZONES.filter(zone => zone.id in counts);
+  for (const n of [17, 25, 30]) {
+    counts["sea-east"] = n;
+    const friends = zones.flatMap(({ id }) => Array.from({ length: counts[id] },
+      (_, i) => ({ name: id + i, zoneId: id, tag: i % 2 ? "Guild" : "" })));
+    const ui = friendsMapFixture(friends);
+    ui.state.clockIds = [];
+    ui.el.clockFriendsMap.clientWidth = 1112;
+    ui.renderWorldClocks({ refreshFriends: true });
+    const sg = ui.region("sea-east");
+    assert.equal(sg.count, n);
+    assert.equal(sg.party.children.length, n);
+    assert.ok(sg.party.children.every(avatar => avatar.dataset.name && avatar.children[0].tag === "canvas"));
+    const layout = ui.mapLayout(zones.map(zone => ({ zone, friends: ui.region(zone.id).friends })), true);
+    assertClearMap(layout, true);
+    const crowd = layout.find(item => item.zone.id === "sea-east");
+    assert.equal(crowd.party.badge, undefined);
+    if (n === 30) assert.ok(crowd.shift < 0, "slide away from the SG/MY pin before dropping friends");
+    ui.el.clockTagFilter.children[1].click();
+    ui.el.clockTagFilter.children[0].click();
+    ui.tick();
+    assert.equal(new Set(ui.requests).size, ui.requests.length);
+    await checkExportHuddles(zones, counts);
+  }
+});
+
+test("Roomy and dense maps scale a full guild down before showing overflow", () => {
+  const { mapLayout, mapRegions } = friendsMapFixture([]);
+  for (const dense of [false, true]) {
+    const ids = ["sea-east", "us-any", "eu-central", "br", ...(dense ? ["sea-west", "il", "cn-tw"] : [])];
+    for (let n = 25; n <= 31; n++) {
+      const layout = mapLayout(ids.map(id => ({ zone: mapRegions.get(id).zone, friends: Array(n) })), dense);
+      assertClearMap(layout, dense);
+      for (const item of layout) {
+        assert.equal(item.count, Math.min(n, 30), item.zone.id);
+        assert.equal(!!item.party.badge, n > 30);
+      }
+    }
+  }
+});
+
+test("TH/VN sits east of its pin and leaves SG/MY space for all 16 friends", () => {
   const { mapRegions, mapLayout } = friendsMapFixture([]);
   const defaults = [...clockFixture().DEFAULT_CLOCK_IDS];
   for (const ids of [defaults, [...defaults, "sea-west"], [...mapRegions.keys()]]) {
@@ -4915,33 +5021,32 @@ test("TH/VN sits east of its pin and leaves SG/MY seven slots and a +9 badge", (
       assert.ok(west.x - west.width / 2 > west.zone.pin[0]);
     }
     const sg = layout.find(item => item.zone.id === "sea-east");
-    assert.equal(sg.count, 7);
-    assert.ok(sg.party.badge);
+    assert.equal(sg.count, 16);
+    assert.equal(sg.party.badge, undefined);
   }
   const friends = Array.from({ length: 16 }, (_, i) => ({ name: "Leaf" + i, zoneId: "sea-east" }));
   const { region } = friendsMapFixture([...friends, { name: "Sky", zoneId: "sea-west" }]);
-  assert.equal(region("sea-east").party.children.length, 8);
-  assert.equal(region("sea-east").party.children.at(-1).textContent, "+9");
+  assert.equal(region("sea-east").party.children.length, 16);
 });
 
 test("All 30 dense regions shrink and shed headliners without covering pins, badges or pills", () => {
   const { mapRegions, mapLayout } = friendsMapFixture([]);
-  for (let n = 0; n <= 10; n++) {
+  for (let n = 0; n <= 31; n++) {
     for (const mixed of [false, true]) {
       const regions = [...mapRegions.values()].map(({ zone }, i) =>
-        ({ zone, friends: Array(mixed ? (i + n) % 11 : n) }));
+        ({ zone, friends: Array(mixed ? (i + n) % 32 : n) }));
       const layout = mapLayout(regions, true);
       assert.equal(layout.length, 30);
       assertClearMap(layout, true);
       for (const { zone, friends, count, size, party } of layout) {
         assert.equal(!!party.badge, friends.length > count);
         if (!friends.length) continue;
-        assert.ok(size >= 28 && size <= 42, zone.id);
-        assert.ok(count >= 1 && count <= Math.min(7, friends.length));
+        assert.ok(size >= (count > 7 ? 22 : 28) && size <= 42, zone.id);
+        assert.ok(count >= 1 && count <= Math.min(30, friends.length));
         if (friends.length === 1 && ["us-central", "us-east", "us-any"].includes(zone.id)) assert.ok(size >= 36);
       }
       if (!mixed && n === 10) {
-        assert.ok(layout.some(item => item.count === 7));
+        assert.ok(layout.some(item => item.count === 10 && item.size === 22));
         assert.ok(layout.some(item => item.count < 7 && item.size > 28));
       }
     }
@@ -4965,7 +5070,7 @@ test("The map observer matches the fractional CSS breakpoint even when clientWid
 for (const extras of [[], ["us-any", "utc"]]) {
   const defaults = [...clockFixture().DEFAULT_CLOCK_IDS];
   const ids = [...defaults, ...extras];
-  test(`${ids.length} roomy regions show seven readable avatars and a badge each on desktop and phone`, () => {
+  test(`${ids.length} roomy regions show all ten friends each on desktop and phone`, () => {
     const friends = ids.flatMap(zoneId => Array.from({ length: 10 }, (_, i) => ({ name: zoneId + i, zoneId })));
     const { state, el, renderWorldClocks, region } = friendsMapFixture(friends, { sprites: false });
     state.clockIds = defaults;
@@ -4981,10 +5086,9 @@ for (const extras of [[], ["us-any", "utc"]]) {
           const { button, party } = region(id);
           if (["ca", "us-any"].includes(id)) assert.equal(button.dataset.range, "true");
           const diameter = Number(button.dataset.size) * width / 720;
-          assert.ok(!button.hidden && diameter >= Math.min(20.5, 40 * width / 720), id);
-          assert.equal(Number(party.dataset.count), 7);
-          assert.equal(party.children.length, 8);
-          assert.equal(party.children.at(-1).textContent, "+3");
+          assert.ok(!button.hidden && diameter >= (width < 610 ? 30 : 22) * width / 720, id);
+          assert.equal(Number(party.dataset.count), 10);
+          assert.equal(party.children.length, 10);
         }
       }
     }
@@ -4994,15 +5098,15 @@ for (const extras of [[], ["us-any", "utc"]]) {
 test("Narrow map badges clear the back-right initial at 320px, 390px and 676px", () => {
   const { partySlots, mapLayout, mapRegions } = friendsMapFixture([], { sprites: false });
   const regions = [...clockFixture().DEFAULT_CLOCK_IDS].map(id => ({
-    zone: mapRegions.get(id).zone, friends: Array(10),
+    zone: mapRegions.get(id).zone, friends: Array(140),
   }));
   for (const [viewport, width] of [[320, 260], [390, 316], [676, 602]]) {
     for (const { zone, size, count } of mapLayout(regions, false, true)) {
       const diameter = size * width / 720;
-      const { slots, badge } = partySlots(count, diameter, true, 10 - count);
+      const { slots, badge } = partySlots(count, diameter, true, 140 - count);
       // Narrow initials have a centered, single-line box with a 7px minimum.
       const lineHeight = Math.max(7, diameter * .44);
-      const backRight = slots.find(slot => slot.dx > 0 && slot.dy < -diameter / 2);
+      const backRight = slots[0];
       const initialTop = backRight.dy - (diameter + lineHeight) / 2;
       assert.ok(badge.top + badge.height <= initialTop, zone.id + " at " + viewport + "px");
     }
@@ -5018,8 +5122,8 @@ test("Roomy maps keep parties, badges and pins clear with defaults and the optio
         const regions = ids.map(id => ({ zone: mapRegions.get(id).zone, friends: Array(n) }));
         const layout = mapLayout(regions, false, narrow);
         for (const { zone, size, count } of layout) {
-          assert.equal(count, Math.min(n, 7), zone.id);
-          if (n) assert.ok(size >= (narrow ? 40 : 28), zone.id);
+          assert.equal(count, n, zone.id);
+          if (n) assert.ok(size >= (n > 7 ? narrow ? 30 : 22 : narrow ? 40 : 28), zone.id);
         }
         assertClearMap(layout);
       }
@@ -5035,13 +5139,13 @@ test("US (Any) keeps the default map roomy and uses the correct headliner count 
   const { button, party } = region("us-any");
   assert.ok(!el.clockFriendsMap.classList.contains("dense"));
   assert.ok(Number(button.dataset.size) >= 36);
-  assert.equal(party.children.at(-1).textContent, "+1");
+  assert.equal(party.children.length, 8);
   el.unsortedFriends.querySelectorAll(".map-place")[0].click();
   assert.ok(el.clockFriendsMap.classList.contains("dense"));
-  assert.ok(Number(button.dataset.size) >= 28);
-  assert.equal(party.children.at(-1).textContent, "+" + (friends.length - party.children.length + 1));
+  assert.ok(Number(button.dataset.size) >= 22);
+  assert.equal(party.children.length, 8);
   el.mapCancel.click();
-  assert.equal(party.children.at(-1).textContent, "+1");
+  assert.equal(party.children.length, 8);
 });
 
 test("Map click and drag placement preserve tags, expose 30 zones and support Escape", () => {

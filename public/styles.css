@@ -2892,7 +2892,7 @@ body.pip-mode .ms-reply-list { max-height: none; }
   font: inherit;
 }
 .placing :is(.map-party, .map-extra, .map-time) { pointer-events: none; }
-.map-party { position: relative; }
+.map-party { position: relative; left: var(--party-shift); }
 .map-avatar {
   position: relative;
   display: grid;
@@ -2914,7 +2914,7 @@ body.pip-mode .ms-reply-list { max-height: none; }
   line-height: 1;
 }
 .map-party .map-avatar:hover,
-.map-region:focus-visible .map-party:not(:hover) .map-avatar.highlight { z-index: 8; }
+.map-region:focus-visible .map-party:not(:hover) .map-avatar.highlight { z-index: 31; }
 .narrow .map-party .map-avatar { font-size: max(7px, calc(var(--avatar) * .44)); }
 .map-avatar::before {
   content: "";
@@ -2933,6 +2933,19 @@ body.pip-mode .ms-reply-list { max-height: none; }
   background: #50332040;
 }
 .map-party .map-avatar:not(:has(canvas))::before { width: 76%; height: 76%; }
+.crowd .map-avatar { pointer-events: none; }
+.crowd .map-avatar:not(:has(canvas)) { font-size: calc(var(--avatar) * .36); }
+.crowd .map-avatar:not(:has(canvas))::before { width: 54%; height: 54%; }
+.map-face { display: none; }
+#clockFriendsMap:not(.placing) .crowd .map-face,
+#clockFriendsMap:not(.placing) .crowd .map-avatar:not(:has(canvas))::before {
+  pointer-events: auto;
+}
+.crowd .map-face {
+  display: block;
+  position: absolute;
+  inset: 18% 22% 35%;
+}
 .map-avatar canvas { width: 100%; height: 100%; object-fit: contain; object-position: bottom; image-rendering: pixelated; }
 .map-party .map-avatar canvas { image-rendering: auto; }
 .map-avatar.seen::before { box-shadow: 0 0 0 2px #24af64, 0 0 9px 3px #42ec8aaa; }
@@ -2958,7 +2971,7 @@ body.pip-mode .ms-reply-list { max-height: none; }
   right: 0;
   top: var(--badge-top);
   height: var(--badge-height);
-  z-index: 9;
+  z-index: 32;
   display: grid;
   place-items: center;
   background: var(--accent);
