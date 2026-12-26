@@ -892,7 +892,7 @@ let presets = [
   ["sleepy3", "Sleepy Dungeon III", 0.42, [["Top", .54, .37], ["Mid", .54, .52], ["Lower", .54, .69], ["Bot", .5, .85]]],
   ["sleepy4", "Sleepy Dungeon IV", 0.53, [["Top", .35, .39], ["Mid", .35, .61], ["Bot", .5, .81]]],
   ["dv2", "Dangerous Valley II", 1.27, [["Top", .44, .22], ["Mid", .5, .54], ["Bot-Left", .28, .89], ["Bot-Right", .74, .89]]],
-  ["tomb", "Dilapidated Tomb", 1.17, [["Top", .56, .28], ["Mid-Left", .37, .46], ["Lower-Left", .26, .65], ["Lower-Right", .65, .7], ["Bot", .5, .9]]],
+  ["tomb", "Dilapidated Tomb", 1.17, [["Top", .38, .28], ["Mid", .44, .46], ["Lower", .6, .7], ["Bot", .58, .89]]],
 ].map(([slug, name, aspect, points]) => ({
   slug, name, aspect, spots: points.map(([label, x, y]) => ({ label, x, y })),
 }));
