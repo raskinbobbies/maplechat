@@ -4132,7 +4132,7 @@ function initClockSearch() {
     resetUnsortedMove();
     state.clockFriendQuery = input.value.trim().toLowerCase();
     state.directory?.reset();
-    renderWorldClocks({ refreshFriends: true });
+    refreshClockResults(input);
   }
   function clear() {
     input.value = "";
@@ -4151,6 +4151,16 @@ function initClockSearch() {
     event.stopPropagation();
     clear();
   });
+}
+
+function refreshClockResults(control) {
+  // The roster above these controls can open or close on each keystroke or pill click.
+  const anchor = state.clockView === "map" && (control !== el.clockFriendSearch || document.activeElement === control);
+  const top = anchor ? control.getBoundingClientRect().top : null;
+  renderWorldClocks({ refreshFriends: true });
+  if (!Number.isFinite(top) || typeof globalThis.window?.scrollBy !== "function") return;
+  const delta = control.getBoundingClientRect().top - top;
+  if (Math.abs(delta) >= 1) window.scrollBy(0, delta);
 }
 
 function getClockView(now = new Date()) {
@@ -4259,7 +4269,7 @@ function renderClockTagFilter() {
         state.unsortedExpanded = false;
         state.mapExpanded = false;
         el.mapRegionFilter.value = "";
-        renderWorldClocks({ refreshFriends: true });
+        refreshClockResults(button);
       });
     }
     const label = `${clockTagLabel(key)} (${count})`;
@@ -4277,7 +4287,7 @@ function renderMapFilterChip() {
   const chip = el.mapFilterChip;
   const filter = state.clockTagFilter;
   const query = state.clockFriendQuery;
-  chip.hidden = state.clockView !== "map" || (!filter && !query);
+  chip.hidden = !!state.placingFriend || (!filter && !query);
   if (chip.hidden) return;
 
   let summary = filter ? clockTagLabel(filter) : "Search:";
@@ -4304,7 +4314,6 @@ function renderWorldClocks({ refreshFriends = false } = {}) {
   const customizing = el.clockCustomizeModal?.open;
   if (state.pendingClockFriendRefresh) {
     renderClockTagFilter();
-    renderMapFilterChip();
     state.directory?.refreshTags();
   }
   const { ids, friends, group, placeId = "", searchRegion } = getClockView(now);
@@ -4558,6 +4567,7 @@ function setClockView(view, preview = false) {
   }
   state.clockView = view;
   el.worldClockBar.dataset.view = view;
+  if (view === "list") el.mapFilterChip.hidden = true;
   for (const button of el.clockViews) {
     button.setAttribute("aria-pressed", button.dataset.clockView === view);
   }
@@ -4669,6 +4679,7 @@ function isNarrowMap() {
 
 function renderMapTargets() {
   const placing = state.placingFriend;
+  renderMapFilterChip();
   el.mapPlacement.hidden = !placing;
   if (!placing) {
     el.mapPlaceSearch.value = "";

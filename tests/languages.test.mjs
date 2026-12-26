@@ -4427,6 +4427,41 @@ test("Map is the default clock view and the toggle persists both layouts", () =>
   assert.equal(friendsMapFixture([], { view: "bad" }).state.clockView, "map");
 });
 
+test("Map search and filter pills stay in place as the matching roster opens and closes", () => {
+  const scrolls = [];
+  const { el } = friendsMapFixture([
+    { name: "Solo", zoneId: "utc" }, { name: "Oak", zoneId: "" },
+  ], { globals: { window: { scrollBy(x, y) { scrolls.push([x, y]); } } } });
+  const input = el.clockFriendSearch;
+  const [all, needsZone] = el.clockTagFilter.children;
+  const rosterHeight = () => el.mapRegionRoster.hidden ? 0 : 185;
+  input.getBoundingClientRect = () => ({ top: 120 + rosterHeight() });
+  all.getBoundingClientRect = needsZone.getBoundingClientRect = () => ({ top: 180 + rosterHeight() });
+  input.focus();
+  input.value = "Solo";
+  input.input();
+  assert.equal(el.mapRegionRoster.hidden, false);
+  input.value = "SoloX";
+  input.input();
+  assert.ok(el.mapRegionRoster.hidden);
+  assert.deepEqual(scrolls.splice(0), [[0, 185], [0, -185]]);
+
+  input.value = "Sol";
+  input.input();
+  input.value = "Solo";
+  input.input();
+  assert.deepEqual(scrolls.splice(0), [[0, 185]]);
+  needsZone.focus();
+  needsZone.click();
+  all.focus();
+  all.click();
+  assert.deepEqual(scrolls.splice(0), [[0, -185], [0, 185]]);
+  input.value = "SoloX";
+  input.input();
+  assert.ok(el.mapRegionRoster.hidden);
+  assert.deepEqual(scrolls, []);
+});
+
 test("Map filter chip summarizes groups and searches, preserves List filters and clears both on dismissal", () => {
   const { el, state, document, region } = friendsMapFixture([
     { name: "Leaf", zoneId: "utc", tag: "Guild: Delulu" },
@@ -4468,6 +4503,10 @@ test("Map filter chip summarizes groups and searches, preserves List filters and
   assert.equal(region("uk").button.hidden, false);
   search.value = "Oak";
   search.input();
+  checkChip('Search: "Oak"');
+  el.unsortedFriends.querySelectorAll(".map-place")[0].click();
+  assert.ok(chip.hidden);
+  el.mapCancel.click();
   checkChip('Search: "Oak"');
   el.unsortedZoneSelect.value = "uk";
   el.unsortedMove.disabled = false;
