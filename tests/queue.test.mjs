@@ -262,7 +262,7 @@ test("buddy drops seat on open platforms and queue for exactly the occupied or p
   assert.equal(dropAction(null, { index: 1 }, []), null);
 });
 
-test("seated players move or swap and waiters choose offer or seat on open spots only", () => {
+test("seated players move or swap and waiters swap into occupied spots or choose offer or seat on open spots", () => {
   const open = { index: 1 };
   const occupied = { index: 1, occupant: { id: "other" } };
   const fields = { targetUserId: user.id, spotIndex: 1 };
@@ -270,7 +270,7 @@ test("seated players move or swap and waiters choose offer or seat on open spots
     assert.deepEqual(dropAction({ user }, spot, []), { action: "seat_move", fields });
   }
   assert.deepEqual(dropAction({ user }, open, waiting.queue), { action: "choose", fields });
-  assert.equal(dropAction({ user }, occupied, waiting.queue), null);
+  assert.deepEqual(dropAction({ user }, occupied, waiting.queue), { action: "seat_move", fields });
   for (const queue of [[], waiting.queue]) {
     for (const spot of [null, seated.spots[0], offered(100).spots[0]]) {
       assert.equal(dropAction({ user }, spot, queue), null);
@@ -471,7 +471,7 @@ test("Manage has only channel, leadership and end actions, no room switcher", t 
   const header = roomHeader({ state: { source: "web" }, canManage: true });
   assert.deepEqual(descendants(header, "summary").map(s => s.children[0]), ["Manage"]);
   assert.deepEqual(descendants(descendants(header, ".menu")[0], "button").map(b => b.children[0]),
-    ["Edit Channel", "Pass Leadership", "End Queue"]);
+    ["Edit Channel", "Pass Leader", "Step down", "Close Map"]);
 });
 
 test("only whole channels 1 through 40 are valid", () => {
@@ -758,7 +758,7 @@ function liveRoom(current, request, timers = {}) {
     notify = message => notices.push(message);
     modalController = new AbortController();
     renderRoom = () => { current.renders = (current.renders || 0) + 1; };
-    ({ action, dragPin, makeDraggable, spotControls, spotNote, mapTools, tryRender, trackRoomPointer, verifyCharacter,
+    ({ action, applyState, fetchRoom, updateRoomSession, roomHeader, chooseMove, dragPin, makeDraggable, spotControls, spotNote, mapTools, tryRender, trackRoomPointer, verifyCharacter,
       setProfile, quickBar, confirmRelease, characterLookup, handleQueueLink, linkProfile, newQueue, redeemHandoff, lobby,
       mockNavigation(select, open) { selectTool = select; openRoom = open; },
       adopt(character) { profile = character; return maybeAdoptGuest(current); } });
@@ -805,6 +805,77 @@ test("Unverify & Remove finishes after the confirmation dialog disconnects", asy
   await pending;
   assert.deepEqual(JSON.parse(api.storage.get("ml_characters")), [alt]);
   assert.deepEqual(JSON.parse(api.storage.get("ml_character")), alt);
+});
+
+test("verified Discord Leader can leave a spot, manage off-platform and step down without a link", async t => {
+  mockDocument(t);
+  const dialog = Object.assign(document.createElement("dialog"), { open: true });
+  document.getElementById = () => dialog;
+  const create = document.createElement;
+  document.createElement = tag => Object.assign(create(tag), { querySelector() { return null; } });
+  const current = { code: "party", selected: [] };
+  const leader = { id: "discord", ign: "Leaf", name: "Discord name" };
+  const state = { roomId: "room", source: "discord", status: "active", world: "Windia", revision: 1,
+    leaderId: leader.id, leader, spots: [{ index: 0, label: "Top", occupant: leader }], queue: [] };
+  const calls = [];
+  const api = liveRoom(current, null, { AbortSignal, async fetch(url, { headers, body }) {
+    const operation = body && JSON.parse(body).action;
+    calls.push([operation, headers["X-Verified-Token"]]);
+    const down = operation === "step_down_leader";
+    return Response.json({ ok: true, canManage: !down, state: { ...state, revision: (current.state?.revision ?? 0) + 1,
+      ...(operation && { spots: [{ index: 0, label: "Top" }] }), ...(down && { leader: null, leaderId: null }) } });
+  } });
+  api.setProfile({ ...leaf, verified: true, verifiedToken: "pass" });
+  const data = await api.fetchRoom(current);
+  api.updateRoomSession(current, data, "open");
+  api.applyState(current, data.state, data);
+  const click = async (parent, label) => {
+    descendants(parent, "button").find(b => b.children.includes(label)).onclick();
+    await dialog.children.at(-1).onsubmit({ preventDefault() {} });
+  };
+  await click(api.quickBar(current), "Leave spot");
+  api.applyState(current, { ...current.state, revision: 3 });
+  assert.equal(current.canManage, true);
+  const header = api.roomHeader(current);
+  assert.deepEqual(descendants(header, ".leader")[0].children, ["👑 Leader: Leaf"]);
+  await click(header, "Step down");
+  assert.equal(current.canManage, false);
+  assert.deepEqual(calls, [[undefined, "pass"], ["leave", "pass"], ["step_down_leader", "pass"]]);
+  api.setProfile({ ...leaf, world: "Zenith", verifiedToken: "other" });
+  await api.fetchRoom(current);
+  await api.action(current, "join");
+  assert.deepEqual(calls.slice(-2), [[undefined, undefined], ["join", undefined]]);
+});
+
+test("a manager can move a seated player to the waitlist by ID", async t => {
+  mockDocument(t);
+  const dialog = Object.assign(document.createElement("dialog"), { open: true, close() { this.open = false; } });
+  document.getElementById = () => dialog;
+  const current = { code: "party", canManage: true, selected: [], state: {
+    status: "active", revision: 1, spots: [{ index: 0, occupant: user }], queue: [],
+  } };
+  const calls = [];
+  const api = liveRoom(current, async (path, body) => {
+    calls.push([path, body.action, body.targetUserId]);
+    return { state: current.state };
+  });
+  api.chooseMove(current, user);
+  descendants(dialog, "button").find(b => b.children.includes("Move to waitlist")).onclick();
+  await settle();
+  assert.equal(dialog.open, false);
+  assert.deepEqual(calls, [["/rooms/party/action", "move_to_queue", user.id]]);
+});
+
+test("explicit canManage overrides identity and older responses fall back to leaderId", () => {
+  const current = { userId: "same", selected: [] };
+  const { applyState } = liveRoom(current);
+  const state = { status: "active", revision: 1, spots: [], queue: [], leaderId: "same" };
+  applyState(current, state, { canManage: false });
+  assert.equal(current.canManage, false);
+  applyState(current, { ...state, revision: 2 }, {});
+  assert.equal(current.canManage, true);
+  applyState(current, { ...state, revision: 3, leaderId: "other" });
+  assert.equal(current.canManage, false);
 });
 
 for (const operation of ["join", "adopt_guest"]) {
@@ -894,6 +965,16 @@ test("players see only nonblank notes, under the platform label and above its FI
   assert.equal(kind.className, "kind");
   assert.equal(line.className, "spot-note");
   assert.deepEqual(line.children, ["Rec. Lv 55+"]);
+  line.classList.toggle = name => {
+    if (!line.classList.delete(name)) line.classList.add(name);
+    return line.classList.has(name);
+  };
+  assert.equal(line["aria-expanded"], "false");
+  for (const expanded of [true, false]) {
+    line.onclick();
+    assert.equal(line.classList.has("expanded"), expanded);
+    assert.equal(line["aria-expanded"], String(expanded));
+  }
   assert.equal(list.className, "spot-queue");
 });
 

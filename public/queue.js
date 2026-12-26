@@ -110,8 +110,9 @@ const QUEUE_API_BASE = (() => {
   return "https://queue.maplelounge.app";
 })();
 const api = `${QUEUE_API_BASE.replace(/\/$/, "")}/api/web`;
-async function request(path, body, token, signal) {
+async function request(path, body, token, signal, verifiedToken) {
   const headers = {};
+  if (verifiedToken) headers["X-Verified-Token"] = verifiedToken;
   if (token) headers.Authorization = `Bearer ${token}`;
   if (body) headers["Content-Type"] = "application/json";
   let response;
@@ -1474,7 +1475,7 @@ export function updateRoomSession(current, data, operation) {
   if (data.isMod != null) current.isMod = data.isMod;
 }
 
-export async function fetchRoom({ code, token }) {
+export async function fetchRoom({ code, token, state }) {
   // A link is only a candidate until the GET confirms who it signs in.
   const tabToken = read(tokenKey(code), "sessionStorage");
   const candidates = [...new Set([token, tabToken, webSession(code)].filter(Boolean))];
@@ -1482,7 +1483,8 @@ export async function fetchRoom({ code, token }) {
     if (candidate && !/^[\x21-\x7e]+$/.test(candidate)) continue;
     let data;
     try {
-      data = await request(`/rooms/${code}`, undefined, candidate);
+      data = await request(`/rooms/${code}`, undefined, candidate, undefined,
+        !state || profile?.world === state.world ? profile?.verifiedToken : undefined);
     } catch (err) {
       if (candidate && [400, 401, 403].includes(err.status)) continue;
       if (err.status === 404 || err.status === 410) {
@@ -1533,8 +1535,7 @@ function openRoom(route, initial, operation = "open") {
       const data = initial || await fetchRoom(route);
       if (room !== current) return;
       updateRoomSession(current, data, operation);
-      current.canManage = current.isMod || data.canManage || data.role === "leader";
-      applyState(current, data.state);
+      applyState(current, data.state, data);
       if (data.state.status === "active") connect(current);
     } catch (err) {
       if (room !== current) return;
@@ -1595,7 +1596,8 @@ function connect(current) {
   socket.onclose = () => { if (current.socket === socket) retry(); };
 }
 
-const me = current => current.userId || (current.state.source === "web" ? playerId : null);
+const me = current => current.userId || (current.canManage && !current.isMod
+  ? current.state.leaderId : current.state.source === "web" ? playerId : null);
 const myEntry = current => current.state.queue.find(entry => entry.user.id === me(current));
 const spotUser = spot => spot.occupant || spot.pendingOffer?.user;
 const isOpen = spot => !spot.occupant && !spot.pendingOffer;
@@ -1624,19 +1626,24 @@ function maybeAdoptGuest(current) {
   });
 }
 
-function applyState(current, state, identityChanged = false) {
+function applyState(current, state, response, identityChanged = false) {
   if (room !== current) return;
   const previous = current.state;
   if (previous && previous.roomId !== state.roomId) return openRoom({ code: current.code });
   // A socket echo can arrive before the signed join or adoption response.
   // Refresh controls for the new identity without replaying older room data.
   if (previous && previous.revision >= state.revision) {
-    if (!identityChanged) return;
+    if (previous.revision > state.revision) {
+      if (!identityChanged) return;
+      response = null;
+    } else if (!identityChanged && response?.canManage == null) return;
     state = previous;
   }
   current.state = state;
-  if (previous || state.source === "web") {
-    current.canManage = current.isMod || Boolean(me(current) && state.leaderId === me(current));
+  // Socket snapshots omit viewer permissions. Keep the server's decision until leadership changes.
+  if (response || identityChanged || !previous || previous.leaderId !== state.leaderId) {
+    current.canManage = response?.canManage ?? Boolean(current.isMod ||
+      (current.userId && current.userId === state.leaderId));
   }
   if (!current.canManage || state.status !== "active") {
     clearTimeout(current.pinTimer);
@@ -1663,7 +1670,9 @@ async function action(current, action, fields = {}) {
   if (room !== current) return;
   let data;
   try {
-    data = await request(`/rooms/${current.code}/action`, { action, actor: actor(current.state.world), ...fields }, current.token);
+    const player = actor(current.state.world);
+    data = await request(`/rooms/${current.code}/action`, { action, actor: player, ...fields },
+      current.token, undefined, player.verifiedToken);
   } catch (err) {
     // A missing guest is a normal adoption race, not a missing room.
     if (err.status === 410 || (err.status === 404 && action !== "adopt_guest")) forgetRoomSession(current.code);
@@ -1673,7 +1682,7 @@ async function action(current, action, fields = {}) {
   const previousId = current.userId;
   const previousMod = current.isMod;
   updateRoomSession(current, data, action);
-  applyState(current, data.state, previousId !== current.userId || previousMod !== current.isMod);
+  applyState(current, data.state, data, previousId !== current.userId || previousMod !== current.isMod);
 }
 
 function run(current, name, fields) {
@@ -1742,10 +1751,13 @@ function chooseMove(current, user) {
       run(current, "seat_move", { targetUserId, spotIndex: spot.index });
     }));
   }
-  if (!options.childElementCount) options.append("No other spots available.");
+  options.append(button("Move to waitlist", () => {
+    byId("queueDialog").close();
+    run(current, "move_to_queue", { targetUserId });
+  }));
   const form = modal(`Move ${displayName(user)}`, el("p", "", "Choose a spot to move or swap."), options);
   if (!guest(user) && targetUserId !== current.state.leaderId) {
-    form.append(button("Pass Leadership", () => confirmAction(current, "Pass Leadership",
+    form.append(button("Pass Leader", () => confirmAction(current, "Pass Leader",
       `Make ${displayName(user)} the new leader?`, "pass_leader", { targetUserId })));
   }
 }
@@ -1828,8 +1840,7 @@ export function dropAction(source, spot, queue) {
   const targetUserId = source.user.id;
   if (spot.pendingOffer || spot.occupant?.id === targetUserId) return null;
   const waiting = queue.some(entry => entry.user.id === targetUserId);
-  if (waiting && !isOpen(spot)) return null;
-  return { action: waiting ? "choose" : "seat_move", fields: { targetUserId, spotIndex: spot.index } };
+  return { action: waiting && isOpen(spot) ? "choose" : "seat_move", fields: { targetUserId, spotIndex: spot.index } };
 }
 
 function dropTarget(current, node, spot) {
@@ -1883,7 +1894,7 @@ function countdown(expiresAt) {
 function player(current, user) {
   const { world, leaderId } = current.state;
   return div("player", avatar(user, world), el("strong", "", displayName(user)), verifiedBadge(user),
-    user.id === leaderId ? icon("royal") : null, guest(user) ? el("em", "", "(in-game)") : null);
+    user.id === leaderId ? icon("royal") : null);
 }
 
 function removeButton(current, user, cancel = false) {
@@ -1907,7 +1918,7 @@ export function roomSyncStatus(state, signedIn) {
   return { label: signedIn ? "Discord · Connected" : "Discord · View only", viewOnly: !signedIn, canSync: false };
 }
 
-const viewOnly = current => roomSyncStatus(current.state, current.userId).viewOnly;
+const viewOnly = current => roomSyncStatus(current.state, current.userId || current.canManage).viewOnly;
 const mySpot = current => current.state.spots.find(s => spotUser(s) && spotUser(s).id === me(current));
 const canSelectSpot = current => !viewOnly(current) && !mySpot(current);
 
@@ -2016,12 +2027,20 @@ function waiter(current, spot, entry, rank) {
   const row = el("li", "wait", span("rank", `#${rank}`), info);
   row.dataset.key = `wait-${spot.index}-${user.id}`;
   if (!current.canManage) return row;
-  if (current.state.spots.some(isOpen)) {
-    row.title = "Drag to an open spot, or click to choose one";
+  const targets = current.state.spots.filter(target => !target.pendingOffer);
+  if (targets.length) {
+    row.title = "Drag to a spot, or click to choose one";
     movableRow(current, row, user, () => {
       const form = modal(`Place ${displayName(user)}`);
-      for (const target of current.state.spots.filter(isOpen)) {
-        form.append(div("line", target.label, waiterActions(current, user, target, true)));
+      for (const target of targets) {
+        if (isOpen(target)) {
+          form.append(div("line", target.label, waiterActions(current, user, target, true)));
+        } else {
+          form.append(button(`${target.label} · Swap with ${displayName(target.occupant)}`, () => {
+            byId("queueDialog").close();
+            run(current, "seat_move", { targetUserId: user.id, spotIndex: target.index });
+          }));
+        }
       }
     });
   } else makeDraggable(current, row, { user });
@@ -2033,7 +2052,10 @@ function spotNote(current, spot) {
   const saved = spot.note?.trim() || "";
   if (!current.canManage) {
     if (!saved) return null;
-    const line = div("spot-note", saved);
+    const line = button(saved, () => {
+      line.setAttribute("aria-expanded", String(line.classList.toggle("expanded")));
+    }, "spot-note");
+    line.setAttribute("aria-expanded", "false");
     line.title = saved;
     return line;
   }
@@ -2226,7 +2248,11 @@ function quickBar(current) {
   const waiting = myEntry(current);
   const spot = mySpot(current);
   if (!spot) bar.append(button("", toggleAlerts, "small turn-alerts"));
-  const leave = button("Leave", () => confirmAction(current, "Leave", "Give up your place in this room?", "leave"), "push");
+  const keepLeader = current.canManage && spot?.occupant && (!current.isMod || me(current) === state.leaderId);
+  const labelLeave = keepLeader ? "Leave spot" : "Leave";
+  const hint = keepLeader ? "Leave this spot and keep your Leader controls?" : "Give up your place in this room?";
+  const leave = button(labelLeave, () => confirmAction(current, labelLeave, hint, "leave"), "push");
+  if (keepLeader) leave.title = hint;
   if (spot) {
     bar.append(spotPill(spot.index, spot.label), leave);
     if (spot.pendingOffer) {
@@ -2275,12 +2301,12 @@ function buddyStrip(current) {
 }
 
 function passLeadership(current) {
-  const form = modal("Pass Leadership");
+  const form = modal("Pass Leader");
   const eligible = current.state.spots.map(s => s.occupant)
     .filter(user => user && !guest(user) && user.id !== current.state.leaderId);
   if (!eligible.length) form.append("Seat another party member to pass leadership.");
   for (const user of eligible) {
-    form.append(button(displayName(user), () => confirmAction(current, "Pass Leadership",
+    form.append(button(displayName(user), () => confirmAction(current, "Pass Leader",
       `Make ${displayName(user)} the new leader?`, "pass_leader", { targetUserId: user.id })));
   }
 }
@@ -2298,18 +2324,24 @@ export function roomHeader(current) {
   const { state, canManage, code } = current;
   const live = span("");
   live.id = "queueConnection";
-  const { label, canSync } = roomSyncStatus(state, current.userId);
+  const { label, canSync } = roomSyncStatus(state, current.userId || canManage);
+  const leader = state.leader ?? state.spots?.map(spotUser).find(user => user && user.id === state.leaderId)
+    ?? state.queue?.find(entry => entry.user.id === state.leaderId)?.user;
   const copy = button(span("", "Code: ", el("b", "", code)), () => copyLink(code), "small copy", "copy");
   copy.title = "Copy room link";
   const header = div("room-head", button("Lobby", () => navigate(null), "bare", "left"),
     div("title", el("h2", "", state.mapName), span("meta", `Ch. ${state.ch} · ${state.world}`)),
+    span("leader", "👑 Leader: " + (leader ? displayName(leader) : state.leaderName || "Unassigned")),
     span(`sync ${canSync ? "web" : ""}`, icon(canSync ? "globe" : "discord"), label, live), copy,
     canSync ? button("Sync to Discord", () => syncDiscord(code), "small sync-button", "discord") : null);
   header.dataset.key = "header";
   if (canManage) header.append(menu("Manage",
     button("Edit Channel", () => editChannel(current), "bare"),
-    button("Pass Leadership", () => passLeadership(current), "bare"),
-    button("End Queue", () => confirmAction(current, "End Queue", "Close this queue for everyone?", "close"), "bare danger")));
+    button("Pass Leader", () => passLeadership(current), "bare"),
+    !current.isMod || current.userId === state.leaderId
+      ? button("Step down", () => confirmAction(current, "Step down",
+        "Give up your Leader controls for this map?", "step_down_leader"), "bare") : null,
+    button("Close Map", () => confirmAction(current, "Close Map", "Close this queue for everyone?", "close"), "bare danger")));
   return header;
 }
 

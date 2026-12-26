@@ -2736,7 +2736,8 @@ async function saveAndVerifyKey() {
   if (el.saveKeyBtn.disabled) return;
   const candidate = el.apiKeyInput.value.trim();
   if (!candidate) {
-    setKeyFeedback("Paste your Gemini API key (starts with AIza...).", "error");
+    if (state.customApiKey) setKeyFeedback("Your saved Gemini API key is active — paste a new key to replace it.");
+    else setKeyFeedback("Paste your Gemini API key (starts with AIza...).", "error");
     return;
   }
 
