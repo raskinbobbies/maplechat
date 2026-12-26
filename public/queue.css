@@ -335,7 +335,9 @@ button.ml-profile { border-radius: 99px; gap: 6px; background: var(--bg); overfl
 .ml .eta-soon { background: #ffe3b7; border-color: #efb45c; color: #883d05; }
 .ml .eta-due { background: #f8e6e0; border-color: #ebc7bc; color: #934533; }
 .ml .eta-add { background: transparent; border-style: dashed; border-color: var(--border-strong); color: var(--muted); }
-.ml .eta-btn:hover { border-color: var(--accent); color: var(--accent-hover); }
+.ml .eta-btn:hover { background: #f9ebd4; border-color: var(--accent); color: var(--accent-hover); }
+.ml .eta-btn.eta-soon:hover { background: #ffd89c; color: #883d05; }
+.ml .eta-btn.eta-due:hover { background: #f5d8cf; color: #934533; }
 .ml .spot.open:has(button.open-info:enabled) { cursor: pointer; }
 .ml .open-info { color: #197351; font-weight: 710; background: #e4f5eb; padding-inline: 9px; border-radius: 99px; }
 .ml .open-info:disabled { opacity: 1; }

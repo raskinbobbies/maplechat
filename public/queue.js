@@ -1955,6 +1955,9 @@ function timer(start, waiting = false) {
 function updateEta(item, now) {
   const { label, urgency } = etaStatus(Number(item.dataset.leaving), now);
   item.textContent = label;
+  if (item.dataset.spotLabel != null) {
+    item.setAttribute("aria-label", `${label} — change or clear leaving ETA for ${item.dataset.spotLabel}`);
+  }
   item.classList.toggle("eta-soon", urgency === "eta-soon");
   item.classList.toggle("eta-due", urgency === "eta-due");
 }
@@ -2029,13 +2032,14 @@ function canEditEta(current, spot) {
 }
 
 function chooseEta(current, spot) {
+  const occupantId = spot.occupant.id;
   function set(minutes) {
     byId("queueDialog").close();
     const latest = current.state.spots.find(s => s.index === spot.index);
-    if (latest?.occupant?.id !== spot.occupant.id || !canEditEta(current, latest)) {
+    if (latest?.occupant?.id !== occupantId || !canEditEta(current, latest)) {
       return notify("This spot or your access changed. Check the roster and try again.");
     }
-    return run(current, "set_eta", { spotIndex: spot.index, minutes });
+    return run(current, "set_eta", { spotIndex: spot.index, minutes, expectedOccupantId: occupantId });
   }
   const presets = [15, 30, 45, 60, 120].map(minutes =>
     button(minutes < 60 ? `${minutes}m` : `${minutes / 60}h`, () => set(minutes)));
@@ -2058,13 +2062,17 @@ function leavingEta(current, spot) {
   const unset = spot.leavingAt == null;
   if (unset && !editable) return null;
   const item = editable ? button(null, () => chooseEta(current, spot), "eta eta-btn") : span("eta");
+  if (editable) item.dataset.key = `spot-eta-${spot.index}`;
   if (unset) {
     item.classList.add("eta-add");
     item.textContent = "+ ETA";
     item.title = "Set when leaving";
     item.setAttribute("aria-label", `Set leaving ETA for ${spot.label}`);
   } else {
-    if (editable) item.title = `Change or clear leaving ETA for ${spot.label}`;
+    if (editable) {
+      item.dataset.spotLabel = spot.label;
+      item.title = `Change or clear leaving ETA for ${spot.label}`;
+    }
     item.dataset.leaving = spot.leavingAt;
     updateEta(item);
   }
@@ -2552,7 +2560,7 @@ function renderRoom(current) {
   // Identify controls by their platform, player and action across live queue changes.
   const focused = document.activeElement;
   const key = focused.closest("[data-key]")?.dataset.key;
-  const action = node => node.dataset.key?.startsWith("spot-note-") ? node.dataset.key
+  const action = node => node.dataset.key?.startsWith("spot-") ? node.dataset.key
     : node.getAttribute("aria-label") || node.textContent;
   const opened = [...view.querySelectorAll("details[open]")].map(node => node.dataset.key);
   const buddyScroll = view.querySelector(".friends")?.scrollTop || 0;

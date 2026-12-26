@@ -796,10 +796,10 @@ function etaRoom(t, overrides = {}) {
     state: { source: "web", status: "active", revision: 1, world: "Windia", spots, queue: [] }, ...overrides };
   const calls = [];
   const clock = { time: now, now() { return this.time; } };
-  const api = liveRoom(current, async (path, { action, spotIndex, minutes }, token, signal, verified) => {
-    calls.push({ path, action, spotIndex, minutes, token, verified });
+  const api = liveRoom(current, async (path, { action, spotIndex, minutes, expectedOccupantId }, token, signal, verified) => {
+    calls.push({ path, action, spotIndex, minutes, expectedOccupantId, token, verified });
     return { state: current.state };
-  }, { Date: clock });
+  }, { Date: clock, ResizeObserver: class { observe() {} disconnect() {} } });
   const cards = () => descendants(api.roomRoster(current), ".spot");
   return { current, spots, calls, dialog, api, cards, now, clock };
 }
@@ -828,6 +828,41 @@ test("timer ticks update seated titles and leaving urgency without rendering a n
     assert.equal(eta.classList.has("eta-soon"), soon);
     assert.equal(eta.classList.has("eta-due"), due);
   }
+});
+
+test("room redraws keep keyboard focus on the same ETA button as its accessible countdown changes", t => {
+  const { current, api, clock, now, spots } = etaRoom(t);
+  const create = document.createElement;
+  document.createElement = tag => Object.assign(create(tag), {
+    closest(selector) { return selector === "[data-key]" && this.dataset.key ? this : null; },
+    getAttribute(name) { return this[name]; },
+  });
+  const view = Object.assign(document.createElement("div"), {
+    querySelector() { return null; },
+    querySelectorAll(selector) { return selector.includes("button") ? descendants(this, "button") : []; },
+  });
+  document.getElementById = id => id === "queueView" ? view : null;
+  document.querySelector = () => null;
+  document.querySelectorAll = selector => selector.includes("[data-leaving]") ? descendants(view, ".eta-btn") : [];
+  view.focus();
+  api.tryRender(current);
+  const trigger = () => descendants(view, ".eta-btn")[0];
+  trigger().focus();
+  assert.equal(trigger().dataset.key, "spot-eta-1");
+  spots[1].leavingAt = now + 30 * 60000;
+  for (const minutes of [30, 29]) {
+    clock.time = now + (30 - minutes) * 60000;
+    api.tryRender(current);
+    assert.equal(document.activeElement, trigger());
+    assert.equal(trigger()["aria-label"], `leaving in ${minutes}m — change or clear leaving ETA for Mid`);
+  }
+  clock.time = spots[1].leavingAt;
+  api.updateTimers();
+  assert.equal(trigger()["aria-label"], "leaving soon — change or clear leaving ETA for Mid");
+  spots[1].leavingAt = null;
+  api.tryRender(current);
+  assert.equal(document.activeElement, trigger());
+  assert.equal(trigger()["aria-label"], "Set leaving ETA for Mid");
 });
 
 test("only seated owners and active managers get ETA buttons, never for open or offered spots", t => {
@@ -883,7 +918,8 @@ test("seated non-leaders can set presets, validate custom minutes and clear thei
   open();
   await find("Clear ETA").onclick();
   assert.deepEqual(calls, [15, 30, 45, 60, 120, 1, 37, 720, null].map(minutes => ({
-    path: "/rooms/party/action", action: "set_eta", spotIndex: 1, minutes, token: "session", verified: undefined,
+    path: "/rooms/party/action", action: "set_eta", spotIndex: 1, minutes, expectedOccupantId: user.id,
+    token: "session", verified: undefined,
   })));
 });
 
@@ -906,9 +942,9 @@ test("verified managers edit any seat without moving or dragging its occupant", 
   const preset = () => descendants(dialog, "button").find(b => b.children.includes("30m")).onclick();
   await preset();
   assert.deepEqual(calls, [{ path: "/rooms/party/action", action: "set_eta", spotIndex: 0,
-    minutes: 30, token: null, verified: "pass" }]);
+    minutes: 30, expectedOccupantId: "fern", token: null, verified: "pass" }]);
   eta.onclick();
-  spots[0] = { ...spots[0], occupant: user };
+  spots[0].occupant = user;
   await preset();
   assert.equal(calls.length, 1);
   assert.match(api.notices.at(-1), /spot or your access changed/);
