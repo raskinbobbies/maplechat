@@ -4721,6 +4721,8 @@ function spritePixels(kind) {
   if (kind === "snowman") fill(29, 1, 38, 36);
   if (kind === "left") fill(0, 14, 30, 51);
   if (kind === "right") fill(66, 14, 30, 51);
+  if (kind === "weapon") fill(0, 62, 36, 30);
+  if (kind === "hair") fill(25, 20, 46, 12);
   if (kind === "faint") fill(0, 0, 24, 72, 12);
   return { data };
 }
@@ -4731,7 +4733,7 @@ function mockSpritePixels(document) {
   document.createElement = tag => {
     const node = create(tag);
     if (tag === "canvas") node.getContext = () => ({
-      drawImage(image) { this.image = image; },
+      drawImage(image, ...bounds) { this.image = image; image.bounds = bounds; },
       getImageData() {
         reads++;
         if (this.image.kind === "tainted") throw new Error("SecurityError");
@@ -4748,14 +4750,32 @@ test("Sprite metrics distinguish high capes and wing direction, ignoring faint p
   assert.deepEqual({ ...measure({}) }, { bulk: 0, lean: 0 });
   mockSpritePixels(document);
   const compact = measure({});
-  assert.equal(compact.lean, 0);
+  assert.deepEqual({ ...compact }, { bulk: 0, lean: 0 });
+  assert.deepEqual(measure({ kind: "weapon" }), compact);
+  assert.deepEqual(measure({ kind: "hair" }), compact);
+  const wide = { naturalWidth: 144, naturalHeight: 72 }, tallImage = { naturalWidth: 48, naturalHeight: 96 };
+  measure(wide);
+  measure(tallImage);
+  assert.deepEqual(wide.bounds, [0, 48, 96, 48]);
+  assert.deepEqual(tallImage.bounds, [24, 0, 48, 96]);
   assert.deepEqual(measure({ kind: "faint" }), compact);
   assert.deepEqual({ ...measure({ kind: "tainted" }) }, { bulk: 0, lean: 0 });
   const tall = measure({ kind: "snowman" });
-  assert.ok(tall.bulk > compact.bulk * 2 && tall.lean === 0);
+  assert.ok(tall.bulk >= 5 && tall.lean === 0);
   const left = measure({ kind: "left" }), right = measure({ kind: "right" });
-  assert.ok(left.bulk > compact.bulk * 2 && left.bulk === right.bulk);
+  assert.ok(left.bulk >= 5 && left.bulk === right.bulk);
   assert.ok(left.lean >= -1 && left.lean < 0 && right.lean === -left.lean);
+});
+
+test("Compact seen friends keep priority over pending and failed sprites", () => {
+  const { state, arrangeParty, measureSpriteMetrics, document } = friendsMapFixture([]);
+  mockSpritePixels(document);
+  const friends = ["Ash", "Birch", "Cedar", "Zed"].map(name => ({ name }));
+  state.seenSenders.add("zed");
+  state.spriteCache.set("windia:ash", { metrics: measureSpriteMetrics({}) });
+  state.spriteCache.set("windia:cedar", { metrics: measureSpriteMetrics({ kind: "tainted" }) });
+  state.spriteCache.set("windia:zed", { metrics: measureSpriteMetrics({ kind: "hair" }) });
+  assert.deepEqual(Array.from(arrangeParty(friends, 4), f => f.name), ["Zed", "Ash", "Birch", "Cedar"]);
 });
 
 test("Group photos keep the seen selection and put wings on opposite edges behind compact friends", () => {
@@ -4875,9 +4895,31 @@ test("Map PNG presets and search only filter assigned friends, with safe titles 
   assert.equal(mapExportFilename(" ../ "), "maplelounge-world-map.png");
 });
 
+function mapTimers() {
+  const timers = new Set();
+  return {
+    setTimeout(callback, delay) {
+      const timer = { callback, delay };
+      timers.add(timer);
+      return timer;
+    },
+    clearTimeout(timer) { timers.delete(timer); },
+    advance(ms) {
+      while (timers.size) {
+        const next = Math.min(...Array.from(timers, t => t.delay));
+        const elapsed = Math.min(ms, next);
+        for (const t of timers) t.delay -= elapsed;
+        if (ms < next) break;
+        ms -= next;
+        for (const t of [...timers]) if (!t.delay && timers.delete(t)) t.callback();
+      }
+    },
+  };
+}
+
 async function mapExportFixture(friends, sprites = false, loadAtlas = async () => ({ overlay: "atlas" })) {
   const labels = [], images = [], writes = [], downloads = [], revoked = [], draws = [], boxes = [];
-  const strokes = [];
+  const strokes = [], timers = mapTimers();
   const navigator = { clipboard: { write(items) { writes.push(items[0].data); return items[0].data["image/png"]; } } };
   const clock = friendsMapFixture(friends, { sprites: false, globals: {
     navigator,
@@ -4889,9 +4931,10 @@ async function mapExportFixture(friends, sprites = false, loadAtlas = async () =
     ClipboardItem: class { constructor(data) { this.data = data; } },
     URL: { createObjectURL: blob => "blob:" + blob, revokeObjectURL: url => revoked.push(url) },
     setTimeout(callback, delay) {
-      assert.equal(delay, 45_000);
-      setImmediate(callback);
+      if (delay === 45_000) return setImmediate(callback);
+      return timers.setTimeout(callback, delay);
     },
+    clearTimeout: timers.clearTimeout,
   } });
   const { state, document } = clock;
   state.classicRankSprites = sprites;
@@ -4923,11 +4966,11 @@ async function mapExportFixture(friends, sprites = false, loadAtlas = async () =
   clock.initMapExport();
   controls.Btn.click();
   await new Promise(resolve => setImmediate(resolve));
-  return { ...clock, ...controls, labels, images, draws, boxes, strokes, navigator, writes, downloads, revoked };
+  return { ...clock, ...controls, timers, labels, images, draws, boxes, strokes, navigator, writes, downloads, revoked };
 }
 
-test("One frame arranges loaded sprites into identical live and PNG slots without remeasuring", async () => {
-  for (const count of [5, 17]) {
+test("Settled live and PNG slots match, including both outer wings on curved six and seven person rows", async () => {
+  for (const count of [5, 6, 7, 17]) {
     const friends = Array.from({ length: count }, (_, i) => ({ name: "Leaf" + i, zoneId: "sea-east" }));
     const ui = await mapExportFixture(friends, true);
     const reads = mockSpritePixels(ui.document);
@@ -4948,6 +4991,7 @@ test("One frame arranges loaded sprites into identical live and PNG slots withou
       image.finishDecode();
     }
     await Promise.resolve();
+    ui.timers.advance(200);
     assert.equal(ui.frames.length, 1);
     assert.equal(party.children[0], before);
     ui.frame();
@@ -4959,6 +5003,14 @@ test("One frame arranges loaded sprites into identical live and PNG slots withou
     const scale = 1360 / 720;
     const draws = ui.draws.filter(draw => draw.image.complete);
     assert.equal(draws.length, count);
+    if (count === 6 || count === 7) {
+      const back = layout.party.slots.filter(s => s.dy < -layout.size / 2).sort((a, b) => a.dx - b.dx);
+      assert.equal(back.length, 3);
+      for (const [slot, name] of [[back[0], "Leaf1"], [back[2], "Leaf2"]]) {
+        assert.equal(party.children[slot.rank].dataset.name, name);
+        assert.equal(draws[slot.z].image, ui.state.spriteCache.get("windia:" + name.toLowerCase()).image);
+      }
+    }
     for (const { dx, dy, z, rank } of layout.party.slots) {
       const avatar = party.children[rank], draw = draws[z];
       assert.equal(draw.image, ui.state.spriteCache.get("windia:" + avatar.dataset.name.toLowerCase()).image);
@@ -4978,36 +5030,97 @@ test("One frame arranges loaded sprites into identical live and PNG slots withou
   }
 });
 
-test("Late capes keep the keyboard target and unchanged arrangements preserve the active hover", () => {
+function staggeredMapFixture() {
   const friends = Array.from({ length: 9 }, (_, i) => ({ name: "Leaf" + i, zoneId: "br" }));
-  const ui = friendsMapFixture(friends, { globals: { Image: class {
-    set src(url) {}
+  const timers = mapTimers();
+  const ui = friendsMapFixture(friends, { globals: { ...timers, window: { innerHeight: 800 }, Image: class {
     async decode() {}
   } } });
   mockSpritePixels(ui.document);
+  ui.document.documentElement = { clientWidth: 1200 };
+  ui.el.friendHoverCard.classList.add("hidden");
   const region = ui.region("br");
   const { party, button } = region;
+  for (const avatar of party.children) {
+    avatar.closest = selector => selector === ".map-region" ? button : null;
+    avatar.getBoundingClientRect = () => ({ x: party.children.indexOf(avatar) * 40, top: 200, left: 500, height: 40 });
+  }
   const load = (name, kind) => {
     const { image } = ui.state.spriteCache.get("windia:" + name);
     Object.assign(image, { complete: true, naturalWidth: 96, naturalHeight: 96, kind });
     image.onload();
-    ui.frame();
   };
+  return { ...ui, region, party, button, load, advance: timers.advance };
+}
+
+test("Staggered loads wait for 200ms of quiet and cap the wait at 600ms", () => {
+  const ui = staggeredMapFixture();
+  for (let i = 0; i < 4; i++) {
+    ui.load("leaf" + i, "snowman");
+    ui.advance(150);
+    assert.equal(ui.frames.length, i === 3 ? 1 : 0);
+  }
+  ui.frame();
+  assert.equal(ui.party.children[0].dataset.name, "Leaf4");
+  ui.load("leaf4", "left");
+  ui.advance(199);
+  assert.equal(ui.frames.length, 0);
+  ui.advance(1);
+  ui.frame();
+  assert.equal(ui.party.children[0].dataset.name, "Leaf5");
+  ui.advance(600);
+  assert.equal(ui.frames.length, 0);
+});
+
+test("Staggered loads hold the pointer's party until mouseleave, even on unrelated chat refresh", () => {
+  const ui = staggeredMapFixture();
+  const { party, state, el } = ui;
+  const before = [...party.children];
+  before[0].mouseenter({ type: "mouseenter" });
+  ui.advance(180);
+  const hover = state.friendHover, card = el.friendHoverCard.children[1];
+  assert.equal(card.children[0].textContent, "Leaf0");
+  for (const [name, kind] of [["leaf0", "snowman"], ["leaf1", "left"]]) {
+    ui.load(name, kind);
+    ui.advance(200);
+    ui.frame();
+    ui.refreshSeenFriends();
+    assert.deepEqual(party.children, before);
+    assert.equal(state.friendHover, hover);
+    assert.equal(el.friendHoverCard.children[1], card);
+  }
+  before[0].mouseleave();
+  assert.equal(state.friendHover, null);
+  ui.frame();
+  assert.equal(party.children[0].dataset.name, "Leaf2");
+  assert.ok(party.children.indexOf(before[0]) >= 6);
+});
+
+test("Keyboard hover stays open on the same mounted friend and follows its new slot", () => {
+  const ui = staggeredMapFixture();
+  const { region, party, button, el } = ui;
   button.focus();
-  load("leaf0", "snowman");
+  ui.advance(180);
+  const hover = ui.state.friendHover, card = el.friendHoverCard.children[1];
+  assert.equal(hover.focusRect.x, 0);
+  ui.load("leaf0", "snowman");
+  ui.advance(150);
+  ui.load("leaf1", "left");
+  ui.advance(200);
+  ui.frame();
   const target = party.children[region.highlight];
   assert.equal(target.dataset.name, "Leaf0");
   assert.ok(region.highlight > 0 && target.classList.contains("highlight"));
+  assert.equal(ui.state.friendHover, hover);
+  assert.equal(hover.focusRect.x, region.highlight * 40);
+  assert.equal(el.friendHoverCard.children[1], card);
+  assert.equal(card.children[0].textContent, "Leaf0");
+  assert.ok(!el.friendHoverCard.classList.contains("hidden"));
   assert.equal(ui.state.friendHover.link, target);
   button.keydown({ key: "ArrowRight", preventDefault() {} });
   assert.equal(ui.state.friendHover.link, party.children[region.highlight]);
   button.blur();
-  const front = party.children[0];
-  front.mouseenter({ type: "mouseenter" });
-  const hover = ui.state.friendHover;
-  load("leaf8", "compact");
-  assert.equal(ui.state.friendHover, hover);
-  assert.equal(party.children[0], front);
+  assert.equal(ui.state.friendHover, null);
 });
 
 test("Zooming and panning the live map leaves the full PNG composition unchanged", async () => {
@@ -5885,6 +5998,11 @@ test("All 30 dense regions shrink and shed headliners without covering pins, bad
       const layout = mapLayout(regions, true);
       assert.equal(layout.length, 30);
       assertClearMap(layout, true);
+      if (!mixed && n === 11) {
+        const brazil = layout.find(item => item.zone.id === "br");
+        assert.equal(brazil.shift, 0, "extra row spacing cannot move the crowd sideways");
+        assert.ok(brazil.party.crowdRise > .47);
+      }
       for (const { zone, friends, count, size, party } of layout) {
         assert.equal(!!party.badge, friends.length > count);
         if (!friends.length) continue;

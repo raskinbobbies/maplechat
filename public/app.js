@@ -3465,9 +3465,11 @@ function measureSpriteMetrics(image) {
   try {
     const canvas = document.createElement("canvas");
     canvas.width = canvas.height = 96;
-    const ctx = canvas.getContext("2d");
+    const ctx = canvas.getContext("2d", { willReadFrequently: true });
     if (!ctx?.getImageData) return { bulk: 0, lean: 0 };
-    ctx.drawImage(image, 0, 0, 96, 96);
+    const scale = 96 / Math.max(image.naturalWidth, image.naturalHeight);
+    const width = image.naturalWidth * scale, height = image.naturalHeight * scale;
+    ctx.drawImage(image, (96 - width) / 2, 96 - height, width, height);
     const { data } = ctx.getImageData(0, 0, 96, 96);
     let top = 96, upper = 0, left = 0, right = 0;
     for (let y = 0; y < 96; y++) {
@@ -3475,14 +3477,16 @@ function measureSpriteMetrics(image) {
         if (data[(y * 96 + x) * 4 + 3] < 96) continue;
         top = Math.min(top, y);
         if (y < 43) upper++;
+        if (y >= 62) continue; // Held items below the cape do not need an edge slot.
         if (x < 24) left++;
         if (x >= 72) right++;
       }
     }
-    // Count height above a normal head, coverage above the face and outside the
-    // middle half. Ignore small asymmetries like a hand or stray hair.
-    const bulk = Math.round(Math.max(0, 32 - top) / 4 + upper / 160 + (left + right) / 120);
-    const lean = Math.abs(right - left) < 96 ? 0 : (right - left) / Math.max(768, right + left);
+    // Count only excess height, upper coverage and side overhang. Ordinary
+    // heads and hair tie with pending/failed images so chat priority wins.
+    const bulk = Math.round(Math.max(0, 20 - top) / 4 + Math.max(0, upper - 1024) / 160 +
+      Math.max(0, left + right - 192) / 120);
+    const lean = !bulk || Math.abs(right - left) < 96 ? 0 : (right - left) / Math.max(768, right + left);
     return { bulk, lean };
   } catch {
     return { bulk: 0, lean: 0 };
@@ -3518,7 +3522,7 @@ function getFriendSprite(name, world) {
     if (!image.naturalWidth || !image.naturalHeight) return unavailable();
     sprite.metrics = measureSpriteMetrics(image);
     if (sprite.metrics.bulk && state.clockView === "map" && state.spriteCache.get(key) === sprite) {
-      scheduleMapSpriteUpdate(rearrangeMap);
+      scheduleMapArrangement();
     }
     inline.replaceChildren(image);
     if (detail) drawDetail();
@@ -3552,6 +3556,7 @@ function getFriendSprite(name, world) {
 
 function hideFriendHover() {
   if (!state.friendHover) return;
+  if (state.friendHover.deferredArrangement) scheduleMapSpriteUpdate(rearrangeMap);
   clearTimeout(state.friendHover.timer);
   state.friendHover.link.removeAttribute("aria-describedby");
   state.friendHover = null;
@@ -4538,10 +4543,11 @@ function mapLayout(regions, dense, narrow = false) {
     const bottom = y - (narrow ? 37 : 18);
     if (top < 4) return;
     // Slide a crowd towards free space while keeping its center over its pill.
-    const canSlide = friends.length >= MAP_CROWD_START && count > 1;
+    const expanding = crowdRise > MAP_CROWD_MIN_RISE;
+    const canSlide = !expanding && friends.length >= MAP_CROWD_START && count > 1;
     const limit = canSlide ? Math.floor(Math.min(item.width / 2, party.right / 2)) : 0;
     for (let i = 0; i <= 2 * limit; i++) {
-      const shift = i % 2 ? -(i + 1) / 2 : i / 2;
+      const shift = expanding ? item.shift : i % 2 ? -(i + 1) / 2 : i / 2;
       const left = x + shift + party.left, right = x + shift + party.right;
       if (left < (item.zone.id === "utc" ? 68 : 4) || right > 716) continue;
       const collision = count && items.some(other => {
@@ -4678,12 +4684,14 @@ function arrangeParty(friends, count) {
 
   const arranged = ranked.map(m => m.friend);
   if (!ranked.some(m => m.lean)) return arranged;
-  const rows = new Map();
+  // The small huddles curve by .08 within each visual row. Keep the
+  // center and both edges together when assigning wings.
+  const rows = [];
   for (const [z, [x, y]] of MAP_HUDDLES[first.length].entries()) {
-    if (!rows.has(y)) rows.set(y, []);
-    rows.get(y).push({ rank: first.length - 1 - z, x });
+    if (!rows.length || y - rows.at(-1).y > .12) rows.push({ y, slots: [] });
+    rows.at(-1).slots.push({ rank: first.length - 1 - z, x });
   }
-  for (const row of rows.values()) {
+  for (const { slots: row } of rows) {
     // Claim the outermost slots for wings first. Fill the rest in the
     // original center-out order so equal, compact friends keep priority.
     const members = row.map(slot => ranked[slot.rank]).reverse();
@@ -4716,8 +4724,23 @@ function scheduleMapSpriteUpdate(update) {
   });
 }
 
+// Let staggered cape loads settle without waiting indefinitely on a slow batch.
+let mapSettleTimer, mapMaxWaitTimer;
+function scheduleMapArrangement() {
+  clearTimeout(mapSettleTimer);
+  mapSettleTimer = setTimeout(flushMapArrangement, 200);
+  mapMaxWaitTimer ??= setTimeout(flushMapArrangement, 600);
+}
+
+function flushMapArrangement() {
+  clearTimeout(mapSettleTimer);
+  clearTimeout(mapMaxWaitTimer);
+  mapMaxWaitTimer = null;
+  scheduleMapSpriteUpdate(rearrangeMap);
+}
+
 function rearrangeMap() {
-  if (state.clockView === "map" && state.classicRankSprites) refreshMapHeadliners(true);
+  if (state.clockView === "map" && state.classicRankSprites) refreshMapHeadliners();
 }
 
 function mapHeadliner(friend, crowd) {
@@ -4734,14 +4757,21 @@ function mapHeadliner(friend, crowd) {
   return avatar;
 }
 
-function refreshMapHeadliners(rearranging = false) {
+function refreshMapHeadliners() {
   for (const region of mapRegions.values()) {
     const { friends, party, button } = region;
-    // Chat can discover many unrelated senders. Keep unchanged canvases mounted.
+    // Compare membership separately from slot order. An unrelated chat
+    // refresh can arrive while a pointer is holding a pending shuffle.
     const first = arrangeParty(friends, region.count);
     const key = JSON.stringify([state.classicRankWorld, state.classicRankSprites, friends.length,
-      first.map(friend => [friend.name, isSeenFriend(friend)])]);
-    if (region.partyKey === key) continue;
+      first.map(friend => [friend.name, isSeenFriend(friend)]).sort(([a], [b]) => a.localeCompare(b))]);
+    const rearranging = region.partyKey === key;
+    if (rearranging && first.every((friend, i) => party.children[i]?.dataset.name === friend.name)) continue;
+    const hover = state.friendHover && party.contains(state.friendHover.link) ? state.friendHover : null;
+    if (rearranging && hover && !hover.focusRect) {
+      hover.deferredArrangement = true;
+      continue;
+    }
     region.partyKey = key;
     button.classList.toggle("empty", !friends.length);
     party.dataset.count = first.length;
@@ -4752,7 +4782,7 @@ function refreshMapHeadliners(rearranging = false) {
     const mounted = rearranging ? new Map(Array.from(party.children, node => [node.dataset.name, node])) : null;
     const focused = rearranging && mapHints.get("keyboard") === region
       ? party.children[region.highlight]?.dataset.name : null;
-    if (state.friendHover && party.contains(state.friendHover.link)) hideFriendHover();
+    if (hover && !rearranging) hideFriendHover();
     party.replaceChildren();
     region.highlight = focused ? Math.max(0, first.findIndex(friend => friend.name === focused)) : 0;
     for (const [index, friend] of first.entries()) {
@@ -4765,7 +4795,10 @@ function refreshMapHeadliners(rearranging = false) {
       avatar.classList.toggle("highlight", index === region.highlight);
       party.append(avatar);
     }
-    if (focused) region.highlightFriend();
+    if (rearranging && hover) {
+      hover.focusRect = hover.link.getBoundingClientRect();
+      updateFriendHover();
+    }
     if (friends.length > first.length) {
       const more = document.createElement("span");
       more.className = "map-extra";
@@ -5048,7 +5081,7 @@ function initMapRegion(zone, atlas, sheet) {
     placeMapFriend(id);
   });
   el.clockFriendsMap.append(button);
-  const region = { zone, button, party, time, leader, rule, friends: [], highlightFriend };
+  const region = { zone, button, party, time, leader, rule, friends: [] };
   mapRegions.set(id, region);
   button.addEventListener("pointerenter", () => updateMapHint("pointer", region));
   button.addEventListener("pointerleave", () => updateMapHint("pointer"));
