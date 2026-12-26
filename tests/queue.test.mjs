@@ -404,6 +404,8 @@ function mockDocument(t) {
     tag, children: [], classList: new Set(), dataset: {}, style: { setProperty() {} },
     append(...children) { this.children.push(...children); },
     replaceChildren(...children) { this.children = children; },
+    focus() { document.activeElement = this; },
+    blur() { document.activeElement = null; this.onblur?.(); },
     getContext() { return {}; },
     prepend(...children) { this.children.unshift(...children); },
     setAttribute(name, value) { this[name] = value; },
@@ -630,7 +632,8 @@ test("the roster places all matching rows under each platform and counts flexibl
     assert.equal(groups.length, 3);
     const keys = new Set();
     for (const [index, expected] of [[0, [0, 1, 2]], [1, [1, 2, 3, 4, 5]], [2, [2]]]) {
-      const [card, list] = groups[index].children;
+      const [card] = groups[index].children;
+      const list = groups[index].children.at(-1);
       assert.equal(card.id, "queueSpot" + index);
       assert.equal(list.className, "spot-queue");
       assert.equal(Boolean(groups[index].ondrop), canManage);
@@ -788,7 +791,7 @@ function liveRoom(current, request, timers = {}) {
     notify = message => notices.push(message);
     modalController = new AbortController();
     renderRoom = () => { current.renders = (current.renders || 0) + 1; };
-    ({ action, dragPin, makeDraggable, spotControls, tryRender, trackRoomPointer, verificationPanel,
+    ({ action, dragPin, makeDraggable, spotControls, spotNote, mapTools, tryRender, trackRoomPointer, verificationPanel,
       setProfile, quickBar, confirmRelease,
       adopt(character) { profile = character; return maybeAdoptGuest(current); } });
   `, env);
@@ -880,12 +883,12 @@ test("rapid arrow nudges batch into one edit and preserve concurrent changes to 
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(edits.length, 1);
   assert.equal(edits[0].action, "edit_spots");
-  assert.deepEqual(structuredClone(edits[0].spots), [{ label: "Peak", x: .54, y: .2 }]);
+  assert.deepEqual(structuredClone(edits[0].spots), [{ label: "Peak", x: .54, y: .2, note: null }]);
 });
 
 test("shaft label blur and Enter save only a changed non-empty name", async t => {
   mockDocument(t);
-  const spot = { index: 0, label: "Top", x: .5, y: .2 };
+  const spot = { index: 0, label: "Top", x: .5, y: .2, note: "Rec. Lv 55+" };
   const current = { canManage: true, code: "test", state: { status: "active", revision: 4, spots: [spot] } };
   const edits = [];
   const { spotControls } = liveRoom(current, async (_, body) => {
@@ -907,7 +910,100 @@ test("shaft label blur and Enter save only a changed non-empty name", async t =>
   name.blur();
   assert.equal(edits.length, 1);
   assert.equal(edits[0].action, "edit_spots");
-  assert.deepEqual(structuredClone(edits[0].spots), [{ label: "Hill", x: .5, y: .2 }]);
+  assert.deepEqual(structuredClone(edits[0].spots), [{ label: "Hill", x: .5, y: .2, note: spot.note }]);
+});
+
+test("players see only nonblank notes, between the platform and its FIFO", t => {
+  mockDocument(t);
+  const spots = [null, undefined, " ", "", "Rec. Lv 55+"].map((note, index) => ({ index, label: "Top", note }));
+  const queue = [{ user, preferredSpots: [4], joinedAt: 123 }];
+  const groups = descendants(roomRoster({ state: { spots, queue } }), ".spot-group");
+  for (const group of groups.slice(0, 4)) assert.equal(group.children.length, 1);
+  const [, line, list] = groups.at(-1).children;
+  assert.equal(line.className, "spot-note");
+  assert.deepEqual(line.children, ["Rec. Lv 55+"]);
+  assert.equal(list.className, "spot-queue");
+});
+
+test("manager notes defer live renders, add on Enter, edit or clear on blur, and cancel on Escape", async t => {
+  mockDocument(t);
+  const spots = [{ index: 0, label: "Top", x: .5, y: .2, note: null }];
+  const current = { canManage: true, state: { status: "active", revision: 1, spots } };
+  const edits = [];
+  const { spotNote, tryRender, mapTools } = liveRoom(current, async (_, body) => {
+    assert.equal(body.action, "edit_spots");
+    edits.push(structuredClone(body.spots));
+    Object.assign(spots[0], body.spots[0]);
+    return { state: current.state };
+  });
+  function open() {
+    const line = spotNote(current, spots[0]);
+    const [trigger] = line.children;
+    assert.deepEqual(trigger.children, [spots[0].note || "+ Add note"]);
+    trigger.onclick();
+    const [field] = line.children;
+    assert.equal(document.activeElement, field);
+    assert.equal(field.maxLength, 60);
+    assert.equal(field.value, spots[0].note || "");
+    return field;
+  }
+  const settle = () => new Promise(resolve => setImmediate(resolve));
+  const field = open();
+  field.value = " Rec. Lv 55+ ";
+  spots[0] = { ...spots[0], x: .6, label: "Peak" };
+  field.matches = selector => selector === ".spot-note input";
+  tryRender(current);
+  assert.equal(current.renderPending, true);
+  field.onkeydown({ key: "Enter", preventDefault() {} });
+  await settle();
+  assert.deepEqual(edits[0], [{ label: "Peak", x: .6, y: .2, note: "Rec. Lv 55+" }]);
+  const cancel = open();
+  cancel.value = "Discard";
+  cancel.onkeydown({ key: "Escape", preventDefault() {} });
+  const same = open();
+  same.value += " ";
+  same.blur();
+  assert.equal(edits.length, 1);
+  const edit = open();
+  edit.value = "Cleric preferred";
+  edit.blur();
+  await settle();
+  assert.equal(edits[1][0].note, "Cleric preferred");
+  descendants(mapTools(current, []), "button")[0].onclick();
+  await settle();
+  assert.deepEqual(edits[2].map(s => s.note), ["Cleric preferred", null]);
+  const clear = open();
+  clear.value = " ";
+  clear.blur();
+  await settle();
+  assert.equal(edits[3][0].note, null);
+  const echoed = open();
+  echoed.value = "Already saved";
+  spots[0] = { ...spots[0], note: echoed.value };
+  echoed.blur();
+  await settle();
+  assert.equal(edits.length, 4);
+});
+
+test("Rename spots and last-spot removal keep every remaining note", async t => {
+  mockDocument(t);
+  const spots = ["Top", "Bottom"].map((label, index) => ({ index, label, x: .5, y: .2 + .5 * index, note: label }));
+  const current = { canManage: true, state: { status: "active", revision: 1, spots } };
+  const edits = [];
+  const { spotControls } = liveRoom(current, async (_, body) => {
+    edits.push(structuredClone(body.spots));
+    return { state: current.state };
+  });
+  const row = spotControls(current, { ...spots[1] }, false);
+  const [name] = descendants(row, "input");
+  name.value = "Lower";
+  name.blur();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(edits[0][1].label, "Lower");
+  assert.deepEqual(edits[0].map(s => s.note), ["Top", "Bottom"]);
+  descendants(row, ".remove-spot")[0].onclick();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(edits[1].map(s => s.note), ["Top"]);
 });
 
 test("early verification outage keeps the eligibility notice visible and never requests a window", async t => {
@@ -951,7 +1047,7 @@ test("guest adoption reports real failures but ignores claims already taken", as
 });
 
 test("narrow phone nudges and drags save normalized coordinates independent of pin width", async () => {
-  const spot = { index: 0, x: .8, y: .4, label: "Right" };
+  const spot = { index: 0, x: .8, y: .4, label: "Right", note: "Cleric preferred" };
   const current = { canManage: true, state: { status: "active", revision: 1, spots: [spot] } };
   const edits = [];
   let flush;
@@ -971,6 +1067,7 @@ test("narrow phone nudges and drags save normalized coordinates independent of p
   pin.onpointerup({ ...event, type: "pointerup" });
   assert.equal(edits[1].x, .95);
   assert.equal(edits[1].y, .05);
+  assert.deepEqual(edits.map(s => s.note), [spot.note, spot.note]);
 });
 
 test("a pressed room control survives updates through the click and flushes after release or cancel", () => {
