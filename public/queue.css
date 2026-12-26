@@ -358,7 +358,7 @@ button.ml-profile { border-radius: 99px; gap: 6px; background: var(--bg); overfl
 .hud-soon, .hud-soon .hud-note { color: #ffd18a; }
 .hud-expired, .hud-keep { color: #ffccc6; background: #442b30; border-color: #99504a; }
 .hud-fill, .hud-keep { padding-block: 4px; }
-.hud-fill button { color: #a3f4d1; border-color: #347a65; background: #193f36; }
+.hud-fill button, .hud-soon button { color: #a3f4d1; border-color: #347a65; background: #193f36; }
 .hud-claim { padding: 0; border: 0; }
 .hud-claim button, .hud-keep button { color: #321a0b; background: #ffac69; border-color: #ffd1a8; }
 .hud-claim button { width: 100%; min-height: 42px; font-size: 15px; white-space: normal; overflow-wrap: anywhere; }
@@ -431,7 +431,7 @@ button.ml-profile { border-radius: 99px; gap: 6px; background: var(--bg); overfl
 .ml .kind { font-size: 12px; font-weight: 700; }
 .ml .spot-note {
   margin-top: 2px;
-  color: #594c40; font-size: 12px; line-height: 1.35;
+  color: #786c60; font-size: 11.5px; line-height: 1.35;
 }
 .ml .spot-note:not(:has(button,input)), .ml .spot-note button {
   display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
@@ -490,6 +490,17 @@ button.ml-profile { border-radius: 99px; gap: 6px; background: var(--bg); overfl
 .ml .spot.pending { background: #fff5d8; border-color: #efc270; }
 .ml .offered { margin-right: auto; display: flex; flex-wrap: wrap; align-items: center; gap: 2px 7px; min-width: 0; }
 .ml .offer-label, .ml .expires { color: #91500a; font-size: 12px; font-variant-numeric: tabular-nums; }
+.ml .handoff, .ml .handoff-info { display: flex; align-items: center; flex-wrap: wrap; gap: 3px 6px; }
+.ml .handoff {
+  margin: 0 0 5px 12px; padding: 4px 6px 4px 10px; border-left: 2px solid #e8aa49;
+  border-radius: 0 8px 8px 0; background: #fff6df; color: #87490d; font-size: 12px;
+}
+.ml .handoff-info { flex: 1 1 155px; }
+.ml .handoff strong { color: var(--text); font-size: 13px; }
+.ml .handoff .expires { white-space: nowrap; }
+.ml .handoff .expires::before { content: "· "; }
+.ml .handoff .tools { margin-left: auto; }
+.ml .quick.claim .expires { color: inherit; font-weight: 500; }
 .ml .spot:focus, .ml .wait:focus-visible { outline: 2px solid var(--deep); }
 .ml .spot-group:is(.over,.over-queue) { border-radius: 8px; }
 .ml .spot-group.over { background: #e4f5eb; outline: 2px solid #197351; }
@@ -500,7 +511,7 @@ button.ml-profile { border-radius: 99px; gap: 6px; background: var(--bg); overfl
 .ml [draggable="true"]:is(:active,.dragging) { cursor: grabbing; }
 .ml .chip.dragging { opacity: .6; border-style: dashed; }
 .ml .spot-queue { list-style: none; margin: 0 0 6px 12px; padding: 0 0 0 14px; border-left: 2px solid var(--zone); }
-.ml .wait { padding-block: 3px; min-height: 34px; color: var(--muted); }
+.ml .wait { padding-block: 2px; min-height: 33px; color: var(--muted); }
 .ml .wait + .wait { border-top: 1px solid var(--surface-subtle); }
 .ml .rank { min-width: 25px; font-size: 12px; font-weight: 680; text-align: center; font-variant-numeric: tabular-nums; }
 .ml .wait:first-child .rank { color: var(--deep); background: var(--pale); border-radius: 6px; padding-block: 2px; font-weight: 800; }
@@ -512,8 +523,14 @@ button.ml-profile { border-radius: 99px; gap: 6px; background: var(--bg); overfl
 .ml .wait .time { font-size: 11.5px; }
 .ml .tools { gap: 4px; flex: none; }
 .ml .tools .bare { min-width: 28px; }
-.ml .tools .danger { color: var(--muted); }
+.ml .tools .bare.danger { color: var(--muted); }
 .ml .tools .danger:is(:hover,:focus-visible) { color: var(--danger); background: var(--accent-soft); }
+@media (hover: hover) {
+  .ml :is(.spot,.wait) :is(.eta-add,.queue-add,.bare.danger) {
+    opacity: 0; transition: opacity .14s, color .14s, background .14s, border-color .14s;
+  }
+  .ml :is(.spot,.wait):is(:hover,:focus-within) :is(.eta-add,.queue-add,.bare.danger) { opacity: 1; }
+}
 @container (max-width: 500px) {
   .ml .spot:has(.seat-info) { --spot-gap: 4px; --name-inset: 30px; }
   .ml .seat-info .player { font-size: 13px; gap: 4px; }
@@ -545,7 +562,10 @@ button.ml-profile { border-radius: 99px; gap: 6px; background: var(--bg); overfl
   .ml .spot-queue { padding-left: 6px; }
   .ml .tools .small { padding-inline: 6px; }
   .ml .wait-info { column-gap: 5px; }
-  .ml .wait:has(.offer) .wait-info > .time { flex-basis: 100%; padding-left: 28px; }
+  .ml .handoff .expires::before { content: none; }
+  .ml .handoff .expires { flex-basis: 100%; }
+  .ml .spot.pending { flex-wrap: wrap; }
+  .ml .spot.pending .tools { margin-left: auto; }
   .ml .offered { flex-direction: column; align-items: flex-start; }
   .ml .player { gap: 5px; }
 }
