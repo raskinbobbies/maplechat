@@ -236,7 +236,7 @@ test("platform queues preserve server order across specific, multiple, and Any p
   assert.deepEqual(spotQueue(queue.slice(0, 1), 1), []);
 });
 
-test("web rooms stay interactive when linked and native Discord rooms require a signed-in player", () => {
+test("all rooms are joinable and only unlinked Web rooms offer Discord sync", () => {
   for (const signedIn of [true, false]) {
     assert.deepEqual(roomSyncStatus({ source: "web" }, signedIn),
       { label: "Web Room", canSync: true, viewOnly: false });
@@ -245,7 +245,7 @@ test("web rooms stay interactive when linked and native Discord rooms require a 
   }
   const native = { source: "discord", discordLinked: true };
   assert.deepEqual(roomSyncStatus(native, true), { label: "Discord · Connected", canSync: false, viewOnly: false });
-  assert.deepEqual(roomSyncStatus(native, false), { label: "Discord · View only", canSync: false, viewOnly: true });
+  assert.deepEqual(roomSyncStatus(native, false), { label: "Discord · Synced", canSync: false, viewOnly: false });
 });
 
 const user = { id: "web_leaf", ign: "Leaf" };
@@ -549,6 +549,20 @@ test("creator and join sessions reopen across tabs while verified personal links
   assert.deepEqual(headers, ["Bearer signed", "Bearer invite", "Bearer invite", "Bearer signed", undefined]);
 });
 
+for (const operation of ["join", "adopt_guest"]) {
+  test(`${operation} clears an expired moderator grant only when a new session replaces it`, t => {
+    const { tab } = roomStores(t);
+    const current = { code: "party", userId: "discord", token: "personal", isMod: true };
+    tab.ml_queue_token_party = current.token;
+    updateRoomSession(current, { userId: "discord" }, operation);
+    assert.equal(current.isMod, true);
+    updateRoomSession(current, { userId: "p_leaf", sessionToken: "fresh" }, operation);
+    assert.equal(current.isMod, false);
+    updateRoomSession(current, { userId: "p_leaf", sessionToken: "renewed", isMod: true }, operation);
+    assert.equal(current.isMod, true);
+  });
+}
+
 for (const status of [200, 401, 403]) {
   test(`invalid link (HTTP ${status}) cannot clobber an existing Discord or web session`, async t => {
     const { local, tab } = roomStores(t);
@@ -782,7 +796,7 @@ function liveRoom(current, request, timers = {}) {
     const tryRender = renderRoom;
     notify = message => notices.push(message);
     modalController = new AbortController();
-    renderRoom = () => { current.renders = (current.renders || 0) + 1; };
+    renderRoom = target => { target.renders = (target.renders || 0) + 1; };
     ({ action, applyState, fetchRoom, updateRoomSession, roomHeader, roomRoster, updateTimers, updateRoomClocks, passLeadership, chooseMove, dragPin, makeDraggable, spotControls, spotNote, mapTools, tryRender, trackRoomPointer, verifyCharacter,
       setProfile, quickBar, confirmRelease, characterLookup, handleQueueLink, linkProfile, newQueue, redeemHandoff, lobby, renderListings,
       mount(friends = []) { buddies = friends; renderRoom = tryRender; renderRoom(current); },
@@ -844,7 +858,7 @@ test("an empty leaderless Web room explains how to claim without sending a spect
   assert.ok(render().querySelector(".claim-leader"));
 });
 
-function pendingRoom(t) {
+function pendingRoom(t, source = "web") {
   mockDocument(t);
   const view = Object.assign(document.createElement("div"), { matches: () => false, querySelectorAll: () => [] });
   view.focus();
@@ -853,16 +867,16 @@ function pendingRoom(t) {
   });
   document.getElementById = id => ({ queueView: view, queueDialog: dialog })[id];
   const now = Date.now();
-  const state = { ...waiting, source: "web", world: "Windia", ch: 5, revision: 1, leaderId: user.id,
+  const state = { ...waiting, source, world: "Windia", ch: 5, revision: 1, leaderId: user.id,
     spots: [
       { index: 0, label: "Top", occupant: { id: "pine", ign: "Pine" }, seatedAt: now - 300000, note: "Rec Lvl 60++" },
       { index: 1, label: "Bot", occupant: { id: "oak", ign: "Oak" }, seatedAt: now - 60000, leavingAt: now + 600000 },
     ], queue: [{ user, preferredSpots: [0], joinedAt: now - 2000 }] };
   const current = { code: "party", token: "original", userId: user.id, canManage: true, selected: [], seenTurns: new Set(), state };
   const requests = [];
-  const api = liveRoom(current, (_, body, token) => {
+  const api = liveRoom(current, (_, body, token, signal, verified) => {
     const request = Promise.withResolvers();
-    requests.push({ ...request, body, token });
+    requests.push({ ...request, body, token, verified });
     return request.promise;
   }, { Date: { now: () => now }, ResizeObserver: class { observe() {} disconnect() {} } });
   api.mount([{ name: "Pine" }, { name: "Ash" }, { name: "Elm", tag: "Guild: Trees" }]);
@@ -1038,6 +1052,60 @@ test("a second socket edit supersedes a confirmed ETA even while the original PO
   assert.equal(current.state, latest);
   assert.equal(current.canManage, true);
   assert.equal(eta().textContent, "+ Leaving in~");
+});
+
+test("Discord seat swaps and ETAs preview immediately and discard edits for a stale occupant", async t => {
+  const { current, requests, view, cards, click, seats, socket, now, api } = pendingRoom(t, "discord");
+  cards()[0].ondragstart({ dataTransfer: { setData() {} } });
+  descendants(view, ".spot-group")[1].ondrop({ preventDefault() {} });
+  assert.deepEqual(seats(), ["Oak", "Pine"]);
+  assert.equal(requests[0].body.action, "seat_move");
+  assert.equal(requests[0].token, "original");
+  const swapped = { ...structuredClone(current.state), revision: 2 };
+  cards()[1].querySelector(".eta-btn").onclick();
+  const saving = click("30m");
+  assert.equal(current.state.spots[1].leavingAt, now + 1800000);
+  assert.equal(requests.length, 1);
+  socket(swapped);
+  requests[0].resolve({ state: swapped, canManage: true });
+  await settle();
+  assert.equal(requests[1].body.action, "set_eta");
+  assert.equal(requests[1].body.expectedOccupantId, "pine");
+  assert.equal(requests[1].token, "original");
+  const row = view.querySelector(".wait");
+  row.onclick({ target: row });
+  click("Bot · Replace Pine (leaves party)");
+  assert.deepEqual(seats(), ["Oak", "Leaf"]);
+  socket({ ...swapped, revision: 3, spots: [swapped.spots[0],
+    { index: 1, label: "Bot", occupant: { id: "ash", ign: "Ash" } }] });
+  assert.deepEqual(seats(), ["Oak", "Ash"]);
+  assert.equal(current.state.spots[1].leavingAt, undefined);
+  requests[1].resolve({ state: swapped, canManage: true });
+  await saving;
+  assert.equal(requests.length, 2);
+  assert.deepEqual(api.notices, ["The room changed. Check the roster and try again."]);
+});
+
+test("a verified Discord manager can preview a swap and channel edit without a participant session", async t => {
+  const { api, current, requests, view, cards, seats, channel } = pendingRoom(t, "discord");
+  current.userId = current.token = null;
+  await api.adopt({ ...leaf, verified: true, verifiedToken: "proof" });
+  cards()[0].ondragstart({ dataTransfer: { setData() {} } });
+  descendants(view, ".spot-group")[1].ondrop({ preventDefault() {} });
+  const swapped = { ...current.state, revision: 2 };
+  const saving = channel(17);
+  assert.deepEqual(seats(), ["Oak", "Pine"]);
+  assert.equal(current.state.ch, 17);
+  assert.equal(requests.length, 1);
+  requests[0].resolve({ state: swapped, canManage: true });
+  await settle();
+  assert.deepEqual(requests.map(r => [r.body.action, r.token, r.verified]),
+    [["seat_move", null, "proof"], ["edit_ch", null, "proof"]]);
+  requests[1].resolve({ state: { ...swapped, revision: 3, ch: 17 }, canManage: true });
+  await saving;
+  assert.equal(current.canManage, true);
+  assert.equal(current.userId, null);
+  assert.equal(current.token, null);
 });
 
 test("a queued replacement never displaces an unexpected player when a preceding swap fails", async t => {
@@ -1480,6 +1548,243 @@ test("verified managers edit any seat without moving or dragging its occupant", 
   assert.match(api.notices.at(-1), /spot or your access changed/);
 });
 
+async function openDiscordRoom(t, state, replies, token = null) {
+  mockDocument(t);
+  const dialog = Object.assign(document.createElement("dialog"), { open: true });
+  document.getElementById = () => dialog;
+  const current = { code: "party", selected: [], seenTurns: new Set() };
+  const calls = [];
+  const responses = [{ state, userId: token ? "p_discord" : null, canManage: false }, ...replies];
+  const api = liveRoom(current, null, { AbortSignal, async fetch(url, { headers, body }) {
+    calls.push({ path: new URL(url).pathname, headers, body: body && JSON.parse(body) });
+    return Response.json({ ok: true, ...responses.shift() });
+  } });
+  api.setProfile({ ...leaf, verified: true, verifiedToken: "proof" });
+  const data = await api.fetchRoom({ code: current.code, token });
+  api.updateRoomSession(current, data, "open");
+  api.applyState(current, data.state, data);
+  return { api, current, calls, bar: () => api.quickBar(current),
+    submit: () => dialog.querySelector("form").onsubmit({ preventDefault() {} }) };
+}
+
+function discordRoom(occupant) {
+  return { roomId: "party", source: "discord", discordLinked: true, status: "active", world: "Windia",
+    revision: 1, spots: [{ index: 0, label: "Top", occupant }, { index: 1, label: "Bot" }], queue: [] };
+}
+
+function pendingEntry(operation, get) {
+  const current = { code: "party", selected: [], token: null };
+  const pending = Promise.withResolvers();
+  const api = liveRoom(current, (_, body, token) => body ? pending.promise : get(token));
+  const player = { id: "p_leaf", ign: "Leaf", verified: true };
+  const joined = { ...discordRoom(), revision: 2, queue: [{ user: player }] };
+  api.applyState(current, discordRoom(), { canManage: false });
+  const saving = api.action(current, operation);
+  const finish = (state = joined) => {
+    pending.resolve({ state, userId: player.id, sessionToken: "late", canManage: false });
+    return saving;
+  };
+  return { api, current, joined, finish };
+}
+
+for (const operation of ["join", "adopt_guest"]) {
+  test(`late ${operation} saves a session after returning to Lobby unless dismissed or replaced`, async t => {
+    mockDocument(t);
+    const list = document.createElement("div");
+    list.querySelectorAll = selector => descendants(list, selector);
+    document.getElementById = () => list;
+    for (const outcome of ["saved", "dismissed", "replaced"]) {
+      const { api, current, finish } = pendingEntry(operation);
+      api.switchRoom(null);
+      if (outcome === "dismissed") {
+        api.renderListings();
+        list.children[0].children[1].onclick();
+      } else if (outcome === "replaced") {
+        api.updateRoomSession({ code: "party" }, { sessionToken: "newer" }, "join");
+      }
+      await finish();
+      const saved = api.storage.get("ml_room_session_party");
+      if (outcome === "dismissed") {
+        assert.equal(saved, undefined);
+        assert.deepEqual(JSON.parse(api.storage.get("ml_recent_rooms")), []);
+      } else assert.equal(JSON.parse(saved).token, outcome === "saved" ? "late" : "newer");
+      assert.equal(current.renders, 1);
+    }
+  });
+
+  test(`late ${operation} attaches to the same reopened room only if it still needs a session`, async t => {
+    mockDocument(t);
+    document.getElementById = () => document.createElement("dialog");
+    for (const token of [null, "personal"]) {
+      const { api, current, joined, finish } = pendingEntry(operation);
+      api.switchRoom(null);
+      const reopened = { code: current.code, selected: [], token, userId: token && "discord", isMod: true };
+      api.switchRoom(reopened);
+      const latest = { ...joined, revision: 3, ch: 9 };
+      api.applyState(reopened, latest, { canManage: true });
+      await finish();
+      assert.equal(reopened.state, latest);
+      assert.equal(reopened.token, token || "late");
+      assert.equal(reopened.userId, token ? "discord" : "p_leaf");
+      assert.equal(reopened.isMod, Boolean(token));
+      assert.equal(reopened.canManage, Boolean(token));
+      assert.equal(reopened.renders, token ? 1 : 2);
+      assert.equal(current.renders, 1);
+      if (!token) {
+        assert.equal(JSON.parse(api.storage.get("ml_room_session_party")).token, "late");
+        assert.ok(api.quickBar(reopened).children.at(-1).children.includes("Leave"));
+      }
+    }
+  });
+
+  test(`active ${operation} keeps a newer cross-tab session and never restores a closed room`, async t => {
+    mockDocument(t);
+    document.getElementById = () => ({ querySelector() {}, close() {} });
+    const { api, current, finish } = pendingEntry(operation);
+    api.updateRoomSession({ code: "party" }, { sessionToken: "newer" }, "join");
+    await finish();
+    assert.equal(current.token, "late");
+    assert.equal(JSON.parse(api.storage.get("ml_room_session_party")).token, "newer");
+
+    for (const closedBy of ["socket", "response"]) {
+      const { api, current, joined, finish } = pendingEntry(operation);
+      const closed = { ...joined, revision: 3, status: "closed" };
+      if (closedBy === "socket") api.applyState(current, closed);
+      await finish(closedBy === "response" ? closed : joined);
+      assert.equal(current.state, closed);
+      assert.equal(current.token, null);
+      assert.equal(current.userId, undefined);
+      assert.equal(api.storage.has("ml_room_session_party"), false);
+      assert.deepEqual(JSON.parse(api.storage.get("ml_recent_rooms")), []);
+    }
+  });
+}
+
+test("a room reopening mid-join rechecks a session saved during its unsigned GET", async t => {
+  mockDocument(t);
+  document.getElementById = () => document.createElement("dialog");
+  const opening = Promise.withResolvers();
+  const tokens = [];
+  const { api, joined, finish } = pendingEntry("join", token => {
+    tokens.push(token);
+    return token ? { userId: "p_leaf", state: joined } : opening.promise;
+  });
+  api.switchRoom({ code: "party", token: null });
+  const loading = api.fetchRoom({ code: "party" });
+  await finish();
+  opening.resolve({ state: joined });
+  const data = await loading;
+  assert.deepEqual(tokens, [null, "late"]);
+  assert.equal(data.roomToken, "late");
+  assert.equal(data.userId, "p_leaf");
+  assert.equal(api.session.has("ml_queue_token_party"), false);
+});
+
+test("a Discord room code lets a Web player join, save preferences, receive a turn and leave", async t => {
+  const state = discordRoom();
+  const player = { id: "p_leaf", ign: "Leaf", verified: true };
+  const joined = { ...state, revision: 2, queue: [{ user: player, preferredSpots: [0] }] };
+  const any = { ...state, revision: 3, queue: [{ user: player }] };
+  const left = { ...state, revision: 5 };
+  const { api, current, calls, bar, submit } = await openDiscordRoom(t, state, [
+    { state: joined, userId: player.id, sessionToken: "signed" },
+    { state: any, userId: player.id }, { state: left, userId: player.id }, { state: left, userId: player.id },
+  ]);
+  assert.equal(current.token, null);
+  assert.equal(api.roomHeader(current).querySelector(".claim-leader"), null);
+  assert.equal(api.roomRoster(current).querySelector(".open-info").disabled, false);
+  const quick = bar();
+  const join = quick.children.at(-1);
+  assert.ok(join.children.includes("Join Queue"));
+  assert.ok(quick.querySelector(".turn-alerts"));
+  descendants(quick, ".pref")[1].onclick();
+  assert.deepEqual(join.children, ["Queue for Top"]);
+  join.onclick();
+  await settle();
+  const id = api.storage.get("ml_player_id");
+  assert.match(id, /^web_/);
+  assert.equal(calls[1].path, "/api/web/rooms/party/action");
+  assert.deepEqual(calls[1].body, { action: "join", preferredSpots: [0],
+    actor: { id, name: "Leaf", ign: "Leaf", verifiedToken: "proof" } });
+  assert.equal(current.userId, player.id);
+  assert.equal(current.token, "signed");
+  assert.equal(JSON.parse(api.storage.get("ml_room_session_party")).token, "signed");
+  assert.ok(api.roomHeader(current).querySelector(".claim-leader"));
+  assert.ok(api.roomHeader(current).querySelector(".sync").children.includes("Discord · Connected"));
+  bar().querySelector(".pref").onclick();
+  assert.deepEqual([...current.state.queue[0].preferredSpots], []);
+  await current.editDrain;
+  assert.equal(calls[2].body.action, "set_pref");
+  assert.deepEqual(calls[2].body.preferredSpots, []);
+  api.applyState(current, { ...discordRoom(player), revision: 4 });
+  assert.match(document.title, /Seated at Top/);
+  bar().children.at(-1).onclick();
+  await submit();
+  assert.equal(calls[3].body.action, "leave");
+  assert.deepEqual(bar().children.at(-1).children, ["Queue for Top"]);
+  assert.equal((await api.fetchRoom({ code: "party" })).roomToken, "signed");
+  assert.deepEqual(calls.map(c => c.headers.Authorization),
+    [undefined, undefined, "Bearer signed", "Bearer signed", "Bearer signed"]);
+  assert.ok(calls.every(c => c.headers["X-Verified-Token"] === "proof"));
+});
+
+test("opening a Discord room by code automatically adopts a matching guest with a Web session", async t => {
+  const state = discordRoom({ id: "guest_leaf", ign: "LEAF" });
+  const player = { id: "p_leaf", ign: "Leaf", verified: true };
+  const { api, current, calls, bar } = await openDiscordRoom(t, state, [
+    { state: { ...discordRoom(player), revision: 2 }, userId: player.id, sessionToken: "adopted" },
+  ]);
+  await settle();
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1].body.action, "adopt_guest");
+  assert.match(calls[1].body.actor.id, /^web_/);
+  assert.equal(calls[1].headers.Authorization, undefined);
+  assert.equal(calls[1].headers["X-Verified-Token"], "proof");
+  assert.equal(current.userId, player.id);
+  assert.equal(current.token, "adopted");
+  assert.equal(JSON.parse(api.storage.get("ml_room_session_party")).token, "adopted");
+  assert.deepEqual(bar().querySelector(".pill").children, ["Top"]);
+  assert.equal(bar().querySelector(".meta"), null);
+});
+
+test("a verified Discord seat on another device allows leaving without joining or claiming leadership", async t => {
+  const state = discordRoom({ id: "p_discord", ign: "LEAF", verified: true });
+  const { current, api, calls, bar, submit } = await openDiscordRoom(t, state, [
+    { state: { ...discordRoom(), revision: 2 } },
+  ]);
+  const quick = bar();
+  assert.ok(quick.children.includes("Seated on"));
+  assert.deepEqual(quick.querySelector(".pill").children, ["Top"]);
+  assert.deepEqual(quick.querySelector(".meta").children, ["(another device)"]);
+  assert.deepEqual(descendants(quick, "button").map(b => b.children[0]), ["Leave spot"]);
+  assert.equal(api.roomRoster(current).querySelector(".open-info").disabled, true);
+  assert.equal(api.roomHeader(current).querySelector(".claim-leader"), null);
+  quick.querySelector("button").onclick();
+  await submit();
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1].body.action, "leave");
+  assert.equal(calls[1].headers.Authorization, undefined);
+  assert.equal(calls[1].headers["X-Verified-Token"], "proof");
+  assert.ok(bar().children.at(-1).children.includes("Join Queue"));
+});
+
+test("Open in Web keeps the personal Discord identity and bearer in its tab when joining", async t => {
+  const state = discordRoom();
+  const player = { id: "p_discord", ign: "Leaf", verified: true };
+  const { current, api, calls, bar } = await openDiscordRoom(t, state, [
+    { state: { ...state, revision: 2, queue: [{ user: player }] }, userId: player.id },
+  ], "personal");
+  bar().children.at(-1).onclick();
+  await settle();
+  assert.equal(calls[1].body.action, "join");
+  assert.equal(calls[1].headers.Authorization, "Bearer personal");
+  assert.equal(current.userId, player.id);
+  assert.equal(current.token, "personal");
+  assert.equal(api.session.get("ml_queue_token_party"), "personal");
+  assert.equal(api.storage.has("ml_room_session_party"), false);
+  assert.ok(bar().children.at(-1).children.includes("Leave"));
+});
+
 test("verified places on another device replace Join Queue with a confirmed Leave action", async t => {
   mockDocument(t);
   const dialog = Object.assign(document.createElement("dialog"), { open: true });
@@ -1614,7 +1919,8 @@ test("verified Discord manager has no participant session and can step down with
   };
   assert.equal(current.userId ?? null, null);
   assert.equal(current.token, null);
-  assert.equal(descendants(api.quickBar(current), "button").length, 0);
+  assert.ok(api.quickBar(current).children.at(-1).children.includes("Join Queue"));
+  assert.ok(descendants(api.roomHeader(current), ".sync")[0].children.includes("Discord · Synced"));
   api.applyState(current, { ...current.state, revision: 3, spots: [] });
   assert.equal(current.canManage, true);
   const header = api.roomHeader(current);
@@ -1969,6 +2275,41 @@ test("socket leadership changes and profile switches refresh permissions without
   await respond(4, false);
   await respond(3, true);
 });
+
+async function checkLateLeaderJoin(t, leader) {
+  mockDocument(t);
+  document.getElementById = () => document.createElement("dialog");
+  const state = { ...discordRoom(), ...leader };
+  const current = { code: "party", selected: [], token: null };
+  const join = Promise.withResolvers(), refresh = Promise.withResolvers();
+  const calls = [];
+  const api = liveRoom(current, (path, body, token, signal, verified) => {
+    calls.push([path, body?.action, token, verified]);
+    return body ? join.promise : refresh.promise;
+  });
+  api.setProfile({ ...leaf, verified: true, verifiedToken: "proof" });
+  api.applyState(current, state, { canManage: true });
+  const saving = api.action(current, "join");
+  const joined = { ...state, revision: 2, queue: [{ user: { id: "p_leaf", ign: "Leaf", verified: true } }] };
+  const latest = { ...joined, revision: 3, ch: 9 };
+  api.applyState(current, joined);
+  api.applyState(current, latest);
+  join.resolve({ state: joined, userId: "p_leaf", sessionToken: "signed", canManage: true });
+  await saving;
+  assert.equal(current.canManage, true);
+  assert.deepEqual(calls, [["/rooms/party/action", "join", null, "proof"], ["/rooms/party", undefined, "signed", "proof"]]);
+  refresh.resolve({ state: latest, canManage: true });
+  await settle();
+  assert.equal(current.canManage, true);
+  assert.equal(current.state, latest);
+  assert.equal(current.userId, "p_leaf");
+}
+
+test("a verified Discord leader retains controls while a late join refreshes the new session", t =>
+  checkLateLeaderJoin(t, { leaderId: "discord", leader: { ign: "Leaf", verified: true } }));
+
+test("a verified owner of a typed IGN placeholder retains controls across a late join", t =>
+  checkLateLeaderJoin(t, { leaderId: "p_opaque", leaderIsIgnPlaceholder: true, leader: { ign: "LEAF" } }));
 
 test("a permission grant survives an unrelated socket revision without rolling back the room", async () => {
   const state = { roomId: "room", source: "discord", status: "active", world: "Windia", spots: [], queue: [],

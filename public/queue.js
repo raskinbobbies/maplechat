@@ -1480,23 +1480,28 @@ function pruneWebSessions() {
   }
 }
 
-export function updateRoomSession(current, data, operation) {
+const isRoomEntry = operation => operation === "join" || operation === "adopt_guest";
+
+function saveRoomSession(code, token) {
+  // Web sessions can be issued in either room type. Personal Discord links stay tab-local.
+  if (token === read(tokenKey(code), "sessionStorage")) return;
+  save(webSessionPrefix + code, JSON.stringify({ token, savedAt: Date.now() }));
+}
+
+export function updateRoomSession(current, data, operation, persist = true) {
   const token = data.sessionToken || data.leaderToken;
+  const newSession = isRoomEntry(operation) && data.sessionToken && token !== current.token;
   if (operation === "open") {
     current.token = data.roomToken;
   } else if (token) {
     current.token = token;
-    const web = (data.state || current.state)?.source === "web";
-    if (web && ["create", "join", "adopt_guest"].includes(operation) &&
-      token !== read(tokenKey(current.code), "sessionStorage")) {
-      save(webSessionPrefix + current.code, JSON.stringify({ token, savedAt: Date.now() }));
-    }
+    if (persist && (operation === "create" || isRoomEntry(operation))) saveRoomSession(current.code, token);
   }
   if (data.userId) current.userId = data.userId;
-  if (data.isMod != null) current.isMod = data.isMod;
+  if (newSession || data.isMod != null) current.isMod = data.isMod === true;
 }
 
-export async function fetchRoom({ code, token, state }, permissionsOnly = false) {
+export async function fetchRoom({ code, token, state }, permissionsOnly = false, retrySession = true) {
   const verifiedToken = !state || profile?.world === state.world ? profile?.verifiedToken : undefined;
   // Refresh the current session only. Never fall back to a different stored identity.
   if (permissionsOnly) return request(`/rooms/${code}`, undefined, token, undefined, verifiedToken);
@@ -1520,7 +1525,12 @@ export async function fetchRoom({ code, token, state }, permissionsOnly = false)
       forgetRoomSession(code);
       return { ...data, roomToken: null };
     }
-    if (!candidate) return { ...data, roomToken: null };
+    if (!candidate) {
+      // A join may finish while this unsigned GET is in flight. Verify the new session once.
+      const latest = retrySession && data.state?.status === "active" && webSession(code);
+      if (latest && !candidates.includes(latest)) return fetchRoom({ code }, false, false);
+      return { ...data, roomToken: null };
+    }
     if (!validPass(data.userId)) continue;
     if (candidate === token) save(tokenKey(code), candidate, "sessionStorage");
     return { ...data, roomToken: candidate };
@@ -1549,7 +1559,7 @@ function openRoom(route, initial, operation = "open") {
   const { code } = route;
   const current = room = {
     code, token: null,
-    status: "Connecting", retries: 0, selected: [], pendingPrefs: null, seenTurns: new Set(),
+    status: "Connecting", retries: 0, selected: [], seenTurns: new Set(),
   };
   byId("queueView").replaceChildren(div("panel loading", "Opening room…"));
   selectTool("queues");
@@ -1639,10 +1649,9 @@ export function findAdoptableGuest(state, character, myUserId) {
 
 function maybeAdoptGuest(current) {
   const { state } = current;
-  if (!state || current.joining || viewOnly(current)) return;
-  if (state.source === "web" && !profile?.verifiedToken) return;
+  if (!state || current.joining || !profile?.verifiedToken) return;
   if (current.adoptingRev === state.revision) return;
-  const claimant = me(current) || (state.source === "web" ? getWebClientId() : null);
+  const claimant = me(current) || getWebClientId();
   if (!findAdoptableGuest(state, profile, claimant)) return;
   current.adoptingRev = state.revision;
   return action(current, "adopt_guest").catch(err => {
@@ -1666,7 +1675,8 @@ function revokeManagement(current) {
 }
 
 function sameLeader(a, b) {
-  return a.leaderId === b.leaderId && a.leader?.ign === b.leader?.ign && a.leader?.verified === b.leader?.verified;
+  return a.leaderId === b.leaderId && a.leader?.ign === b.leader?.ign && a.leader?.verified === b.leader?.verified &&
+    Boolean(a.leaderIsIgnPlaceholder) === Boolean(b.leaderIsIgnPlaceholder);
 }
 
 function terminalRoomError(err) {
@@ -1715,6 +1725,8 @@ function applyState(current, state, response, identityChanged = false, settled =
   }
   // A socket echo can arrive before the signed join or adoption response.
   // Refresh controls for the new identity without replaying older room data.
+  const refreshIdentity = identityChanged && response && previous?.revision > state.revision &&
+    profile?.verifiedToken && profile.world === state.world;
   if (previous && previous.revision >= state.revision) {
     if (previous.revision > state.revision) response = null;
     if (!identityChanged && response?.canManage == null) {
@@ -1727,12 +1739,16 @@ function applyState(current, state, response, identityChanged = false, settled =
   const leaderChanged = previous && !sameLeader(previous, state);
   if (response || identityChanged || !previous || leaderChanged) {
     current.permissionRequest = null;
+    // Retain an existing verified Leader grant only while the latest roster still matches.
     current.canManage = response?.canManage ?? Boolean(current.isMod ||
-      (current.userId && current.userId === state.leaderId));
+      (current.userId && current.userId === state.leaderId) ||
+      (refreshIdentity && current.canManage && matchesCurrentLeader(state, profile)));
   }
   if (!current.canManage || state.status !== "active") revokeManagement(current);
   if (room !== current) return renderEdits(current);
-  if (!response && leaderChanged && (!current.userId || profile?.verifiedToken)) refreshPermissions(current);
+  if (refreshIdentity || (!response && leaderChanged && (!current.userId || profile?.verifiedToken))) {
+    refreshPermissions(current);
+  }
   current.selected = current.selected.filter(i => i < state.spots.length);
   if (state.status !== "active") {
     disconnect(current);
@@ -1769,6 +1785,8 @@ async function action(current, action, fields = {}, optimistic = false) {
     current.joining = true;
   }
   const actingProfile = profile;
+  const entering = isRoomEntry(action);
+  const savedSession = entering && read(webSessionPrefix + current.code);
   let data;
   try {
     const player = actor(current.state.world);
@@ -1792,14 +1810,24 @@ async function action(current, action, fields = {}, optimistic = false) {
     if (batch) batch.shift();
   }
   if (batch && batch !== current.pendingEdits) return applyState(current, data.state);
+  if (entering && current.state.status !== "active") return;
+  if (entering && (data.state.status !== "active" || data.state.roomId !== current.state.roomId)) {
+    return applyState(current, data.state);
+  }
+  // Keep this tab's signed identity without replacing a newer login saved by another tab.
+  const persist = !entering || savedSession === read(webSessionPrefix + current.code);
   if (room !== current) {
-    if (optimistic) applyState(current, data.state, data, false, true);
-    return;
+    if (optimistic) return applyState(current, data.state, data, false, true);
+    if (!entering || !data.sessionToken || !persist || !recents().some(r => r.code === current.code)) return;
+    if (room?.code !== current.code || !room.state) return saveRoomSession(current.code, data.sessionToken);
+    // A reopened view can use the same response, but only for the same unsigned, active room.
+    if (room.token || room.state.status !== "active" || room.state.roomId !== data.state.roomId) return;
+    current = room;
   }
   const previousId = current.userId;
   const previousMod = current.isMod;
   // A verified manager action alone does not establish a participant session.
-  if (current.userId || data.sessionToken || data.leaderToken) updateRoomSession(current, data, action);
+  if (current.userId || data.sessionToken || data.leaderToken) updateRoomSession(current, data, action, persist);
   const changed = previousId !== current.userId || previousMod !== current.isMod;
   const sameActor = sameCredentials(actingProfile);
   applyState(current, data.state, sameActor ? data : null, changed, optimistic);
@@ -1926,7 +1954,7 @@ async function drainEdits(current, pending) {
 }
 
 function run(current, name, fields, expectedOccupantId, expectedFromSpot = null) {
-  if (current.state.source === "web" && instantActions.has(name)) {
+  if (instantActions.has(name)) {
     return optimisticRun(current, name, fields, expectedOccupantId, expectedFromSpot);
   }
   return action(current, name, fields).catch(err => {
@@ -1936,29 +1964,8 @@ function run(current, name, fields, expectedOccupantId, expectedFromSpot = null)
   });
 }
 
-// Preserve click order across slow POSTs and socket echoes. A preference change never rejoins.
-async function changePreference(current, selected) {
-  if (!myEntry(current)) {
-    current.selected = selected;
-    return;
-  }
-  if (current.state.source === "web") return run(current, "set_pref", { preferredSpots: selected });
-  current.pendingPrefs = selected;
-  if (current.savingPrefs) return;
-  current.savingPrefs = true;
-  while (room === current && myEntry(current) && current.pendingPrefs) {
-    const preferredSpots = current.pendingPrefs;
-    await run(current, "set_pref", { preferredSpots });
-    if (current.pendingPrefs === preferredSpots) current.pendingPrefs = null;
-  }
-  current.savingPrefs = false;
-  current.pendingPrefs = null;
-  if (room === current) renderRoom(current);
-}
-
-
 function submitAction(current, name, fields) {
-  if (current.state.source !== "web" || !instantActions.has(name)) return action(current, name, fields);
+  if (!instantActions.has(name)) return action(current, name, fields);
   byId("queueDialog").close();
   return optimisticRun(current, name, fields);
 }
@@ -2187,12 +2194,11 @@ export function roomSyncStatus(state, signedIn) {
   if (state.source === "web") {
     return { label: state.discordLinked ? "Discord · Synced" : "Web Room", viewOnly: false, canSync: !state.discordLinked };
   }
-  return { label: signedIn ? "Discord · Connected" : "Discord · View only", viewOnly: !signedIn, canSync: false };
+  return { label: signedIn ? "Discord · Connected" : "Discord · Synced", viewOnly: false, canSync: false };
 }
 
-const viewOnly = current => roomSyncStatus(current.state, current.userId).viewOnly;
 const mySpot = current => current.state.spots.find(s => spotUser(s) && spotUser(s).id === me(current));
-const canSelectSpot = current => !viewOnly(current) && !mySpot(current) && !otherDevicePlace(current);
+const canSelectSpot = current => !mySpot(current) && !otherDevicePlace(current);
 
 // A verified IGN explains a remote place but never grants the session that holds it.
 function otherDevicePlace(current) {
@@ -2230,7 +2236,7 @@ function queueButton(current, spot) {
 function canEditEta(current, spot) {
   const id = me(current);
   return current.state.status === "active" && spot.occupant &&
-    (current.canManage || (id && spot.occupant.id === id && !viewOnly(current)));
+    (current.canManage || (id && spot.occupant.id === id));
 }
 
 function chooseEta(current, spot) {
@@ -2603,14 +2609,6 @@ function quickBar(current) {
       button(label, () => confirmAction(current, label, hint, "leave"), "push"));
     return bar;
   }
-  if (viewOnly(current)) {
-    if (current.canManage) {
-      bar.append(el("p", "", "You can manage this map. Use Open in Web in Discord to join or leave a spot."));
-      return bar;
-    }
-    bar.append(el("p", "", "Synced from Discord — use ", el("strong", "", "Open in Web"), " in Discord to join or manage"));
-    return bar;
-  }
   const waiting = myEntry(current);
   const spot = mySpot(current);
   if (!spot) bar.append(button("", toggleAlerts, "small turn-alerts"));
@@ -2640,11 +2638,12 @@ function quickBar(current) {
     if (selected.length === 1) join.replaceChildren(`Queue for ${state.spots[selected[0]].label}`);
     else join.replaceChildren(icon("plus"), selected.length ? `Queue for ${selected.length} spots` : "Join Queue");
   };
-  const initial = current.pendingPrefs || (waiting ? waiting.preferredSpots || [] : current.selected);
+  const initial = waiting ? waiting.preferredSpots || [] : current.selected;
   if (!waiting) label(initial);
   bar.append(preferences(state.spots, initial, next => {
-    if (!waiting) label(next);
-    changePreference(current, next);
+    if (myEntry(current)) return run(current, "set_pref", { preferredSpots: next });
+    current.selected = next;
+    label(next);
   }), waiting ? leave : join);
   return bar;
 }
@@ -2680,10 +2679,12 @@ function leaderName(state) {
   return leader ? displayName(leader) : state.leaderName;
 }
 
-// An unverified placeholder and a player who later proves that IGN are distinct targets.
+// A verified owner can manage a typed IGN while the roster still offers that player as a transfer target.
 function matchesCurrentLeader(state, user) {
+  const ownsPlaceholder = state.leaderIsIgnPlaceholder && user.verifiedToken && user.world === state.world;
   return state.leaderId && (user.id === state.leaderId ||
-    (state.leader?.verified && user.verified && displayName(user).toLowerCase() === leaderName(state)?.toLowerCase()));
+    ((state.leader?.verified || ownsPlaceholder) && user.verified &&
+      displayName(user).toLowerCase() === leaderName(state)?.toLowerCase()));
 }
 
 function passLeadership(current) {
@@ -2741,7 +2742,7 @@ function passLeadership(current) {
 function canRequestLeadership(current) {
   const { state, canManage } = current;
   const id = me(current);
-  if (canManage || !id || viewOnly(current) || id === state.leaderId || state.pendingLeaderClaim) return false;
+  if (canManage || !id || id === state.leaderId || state.pendingLeaderClaim) return false;
   if (state.spots.some(spot => spot.occupant)) return state.spots.some(spot => spot.occupant?.id === id);
   return Boolean(mySpot(current) || myEntry(current));
 }
@@ -2817,18 +2818,18 @@ export function roomHeader(current) {
   const { state, canManage, code } = current;
   const live = span("");
   live.id = "queueConnection";
-  const { label, canSync, viewOnly: spectator } = roomSyncStatus(state, current.userId);
+  const { label, canSync } = roomSyncStatus(state, me(current));
   const copy = button(span("", "Code: ", el("b", "", code)), () => copyLink(code), "small copy", "copy");
   copy.title = "Copy room link";
   const header = div("room-head", button("Lobby", () => navigate(null), "bare", "left"),
     div("title", el("h2", "", state.mapName), span("meta", `Ch. ${state.ch} · ${state.world}`)),
     span("leader", "👑 Leader: " + (leaderName(state) || "Unassigned")),
-    span(`sync ${canSync ? "web" : ""}`, icon(canSync ? "globe" : "discord"), canManage && spectator ? "Discord · Manager" : label, live), copy,
+    span(`sync ${canSync ? "web" : ""}`, icon(canSync ? "globe" : "discord"), label, live), copy,
     canSync ? button("Sync to Discord", () => syncDiscord(code), "small sync-button", "discord") : null);
   header.dataset.key = "header";
-  if (!state.leaderId && !spectator && (current.isMod || mySpot(current) || myEntry(current))) {
+  if (!state.leaderId && me(current) && (current.isMod || mySpot(current) || myEntry(current))) {
     header.append(button("👑 Claim Leader", () => run(current, "claim_leader"), "small claim-leader"));
-  } else if (state.source === "web" && state.status === "active" && !state.leaderId &&
+  } else if (state.status === "active" && !state.leaderId &&
     !state.queue.length && state.spots.every(isOpen)) {
     header.append(span("meta", "Join the queue first to claim leadership."));
   } else if (state.leaderId && canRequestLeadership(current)) {
@@ -2839,7 +2840,7 @@ export function roomHeader(current) {
   if (canManage) header.append(menu("Manage",
     button("Edit Channel", () => editChannel(current), "bare"),
     button("Pass Leader", () => passLeadership(current), "bare"),
-    current.isMod && state.leaderId && current.userId !== state.leaderId
+    current.isMod && me(current) && state.leaderId && current.userId !== state.leaderId
       ? button("👑 Claim Leader", () => confirmAction(current, "Claim Leader",
         "Take over Party Leader right now?", "claim_leader"), "bare") : null,
     state.leaderId && (!current.isMod || current.userId === state.leaderId)
