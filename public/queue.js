@@ -1857,6 +1857,11 @@ async function action(current, action, fields = {}, optimistic = false, validate
   let data;
   try {
     const player = actor(current.state.world);
+    if (action === "move_to_queue" && !fields.preferredSpots) {
+      // The service keeps the waiter's rank but takes preferences from this request.
+      const entry = (current.serverState ?? current.state).queue.find(q => q.user.id === fields.targetUserId);
+      if (entry?.preferredSpots?.length && !entry.anyOtherSpot) fields = { ...fields, preferredSpots: entry.preferredSpots };
+    }
     data = await request(`/rooms/${current.code}/action`, { action, actor: player, ...fields },
       current.token, undefined, player.verifiedToken);
   } catch (err) {
@@ -1976,8 +1981,9 @@ function previewEdit(state, edit) {
       if ((scope === "seat" && !from) || (scope === "offer" && !offered) || (scope === "queue" && waiting < 0)) return false;
       if (from && (scope === "all" || scope === "seat")) Object.assign(from, { occupant: null, seatedAt: null, leavingAt: null });
       if (offered && (scope === "all" || scope === "offer")) offered.pendingOffer = null;
-      if (waiting >= 0 && (scope === "all" || scope === "queue")) state.queue.splice(waiting, 1);
-      if (name === "move_to_queue") state.queue.push({ user, joinedAt: now });
+      if (name === "move_to_queue") {
+        if (waiting < 0) state.queue.push({ user, joinedAt: now });
+      } else if (waiting >= 0 && (scope === "all" || scope === "queue")) state.queue.splice(waiting, 1);
     }
   }
   return true;
@@ -2314,11 +2320,15 @@ function player(current, user) {
     user.id === leaderId ? icon("royal") : null);
 }
 
-function removeButton(current, user) {
-  const b = button(icon("cross"), () => confirmAction(current, "Remove",
-    `Remove ${displayName(user)} from this room?`, "remove", { targetUserId: user.id }), "bare danger");
-  b.setAttribute("aria-label", `Remove · ${displayName(user)}`);
-  b.title = "Remove";
+function removeButton(current, user, scope, seated = false) {
+  const label = seated ? "Remove from waitlist" : "Remove";
+  const hint = scope === "queue" ? `Remove ${displayName(user)} from the waitlist?` + (seated ? " They will keep their current spot." : "")
+    : `Remove ${displayName(user)} from this room?`;
+  const fields = { targetUserId: user.id };
+  if (scope) fields.scope = scope;
+  const b = button(icon("cross"), () => confirmAction(current, label, hint, "remove", fields), "bare danger");
+  b.setAttribute("aria-label", `${label} · ${displayName(user)}`);
+  b.title = label;
   return b;
 }
 
@@ -2511,7 +2521,8 @@ function waiterActions(current, user, spot, inDialog = false) {
       tools.append(control);
     }
   }
-  if (!inDialog) tools.append(removeButton(current, user));
+  // A waiter may also gain a seat while the confirmation is open.
+  if (!inDialog) tools.append(removeButton(current, user, "queue", Boolean(from)));
   return tools;
 }
 
@@ -2645,6 +2656,11 @@ function spotGroup(current, spot) {
   return group;
 }
 
+function newSeat(previous, next, userId) {
+  const seat = next.spots.find(s => s.occupant?.id === userId);
+  return seat && !previous.spots.some(s => s.index === seat.index && s.occupant?.id === userId) ? seat : null;
+}
+
 // The caller records the returned key for the lifetime of this room, across socket retries.
 export function detectTurnAlert(previous, next, userId, seen = new Set()) {
   if (!userId || !previous || previous.roomId !== next.roomId || (next.status && next.status !== "active")) return null;
@@ -2657,8 +2673,8 @@ export function detectTurnAlert(previous, next, userId, seen = new Set()) {
     return { type: "offer", spot: offer, key };
   }
   if (!previous.queue.some(entry => entry.user.id === userId)) return null;
-  const seat = next.spots.find(s => s.occupant?.id === userId);
-  if (!seat || previous.spots.some(s => s.occupant?.id === userId)) return null;
+  const seat = newSeat(previous, next, userId);
+  if (!seat) return null;
   const key = `${next.roomId}:seat:${seat.index}:${seat.seatedAt}`;
   return seen.has(key) ? null : { type: "seat", spot: seat, key };
 }
@@ -2828,7 +2844,7 @@ function updateLeaderAlerts(current, previous) {
     // An open offer followed by a new seat has already been handled.
     if (!spot || spot.pendingOffer || (!prior.occupant && spot.occupant) ||
       current.cancellingOffer === key || current.pendingEdits?.some(edit => edit.cancellingOffer === key) ||
-      state.spots.some(s => s.occupant?.id === user.id) ||
+      newSeat(previous, state, user.id) ||
       state.queue.some(entry => entry.user.id === user.id) || !firstAlert(current, key)) continue;
     sound = true;
     const message = `${displayName(user)}'s offer on ${hudSpot(spot)} expired` + (isOpen(spot) ? " — spot is open" : "");
@@ -3003,7 +3019,7 @@ function renderHud(current) {
   const rows = new Map();
   let urgent = false;
   // Keep the actual controls mounted across ticks and unrelated socket updates.
-  function line(key, kind, text, detail = "", label, click) {
+  function line(key, kind, text, detail = "", label, click, decline) {
     let row = hud.rows.get(key);
     if (!row) {
       if (kind === "hud-keep" || kind === "hud-claim" || kind === "hud-expired") urgent = true;
@@ -3012,15 +3028,26 @@ function renderHud(current) {
       row = { node: hud.el("div", "", name, note), name, note, control };
       if (control) {
         row.node.append(control);
-        control.onclick = async event => {
+        const invoke = async (handler, event) => {
           if (control.disabled) return;
           control.disabled = true;
-          try { await row.onClick?.(event); }
-          finally { control.disabled = false; }
+          if (row.decline) row.decline.disabled = true;
+          try { await handler?.(event); }
+          finally {
+            control.disabled = false;
+            if (row.decline) row.decline.disabled = false;
+          }
         };
+        control.onclick = event => invoke(row.onClick, event);
+        if (decline) {
+          row.decline = hud.el("button", "hud-decline", "Decline");
+          row.decline.onclick = event => invoke(row.onDecline, event);
+          row.node.append(row.decline);
+        }
       }
     }
     row.onClick = click;
+    row.onDecline = decline;
     row.node.className = `hud-row ${kind}`;
     if (row.name.textContent !== text) row.name.textContent = text;
     if (row.note.textContent !== detail) row.note.textContent = detail;
@@ -3035,7 +3062,8 @@ function renderHud(current) {
   if (offer) {
     const remaining = countdown(offer.expiresAt, true);
     line(`claim:${offered.index}:${offer.offeredAt}`, "hud-claim", "", "", `✓ Claim ${offered.label} (${remaining})`,
-      () => claimOffer(current, offered));
+      () => claimOffer(current, offered),
+      () => runAction(current, "leave", { scope: "offer" }, () => sameOffer(myOffer(current), offered)));
   }
   if (mine && waiting) {
     const targets = waiting.preferredSpots?.map(i => spots[i]?.label).join(", ") || "Any other";

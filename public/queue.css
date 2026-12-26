@@ -360,8 +360,9 @@ button.ml-profile { border-radius: 99px; gap: 6px; background: var(--bg); overfl
 .hud-fill, .hud-keep { padding-block: 4px; }
 .hud-fill button, .hud-soon button { color: #a3f4d1; border-color: #347a65; background: #193f36; }
 .hud-claim { padding: 0; border: 0; }
-.hud-claim button, .hud-keep button { color: #321a0b; background: #ffac69; border-color: #ffd1a8; }
-.hud-claim button { width: 100%; min-height: 42px; font-size: 15px; white-space: normal; overflow-wrap: anywhere; }
+.hud-claim button:first-of-type, .hud-keep button { color: #321a0b; background: #ffac69; border-color: #ffd1a8; }
+.hud-claim button:first-of-type { flex: 1; min-width: 0; min-height: 42px; font-size: 15px; white-space: normal; overflow-wrap: anywhere; }
+.hud-claim .hud-decline { padding-inline: 7px; min-height: 34px; font-size: 12px; }
 @media (max-height: 218px) {
   .hud-head { padding-block: 5px; }
   .hud-list { padding-block: 5px; }
@@ -369,7 +370,7 @@ button.ml-profile { border-radius: 99px; gap: 6px; background: var(--bg); overfl
   .hud-row + .hud-row { margin-top: 4px; }
 }
 @media (prefers-reduced-motion: no-preference) {
-  .hud-claim button, .hud-pulse { animation: hud-pulse .8s ease-out 3; }
+  .hud-claim button:first-of-type, .hud-pulse { animation: hud-pulse .8s ease-out 3; }
   @keyframes hud-pulse { 50% { box-shadow: 0 0 0 3px #ffb576ad; filter: brightness(1.22); } }
 }
 

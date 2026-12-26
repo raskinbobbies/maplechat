@@ -1285,6 +1285,45 @@ test("a seated waiter sees rank, targets and a live claim for the other spot in 
   assert.ok(control("✓ Claim Lower"));
 });
 
+test("HUD Decline stays mounted across ticks and releases only the seated player's offer", async t => {
+  const { open, update, clock, current, top, bot, control, calls } = hudRoom(t, user.id);
+  const win = await open();
+  const pendingOffer = { user, offeredAt: clock.time, expiresAt: clock.time + 300000 };
+  update({ spots: [top, { ...bot, pendingOffer }] });
+  const decline = control("Decline");
+  const claim = control("✓ Claim Lower");
+  clock.time += 1000;
+  win.tick();
+  update({ ch: 6 });
+  assert.equal(control("Decline"), decline);
+  assert.equal(control("✓ Claim Lower (4m 59s)"), claim);
+  const response = Promise.withResolvers();
+  current.respond = () => response.promise;
+  const leaving = decline.onclick();
+  assert.equal(claim.disabled, true);
+  await claim.onclick();
+  assert.deepEqual(calls, [{ action: "leave", scope: "offer" }]);
+  assert.equal(current.state.spots[1].pendingOffer, null);
+  assert.deepEqual({ ...current.state.spots[0] }, top);
+  response.resolve({ state: { ...current.state, revision: 4, spots: [top, bot] } });
+  await leaving;
+  assert.equal(control("Decline"), undefined);
+  assert.equal(control("✓ Claim"), undefined);
+  assert.equal(current.state.spots[0].occupant, user);
+});
+
+test("a seated waiter gets one turn alert when the Leader moves them to their target", t => {
+  const { top, bot, update, sounds, alerts } = hudRoom(t, user.id);
+  update({ queue: [{ user, preferredSpots: [1] }] });
+  update({ ch: 6 });
+  assert.equal(alerts.length, 0);
+  update({ queue: [], spots: [{ ...top, occupant: null }, { ...bot, occupant: user, seatedAt: top.seatedAt }] });
+  update({ ch: 7 });
+  assert.match(document.title, /Seated at Lower/);
+  assert.equal(sounds.length, 1);
+  assert.deepEqual(alerts.map(a => a.title), ["Seated at Lower — Forest"]);
+});
+
 test("the seated player never gets the next player's claim or turn alert", async t => {
   const { open, clock, update, top, bot, current, api, control, alerts, text } = hudRoom(t, user.id);
   await open();
@@ -1309,6 +1348,19 @@ test("a pre-offer expiring under a seated player alerts once without announcing 
   assert.ok(api.roomHeader(current).querySelector(".expired-offer"));
   update({ spots: [{ ...top, occupant: null }, bot] });
   assert.equal(api.roomHeader(current).querySelector(".expired-offer"), null);
+});
+
+test("Leader hears an expired offer when the recipient stayed on their original spot", async t => {
+  const { open, top, bot, update, alerts, sounds, text, current, api } = hudRoom(t);
+  await open();
+  const pendingOffer = { user, offeredAt: 100, expiresAt: 500 };
+  update({ spots: [top, { ...bot, pendingOffer }], updatedAt: 100 });
+  update({ spots: [top, bot], updatedAt: 500 });
+  update({ ch: 6 });
+  assert.equal(sounds.length, 1);
+  assert.deepEqual(alerts.map(a => a.body), ["Leaf's offer on 2 · Lower expired — spot is open"]);
+  assert.match(text(), /Lower expired — spot is open/);
+  assert.ok(api.roomHeader(current).querySelector(".expired-offer"));
 });
 
 test("leader expiry alerts work without PiP, deduplicate replays, dismiss, and skip claimed offers", async t => {
@@ -2218,6 +2270,24 @@ for (const replace of [false, true]) {
   });
 }
 
+test("removing a seated player from a waitlist row preserves their seat and ETA", async t => {
+  const { state, now, current, view, dialog, requests, socket, submit } = pendingRoom(t);
+  const oak = state.spots[1].occupant;
+  socket({ ...state, revision: 2, queue: [{ user: oak, preferredSpots: [0], joinedAt: now - 1000 }] });
+  const remove = descendants(view.querySelector(".wait"), "button").find(b => b.title === "Remove from waitlist");
+  remove.onclick();
+  assert.match(dialog.querySelector("p").children[0], /Oak from the waitlist.*keep their current spot/);
+  const saving = submit();
+  const { actor, ...fields } = requests[0].body;
+  assert.deepEqual(fields, { action: "remove", targetUserId: oak.id, scope: "queue" });
+  assert.equal(current.state.queue.length, 0);
+  assert.deepEqual({ ...current.state.spots[1] }, state.spots[1]);
+  requests[0].resolve({ state: { ...state, revision: 3, queue: [] }, canManage: true });
+  await saving;
+  assert.equal(current.state.spots[1], state.spots[1]);
+  assert.equal(current.state.queue.length, 0);
+});
+
 for (const name of ["Pine", "Leaf"]) {
   test(`confirmed removal of ${name} updates the roster and minimap immediately and rolls back on rejection`, async t => {
     const { api, current, requests, state, view, submit, seats, waiters } = pendingRoom(t);
@@ -2586,6 +2656,32 @@ test("an Any preference echo does not mask a later socket preference while the P
   await current.editDrain;
   assert.deepEqual(waiters(), [["Leaf"], []]);
 });
+
+for (const anyOtherSpot of [false, true]) {
+  test(`moving an existing waiter off their seat preserves rank and join time, any other: ${anyOtherSpot}`, async t => {
+    const { current, state, now, requests, socket, cards, click } = pendingRoom(t);
+    const oak = state.spots[1].occupant;
+    const joinedAt = now - 50000;
+    const entry = { user: oak, joinedAt, preferredSpots: [0], anyOtherSpot };
+    socket({ ...state, revision: 2, queue: [entry, ...state.queue] });
+    const card = cards()[1];
+    card.onclick({ target: card });
+    click("Move to waitlist");
+    const expected = anyOtherSpot ? undefined : [0];
+    assert.equal(requests[0].body.action, "move_to_queue");
+    assert.deepEqual(requests[0].body.preferredSpots, expected);
+    assert.equal(current.state.spots[1].occupant, null);
+    assert.equal(current.state.queue.length, 2);
+    assert.equal(current.state.queue[0].user, oak);
+    assert.equal(current.state.queue[0].joinedAt, joinedAt);
+    assert.deepEqual(current.state.queue[0].preferredSpots, expected);
+    assert.ok(!current.state.queue[0].anyOtherSpot);
+    assert.deepEqual(entry.preferredSpots, [0]);
+    requests[0].resolve({ state: { ...current.state, revision: 3 }, canManage: true });
+    await current.editDrain;
+    assert.equal(current.state.queue[0].joinedAt, joinedAt);
+  });
+}
 
 test("a waitlist move and channel edit render together, then reconcile independently in click order", async t => {
   const { current, requests, dialog, view, submit, cards, click, seats, waiters } = pendingRoom(t);
