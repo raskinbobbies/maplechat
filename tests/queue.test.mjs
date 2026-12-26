@@ -108,6 +108,64 @@ test("Only a vision miss continues watching, never an expired code, key, quota, 
   }
 });
 
+function characterStore(legacy) {
+  const source = readFileSync(new URL("../public/queue.js", import.meta.url), "utf8");
+  const data = new Map([["ml_character", JSON.stringify(legacy)]]);
+  const localStorage = {
+    getItem: key => data.get(key), setItem: (key, value) => data.set(key, value), removeItem: key => data.delete(key),
+  };
+  return runInNewContext(source.replaceAll("export ", "") + `
+    renderProfile = () => {};
+    ({ setProfile, removeCharacter, savePass,
+      active: () => read(profileKey),
+      saved: () => read(charactersKey),
+      badges: () => characters.map(item => badgeText(withVerification(item, verifiedTokenFor(item)))).join("|"),
+    });
+  `, { localStorage, window: { localStorage } });
+}
+
+test("legacy profile migrates without copying credentials and badges follow each world", () => {
+  const main = { ign: "Maple", world: "Windia", job: "Cleric", level: 44, photoUrl: "sprite" };
+  const alt = { ign: "Maple", world: "Zenith" };
+  const store = characterStore(withVerification(main, "legacy"));
+  assert.deepEqual(JSON.parse(store.saved()), [main]);
+  store.setProfile(alt);
+  assert.equal(store.badges(), "✓|");
+  store.savePass(alt, "second");
+  assert.equal(store.badges(), "✓|✓");
+  store.savePass(main, null);
+  assert.equal(store.badges(), "|✓");
+  assert.equal(JSON.parse(store.active()).verifiedToken, "second");
+  assert.deepEqual(JSON.parse(store.saved()), [main, alt]);
+});
+
+test("switches deduplicate by IGN and world, removal promotes the next character then unlinks", () => {
+  const main = { ign: "Maple", world: "Windia" };
+  const alt = { ign: "Birch", world: "Zenith" };
+  const store = characterStore(main);
+  store.setProfile(alt);
+  store.savePass(alt, "pass");
+  store.setProfile({ ...main, ign: "MAPLE" });
+  assert.equal(JSON.parse(store.active()).ign, "MAPLE");
+  assert.equal(JSON.parse(store.saved()).length, 2);
+  store.removeCharacter(main);
+  assert.deepEqual(JSON.parse(store.active()), withVerification(alt, "pass"));
+  store.setProfile(main);
+  store.removeCharacter(alt);
+  assert.deepEqual(JSON.parse(store.active()), main);
+  store.removeCharacter(main);
+  assert.equal(store.active(), undefined);
+  assert.deepEqual(JSON.parse(store.saved()), []);
+});
+
+test("the ninth character cannot displace an existing save or the active profile", () => {
+  const store = characterStore(null);
+  for (let i = 0; i < 8; i++) store.setProfile({ ign: "Alt" + i, world: "Windia" });
+  assert.throws(() => store.setProfile({ ign: "Extra", world: "Zenith" }), /up to 8/);
+  assert.equal(JSON.parse(store.active()).ign, "Alt7");
+  assert.equal(JSON.parse(store.saved()).length, 8);
+});
+
 test("verification passes survive character changes and are scoped to IGN and world", () => {
   const windia = { ign: "Maple", world: "Windia" };
   const zenith = { ...windia, world: "Zenith" };
@@ -724,16 +782,59 @@ function liveRoom(current, request, timers = {}) {
   const api = runInNewContext(source.replaceAll("export ", "") + `
     room = current;
     request = send;
+    renderProfile = () => {};
+    if (typeof promptWorld === "function") linkProfile = promptWorld;
     const tryRender = renderRoom;
     notify = message => notices.push(message);
     modalController = new AbortController();
     renderRoom = () => { current.renders = (current.renders || 0) + 1; };
     ({ action, dragPin, makeDraggable, spotControls, tryRender, trackRoomPointer, verificationPanel,
+      setProfile, quickBar, confirmRelease,
       adopt(character) { profile = character; return maybeAdoptGuest(current); } });
   `, env);
   env.document = globalThis.document;
   return { ...api, storage, events, notices };
 }
+
+test("Join with an existing room session asks for the room world after switching worlds", t => {
+  mockDocument(t);
+  const current = { userId: "p_leaf", selected: [], state: {
+    source: "web", status: "active", world: "Windia", spots: [], queue: [],
+  } };
+  const prompts = [], requests = [];
+  const api = liveRoom(current, path => requests.push(path), { promptWorld: world => prompts.push(world) });
+  api.setProfile({ ign: "Leaf", world: "Windia" });
+  const join = api.quickBar(current).children.at(-1);
+  api.setProfile({ ign: "Birch", world: "Zenith" });
+  join.onclick();
+  assert.deepEqual(prompts, ["Windia"]);
+  assert.deepEqual(requests, []);
+});
+
+test("Unverify & Remove finishes after the confirmation dialog disconnects", async t => {
+  mockDocument(t);
+  const dialog = Object.assign(document.createElement("dialog"), { open: true });
+  document.getElementById = () => dialog;
+  const create = document.createElement;
+  document.createElement = tag => Object.assign(create(tag), { querySelector: () => null, isConnected: true });
+  const character = withVerification({ ign: "Leaf", world: "Windia" }, "pass");
+  const alt = { ign: "Birch", world: "Zenith" };
+  let release;
+  const api = liveRoom({}, path => {
+    assert.equal(path, "/verify/release");
+    return new Promise(resolve => { release = resolve; });
+  });
+  api.setProfile(alt);
+  api.setProfile(character);
+  api.confirmRelease(character, true);
+  const form = dialog.children.at(-1);
+  const pending = form.onsubmit({ preventDefault() {} });
+  dialog.open = form.isConnected = false;
+  release();
+  await pending;
+  assert.deepEqual(JSON.parse(api.storage.get("ml_characters")), [alt]);
+  assert.deepEqual(JSON.parse(api.storage.get("ml_character")), alt);
+});
 
 for (const operation of ["join", "adopt_guest"]) {
   test(`${operation} installs its bearer and opaque ID even when a socket update wins the race`, async () => {

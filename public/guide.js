@@ -49,8 +49,8 @@ const commands = [
   ["/map close", "Close the queue"],
 ];
 
-export function shouldShowWelcomeBar(hash, seenFlag, search = "") {
-  return seenFlag == null && !/^#queue\//i.test(hash) && !new URLSearchParams(search).has("room");
+export function shouldShowWelcomeBar(hash, seenFlag, search = "", path = "") {
+  return seenFlag == null && !/^\/queue\/[^/]+/i.test(path) && !/^#queue\//i.test(hash) && !new URLSearchParams(search).has("room");
 }
 
 const clamp = (n, low, high) => Math.max(low, Math.min(n, high));
@@ -107,6 +107,28 @@ function initCommands() {
   }
 }
 
+export function initWelcome() {
+  const welcome = byId("tourWelcome");
+  let seen;
+  try { seen = localStorage.getItem("ml_tour_seen"); } catch { /* Storage may be disabled. */ }
+  welcome.hidden = !shouldShowWelcomeBar(location.hash, seen, location.search, location.pathname);
+  function dismiss() {
+    welcome.hidden = true;
+    try { localStorage.setItem("ml_tour_seen", "1"); } catch { /* Dismiss for this page. */ }
+  }
+  byId("dismissTourBtn").onclick = dismiss;
+  const claim = byId("welcomeClaimBtn");
+  const chip = byId("queueProfile");
+  const update = () => { claim.textContent = chip.dataset.world ? "Add Character" : "Link Character"; };
+  update();
+  chip.addEventListener("profilechange", update);
+  claim.onclick = () => {
+    dismiss();
+    emit("addmlcharacter");
+  };
+  return dismiss;
+}
+
 function initGuide() {
   const modal = byId("guideModal");
   const tabs = modal.querySelector(".guide-tabs");
@@ -157,15 +179,7 @@ function initGuide() {
   byId("footerGuideBtn").onclick = byId("openGuideBtn").onclick = () => openGuide();
   document.addEventListener("openmlguide", event => openGuide(event.detail?.tab));
 
-  const welcome = byId("tourWelcome");
-  let seen;
-  try { seen = localStorage.getItem("ml_tour_seen"); } catch { /* Storage may be disabled. */ }
-  welcome.hidden = !shouldShowWelcomeBar(location.hash, seen, location.search);
-  function dismiss() {
-    welcome.hidden = true;
-    try { localStorage.setItem("ml_tour_seen", "1"); } catch { /* Dismiss for this page. */ }
-  }
-  byId("dismissTourBtn").onclick = dismiss;
+  const dismiss = initWelcome();
   byId("welcomeGuideBtn").onclick = () => {
     dismiss();
     openGuide();

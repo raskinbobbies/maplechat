@@ -32,7 +32,7 @@
 #tourWelcome p { color: #745743; font-size: 13.5px; }
 #tourWelcome .actions { flex: none; }
 #tourWelcome .actions button, #tourCoach .actions button { flex: none; }
-#dismissTourBtn { font-size: 20px; min-width: 30px; min-height: 30px; }
+#dismissTourBtn { min-height: 36px; color: #745743; }
 .ml .discord-guide {
   font-size: inherit; display: inline; padding: 0; min-height: 0; color: #514dac;
 }
@@ -191,12 +191,12 @@ body:has(#tourModal[open]) #friendsAtlas {
   #tourWelcome .art { width: 63px; }
   #tourWelcome p { font-size: 13px; }
 }
-@media (max-width: 700px) {
+@media (max-width: 850px) {
   #tourWelcome { display: grid; grid-template-columns: 64px 1fr; gap: 12px; padding: 14px; margin-bottom: 20px; }
   #tourWelcome h2 { font-size: 16px; padding-right: 14px; }
-  #tourWelcome .actions { grid-column: 1 / -1; margin: 0; }
-  #tourWelcome .actions button:not(.bare) { flex: 1; }
-  #dismissTourBtn { position: absolute; top: 4px; right: 4px; }
+  #tourWelcome .actions { grid-column: 1 / -1; margin: 0; display: grid; grid-template-columns: 1fr 1fr; }
+}
+@media (max-width: 700px) {
   .guide-head { padding: 12px 14px 0; }
   #guideTitle { font-size: 19px; }
   #guideModal .guide-tabs { display: grid; grid-template-columns: repeat(6, 1fr); padding: 12px; gap: 5px; }
