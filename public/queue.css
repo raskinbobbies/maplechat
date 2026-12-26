@@ -297,6 +297,8 @@ button.ml-profile { border-radius: 99px; gap: 6px; background: var(--bg); overfl
 .ml .roster { min-width: 0; container-type: inline-size; }
 .ml h3 { font-size: 15px; font-weight: 760; min-height: 30px; margin-bottom: 6px; letter-spacing: -.02em; }
 .ml h3 svg { color: var(--accent); }
+.ml .map-heading { margin-bottom: 6px; }
+.ml .map-heading h3 { margin: 0; }
 .ml .roster h3 { flex-wrap: wrap; }
 .ml .spot, .ml .wait { display: flex; align-items: center; gap: 8px; }
 .ml .spot-group { --kind-width: max(19%, 82px); --spot-gap: 8px; padding-block: 4px; }
@@ -350,8 +352,8 @@ button.ml-profile { border-radius: 99px; gap: 6px; background: var(--bg); overfl
 .ml .spot:is(:hover,:focus-within) :is(.eta-add,.queue-add,.note-add) { color: var(--text); }
 .ml .spot :is(.queue-add,.note-add):is(:hover,:focus-visible) { color: var(--accent-hover); background: var(--accent-soft); }
 .ml .seat-times .eta-btn:is(:hover,:focus-visible) { background: #f9ebd4; border-color: var(--accent); color: var(--accent-hover); }
-.ml .eta-btn.eta-soon:hover { background: #ffd89c; color: #883d05; }
-.ml .eta-btn.eta-due:hover { background: #f5d8cf; color: #934533; }
+.ml .eta-btn.eta-soon:is(:hover,:focus-visible) { background: #ffd89c; color: #883d05; }
+.ml .eta-btn.eta-due:is(:hover,:focus-visible) { background: #f5d8cf; color: #934533; }
 .ml .spot.open:has(button.open-info:enabled) { cursor: pointer; }
 .ml .open-info { color: #197351; font-weight: 710; background: #e4f5eb; padding-inline: 9px; border-radius: 99px; }
 .ml .open-info:disabled { opacity: 1; }
@@ -384,7 +386,7 @@ button.ml-profile { border-radius: 99px; gap: 6px; background: var(--bg); overfl
 .ml .tools .bare { min-width: 28px; }
 .ml .tools .danger { color: var(--muted); }
 .ml .tools .danger:is(:hover,:focus-visible) { color: var(--danger); background: var(--accent-soft); }
-@container (max-width: 540px) {
+@container (max-width: 590px) {
   .ml .spot:has(.seat-info) {
     display: grid; grid-template-columns: var(--kind-width) minmax(0,1fr) auto; row-gap: 2px;
   }

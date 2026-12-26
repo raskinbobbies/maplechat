@@ -1265,9 +1265,10 @@ function renderListings() {
   const list = byId("recentQueues");
   if (!list) return;
   const focused = document.activeElement?.dataset;
+  const entries = recents();
   list.replaceChildren();
   if (recentError) list.append(div("loading", recentError, button("Retry", refreshRooms)));
-  for (const entry of recents()) {
+  for (const [index, entry] of entries.entries()) {
     const { code, mapSlug, mapName, ch, world, source, activeCount, spotCount, queueCount } = entry;
     const web = source === "web";
     const details = span("description", el("strong", "", mapName),
@@ -1285,10 +1286,14 @@ function renderListings() {
     const dismiss = button(icon("cross"), () => {
       remember({ code });
       renderListings();
+      const remaining = list.querySelectorAll(".dismiss");
+      const next = remaining[Math.min(index, remaining.length - 1)] ?? list;
+      if (next === list) list.tabIndex = -1;
+      next.focus();
     }, "bare dismiss");
     dismiss.dataset.dismiss = code;
-    dismiss.title = "Remove from list";
-    dismiss.setAttribute("aria-label", `Remove ${mapName} from Your Queues`);
+    dismiss.title = "Remove from Your Queues (clears saved session)";
+    dismiss.setAttribute("aria-label", `Remove ${mapName} (Ch. ${ch} · ${world}) from Your Queues`);
     list.append(div("listing-row", row, dismiss));
     if (focused?.code === code) row.focus({ preventScroll: true });
     if (focused?.dismiss === code) dismiss.focus({ preventScroll: true });
@@ -1650,7 +1655,7 @@ function profileChanged(current) {
   // A grant based on the previous character must not survive a failed refresh.
   if (!current.isMod && (!current.userId || current.userId !== current.state.leaderId)) revokeManagement(current);
   refreshPermissions(current);
-  renderRoom(current);
+  renderEdits(current);
 }
 
 function revokeManagement(current) {
@@ -1662,6 +1667,16 @@ function revokeManagement(current) {
 
 function sameLeader(a, b) {
   return a.leaderId === b.leaderId && a.leader?.ign === b.leader?.ign && a.leader?.verified === b.leader?.verified;
+}
+
+function terminalRoomError(err) {
+  return err.status === 404 || err.status === 410 || (err.status === 403 && err.canManage === false);
+}
+
+// A permission lookup or an earlier POST can fail while the first edit is still in flight.
+// Detach that batch so its eventual response cannot dequeue a new edit or restore a stale grant.
+function invalidateEdits(current) {
+  if (current.pendingEdits?.length) current.pendingEdits = [];
 }
 
 async function refreshPermissions(current, retry = true) {
@@ -1678,20 +1693,26 @@ async function refreshPermissions(current, retry = true) {
       if (retry) return refreshPermissions(current, false);
       return;
     }
-    applyState(current, stale ? current.serverState : data.state, data);
+    applyState(current, stale ? current.serverState ?? current.state : data.state, data);
   } catch (err) {
-    if (room === current && current.permissionRequest === requestId && err.canManage === false) {
+    if (room === current && current.permissionRequest === requestId && (err.canManage === false || terminalRoomError(err))) {
       current.permissionRequest = null;
+      if (terminalRoomError(err)) invalidateEdits(current);
       revokeManagement(current);
-      renderRoom(current);
+      renderEdits(current);
     }
   }
 }
 
 function applyState(current, state, response, identityChanged = false, settled = false) {
-  if (room !== current) return;
+  // A detached room still needs authoritative snapshots to validate its remaining writes.
+  if (room !== current && !settled) return;
   const previous = current.serverState ?? current.state;
-  if (previous && previous.roomId !== state.roomId) return openRoom({ code: current.code });
+  if (previous && previous.roomId !== state.roomId) {
+    if (current.pendingEdits) current.pendingEdits.length = 0;
+    if (room === current) openRoom({ code: current.code });
+    return;
+  }
   // A socket echo can arrive before the signed join or adoption response.
   // Refresh controls for the new identity without replaying older room data.
   if (previous && previous.revision >= state.revision) {
@@ -1710,6 +1731,7 @@ function applyState(current, state, response, identityChanged = false, settled =
       (current.userId && current.userId === state.leaderId));
   }
   if (!current.canManage || state.status !== "active") revokeManagement(current);
+  if (room !== current) return renderEdits(current);
   if (!response && leaderChanged && (!current.userId || profile?.verifiedToken)) refreshPermissions(current);
   current.selected = current.selected.filter(i => i < state.spots.length);
   if (state.status !== "active") {
@@ -1728,8 +1750,20 @@ function applyState(current, state, response, identityChanged = false, settled =
   renderEdits(current);
 }
 
+const activeCharacterKey = () => profile ? characterKey(profile) : null;
+const sameCredentials = previous => (previous ? characterKey(previous) : null) === activeCharacterKey() &&
+  previous?.verifiedToken === profile?.verifiedToken;
+
 async function action(current, action, fields = {}, optimistic = false) {
-  if (room !== current) return;
+  const batch = optimistic && current.pendingEdits;
+  if (!optimistic) {
+    const owner = activeCharacterKey();
+    // An offer, leadership transfer or layout change may depend on a pending move or removal.
+    while (room === current && current.pendingEdits?.length) {
+      if (!await current.editDrain || owner !== activeCharacterKey()) return;
+    }
+    if (room !== current || current.state.status !== "active") return;
+  }
   if (action === "join") {
     if (current.joining) return;
     current.joining = true;
@@ -1741,29 +1775,44 @@ async function action(current, action, fields = {}, optimistic = false) {
     data = await request(`/rooms/${current.code}/action`, { action, actor: player, ...fields },
       current.token, undefined, player.verifiedToken);
   } catch (err) {
-    if (room === current && actingProfile === profile && err.canManage === false) {
+    // A missing guest is a normal adoption race, not a missing room.
+    const gone = err.status === 410 || (err.status === 404 && action !== "adopt_guest");
+    if (room === current && (gone || (sameCredentials(actingProfile) && err.canManage === false))) {
       current.permissionRequest = null;
       revokeManagement(current);
-      if (!optimistic) renderRoom(current);
+      if (gone) forgetRoomSession(current.code);
+      if (!optimistic) {
+        if (terminalRoomError(err)) invalidateEdits(current);
+        renderEdits(current);
+      }
     }
-    // A missing guest is a normal adoption race, not a missing room.
-    if (err.status === 410 || (err.status === 404 && action !== "adopt_guest")) forgetRoomSession(current.code);
     throw err;
   } finally {
     if (action === "join") current.joining = false;
-    if (optimistic) current.pendingEdits.shift();
+    if (batch) batch.shift();
   }
-  if (room !== current) return;
+  if (batch && batch !== current.pendingEdits) return applyState(current, data.state);
+  if (room !== current) {
+    if (optimistic) applyState(current, data.state, data, false, true);
+    return;
+  }
   const previousId = current.userId;
   const previousMod = current.isMod;
   // A verified manager action alone does not establish a participant session.
   if (current.userId || data.sessionToken || data.leaderToken) updateRoomSession(current, data, action);
   const changed = previousId !== current.userId || previousMod !== current.isMod;
-  applyState(current, data.state, actingProfile === profile ? data : null, changed, optimistic);
-  if (actingProfile !== profile && room === current) refreshPermissions(current);
+  const sameActor = sameCredentials(actingProfile);
+  applyState(current, data.state, sameActor ? data : null, changed, optimistic);
+  if (!sameActor && room === current) refreshPermissions(current);
 }
 
 const instantActions = new Set(["set_eta", "set_pref", "seat_move", "move_to_queue", "remove", "edit_ch"]);
+const roomChanged = "The room changed. Check the roster and try again.";
+
+function normalizePreferences(indices, count) {
+  const spots = new Set((indices ?? []).filter(i => Number.isInteger(i) && i >= 0 && i < count));
+  return spots.size === count ? [] : [...spots].sort((a, b) => a - b);
+}
 
 // Only patch copies of spot and queue records. Timers follow their occupant, not the platform.
 function previewEdit(state, edit) {
@@ -1780,8 +1829,9 @@ function previewEdit(state, edit) {
   } else if (name === "set_pref") {
     const entry = state.queue.find(q => q.user.id === userId);
     if (!entry) return false;
-    if (edit.sent && (entry.preferredSpots ?? []).join() === preferredSpots.join()) return false;
-    entry.preferredSpots = preferredSpots.filter(i => i < state.spots.length);
+    const next = normalizePreferences(preferredSpots, state.spots.length);
+    if (edit.sent && normalizePreferences(entry.preferredSpots, state.spots.length).join() === next.join()) return false;
+    entry.preferredSpots = next;
   } else {
     const from = state.spots.find(s => spotUser(s)?.id === targetUserId);
     const waiting = state.queue.findIndex(q => q.user.id === targetUserId);
@@ -1790,7 +1840,7 @@ function previewEdit(state, edit) {
     if (name === "seat_move") {
       // An echo may already include this move. Never replay a swap against a different player.
       if (!dest || dest.occupant?.id === targetUserId || (dest.pendingOffer && dest !== from) ||
-        from?.index !== edit.fromIndex || dest.occupant?.id !== edit.displacedId) return false;
+        from?.index !== edit.fromIndex || (dest.occupant?.id ?? null) !== edit.expectedOccupantId) return false;
       if (from?.occupant) {
         for (const key of ["occupant", "seatedAt", "leavingAt"]) [from[key], dest[key]] = [dest[key], from[key]];
       } else {
@@ -1810,7 +1860,7 @@ function previewEdit(state, edit) {
 
 // Rebase pending clicks on each authoritative snapshot, including socket echoes before the POST.
 function renderEdits(current) {
-  const state = current.serverState;
+  const state = current.serverState ?? current.state;
   current.state = state;
   if (state.status === "active" && current.pendingEdits?.length) {
     current.state = { ...state, spots: state.spots.map(s => ({ ...s })), queue: state.queue.map(q => ({ ...q })) };
@@ -1819,32 +1869,39 @@ function renderEdits(current) {
       if (edit.sent && !edit.valid) continue;
       const allowed = current.canManage || edit.name === "set_pref" ||
         (edit.name === "set_eta" && edit.fields.expectedOccupantId === me(current));
-      edit.valid = allowed && edit.profile === profile && edit.userId === me(current) && previewEdit(current.state, edit);
+      edit.valid = allowed && edit.owner === activeCharacterKey() && edit.userId === me(current) && previewEdit(current.state, edit);
     }
   }
-  renderRoom(current);
+  if (room === current) renderRoom(current);
 }
 
-async function optimisticRun(current, name, fields) {
+function optimisticRun(current, name, fields, expectedOccupantId) {
   if (room !== current || current.state.status !== "active") return;
   current.serverState ??= current.state;
   const pending = current.pendingEdits ??= [];
-  const edit = { name, fields, now: Date.now(), userId: me(current), profile };
+  const edit = { name, fields, now: Date.now(), userId: me(current), owner: activeCharacterKey() };
   if (name === "seat_move") {
+    const dest = current.state.spots[fields.spotIndex];
+    if (!dest || (dest.occupant?.id ?? null) !== expectedOccupantId) return notify(roomChanged);
     edit.fromIndex = current.state.spots.find(s => spotUser(s)?.id === fields.targetUserId)?.index;
-    edit.displacedId = current.state.spots[fields.spotIndex]?.occupant?.id;
+    edit.expectedOccupantId = expectedOccupantId;
   }
   // Keep the latest choice in a burst of preference clicks behind an outstanding request.
   if (name === "set_pref" && pending.length > 1 && pending.at(-1).name === name) pending.pop();
   pending.push(edit);
   renderEdits(current);
-  if (pending.length > 1) return;
-  while (room === current && current.state.status === "active" && pending.length) {
+  if (pending.length === 1) current.editDrain = drainEdits(current, pending);
+  return current.editDrain;
+}
+
+async function drainEdits(current, pending) {
+  let failed = false;
+  while (current.pendingEdits === pending && current.state.status === "active" && pending.length) {
     const next = pending[0];
-    if (!next.valid) {
+    if (!next.valid || next.owner !== activeCharacterKey() || next.userId !== me(current)) {
       pending.shift();
       renderEdits(current);
-      notify("The room changed. Check the roster and try again.");
+      if (room === current && !failed) notify(roomChanged);
       continue;
     }
     try {
@@ -1852,15 +1909,20 @@ async function optimisticRun(current, name, fields) {
       if (next.name === "set_eta") next.previousEta = current.serverState.spots[next.fields.spotIndex].leavingAt;
       await action(current, next.name, next.fields, true);
     } catch (err) {
-      if (room !== current) return;
+      if (current.pendingEdits !== pending) return false;
+      const terminal = terminalRoomError(err);
+      if (terminal) pending.length = 0;
       renderEdits(current);
-      notify(err.message);
+      if (room === current && !failed) notify(err.message);
+      failed = true;
+      if (terminal) return false;
     }
   }
+  return current.pendingEdits === pending && current.state.status === "active";
 }
 
-function run(current, name, fields) {
-  if (current.state.source === "web" && instantActions.has(name)) return optimisticRun(current, name, fields);
+function run(current, name, fields, expectedOccupantId) {
+  if (current.state.source === "web" && instantActions.has(name)) return optimisticRun(current, name, fields, expectedOccupantId);
   return action(current, name, fields).catch(err => {
     if (room !== current) return;
     notify(err.message);
@@ -1930,9 +1992,10 @@ function chooseMove(current, user) {
   for (const spot of current.state.spots) {
     if (spot.pendingOffer || spot.occupant?.id === targetUserId) continue;
     const label = `${spot.label} · ${spot.occupant ? displayName(spot.occupant) : "Open"}`;
+    const expectedOccupantId = spot.occupant?.id ?? null;
     options.append(button(label, () => {
       byId("queueDialog").close();
-      run(current, "seat_move", { targetUserId, spotIndex: spot.index });
+      run(current, "seat_move", { targetUserId, spotIndex: spot.index }, expectedOccupantId);
     }));
   }
   options.append(button("Move to waitlist", () => {
@@ -2032,6 +2095,7 @@ export function dropAction(source, spot, queue) {
 
 function dropTarget(current, node, spot) {
   if (!current.canManage) return;
+  const expectedOccupantId = spot.occupant?.id ?? null;
   const route = () => dropAction(current.drag, spot, current.state.queue);
   node.ondragenter = node.ondragover = event => {
     const drop = route();
@@ -2053,10 +2117,10 @@ function dropTarget(current, node, spot) {
       for (const [name, label] of [["fill", "Offer Spot"], ["seat_move", "Seat Now"]]) {
         form.append(button(label, () => {
           byId("queueDialog").close();
-          run(current, name, fields);
+          run(current, name, fields, expectedOccupantId);
         }, name === "fill" ? "green" : ""));
       }
-    } else run(current, action, fields);
+    } else run(current, action, fields, expectedOccupantId);
   };
 }
 
@@ -2246,7 +2310,7 @@ function spotCard(current, spot) {
     card.classList.add("pending");
     card.append(div("offered", span("offer-label", "Offered to"), player(current, user), clock));
     if (current.canManage) {
-      card.append(div("tools", button("Seat Now", () => run(current, "seat_move", { spotIndex, targetUserId: user.id }), "small"),
+      card.append(div("tools", button("Seat Now", () => run(current, "seat_move", { spotIndex, targetUserId: user.id }, null), "small"),
         queueButton(current, spot), removeButton(current, user, true)));
     }
   } else {
@@ -2272,7 +2336,7 @@ function waiterActions(current, user, spot, inDialog = false) {
     for (const [action, label] of [["fill", "Offer"], ["seat_move", "Seat"]]) {
       const control = button(label, () => {
         if (inDialog) byId("queueDialog").close();
-        run(current, action, { spotIndex: spot.index, targetUserId: user.id });
+        run(current, action, { spotIndex: spot.index, targetUserId: user.id }, null);
       }, action === "fill" ? "small offer" : "small");
       control.setAttribute("aria-label", action === "fill"
         ? `Offer ${spot.label} to ${displayName(user)}` : `Seat ${displayName(user)} at ${spot.label}`);
@@ -2307,9 +2371,10 @@ function waiter(current, spot, entry, rank) {
         if (isOpen(target)) {
           form.append(div("line", target.label, waiterActions(current, user, target, true)));
         } else {
+          const expectedOccupantId = target.occupant.id;
           form.append(button(`${target.label} · Replace ${displayName(target.occupant)} (leaves party)`, () => {
             byId("queueDialog").close();
-            run(current, "seat_move", { targetUserId: user.id, spotIndex: target.index });
+            run(current, "seat_move", { targetUserId: user.id, spotIndex: target.index }, expectedOccupantId);
           }));
         }
       }
@@ -2977,6 +3042,12 @@ async function saveSpots(current) {
   try {
     while (current.spotChanges.length && !current.pinTimer && room === current &&
       current.canManage && current.state.status === "active") {
+      // Build the layout after the wait so live pin or note changes are not overwritten.
+      if (current.pendingEdits?.length) {
+        const owner = activeCharacterKey();
+        if (!await current.editDrain || owner !== activeCharacterKey()) current.spotChanges = [];
+        continue;
+      }
       const spots = current.state.spots.map(({ label, x, y, note }) => ({ label, x, y, note: note ?? null }));
       let changed = false;
       for (const change of current.spotChanges.splice(0)) {
@@ -3174,7 +3245,7 @@ function spotControls(current, spot, inline) {
 }
 
 function mapTools(current) {
-  const tools = el("h3", "", icon("layers"), "Minimap");
+  const tools = div("line map-heading", el("h3", "", icon("layers"), "Minimap"));
   if (current.canManage && current.state.spots.length < 8) {
     const add = button("Add Spot", () => {
       add.disabled = true;
@@ -3308,9 +3379,10 @@ function init() {
     const identityChanged = key === null || key === profileKey || key === charactersKey || key === passesKey || key === "ml_player_id";
     if (identityChanged) {
       if (key === null || key === profileKey) activationRev++;
+      const previous = profile;
       playerId = read("ml_player_id");
       profile = loadProfile();
-      if (room?.state?.status === "active") profileChanged(room);
+      if (room?.state?.status === "active" && (!sameCredentials(previous) || key === "ml_player_id" || key === null)) profileChanged(room);
       characters = savedCharacters(json(read(charactersKey)), profile);
       // Avoid applying a pending verification or release to a different character.
       const dialog = byId("queueDialog");
