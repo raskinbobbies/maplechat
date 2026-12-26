@@ -1251,6 +1251,79 @@ test("a pre-offer counts down for its recipient in Your Spot, the handoff strip 
   assert.match(text(), /Seated 0m/);
 });
 
+test("a seated waiter sees rank, targets and a live claim for the other spot in the HUD and room", async t => {
+  const { open, clock, update, top, bot, current, api, control, calls, text } = hudRoom(t, user.id);
+  await open();
+  const oak = { id: "oak", ign: "Oak" };
+  update({ queue: [{ user: oak }, { user, preferredSpots: [1] }] });
+  assert.match(text(), /#2 in queue · Lower/);
+  assert.match(text(), /Upper.*Seated 5m/);
+  const offer = who => ({ user: who, offeredAt: clock.time, expiresAt: clock.time + 300000 });
+  const old = { ...top, pendingOffer: offer(oak) };
+  const dest = { ...bot, occupant: { id: "elm", ign: "Elm" }, pendingOffer: offer(user) };
+  update({ spots: [old, dest], queue: [] });
+  assert.equal(api.quickBar(current).querySelector(".orange")["aria-label"], "✓ Claim Spot");
+  assert.match(text(), /Your turn!/);
+  update({ ch: 6 });
+  assert.match(document.title, /Your turn! Lower/);
+  const response = Promise.withResolvers();
+  current.respond = () => response.promise;
+  const claim = control("✓ Claim Lower (5m 0s)").onclick();
+  assert.deepEqual(calls, [{ action: "claim", spotIndex: 1 }]);
+  const [vacated, claimed] = current.state.spots;
+  assert.equal(vacated.occupant, null);
+  assert.equal(vacated.leavingAt, null);
+  assert.equal(vacated.pendingOffer, old.pendingOffer);
+  assert.equal(claimed.occupant.id, user.id);
+  assert.equal(claimed.leavingAt, top.leavingAt);
+  assert.equal(claimed.seatedAt, top.seatedAt);
+  assert.equal(claimed.pendingOffer, null);
+  response.reject(new Error("Try again"));
+  await claim;
+  assert.equal(current.state.spots[0], old);
+  assert.equal(current.state.spots[1], dest);
+  assert.ok(control("✓ Claim Lower"));
+});
+
+test("HUD Decline stays mounted across ticks and releases only the seated player's offer", async t => {
+  const { open, update, clock, current, top, bot, control, calls } = hudRoom(t, user.id);
+  const win = await open();
+  const pendingOffer = { user, offeredAt: clock.time, expiresAt: clock.time + 300000 };
+  update({ spots: [top, { ...bot, pendingOffer }] });
+  const decline = control("Decline");
+  const claim = control("✓ Claim Lower");
+  clock.time += 1000;
+  win.tick();
+  update({ ch: 6 });
+  assert.equal(control("Decline"), decline);
+  assert.equal(control("✓ Claim Lower (4m 59s)"), claim);
+  const response = Promise.withResolvers();
+  current.respond = () => response.promise;
+  const leaving = decline.onclick();
+  assert.equal(claim.disabled, true);
+  await claim.onclick();
+  assert.deepEqual(calls, [{ action: "leave", scope: "offer" }]);
+  assert.equal(current.state.spots[1].pendingOffer, null);
+  assert.deepEqual({ ...current.state.spots[0] }, top);
+  response.resolve({ state: { ...current.state, revision: 4, spots: [top, bot] } });
+  await leaving;
+  assert.equal(control("Decline"), undefined);
+  assert.equal(control("✓ Claim"), undefined);
+  assert.equal(current.state.spots[0].occupant, user);
+});
+
+test("a seated waiter gets one turn alert when the Leader moves them to their target", t => {
+  const { top, bot, update, sounds, alerts } = hudRoom(t, user.id);
+  update({ queue: [{ user, preferredSpots: [1] }] });
+  update({ ch: 6 });
+  assert.equal(alerts.length, 0);
+  update({ queue: [], spots: [{ ...top, occupant: null }, { ...bot, occupant: user, seatedAt: top.seatedAt }] });
+  update({ ch: 7 });
+  assert.match(document.title, /Seated at Lower/);
+  assert.equal(sounds.length, 1);
+  assert.deepEqual(alerts.map(a => a.title), ["Seated at Lower — Forest"]);
+});
+
 test("the seated player never gets the next player's claim or turn alert", async t => {
   const { open, clock, update, top, bot, current, api, control, alerts, text } = hudRoom(t, user.id);
   await open();
@@ -1275,6 +1348,19 @@ test("a pre-offer expiring under a seated player alerts once without announcing 
   assert.ok(api.roomHeader(current).querySelector(".expired-offer"));
   update({ spots: [{ ...top, occupant: null }, bot] });
   assert.equal(api.roomHeader(current).querySelector(".expired-offer"), null);
+});
+
+test("Leader hears an expired offer when the recipient stayed on their original spot", async t => {
+  const { open, top, bot, update, alerts, sounds, text, current, api } = hudRoom(t);
+  await open();
+  const pendingOffer = { user, offeredAt: 100, expiresAt: 500 };
+  update({ spots: [top, { ...bot, pendingOffer }], updatedAt: 100 });
+  update({ spots: [top, bot], updatedAt: 500 });
+  update({ ch: 6 });
+  assert.equal(sounds.length, 1);
+  assert.deepEqual(alerts.map(a => a.body), ["Leaf's offer on 2 · Lower expired — spot is open"]);
+  assert.match(text(), /Lower expired — spot is open/);
+  assert.ok(api.roomHeader(current).querySelector(".expired-offer"));
 });
 
 test("leader expiry alerts work without PiP, deduplicate replays, dismiss, and skip claimed offers", async t => {
@@ -1824,6 +1910,112 @@ test("occupied offers keep the player and pin, exclude both buddies, and cancel 
   await cancel;
 });
 
+test("Queue another excludes the current seat, updates the minimap and allows leaving either place", async t => {
+  const { current, view, state, requests, socket, submit, now } = pendingRoom(t);
+  const spots = [state.spots[0], { ...state.spots[1], occupant: user }, { index: 2, label: "Side" }];
+  socket({ ...state, spots, queue: [], revision: 2 });
+  const quick = () => view.querySelector(".quick");
+  const find = label => descendants(quick(), "button").find(b => b.children.includes(label));
+  assert.equal(quick().querySelector(".prefs"), null);
+  assert.ok(quick().querySelector(".turn-alerts"));
+  find("Queue another").onclick();
+  assert.deepEqual(descendants(quick(), ".pref").map(b => b.children[0]), ["Any other", "1 Top", "3 Side"]);
+  find("3 Side").onclick();
+  assert.equal(find("3 Side")["aria-pressed"], true);
+  const joining = find("Join Queue").onclick();
+  assert.equal(requests[0].body.action, "join");
+  assert.deepEqual([...requests[0].body.preferredSpots], [2]);
+  const queued = { ...state, spots, queue: [{ user, preferredSpots: [2], joinedAt: now }], revision: 3 };
+  requests[0].resolve({ state: queued });
+  await joining;
+  assert.equal(find("Queue another"), undefined);
+  assert.equal(find("2 Bot"), undefined);
+  assert.equal(descendants(view, ".pin")[1].querySelector(".pin-name").children[0], "Leaf");
+  const target = view.querySelector(".pin-group");
+  assert.match(target.querySelector(".pin")["aria-label"], /Side/);
+  assert.deepEqual(waiterLabels(target), ["#1 Leaf"]);
+  find("Any other").onclick();
+  assert.equal(requests[1].body.action, "set_pref");
+  assert.deepEqual([...requests[1].body.preferredSpots], []);
+  assert.equal(current.state.queue[0].anyOtherSpot, true);
+  assert.deepEqual([...current.state.queue[0].preferredSpots], [0, 2]);
+  assert.deepEqual(descendants(view, ".pin-group").map(p => p.querySelector(".pin")["aria-label"]),
+    ["1 · Top · Pine", "3 · Side · Open"]);
+  requests[1].resolve({ state: { ...current.state, revision: 4 } });
+  await current.editDrain;
+  find("Leave queue").onclick();
+  const leavingQueue = submit();
+  assert.equal(requests[2].body.action, "leave");
+  assert.equal(requests[2].body.scope, "queue");
+  assert.equal(current.state.spots[1].occupant, user);
+  assert.equal(current.state.queue.length, 0);
+  assert.equal(quick().querySelector(".prefs"), null);
+  requests[2].resolve({ state: { ...current.state, revision: 5 } });
+  await leavingQueue;
+  socket({ ...queued, revision: 6, queue: [{ user, preferredSpots: [0, 2], anyOtherSpot: true, joinedAt: now }] });
+  assert.equal(find("Any other")["aria-pressed"], true);
+  find("Leave spot").onclick();
+  const leavingSeat = submit();
+  assert.equal(requests[3].body.action, "leave");
+  assert.equal(requests[3].body.scope, "seat");
+  assert.equal(current.state.spots[1].occupant, null);
+  assert.equal(current.state.queue[0].user, user);
+  assert.equal(current.state.queue[0].anyOtherSpot, undefined);
+  assert.equal(current.state.queue[0].preferredSpots, undefined);
+  requests[3].resolve({ state: { ...current.state, revision: 7 } });
+  await leavingSeat;
+});
+
+for (const occupied of [false, true]) {
+  test(`Cancel Offer and Decline preserve an existing seat, occupied target: ${occupied}`, async t => {
+    const { current, view, state, now, requests, socket, submit } = pendingRoom(t);
+    const pendingOffer = { user, offeredAt: now, expiresAt: now + 300000 };
+    const top = { ...state.spots[0], pendingOffer, occupant: occupied ? state.spots[0].occupant : null };
+    const bot = { ...state.spots[1], occupant: user };
+    const offered = { ...state, queue: [], spots: [top, bot] };
+    for (const [i, action] of ["remove", "leave"].entries()) {
+      socket({ ...offered, revision: 2 + i * 2 });
+      const bar = view.querySelector(".quick");
+      assert.ok(descendants(bar, "button").some(b => b.children.includes("Leave spot")));
+      assert.equal(bar.querySelector(".orange")["aria-label"], "✓ Claim Spot");
+      const cancel = descendants(view, "button").find(b => b["aria-label"] === "Cancel Offer · Leaf");
+      const decline = descendants(bar, "button").find(b => b.children.includes("Decline"));
+      (i ? decline : cancel).onclick();
+      const done = submit();
+      const { actor, ...fields } = requests[i].body;
+      assert.deepEqual(fields, { action, scope: "offer", ...(!i && { targetUserId: user.id }) });
+      assert.equal(current.state.spots[0].pendingOffer, null);
+      assert.equal(current.state.spots[0].occupant, top.occupant);
+      assert.deepEqual({ ...current.state.spots[1] }, bot);
+      requests[i].resolve({ state: { ...current.state, revision: 3 + i * 2 } });
+      await done;
+    }
+  });
+}
+
+test("Leader seating a seated waiter fulfills their pick and accepting a handoff moves instead of swapping", async t => {
+  const { current, view, state, now, requests, socket } = pendingRoom(t);
+  const [top, bot] = state.spots;
+  const oak = bot.occupant;
+  socket({ ...state, revision: 2, queue: [{ user: oak, preferredSpots: [0] }], spots: [{ ...top, occupant: null }, bot] });
+  const seat = () => descendants(view, "button").find(b => b["aria-label"] === "Seat Oak at Top").onclick();
+  seat();
+  assert.equal(requests[0].body.action, "seat_move");
+  assert.equal(current.state.queue.length, 0);
+  assert.equal(current.state.spots[0].occupant, oak);
+  requests[0].reject(new Error("Try again"));
+  await current.editDrain;
+  const pendingOffer = { user: oak, offeredAt: now, expiresAt: now + 300000 };
+  socket({ ...state, revision: 3, queue: [], spots: [{ ...top, pendingOffer }, bot] });
+  const claim = seat();
+  assert.equal(requests[1].body.action, "claim");
+  assert.equal(current.state.spots[0].occupant, oak);
+  assert.equal(current.state.spots[0].leavingAt, bot.leavingAt);
+  assert.equal(current.state.spots[1].occupant, null);
+  requests[1].resolve({ state: { ...current.state, revision: 4 } });
+  await claim;
+});
+
 test("a stale Cancel Offer confirmation cannot remove a player who just claimed", async t => {
   const { view, state, now, socket, requests, submit, dialog } = pendingRoom(t);
   const recipient = { id: "elm", ign: "Elm" };
@@ -2077,6 +2269,24 @@ for (const replace of [false, true]) {
     assert.deepEqual(waiters(), replace ? [[], []] : [["Leaf"], []]);
   });
 }
+
+test("removing a seated player from a waitlist row preserves their seat and ETA", async t => {
+  const { state, now, current, view, dialog, requests, socket, submit } = pendingRoom(t);
+  const oak = state.spots[1].occupant;
+  socket({ ...state, revision: 2, queue: [{ user: oak, preferredSpots: [0], joinedAt: now - 1000 }] });
+  const remove = descendants(view.querySelector(".wait"), "button").find(b => b.title === "Remove from waitlist");
+  remove.onclick();
+  assert.match(dialog.querySelector("p").children[0], /Oak from the waitlist.*keep their current spot/);
+  const saving = submit();
+  const { actor, ...fields } = requests[0].body;
+  assert.deepEqual(fields, { action: "remove", targetUserId: oak.id, scope: "queue" });
+  assert.equal(current.state.queue.length, 0);
+  assert.deepEqual({ ...current.state.spots[1] }, state.spots[1]);
+  requests[0].resolve({ state: { ...state, revision: 3, queue: [] }, canManage: true });
+  await saving;
+  assert.equal(current.state.spots[1], state.spots[1]);
+  assert.equal(current.state.queue.length, 0);
+});
 
 for (const name of ["Pine", "Leaf"]) {
   test(`confirmed removal of ${name} updates the roster and minimap immediately and rolls back on rejection`, async t => {
@@ -2446,6 +2656,32 @@ test("an Any preference echo does not mask a later socket preference while the P
   await current.editDrain;
   assert.deepEqual(waiters(), [["Leaf"], []]);
 });
+
+for (const anyOtherSpot of [false, true]) {
+  test(`moving an existing waiter off their seat preserves rank and join time, any other: ${anyOtherSpot}`, async t => {
+    const { current, state, now, requests, socket, cards, click } = pendingRoom(t);
+    const oak = state.spots[1].occupant;
+    const joinedAt = now - 50000;
+    const entry = { user: oak, joinedAt, preferredSpots: [0], anyOtherSpot };
+    socket({ ...state, revision: 2, queue: [entry, ...state.queue] });
+    const card = cards()[1];
+    card.onclick({ target: card });
+    click("Move to waitlist");
+    const expected = anyOtherSpot ? undefined : [0];
+    assert.equal(requests[0].body.action, "move_to_queue");
+    assert.deepEqual(requests[0].body.preferredSpots, expected);
+    assert.equal(current.state.spots[1].occupant, null);
+    assert.equal(current.state.queue.length, 2);
+    assert.equal(current.state.queue[0].user, oak);
+    assert.equal(current.state.queue[0].joinedAt, joinedAt);
+    assert.deepEqual(current.state.queue[0].preferredSpots, expected);
+    assert.ok(!current.state.queue[0].anyOtherSpot);
+    assert.deepEqual(entry.preferredSpots, [0]);
+    requests[0].resolve({ state: { ...current.state, revision: 3 }, canManage: true });
+    await current.editDrain;
+    assert.equal(current.state.queue[0].joinedAt, joinedAt);
+  });
+}
 
 test("a waitlist move and channel edit render together, then reconcile independently in click order", async t => {
   const { current, requests, dialog, view, submit, cards, click, seats, waiters } = pendingRoom(t);
@@ -3940,6 +4176,47 @@ test("poll 403 stops both timers and reports the session mismatch", async t => {
   ui.hide(true);
   ui.hide(false);
   assert.equal(ui.calls.length, 2);
+});
+
+test("New code restarts with identity only, blocks overlapping checks and replaces the whisper token", async t => {
+  const next = Promise.withResolvers();
+  const fresh = { ...whisper, scanner: "Birch", code: "LOUNGE-123456", checkToken: "second", expiresAt: whisper.expiresAt - 60000 };
+  const ui = await whisperDialog(t, [{ ...whisper, checkToken: "first" }, next.promise, fresh]);
+  const [oldPoll] = ui.timers.keys();
+  const retry = ui.click("New code");
+  assert.equal(ui.timers.size, 0);
+  for (const label of ["Check now", "Try another Scanner", "New code"]) {
+    assert.equal(ui.find("button").find(b => b.children.includes(label)).disabled, true);
+    await ui.click(label);
+  }
+  await oldPoll();
+  assert.equal(ui.calls.length, 2);
+  assert.equal(ui.calls[1].path, "/api/web/verify/start");
+  assert.deepEqual(ui.calls[1].body, ui.calls[0].body);
+  next.resolve(fresh);
+  await retry;
+  assert.deepEqual(ui.find("code").map(n => n.children[0]), ["/w Birch", fresh.code]);
+  assert.equal(ui.find(".expires")[0].textContent, "Expires in 14m 0s");
+  assert.equal(ui.timers.size, 2);
+  await ui.poll();
+  assert.deepEqual(ui.calls[2].body, { ...ui.calls[0].body, code: fresh.code, checkToken: "second" });
+});
+
+test("New code keeps the previous challenge after rate limits or outages and accepts immediate verification", async t => {
+  const original = { ...whisper, checkToken: "first" };
+  const ui = await whisperDialog(t, [original, { http: 429, error: "Slow down" }, original,
+    { http: 503, code: "NO_SCANNER" }, original, { status: "verified", verifiedToken: "retry-pass" }]);
+  for (const i of [2, 4]) {
+    await ui.click("New code");
+    assert.ok(ui.find(".error")[0].textContent);
+    assert.equal(ui.find("code")[1].children[0], original.code);
+    assert.equal(ui.timers.size, 2);
+    await ui.poll();
+    assert.deepEqual(ui.calls[i].body, { ...ui.calls[0].body, code: original.code, checkToken: "first" });
+  }
+  await ui.click("New code");
+  assert.equal(verifiedTokenFor(leaf, ui.storage.get("ml_verified_tokens")), "retry-pass");
+  assert.equal(ui.timers.size, 0);
 });
 
 test("a failed swap keeps the current Scanner and code usable", async t => {

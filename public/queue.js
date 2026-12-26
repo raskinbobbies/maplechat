@@ -548,6 +548,7 @@ function verificationPanel(card, character, linkOnSuccess) {
   error.setAttribute("role", "alert");
   const check = button("Check now", () => run("poll"), "bare");
   const swap = button("Try another Scanner", () => run("swap"), "bare");
+  const retryCode = button("New code", () => run("start"), "bare");
   let challenge, active, pollTimer, clockTimer, finished = false;
 
   function step(number, title, value, hint) {
@@ -592,7 +593,7 @@ function verificationPanel(card, character, linkOnSuccess) {
     if (Date.now() >= challenge.expiresAt && !active) expire();
   }
 
-  function pending(result) {
+  function pending(result, fresh) {
     const expiresAt = whisperExpiry(result);
     if (!result.scanner || !result.code || !Number.isFinite(expiresAt)) {
       throw new Error("Missing whisper instructions. Please try again.");
@@ -600,12 +601,12 @@ function verificationPanel(card, character, linkOnSuccess) {
     if (challenge?.scanner !== result.scanner || challenge?.code !== result.code) {
       card.replaceChildren(
         step("1", "Whisper the ClassicRank Scanner", "/w " + result.scanner, "Press Enter to target the Scanner"),
-        step("2", "Send your verification code", result.code, "Send as a second message — not on the same line"),
+        step("2", "Send your verification code", result.code, "Send as a second message — censored in game? Click New code."),
         div("line verify-status", span("flex", span("dot"), "Waiting for whisper…"), clock),
-        heard, note, error, div("line", check, swap), credit);
+        heard, note, error, div("line", check, swap, retryCode), credit);
     }
     // Only start is guaranteed to return the check token. Keep it local to this dialog.
-    const checkToken = result.checkToken ?? challenge?.checkToken;
+    const checkToken = result.checkToken ?? (fresh ? undefined : challenge?.checkToken);
     challenge = { scanner: result.scanner, code: result.code, expiresAt, checkToken };
     heard.textContent = result.heard?.message || "";
     note.textContent = result.note || "";
@@ -616,13 +617,14 @@ function verificationPanel(card, character, linkOnSuccess) {
     if (signal.aborted || document.hidden || active || (finished && action !== "start")) return;
     if (action === "start") {
       finished = false;
-      card.replaceChildren(el("p", "", "Finding a ClassicRank Scanner…"), credit);
+      pause();
+      if (!challenge) card.replaceChildren(el("p", "", "Finding a ClassicRank Scanner…"), credit);
     }
     const controller = new AbortController();
     active = controller;
-    check.disabled = swap.disabled = true;
+    check.disabled = swap.disabled = retryCode.disabled = true;
     try {
-      const body = challenge ? { ...identity, code: challenge.code, checkToken: challenge.checkToken } : identity;
+      const body = action === "start" ? identity : { ...identity, code: challenge.code, checkToken: challenge.checkToken };
       const result = await request("/verify/" + action, body, undefined, controller.signal);
       if (controller.signal.aborted) return;
       if (result.status === "expired") return expire();
@@ -642,7 +644,7 @@ function verificationPanel(card, character, linkOnSuccess) {
         return finish(el("p", "verify-success", `✓ Verified · ${ign} on ${world}`));
       }
       if (result.status !== "pending") throw new Error("Couldn’t confirm verification. Please try again.");
-      pending(result);
+      pending(result, action === "start");
     } catch (err) {
       if (controller.signal.aborted) return;
       if (action === "swap" && err.status === 409) {
@@ -650,7 +652,7 @@ function verificationPanel(card, character, linkOnSuccess) {
         active = null;
         return run("poll");
       }
-      if (err.status === 409) return finish(el("p", "error", linkOnSuccess && action === "start"
+      if (err.status === 409 && !(action === "start" && challenge)) return finish(el("p", "error", linkOnSuccess && action === "start"
         ? "Couldn't confirm by whisper here. Run /map verify in Discord, then press Sync ✓ to Website." : lockedWarning));
       if (action === "poll" && err.status === 404) return expire();
       if (action === "poll" && err.status === 403) return finish(el("p", "error", err.message));
@@ -662,7 +664,7 @@ function verificationPanel(card, character, linkOnSuccess) {
     } finally {
       if (active === controller) {
         active = null;
-        check.disabled = swap.disabled = false;
+        check.disabled = swap.disabled = retryCode.disabled = false;
         tick();
         if (!finished && !pollTimer) {
           pollTimer = setInterval(() => run("poll"), 2500);
@@ -869,13 +871,15 @@ function linkProfile(world, next) {
   });
 }
 
-function preferences(spots, initial, onChange) {
+function preferences(spots, initial, onChange, exclude = null) {
   const row = div("prefs");
   row.setAttribute("role", "group");
   row.setAttribute("aria-label", "Spot preference");
   let selected = initial;
-  const chips = [null, ...spots.map((_, i) => i)].map(i => {
-    const chip = button(i === null ? "Any" : `${i + 1} ${spots[i].label}`, () => {
+  const indices = [null, ...spots.map((_, i) => i).filter(i => i !== exclude)];
+  const any = exclude === null ? "Any" : "Any other";
+  const chips = indices.map(i => {
+    const chip = button(i === null ? any : `${i + 1} ${spots[i].label}`, () => {
       selected = togglePreference(selected, i);
       sync();
       onChange(selected);
@@ -884,7 +888,7 @@ function preferences(spots, initial, onChange) {
     return chip;
   });
   function sync() {
-    chips.forEach((chip, n) => chip.setAttribute("aria-pressed", n ? selected.includes(n - 1) : !selected.length));
+    chips.forEach((chip, n) => chip.setAttribute("aria-pressed", n ? selected.includes(indices[n]) : !selected.length));
   }
   sync();
   return row;
@@ -1654,6 +1658,8 @@ function connect(current) {
 }
 
 const me = current => current.userId;
+const mySpot = current => current.state.spots.find(s => s.occupant && s.occupant.id === me(current));
+const myOffer = current => current.state.spots.find(s => s.pendingOffer && s.pendingOffer.user.id === me(current));
 const myEntry = current => current.state.queue.find(entry => entry.user.id === me(current));
 const spotUsers = spot => [spot.occupant, spot.pendingOffer?.user].filter(Boolean);
 const roomUsers = state => [...state.spots.flatMap(spotUsers), ...state.queue.map(q => q.user)];
@@ -1802,8 +1808,12 @@ function applyState(current, state, response, identityChanged = false, settled =
   if (state !== previous) {
     const chimed = activeManager && wasManager && previous?.status === "active" && updateLeaderAlerts(current, previous);
     // The service removes the queue entry when it issues an offer.
-    if (!myOffer(current, mySpot(current))) current.offerPrefs = null;
+    if (!myOffer(current)) current.offerPrefs = null;
     else current.offerPrefs ??= previous?.queue.find(entry => entry.user.id === me(current))?.preferredSpots;
+    if (current.otherPrefs && (myEntry(current) || myOffer(current) ||
+      previous?.spots.find(s => s.occupant?.id === me(current))?.index !== mySpot(current)?.index)) {
+      current.otherPrefs = null;
+    }
     updateTurnAlert(current, previous, chimed);
     remember(current);
   }
@@ -1832,6 +1842,10 @@ async function action(current, action, fields = {}, optimistic = false, validate
       if (current.state.status !== "closed" || !current.canManage) return;
     } else if (current.state.status !== "active") return;
     if (validate && !validate()) return notify(roomChanged);
+    // Recheck personal actions after pending edits drain, then preview them against that snapshot.
+    if (validate && (action === "claim" || action === "leave")) {
+      return optimisticRun(current, action, fields);
+    }
   }
   if (action === "join") {
     if (current.joining) return;
@@ -1843,6 +1857,11 @@ async function action(current, action, fields = {}, optimistic = false, validate
   let data;
   try {
     const player = actor(current.state.world);
+    if (action === "move_to_queue" && !fields.preferredSpots) {
+      // The service keeps the waiter's rank but takes preferences from this request.
+      const entry = (current.serverState ?? current.state).queue.find(q => q.user.id === fields.targetUserId);
+      if (entry?.preferredSpots?.length && !entry.anyOtherSpot) fields = { ...fields, preferredSpots: entry.preferredSpots };
+    }
     data = await request(`/rooms/${current.code}/action`, { action, actor: player, ...fields },
       current.token, undefined, player.verifiedToken);
   } catch (err) {
@@ -1902,7 +1921,7 @@ function normalizePreferences(indices, count) {
 // Only patch copies of spot and queue records. Timers follow their occupant, not the platform.
 function previewEdit(state, edit) {
   const { name, fields, userId, now } = edit;
-  const { spotIndex, targetUserId, preferredSpots } = fields;
+  const { spotIndex, preferredSpots, scope = "all" } = fields;
   const dest = state.spots[spotIndex];
   if (name === "edit_ch") {
     if (edit.sent && state.ch === fields.newCh) return false;
@@ -1914,23 +1933,44 @@ function previewEdit(state, edit) {
   } else if (name === "set_pref") {
     const entry = state.queue.find(q => q.user.id === userId);
     if (!entry) return false;
-    const next = normalizePreferences(preferredSpots, state.spots.length);
-    if (edit.sent && normalizePreferences(entry.preferredSpots, state.spots.length).join() === next.join()) return false;
+    const seat = state.spots.find(s => s.occupant?.id === userId);
+    const anyOther = Boolean(seat && !preferredSpots.length);
+    const next = anyOther ? state.spots.filter(s => s !== seat).map(s => s.index)
+      : normalizePreferences(preferredSpots, state.spots.length);
+    if (edit.sent && Boolean(entry.anyOtherSpot) === anyOther &&
+      normalizePreferences(entry.preferredSpots, state.spots.length).join() === next.join()) return false;
     entry.preferredSpots = next;
+    if (anyOther) entry.anyOtherSpot = true;
+    else delete entry.anyOtherSpot;
   } else {
+    const targetUserId = name === "leave" ? userId : name === "claim" ? dest?.pendingOffer?.user.id : fields.targetUserId;
+    if (!targetUserId) return false;
     const from = state.spots.find(s => s.occupant?.id === targetUserId);
     const offered = state.spots.find(s => s.pendingOffer?.user.id === targetUserId);
     const waiting = state.queue.findIndex(q => q.user.id === targetUserId);
     const user = from?.occupant ?? offered?.pendingOffer.user ?? state.queue[waiting]?.user;
     if (!user) return false;
     if (edit.cancellingOffer && (!offered || offerKey(offered) !== edit.cancellingOffer)) return false;
-    if (name === "seat_move") {
+    if (name === "claim") {
+      if (!dest || offered !== dest) return false;
+      Object.assign(dest, { occupant: offered.pendingOffer.user, seatedAt: from?.seatedAt ?? now,
+        leavingAt: from?.leavingAt ?? null, pendingOffer: null });
+      if (from) Object.assign(from, { occupant: null, seatedAt: null, leavingAt: null });
+      if (waiting >= 0) state.queue.splice(waiting, 1);
+    } else if (name === "seat_move") {
       // An echo may already include this move. Never replay a swap against a different player.
       if (!dest || dest === from || (dest.pendingOffer && dest !== offered) ||
         (from?.pendingOffer && dest.occupant) || (from?.index ?? null) !== edit.expectedFromSpot ||
         (dest.occupant?.id ?? null) !== edit.expectedOccupantId) return false;
       if (from) {
         for (const key of ["occupant", "seatedAt", "leavingAt"]) [from[key], dest[key]] = [dest[key], from[key]];
+        // A swap can fulfill either player's preference without affecting unrelated waits.
+        for (const spot of [from, dest]) {
+          if (!spot.occupant) continue;
+          const landed = state.queue.findIndex(q => q.user.id === spot.occupant.id &&
+            (!q.preferredSpots?.length || q.preferredSpots.includes(spot.index)));
+          if (landed >= 0) state.queue.splice(landed, 1);
+        }
       } else {
         if (offered) offered.pendingOffer = null;
         if (waiting >= 0) state.queue.splice(waiting, 1);
@@ -1938,10 +1978,12 @@ function previewEdit(state, edit) {
       }
     } else {
       if (name === "move_to_queue" && !from && !offered) return false;
-      if (from) Object.assign(from, { occupant: null, seatedAt: null, leavingAt: null });
-      if (offered) offered.pendingOffer = null;
-      if (waiting >= 0) state.queue.splice(waiting, 1);
-      if (name === "move_to_queue") state.queue.push({ user, joinedAt: now });
+      if ((scope === "seat" && !from) || (scope === "offer" && !offered) || (scope === "queue" && waiting < 0)) return false;
+      if (from && (scope === "all" || scope === "seat")) Object.assign(from, { occupant: null, seatedAt: null, leavingAt: null });
+      if (offered && (scope === "all" || scope === "offer")) offered.pendingOffer = null;
+      if (name === "move_to_queue") {
+        if (waiting < 0) state.queue.push({ user, joinedAt: now });
+      } else if (waiting >= 0 && (scope === "all" || scope === "queue")) state.queue.splice(waiting, 1);
     }
   }
   return true;
@@ -1956,9 +1998,15 @@ function renderEdits(current) {
     for (const edit of current.pendingEdits) {
       // Once the socket reflects a sent edit, later frames must be free to supersede it.
       if (edit.sent && !edit.valid) continue;
-      const allowed = current.canManage || edit.name === "set_pref" ||
+      const allowed = current.canManage || edit.name === "set_pref" || edit.name === "claim" || edit.name === "leave" ||
         (edit.name === "set_eta" && edit.fields.expectedOccupantId === me(current));
       edit.valid = allowed && edit.owner === activeCharacterKey() && edit.userId === me(current) && previewEdit(current.state, edit);
+    }
+    // Once a seat is vacated or replaced, “Any other” becomes an unrestricted wait.
+    for (const entry of current.state.queue) {
+      if (!entry.anyOtherSpot || current.state.spots.some(s => s.occupant?.id === entry.user.id)) continue;
+      delete entry.anyOtherSpot;
+      delete entry.preferredSpots;
     }
   }
   if (room === current) {
@@ -1972,7 +2020,11 @@ function optimisticRun(current, name, fields, expectedOccupantId, expectedFromSp
   current.serverState ??= current.state;
   const pending = current.pendingEdits ??= [];
   const edit = { name, fields, now: Date.now(), userId: me(current), owner: activeCharacterKey() };
-  if (name === "remove" || name === "move_to_queue") {
+  if (name === "claim" || (name === "leave" && fields.scope === "offer")) {
+    const spot = name === "claim" ? current.state.spots[fields.spotIndex] : myOffer(current);
+    if (!spot?.pendingOffer) return notify(roomChanged);
+    edit.cancellingOffer = offerKey(spot);
+  } else if (name === "remove" || name === "move_to_queue") {
     const spot = current.state.spots.find(s => s.pendingOffer?.user.id === fields.targetUserId);
     if (spot) edit.cancellingOffer = offerKey(spot);
   }
@@ -2039,8 +2091,8 @@ function runAction(current, name, fields, validate) {
   });
 }
 
-function submitAction(current, name, fields) {
-  if (!instantActions.has(name)) return action(current, name, fields);
+function submitAction(current, name, fields, validate) {
+  if (!instantActions.has(name)) return action(current, name, fields, false, validate);
   byId("queueDialog").close();
   return optimisticRun(current, name, fields);
 }
@@ -2049,7 +2101,7 @@ function confirmAction(current, title, description, name, fields, validate) {
   const form = modal(title, el("p", "", description));
   submit(form, title, () => {
     if (validate && !validate()) throw new Error(roomChanged);
-    return submitAction(current, name, fields);
+    return submitAction(current, name, fields, validate);
   });
 }
 
@@ -2268,11 +2320,15 @@ function player(current, user) {
     user.id === leaderId ? icon("royal") : null);
 }
 
-function removeButton(current, user) {
-  const b = button(icon("cross"), () => confirmAction(current, "Remove",
-    `Remove ${displayName(user)} from this room?`, "remove", { targetUserId: user.id }), "bare danger");
-  b.setAttribute("aria-label", `Remove · ${displayName(user)}`);
-  b.title = "Remove";
+function removeButton(current, user, scope, seated = false) {
+  const label = seated ? "Remove from waitlist" : "Remove";
+  const hint = scope === "queue" ? `Remove ${displayName(user)} from the waitlist?` + (seated ? " They will keep their current spot." : "")
+    : `Remove ${displayName(user)} from this room?`;
+  const fields = { targetUserId: user.id };
+  if (scope) fields.scope = scope;
+  const b = button(icon("cross"), () => confirmAction(current, label, hint, "remove", fields), "bare danger");
+  b.setAttribute("aria-label", `${label} · ${displayName(user)}`);
+  b.title = label;
   return b;
 }
 
@@ -2287,14 +2343,12 @@ export function roomSyncStatus(state, signedIn) {
   return { label: signedIn ? "Discord · Connected" : "Discord · Synced", viewOnly: false, canSync: false };
 }
 
-const mySpot = current => current.state.spots.find(s => spotUsers(s).some(user => user.id === me(current)));
-const myOffer = (current, spot) => spot?.pendingOffer?.user.id === me(current) ? spot?.pendingOffer : null;
-const canSelectSpot = current => !mySpot(current) && !otherDevicePlace(current);
+const canSelectSpot = current => !mySpot(current) && !myOffer(current) && !otherDevicePlace(current);
 
 // A verified IGN explains a remote place but never grants the session that holds it.
 function otherDevicePlace(current) {
   const { state } = current;
-  if (!profile?.verified || profile.world !== state.world || mySpot(current) || myEntry(current)) return null;
+  if (!profile?.verified || profile.world !== state.world || mySpot(current) || myOffer(current) || myEntry(current)) return null;
   const ign = profile.ign.toLowerCase();
   const matches = user => user?.verified === true && user.ign?.toLowerCase() === ign;
   const spot = state.spots.find(s => spotUsers(s).some(matches));
@@ -2395,16 +2449,17 @@ function movableRow(current, row, user, choose, expectedFromSpot = null) {
 function offerControls(current, spot) {
   const { index: spotIndex, occupant, pendingOffer: { user } } = spot;
   // A claim while the confirmation dialog is open must not turn Cancel into Remove.
-  const stillOffered = () => {
-    const latest = current.state.spots[spotIndex];
-    return latest?.pendingOffer && offerKey(latest) === offerKey(spot);
-  };
+  const stillOffered = () => sameOffer(current.state.spots[spotIndex], spot);
   const cancel = button("Cancel", () => confirmAction(current, "Cancel Offer",
-    `Cancel the offer for ${displayName(user)} on ${spot.label}? They'll leave the room.`,
-    "remove", { targetUserId: user.id }, stillOffered), "small danger");
+    `Cancel the offer for ${displayName(user)} on ${spot.label}?`,
+    "remove", { targetUserId: user.id, scope: "offer" }, stillOffered), "small danger");
   cancel.setAttribute("aria-label", `Cancel Offer · ${displayName(user)}`);
   const seat = button(occupant ? "Seat" : "Seat Now", () => {
     if (!stillOffered()) return notify(roomChanged);
+    // A seated recipient must claim the handoff. seat_move would swap the outgoing player into their place.
+    if (current.state.spots.some(s => s.occupant?.id === user.id)) {
+      return runAction(current, "claim", { spotIndex }, () => current.canManage && stillOffered());
+    }
     return run(current, "seat_move", { spotIndex, targetUserId: user.id }, occupant?.id ?? null);
   }, "small");
   if (occupant) {
@@ -2453,19 +2508,21 @@ const spotPill = (index, label) => span(`pill color-${index}`, label);
 
 function waiterActions(current, user, spot, inDialog = false) {
   const tools = div("tools");
+  const from = current.state.spots.find(s => s.occupant?.id === user.id);
   if (!spot.pendingOffer) {
     for (const [action, label] of [["fill", "Offer"], ["seat_move", "Seat"]]) {
       if (action === "seat_move" && spot.occupant) continue;
       const control = button(label, () => {
         if (inDialog) byId("queueDialog").close();
-        run(current, action, { spotIndex: spot.index, targetUserId: user.id }, null);
+        run(current, action, { spotIndex: spot.index, targetUserId: user.id }, null, from?.index);
       }, action === "fill" ? "small offer" : "small");
       control.setAttribute("aria-label", action === "fill"
         ? `Offer ${spot.label} to ${displayName(user)}` : `Seat ${displayName(user)} at ${spot.label}`);
       tools.append(control);
     }
   }
-  if (!inDialog) tools.append(removeButton(current, user));
+  // A waiter may also gain a seat while the confirmation is open.
+  if (!inDialog) tools.append(removeButton(current, user, "queue", Boolean(from)));
   return tools;
 }
 
@@ -2484,8 +2541,12 @@ function waiter(current, spot, entry, rank) {
   const row = el("li", "wait", span("rank", `#${rank}`), info);
   row.dataset.key = `wait-${spot.index}-${user.id}`;
   if (!current.canManage) return row;
+  const from = current.state.spots.find(s => s.occupant?.id === user.id);
   const targets = current.state.spots.filter(target => !target.pendingOffer);
-  if (targets.length) {
+  if (from) {
+    row.title = "Drag to move or swap, or click to choose a spot";
+    movableRow(current, row, user, () => chooseMove(current, user, from.index), from.index);
+  } else if (targets.length) {
     row.title = "Drag to a spot, or click to choose one. If the spot is occupied, the replaced player leaves the party.";
     movableRow(current, row, user, () => {
       const form = modal(`Place ${displayName(user)}`);
@@ -2595,6 +2656,11 @@ function spotGroup(current, spot) {
   return group;
 }
 
+function newSeat(previous, next, userId) {
+  const seat = next.spots.find(s => s.occupant?.id === userId);
+  return seat && !previous.spots.some(s => s.index === seat.index && s.occupant?.id === userId) ? seat : null;
+}
+
 // The caller records the returned key for the lifetime of this room, across socket retries.
 export function detectTurnAlert(previous, next, userId, seen = new Set()) {
   if (!userId || !previous || previous.roomId !== next.roomId || (next.status && next.status !== "active")) return null;
@@ -2607,8 +2673,8 @@ export function detectTurnAlert(previous, next, userId, seen = new Set()) {
     return { type: "offer", spot: offer, key };
   }
   if (!previous.queue.some(entry => entry.user.id === userId)) return null;
-  const seat = next.spots.find(s => s.occupant?.id === userId);
-  if (!seat || previous.spots.some(s => s.occupant?.id === userId)) return null;
+  const seat = newSeat(previous, next, userId);
+  if (!seat) return null;
   const key = `${next.roomId}:seat:${seat.index}:${seat.seatedAt}`;
   return seen.has(key) ? null : { type: "seat", spot: seat, key };
 }
@@ -2656,8 +2722,8 @@ function updateTurnAlert(current, previous, alreadyChimed) {
   if (state.status !== "active") return clearTurnAlert();
   const event = detectTurnAlert(previous, state, me(current), seenTurns);
   if (activeTurn) {
-    const spot = mySpot(current);
-    if (event || spot?.index !== activeTurn.index || Boolean(myOffer(current, spot)) !== activeTurn.offer) clearTurnAlert();
+    const spot = activeTurn.offer ? myOffer(current) : mySpot(current);
+    if (event || spot?.index !== activeTurn.index) clearTurnAlert();
   }
   if (!event) return;
   seenTurns.add(event.key);
@@ -2743,6 +2809,10 @@ function offerKey({ index, pendingOffer: { user, offeredAt, expiresAt } }) {
   return `expired:${index}:${user.id}:${offeredAt ?? expiresAt}`;
 }
 
+function sameOffer(latest, expected) {
+  return latest?.pendingOffer && offerKey(latest) === offerKey(expected);
+}
+
 function clearExpiredOffers(current) {
   for (const alert of current.expiredOffers?.values() ?? []) alert.notification?.close();
   current.expiredOffers?.clear();
@@ -2774,7 +2844,7 @@ function updateLeaderAlerts(current, previous) {
     // An open offer followed by a new seat has already been handled.
     if (!spot || spot.pendingOffer || (!prior.occupant && spot.occupant) ||
       current.cancellingOffer === key || current.pendingEdits?.some(edit => edit.cancellingOffer === key) ||
-      state.spots.some(s => s.occupant?.id === user.id) ||
+      newSeat(previous, state, user.id) ||
       state.queue.some(entry => entry.user.id === user.id) || !firstAlert(current, key)) continue;
     sound = true;
     const message = `${displayName(user)}'s offer on ${hudSpot(spot)} expired` + (isOpen(spot) ? " — spot is open" : "");
@@ -2893,10 +2963,7 @@ function keepLeader(current, expected) {
 }
 
 function claimOffer(current, spot) {
-  return runAction(current, "claim", { spotIndex: spot.index }, () => {
-    const offer = myOffer(current, current.state.spots[spot.index]);
-    return offer && offer.offeredAt === spot.pendingOffer.offeredAt;
-  });
+  return runAction(current, "claim", { spotIndex: spot.index }, () => sameOffer(myOffer(current), spot));
 }
 
 function dismissExpiry(current, index, alert) {
@@ -2947,11 +3014,12 @@ function renderHud(current) {
   const { spots, queue } = state;
   const mine = mySpot(current);
   const waiting = myEntry(current);
-  const offer = myOffer(current, mine);
+  const offered = myOffer(current);
+  const offer = offered?.pendingOffer;
   const rows = new Map();
   let urgent = false;
   // Keep the actual controls mounted across ticks and unrelated socket updates.
-  function line(key, kind, text, detail = "", label, click) {
+  function line(key, kind, text, detail = "", label, click, decline) {
     let row = hud.rows.get(key);
     if (!row) {
       if (kind === "hud-keep" || kind === "hud-claim" || kind === "hud-expired") urgent = true;
@@ -2960,15 +3028,26 @@ function renderHud(current) {
       row = { node: hud.el("div", "", name, note), name, note, control };
       if (control) {
         row.node.append(control);
-        control.onclick = async event => {
+        const invoke = async (handler, event) => {
           if (control.disabled) return;
           control.disabled = true;
-          try { await row.onClick?.(event); }
-          finally { control.disabled = false; }
+          if (row.decline) row.decline.disabled = true;
+          try { await handler?.(event); }
+          finally {
+            control.disabled = false;
+            if (row.decline) row.decline.disabled = false;
+          }
         };
+        control.onclick = event => invoke(row.onClick, event);
+        if (decline) {
+          row.decline = hud.el("button", "hud-decline", "Decline");
+          row.decline.onclick = event => invoke(row.onDecline, event);
+          row.node.append(row.decline);
+        }
       }
     }
     row.onClick = click;
+    row.onDecline = decline;
     row.node.className = `hud-row ${kind}`;
     if (row.name.textContent !== text) row.name.textContent = text;
     if (row.note.textContent !== detail) row.note.textContent = detail;
@@ -2978,16 +3057,21 @@ function renderHud(current) {
   }
 
   hud.title.textContent = hud.title.title = `Ch. ${state.ch} · ${state.mapName}`;
-  hud.pill.textContent = offer ? "🔔 Your turn!" : !canManage && waiting
+  hud.pill.textContent = offer ? "🔔 Your turn!" : !canManage && !mine && waiting
     ? `#${queue.indexOf(waiting) + 1} in queue` : `${spots.filter(s => s.occupant).length}/${spots.length}`;
   if (offer) {
     const remaining = countdown(offer.expiresAt, true);
-    line(`claim:${mine.index}:${offer.offeredAt}`, "hud-claim", "", "", `✓ Claim ${mine.label} (${remaining})`,
-      () => claimOffer(current, mine));
+    line(`claim:${offered.index}:${offer.offeredAt}`, "hud-claim", "", "", `✓ Claim ${offered.label} (${remaining})`,
+      () => claimOffer(current, offered),
+      () => runAction(current, "leave", { scope: "offer" }, () => sameOffer(myOffer(current), offered)));
+  }
+  if (mine && waiting) {
+    const targets = waiting.preferredSpots?.map(i => spots[i]?.label).join(", ") || "Any other";
+    line("personal-queue", "", `#${queue.indexOf(waiting) + 1} in queue · ${targets}`);
   }
   if (canManage) {
     renderLeaderHud(current, line);
-  } else if (waiting || offer) {
+  } else if (!mine && (waiting || offer)) {
     const prefs = waiting?.preferredSpots ?? current.offerPrefs;
     for (const spot of spots) {
       if (prefs?.length && !prefs.includes(spot.index)) continue;
@@ -3016,13 +3100,45 @@ function renderHud(current) {
   if (urgent) hud.list.scrollTop = 0;
 }
 
+function seatedQueue(current, bar, spot, waiting) {
+  const { spots } = current.state;
+  if (!waiting) {
+    if (spots.length < 2) return;
+    const toggle = button("Queue another", () => {
+      current.otherPrefs = current.otherPrefs ? null : [];
+      renderRoom(current);
+    }, "small queue-another");
+    toggle.setAttribute("aria-expanded", Boolean(current.otherPrefs));
+    bar.append(toggle);
+    if (!current.otherPrefs) return;
+  }
+  // An empty request tracks future platforms too. The snapshot expands it for the minimap.
+  if (!waiting) current.otherPrefs = current.otherPrefs.filter(i => spots[i] && i !== spot.index);
+  const initial = waiting ? (waiting.anyOtherSpot ? [] : waiting.preferredSpots ?? []) : current.otherPrefs;
+  const chips = preferences(spots, initial, next => {
+    if (waiting) return run(current, "set_pref", { preferredSpots: next });
+    current.otherPrefs = next;
+  }, spot.index);
+  const control = waiting
+    ? button("Leave queue", () => confirmAction(current, "Leave queue", `Stop waiting and stay on ${spot.label}?`,
+      "leave", { scope: "queue" }, () => myEntry(current)?.joinedAt === waiting.joinedAt))
+    : button("Join Queue", () => {
+      if (!current.otherPrefs || mySpot(current)?.index !== spot.index) return notify(roomChanged);
+      unlockBell();
+      return runAction(current, "join", { preferredSpots: current.otherPrefs },
+        () => mySpot(current)?.index === spot.index && !myEntry(current) && !myOffer(current));
+    }, "orange");
+  bar.append(div("line other-spots", chips, control));
+}
+
 function quickBar(current) {
   const { state } = current;
   const bar = div("quick", el("h3", "", "Your Spot"));
   bar.dataset.key = "quick";
   const remote = otherDevicePlace(current);
   const spot = mySpot(current);
-  if (current.canManage || (!remote && !spot)) bar.append(button("", toggleAlerts, "small turn-alerts"));
+  const offered = myOffer(current);
+  if (current.canManage || (!remote && (spot || !offered))) bar.append(button("", toggleAlerts, "small turn-alerts"));
   if (remote) {
     const { spot, rank, seated } = remote;
     if (spot) bar.append(seated ? "Seated on" : "Offered", spotPill(spot.index, spot.label));
@@ -3030,27 +3146,37 @@ function quickBar(current) {
     const label = seated ? "Leave spot" : "Leave";
     const hint = `Give up ${profile.ign}’s place on the other device?`;
     bar.append(span("meta", "(another device)"),
-      button(label, () => confirmAction(current, label, hint, "leave"), "push"));
+      button(label, () => confirmAction(current, label, hint, "leave",
+        { scope: seated ? "seat" : spot ? "offer" : "queue" }), "push"));
     return bar;
   }
   const waiting = myEntry(current);
-  const keepLeader = current.canManage && spot?.occupant && spot.occupant.id === me(current) && me(current) === state.leaderId;
-  const labelLeave = keepLeader ? "Leave spot" : "Leave";
-  const hint = keepLeader ? "Leave this spot and keep your Leader controls? Use Manage → Step down to give up leadership." : "Give up your place in this room?";
-  const leave = button(labelLeave, () => confirmAction(current, labelLeave, hint, "leave"), "push");
-  if (keepLeader) leave.title = hint;
   if (spot) {
-    bar.append(spotPill(spot.index, spot.label), leave);
-    const offer = myOffer(current, spot);
-    if (offer) {
-      bar.classList.add("claim");
-      const claim = button("✓ Claim Spot", () => claimOffer(current, spot), "orange");
-      claim.setAttribute("aria-label", "✓ Claim Spot");
-      claim.append(offerClock(offer.expiresAt));
-      bar.append(claim);
-    }
+    const keepLeader = current.canManage && me(current) === state.leaderId;
+    const label = keepLeader || waiting || offered ? "Leave spot" : "Leave";
+    const hint = keepLeader ? "Leave this spot and keep your Leader controls? Use Manage → Step down to give up leadership."
+      : `Leave ${spot.label}?`;
+    const leave = button(label, () => confirmAction(current, label, hint, "leave", { scope: "seat" },
+      () => mySpot(current)?.index === spot.index), "push");
+    if (keepLeader) leave.title = hint;
+    bar.append(spotPill(spot.index, spot.label));
+    if (!offered) seatedQueue(current, bar, spot, waiting);
+    bar.append(leave);
+  }
+  if (offered) {
+    bar.classList.add("claim");
+    const claim = button("✓ Claim Spot", () => claimOffer(current, offered), "orange");
+    claim.setAttribute("aria-label", "✓ Claim Spot");
+    claim.append(offerClock(offered.pendingOffer.expiresAt));
+    const label = spot ? "Decline" : "Leave";
+    const decline = button(label, () => confirmAction(current, label, `Decline the offer for ${offered.label}?`,
+      "leave", { scope: "offer" }, () => sameOffer(myOffer(current), offered)), "bare");
+    bar.append(div("line personal-offer", spot && span("meta", "Offered"), spotPill(offered.index, offered.label), claim, decline));
     return bar;
   }
+  if (spot) return bar;
+  const leave = waiting && button("Leave", () => confirmAction(current, "Leave", "Give up your place in this room?",
+    "leave", { scope: "queue" }, () => myEntry(current)?.joinedAt === waiting.joinedAt), "push");
   const join = button("", () => {
     unlockBell();
     const send = () => {
@@ -3225,7 +3351,7 @@ function canRequestLeadership(current) {
   const id = me(current);
   if (canManage || !id || id === state.leaderId || state.pendingLeaderClaim) return false;
   if (state.spots.some(spot => spot.occupant)) return state.spots.some(spot => spot.occupant?.id === id);
-  return Boolean(mySpot(current) || myEntry(current));
+  return Boolean(mySpot(current) || myOffer(current) || myEntry(current));
 }
 
 function requestLeadership(current) {
@@ -3319,7 +3445,7 @@ export function roomHeader(current) {
     toggle.setAttribute("aria-pressed", String(Boolean(current.hud)));
     header.append(toggle);
   }
-  if (!state.leaderId && me(current) && (current.isMod || mySpot(current) || myEntry(current))) {
+  if (!state.leaderId && me(current) && (current.isMod || mySpot(current) || myOffer(current) || myEntry(current))) {
     header.append(button("👑 Claim Leader", () => run(current, "claim_leader"), "small claim-leader"));
   } else if (state.status === "active" && !state.leaderId &&
     !state.queue.length && state.spots.every(isOpen)) {

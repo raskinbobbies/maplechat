@@ -360,8 +360,9 @@ button.ml-profile { border-radius: 99px; gap: 6px; background: var(--bg); overfl
 .hud-fill, .hud-keep { padding-block: 4px; }
 .hud-fill button, .hud-soon button { color: #a3f4d1; border-color: #347a65; background: #193f36; }
 .hud-claim { padding: 0; border: 0; }
-.hud-claim button, .hud-keep button { color: #321a0b; background: #ffac69; border-color: #ffd1a8; }
-.hud-claim button { width: 100%; min-height: 42px; font-size: 15px; white-space: normal; overflow-wrap: anywhere; }
+.hud-claim button:first-of-type, .hud-keep button { color: #321a0b; background: #ffac69; border-color: #ffd1a8; }
+.hud-claim button:first-of-type { flex: 1; min-width: 0; min-height: 42px; font-size: 15px; white-space: normal; overflow-wrap: anywhere; }
+.hud-claim .hud-decline { padding-inline: 7px; min-height: 34px; font-size: 12px; }
 @media (max-height: 218px) {
   .hud-head { padding-block: 5px; }
   .hud-list { padding-block: 5px; }
@@ -369,7 +370,7 @@ button.ml-profile { border-radius: 99px; gap: 6px; background: var(--bg); overfl
   .hud-row + .hud-row { margin-top: 4px; }
 }
 @media (prefers-reduced-motion: no-preference) {
-  .hud-claim button, .hud-pulse { animation: hud-pulse .8s ease-out 3; }
+  .hud-claim button:first-of-type, .hud-pulse { animation: hud-pulse .8s ease-out 3; }
   @keyframes hud-pulse { 50% { box-shadow: 0 0 0 3px #ffb576ad; filter: brightness(1.22); } }
 }
 
@@ -577,6 +578,10 @@ button.ml-profile { border-radius: 99px; gap: 6px; background: var(--bg); overfl
 .ml .quick { margin: 16px 0 18px; padding: 11px 12px; background: #fff1e4; border: 1px solid #f2d6bc; border-radius: 12px; }
 .ml .quick h3 { font-size: 13px; margin: 0 6px 0 0; }
 .ml .quick .orange { min-width: 122px; }
+.ml .quick .queue-another { background: transparent; box-shadow: none; }
+.ml .quick .queue-another[aria-expanded="true"] { background: #fff; border-color: #eaa440; }
+.ml .quick .other-spots { order: 1; flex-basis: 100%; min-width: 0; padding-top: 8px; border-top: 1px solid #f2d6bc; }
+.ml .quick .personal-offer { margin-left: auto; }
 .ml .turn-alerts[aria-pressed="true"] { color: #197351; background: #edfaf2; border-color: #b5dfc7; }
 .ml .quick.claim { background: #fff2cf; border-color: #eaa440; }
 @media (prefers-reduced-motion: no-preference) {
@@ -762,6 +767,8 @@ dialog.ml:has(.characters) { width: min(470px, 94%); }
     margin: 12px 0 0; padding: 8px; box-shadow: 0 -3px 12px #38231212;
   }
   .ml .quick .prefs { order: 3; flex-basis: 100%; flex-wrap: nowrap; overflow-x: auto; padding: 2px; }
+  .ml .quick .other-spots .prefs { order: 0; }
+  .ml .quick .other-spots button:not(.pref) { margin-left: auto; }
   .ml .quick .pref { flex: none; }
   .ml .desk :is(button,input,.cavern) { scroll-margin-bottom: 110px; }
   .ml .quick:has(p) { position: static; order: 0; margin: 0 0 12px; }
