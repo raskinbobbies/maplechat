@@ -318,11 +318,11 @@ export function badgeText(user) {
   return user?.verified === true ? "✓" : "";
 }
 
-function verifiedBadge(user) {
+function verifiedBadge(user, title = "Verified character") {
   const check = badgeText(user);
   if (!check) return null;
   const badge = span("verified-badge", check);
-  badge.title = "Verified character";
+  badge.title = title;
   badge.setAttribute("role", "img");
   badge.setAttribute("aria-label", badge.title);
   return badge;
@@ -731,7 +731,7 @@ export function isGuildEmblemUrl(url) {
 
 function characterGuild(guild) {
   if (!guild?.name) return null;
-  const label = span("character-guild", " · ");
+  const label = span("character-guild");
   label.title = guild.name;
   if (isGuildEmblemUrl(guild.emblem)) {
     const image = el("img", "member-emblem");
@@ -747,6 +747,13 @@ function characterGuild(guild) {
   return label;
 }
 
+function characterName(item) {
+  const head = span("character-head", el("strong", "", item.ign), verifiedBadge(item, "Verified"),
+    item.world ? span("character-world", item.world) : null);
+  const guild = characterGuild(item.guild);
+  return span("character-name", head, guild ? el("small", "character-meta", guild) : null);
+}
+
 function characterDialog(adding = false) {
   const form = modal("Your Characters");
   form.classList.add("characters");
@@ -756,8 +763,7 @@ function characterDialog(adding = false) {
   for (const item of characters) {
     const character = withVerification(item, verifiedTokenFor(item));
     const active = profile && characterKey(profile) === characterKey(item);
-    const name = span("character-name", el("strong", "", item.ign), el("small", "", item.world, characterGuild(item.guild),
-      character.verified ? span("character-badge", "✓ Verified") : null));
+    const name = characterName(character);
     name.title = [item.ign, item.world, item.guild?.name].filter(Boolean).join(" · ");
     const choose = button(name, () => {
       setProfile(character);

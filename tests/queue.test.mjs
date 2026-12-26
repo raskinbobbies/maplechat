@@ -17,7 +17,7 @@ function characterStore(legacy) {
   };
   return runInNewContext(source.replaceAll("export ", "") + `
     renderProfile = () => {};
-    ({ setProfile, removeCharacter, savePass, characterGuild, setDocument(value) { document = value; },
+    ({ setProfile, removeCharacter, savePass, characterGuild, characterName, setDocument(value) { document = value; },
       active: () => read(profileKey),
       saved: () => read(charactersKey),
       badges: () => characters.map(item => badgeText(withVerification(item, verifiedTokenFor(item)))).join("|"),
@@ -36,14 +36,42 @@ test("Your Characters keeps guild details across switches and only renders Class
   const saved = JSON.parse(store.saved())[0];
   assert.deepEqual(saved.guild, guild);
   const label = store.characterGuild(saved.guild);
-  const image = label.children[1];
+  const image = label.children[0];
   assert.deepEqual([image.src, image.width, image.height, image.alt], [guild.emblem, 16, 16, ""]);
   assert.equal(label.children.at(-1), guild.name);
   image.onerror();
   assert.ok(image.removed);
-  assert.equal(store.characterGuild({ ...guild, emblem: "https://classicrank.com/photos/7.png" }).children.length, 2);
-  assert.equal(store.characterGuild({ ...guild, emblem: guild.emblem.replace("7.png", "%2e%2e/7.png") }).children.length, 2);
+  assert.equal(store.characterGuild({ ...guild, emblem: "https://classicrank.com/photos/7.png" }).children.length, 1);
+  assert.equal(store.characterGuild({ ...guild, emblem: guild.emblem.replace("7.png", "%2e%2e/7.png") }).children.length, 1);
   assert.equal(store.characterGuild(null), null);
+});
+
+test("Your Characters places the verified tick between IGN and world and reserves line two for guilds", t => {
+  mockDocument(t);
+  const store = characterStore(null);
+  store.setDocument(document);
+  const item = { ign: "Leaf", world: "Windia" };
+  const guild = { name: "Delulu" };
+  const [head, meta] = store.characterName({ ...item, guild, verified: true }).children;
+  assert.equal(head.className, "character-head");
+  assert.deepEqual(head.children.map(node => [node.className || node.tag, ...node.children]),
+    [["strong", "Leaf"], ["verified-badge", "✓"], ["character-world", "Windia"]]);
+  const badge = head.children[1];
+  assert.equal(badge.title, "Verified");
+  assert.equal(badge.getAttribute("role"), "img");
+  assert.equal(badge.getAttribute("aria-label"), "Verified");
+  assert.equal(meta.tag, "small");
+  assert.equal(meta.className, "character-meta");
+  assert.deepEqual(meta.children.map(node => [node.className, ...node.children]),
+    [["character-guild", "Delulu"]]);
+  const unverified = store.characterName({ ...item, guild });
+  assert.deepEqual(unverified.children[0].children.map(node => node.className || node.tag), ["strong", "character-world"]);
+  assert.equal(unverified.children[1].children[0].className, "character-guild");
+  const verified = store.characterName({ ...item, verified: true });
+  assert.equal(verified.children.length, 1);
+  assert.ok(verified.querySelector(".verified-badge"));
+  assert.equal(store.characterName(item).children.length, 1);
+  assert.equal(store.characterName({ ign: "Leaf" }).children[0].children.length, 1);
 });
 
 test("legacy profile migrates without copying credentials and badges follow each world", () => {
