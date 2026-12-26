@@ -384,6 +384,10 @@ dialog.ml .modal-title { font-size: 16px; }
 dialog.ml .modal-close { min-height: 30px; padding: 0; border: 0; box-shadow: none; background: transparent; color: var(--muted); }
 dialog.ml form { padding: 18px; overflow: auto; }
 dialog.ml:has(.verify-card) { width: min(440px,94%); }
+.ml .ownership:empty { display: none; }
+.ml .ownership:not(:empty) ~ button[type="submit"] { display: none; }
+.ml .ownership { color: #784019; font-size: 14px; line-height: 1.45; }
+.ml .ownership,
 .ml .verify-card {
   gap: 9px; padding: 14px; border: 1px solid #efdcc7; border-radius: 12px;
   background: #fffaf3; grid-template-columns: minmax(0,1fr);

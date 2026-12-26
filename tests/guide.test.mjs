@@ -27,7 +27,12 @@ test("welcome links a first character, adapts for alts and remembers either dism
   }
   let claims = 0;
   doc.addEventListener("addmlcharacter", () => claims++);
+  elements.tourWelcome.dataset.syncing = "1";
   initWelcome();
+  assert.equal(elements.tourWelcome.hidden, true);
+  delete elements.tourWelcome.dataset.syncing;
+  elements.tourWelcome.dispatchEvent(new Event("syncend"));
+  assert.equal(elements.tourWelcome.hidden, false);
   assert.equal(elements.welcomeClaimBtn.textContent, "Link Character");
   elements.welcomeClaimBtn.onclick();
   assert.equal(claims, 1);
@@ -160,7 +165,8 @@ test("privacy disclosures distinguish web sessions, tab sign-ins, internal IDs a
     assert.match(text, /sessionStorage<\/code> [^<]*Discord sign-in tokens/);
     assert.match(text, /eligibility confirmation/);
     assert.match(text, /room and player IDs internally[\s\S]*?opaque per-room IDs/);
-    assert.match(text, /each Discord server[\s\S]*?profile in that server[\s\S]*?verified IGN claims globally/);
+    assert.match(text, /each Discord server[\s\S]*?profile in that server[\s\S]*?Discord ownership[\s\S]*?each synced browser/);
+    assert.match(text, /24-hour room token[\s\S]*?5-minute[\s\S]*?Discord ID, IGN and world/);
   }
   assert.doesNotMatch(readFileSync(new URL("../public/queue.js", import.meta.url), "utf8"), /hasImage|\/maps\/.*\.png/);
 });

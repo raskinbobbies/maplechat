@@ -20,7 +20,7 @@ export const TOUR_STEPS = [
   {
     tool: "queues", target: "#queueView", title: "Spots, Turn Alerts & Discord Sync",
     copy: "Click open minimap pins to pick spots. Enable 🔔 Notify me for a desktop alert and chime when it’s your turn. Choose Sync to Discord to mirror the queue live.",
-    tip: "Paste /map attach <code> in Discord.",
+    tip: "Paste /map attach <code> in Discord. Run /map verify and click Sync ✓ to Website to link your IGN. Open in Web also links it and still opens the room after the 5-minute sync pass expires.",
   },
   {
     tool: "buddies", target: "#friendsAtlas", title: "Interactive Buddies & Guild World Map",
@@ -45,7 +45,7 @@ const commands = [
   ["/map attach <code>", "Sync a web room"],
   ["/map ign", "Link your IGN"],
   ["/map verify", "Verify your IGN"],
-  ["/map deletedata", "Delete this server’s profile and release IGN claims globally"],
+  ["/map deletedata", "Delete this server’s profile and release Discord ownership. Unverify separately in each browser."],
   ["/map close", "Close the queue"],
 ];
 
@@ -109,9 +109,13 @@ function initCommands() {
 
 export function initWelcome() {
   const welcome = byId("tourWelcome");
-  let seen;
-  try { seen = localStorage.getItem("ml_tour_seen"); } catch { /* Storage may be disabled. */ }
-  welcome.hidden = !shouldShowWelcomeBar(location.hash, seen, location.search, location.pathname);
+  function refreshWelcome() {
+    let seen;
+    try { seen = localStorage.getItem("ml_tour_seen"); } catch { /* Storage may be disabled. */ }
+    welcome.hidden = Boolean(welcome.dataset.syncing) || !shouldShowWelcomeBar(location.hash, seen, location.search, location.pathname);
+  }
+  refreshWelcome();
+  welcome.addEventListener("syncend", refreshWelcome);
   function dismiss() {
     welcome.hidden = true;
     try { localStorage.setItem("ml_tour_seen", "1"); } catch { /* Dismiss for this page. */ }

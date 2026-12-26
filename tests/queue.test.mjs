@@ -711,7 +711,7 @@ function liveRoom(current, request, timers = {}) {
   const events = new EventTarget();
   const notices = [];
   const env = { current, send: request, setTimeout, clearTimeout, clearInterval, ...timers,
-    crypto, AbortController, notices,
+    crypto, AbortController, notices, URL, URLSearchParams, atob, Event,
     window: Object.assign(events, { localStorage: shared, sessionStorage: { getItem() { return null; } } }) };
   const api = runInNewContext(source.replaceAll("export ", "") + `
     room = current;
@@ -723,7 +723,8 @@ function liveRoom(current, request, timers = {}) {
     modalController = new AbortController();
     renderRoom = () => { current.renders = (current.renders || 0) + 1; };
     ({ action, dragPin, makeDraggable, spotControls, spotNote, mapTools, tryRender, trackRoomPointer, verifyCharacter,
-      setProfile, quickBar, confirmRelease,
+      setProfile, quickBar, confirmRelease, characterLookup, handleQueueLink, linkProfile, newQueue, redeemHandoff, lobby,
+      mockNavigation(select, open) { selectTool = select; openRoom = open; },
       adopt(character) { profile = character; return maybeAdoptGuest(current); } });
   `, env);
   env.document = globalThis.document;
@@ -1309,4 +1310,340 @@ test("a queue drag owns the only auto-scroll loop and every way of ending it can
   fire("dragleave", { relatedTarget: null });
   tick();
   assert.deepEqual([frames.size, scrolls.length], [0, 0]);
+});
+
+function discordLink(t, hash, reply, current = null) {
+  mockDocument(t);
+  const welcome = Object.assign(new EventTarget(), { hidden: false, dataset: {} });
+  document.getElementById = id => id === "tourWelcome" ? welcome : null;
+  const location = new URL("https://maplelounge.app/?keep=1" + hash);
+  const calls = [], rooms = [], tabs = [];
+  const api = liveRoom(current, null, {
+    location, AbortSignal,
+    history: { replaceState(_, title, path) { location.href = new URL(path, location).href; } },
+    async fetch(url, options) {
+      calls.push({ url, method: options.method, body: JSON.parse(options.body), hash: location.hash });
+      if (reply instanceof Error) throw reply;
+      const data = await reply;
+      return Response.json(data, { status: data.http || 200 });
+    },
+  });
+  api.storage.set("ml_player_id", "web_test");
+  api.mockNavigation(tab => tabs.push(tab), route => rooms.push({ ...route }));
+  return { ...api, calls, rooms, tabs, location, welcome };
+}
+
+test("standalone Discord sync strips before POST, deduplicates and activates the verified profile", async t => {
+  const hash = "#sync-pass=test%2Esigned";
+  const ui = discordLink(t, hash, { ok: true, ...leaf, verifiedToken: "fresh", level: 91,
+    guild: { name: "Trees", emblem: "https://classicrank.com/assets/guildmarks/../bad.png" } });
+  ui.setProfile({ ...leaf, job: "Mage", level: 90, photoUrl: "https://classicrank.com/photos/123.png" });
+  ui.setProfile({ ...leaf, ign: "Oak" });
+  ui.handleQueueLink(true);
+  assert.equal(ui.location.href, "https://maplelounge.app/?keep=1#queue");
+  assert.deepEqual(ui.tabs, ["queues"]);
+  ui.location.hash = hash;
+  ui.handleQueueLink();
+  await settle();
+  assert.deepEqual(ui.calls, [{ url: "https://maplelounge.app/api/web/verify/handoff", method: "POST",
+    body: { token: "test.signed", ownerId: "web:web_test" }, hash: "#queue" }]);
+  const expected = { ...leaf, job: "Mage", level: 91, photoUrl: "https://classicrank.com/photos/123.png", guild: { name: "Trees" } };
+  assert.deepEqual(JSON.parse(ui.storage.get("ml_characters")), [expected, { ...leaf, ign: "Oak" }]);
+  assert.deepEqual(JSON.parse(ui.storage.get("ml_character")), { ...expected, verified: true, verifiedToken: "fresh" });
+  assert.equal(JSON.parse(ui.storage.get("ml_verified_tokens"))["leaf:Windia"], "fresh");
+  assert.equal(ui.storage.get("ml_tour_seen"), "1");
+  assert.equal(ui.welcome.hidden, true);
+  assert.match(ui.notices[0], /Synced verified character Leaf/);
+});
+
+for (const token of ["room.signed", null]) {
+  test("Open in Web cleans both credentials and opens immediately with room token " + token, async t => {
+    const ui = discordLink(t, "#queue/dcABC?" + (token ? "t=" + token + "&" : "") + "vp=verify",
+      { ok: true, ...leaf, verifiedToken: "fresh" });
+    ui.handleQueueLink(Boolean(token));
+    assert.equal(ui.location.hash, "#queue/dcabc");
+    assert.equal(ui.calls[0].hash, "#queue/dcabc");
+    assert.equal(ui.calls[0].body.token, "verify");
+    assert.equal(ui.rooms[0].token, token);
+    assert.equal(ui.rooms[0].code, "dcabc");
+    await settle();
+    assert.equal(JSON.parse(ui.storage.get("ml_character")).verifiedToken, "fresh");
+  });
+}
+
+for (const [reply, reason] of [[{ http: 401, code: "HANDOFF_EXPIRED" }, /expired/],
+  [{ http: 403, code: "HANDOFF_REVOKED" }, /revoked.*run \/map verify in Discord for a fresh link/],
+  [{ http: 429 }, /Too many/], [new Error("offline"), /sync from Discord/]]) {
+  test("failed Discord sync leaves storage untouched and room open " + reason, async t => {
+    const ui = discordLink(t, "#queue/test?t=room&vp=bad", reply);
+    ui.handleQueueLink();
+    await settle();
+    assert.equal(ui.rooms[0].token, "room");
+    assert.match(ui.notices[0], reason);
+    assert.deepEqual([...ui.storage.keys()], ["ml_player_id"]);
+  });
+}
+
+for (const stale of [false, true]) {
+  test("locked character requires whisper before saving, stale pass " + stale, async t => {
+    mockDocument(t);
+    const dialog = Object.assign(document.createElement("dialog"), {
+      open: true, close() { this.open = false; this.onclose(); },
+    });
+    document.getElementById = () => dialog;
+    document.addEventListener = () => {};
+    const calls = [];
+    const ui = liveRoom(null, async (path, body) => {
+      calls.push({ path, body });
+      if (path.startsWith("/classicrank")) return { character: leaf, isVerifiedBySomeone: !stale };
+      if (path.startsWith("/verify/status")) return { verified: true, ownedByCaller: false };
+      if (path === "/verify/start") return whisper;
+      if (path === "/verify/poll") return { status: "verified", verifiedToken: "mine" };
+      throw new Error(path);
+    }, { setInterval: () => 1, clearInterval() {} });
+    ui.storage.set("ml_player_id", "web_test");
+    if (stale) ui.storage.set("ml_verified_tokens", JSON.stringify({ "leaf:Windia": "old" }));
+    const form = Object.assign(document.createElement("form"), { isConnected: true });
+    const link = ui.characterLookup(form, { value: leaf.ign }, { value: leaf.world, addEventListener() {} });
+    assert.equal(await link(), undefined);
+    assert.equal(ui.storage.has("ml_character"), false);
+    assert.equal(ui.storage.has("ml_characters"), false);
+    const verify = descendants(form, "button")[0];
+    assert.equal(verify.children[0], "Verify via Whisper");
+    assert.equal(document.activeElement, verify);
+    verify.onclick();
+    await settle();
+    assert.equal(calls.at(-1).path, "/verify/start");
+    assert.deepEqual({ ...calls.at(-1).body }, { ...leaf, ownerId: "web:web_test" });
+    assert.deepEqual(descendants(dialog, "code").map(c => c.children[0]), ["/w Islandbee", whisper.code]);
+    assert.equal(ui.storage.has("ml_character"), false);
+    await descendants(dialog, "button").find(b => b.children.includes("Check now")).onclick();
+    assert.equal(dialog.open, false);
+    assert.deepEqual(JSON.parse(ui.storage.get("ml_characters")), [leaf]);
+    assert.deepEqual(JSON.parse(ui.storage.get("ml_character")), { ...leaf, verified: true, verifiedToken: "mine" });
+    assert.equal(JSON.parse(ui.storage.get("ml_verified_tokens"))["leaf:Windia"], "mine");
+  });
+}
+
+const syncToken = character => "mlh1." + Buffer.from(JSON.stringify({
+  ign: character.ign, w: character.world,
+})).toString("base64url") + ".signature";
+
+function fillCharacters(ui) {
+  for (let i = 0; i < 8; i++) ui.setProfile({ ...leaf, ign: "Oak" + i });
+}
+
+test("a full character list blocks handoff before redemption but allows a saved IGN", async t => {
+  const ui = discordLink(t, "#sync-pass=" + syncToken(leaf), { ok: true, ...leaf, ign: "Oak1", verifiedToken: "fresh" });
+  fillCharacters(ui);
+  ui.handleQueueLink(true);
+  assert.equal(ui.calls.length, 0);
+  assert.match(ui.notices[0], /8 saved characters.*map verify/);
+  assert.equal(ui.welcome.dataset.syncing, undefined);
+  ui.location.hash = "#sync-pass=" + syncToken({ ...leaf, ign: "oak1" });
+  ui.handleQueueLink();
+  await settle();
+  assert.equal(ui.calls.length, 1);
+  assert.equal(JSON.parse(ui.storage.get("ml_character")).ign, "Oak1");
+});
+
+test("late sync stores metadata and pass while preserving the manual selection and room fragment", async t => {
+  const pending = Promise.withResolvers();
+  const ui = discordLink(t, "#sync-pass=test", pending.promise, { code: "demo" });
+  ui.handleQueueLink();
+  assert.equal(ui.location.hash, "#queue/demo");
+  assert.equal(ui.welcome.dataset.syncing, "1");
+  ui.setProfile({ ...leaf, ign: "Oak" });
+  pending.resolve({ ok: true, ...leaf, job: "Mage", verifiedToken: "fresh" });
+  await settle();
+  assert.equal(JSON.parse(ui.storage.get("ml_character")).ign, "Oak");
+  assert.equal(JSON.parse(ui.storage.get("ml_characters"))[1].job, "Mage");
+  assert.equal(JSON.parse(ui.storage.get("ml_verified_tokens"))["leaf:Windia"], "fresh");
+  assert.equal(ui.welcome.dataset.syncing, undefined);
+});
+
+test("only bundled expired sync notices are silent for a locally verified target", async t => {
+  const token = syncToken(leaf);
+  const ui = discordLink(t, "#queue/demo?vp=" + token, { http: 401, code: "HANDOFF_EXPIRED" });
+  ui.storage.set("ml_verified_tokens", JSON.stringify({ "leaf:Windia": "mine" }));
+  ui.handleQueueLink();
+  await settle();
+  assert.equal(ui.notices.length, 0);
+  ui.location.hash = "#sync-pass=" + token;
+  ui.handleQueueLink();
+  await settle();
+  assert.match(ui.notices[0], /expired.*map verify/);
+});
+
+function ownershipForm(t, { conflict = false, room = null, request } = {}) {
+  mockDocument(t);
+  const create = document.createElement;
+  document.createElement = tag => Object.assign(create(tag), {
+    isConnected: true, querySelector() { return null; }, addEventListener() {}, add() {},
+  });
+  const dialog = Object.assign(create("dialog"), {
+    showModal() { this.open = true; },
+    close() { this.open = false; this.onclose(); },
+  });
+  const welcome = Object.assign(new EventTarget(), { dataset: {} });
+  const view = create("div");
+  document.getElementById = id => ({ queueDialog: dialog, queueView: view, tourWelcome: welcome })[id];
+  document.body = { dataset: { tab: "queues" } };
+  document.addEventListener = () => {};
+  const timers = new Map(), calls = [];
+  const ui = liveRoom(room, async (path, body, token) => {
+    calls.push(path);
+    if (path.startsWith("/classicrank")) return { character: leaf, isVerifiedBySomeone: true };
+    if (path === "/verify/start") {
+      if (conflict) throw Object.assign(new Error("Conflict"), { status: 409 });
+      return whisper;
+    }
+    if (path === "/verify/poll") return { status: "verified", verifiedToken: "mine" };
+    if (request) return request(path, body, token);
+    throw new Error(path);
+  }, {
+    history: { pushState() {} },
+    Option: class {},
+    setInterval(fn, ms) { timers.set(fn, ms); return fn; },
+    clearInterval(fn) { timers.delete(fn); },
+  });
+  ui.storage.set("ml_player_id", "web_test");
+  const find = selector => descendants(dialog, selector);
+  return { ...ui, find, calls, dialog, timers, view,
+    async submit() {
+      find("input").at(-1).value = leaf.ign;
+      await find("form")[0].onsubmit({ preventDefault() {} });
+    },
+    async verify() {
+      find("button").find(b => b.children.includes("Verify via Whisper")).onclick();
+      await settle();
+    },
+    poll() { return [...timers].find(([, ms]) => ms === 2500)[0](); },
+  };
+}
+
+test("full list prevents a new whisper challenge", async t => {
+  const ui = ownershipForm(t);
+  fillCharacters(ui);
+  ui.linkProfile("Windia", () => assert.fail());
+  await ui.submit();
+  assert.equal(ui.find(".ownership")[0].children.length, 0);
+  assert.match(ui.find(".error").at(-1).textContent, /save up to 8/);
+  assert.equal(ui.calls.length, 1);
+});
+
+test("capacity reached during whisper stops polling and retains the issued pass", async t => {
+  const ui = ownershipForm(t);
+  ui.linkProfile("Windia", () => assert.fail());
+  await ui.submit();
+  await ui.verify();
+  fillCharacters(ui);
+  await ui.poll();
+  assert.equal(ui.timers.size, 0);
+  assert.match(ui.find(".error")[0].children[0], /save up to 8/);
+  assert.equal(JSON.parse(ui.storage.get("ml_verified_tokens"))["leaf:Windia"], "mine");
+});
+
+test("room linking resumes once after whisper success", async t => {
+  const ui = ownershipForm(t);
+  let joins = 0;
+  ui.linkProfile("Windia", () => joins++);
+  await ui.submit();
+  await ui.verify();
+  assert.equal(joins, 0);
+  await ui.poll();
+  assert.equal(joins, 1);
+  assert.equal(ui.dialog.open, false);
+});
+
+test("new queue restores the custom draft after whisper verification", async t => {
+  const ui = ownershipForm(t);
+  ui.newQueue("custom");
+  const values = ["Forest", "Left, Right", "12"];
+  values.forEach((value, i) => { ui.find("input")[i].value = value; });
+  await ui.submit();
+  await ui.verify();
+  await ui.poll();
+  assert.equal(ui.dialog.open, true);
+  assert.equal(ui.find("select")[0].value, "custom");
+  assert.deepEqual(ui.find("input").map(node => node.value), [...values, leaf.ign]);
+  assert.equal(ui.find("input").at(-1).disabled, true);
+});
+
+test("ownership start conflict suggests Discord verification", async t => {
+  const ui = ownershipForm(t, { conflict: true });
+  ui.linkProfile("Windia", () => assert.fail());
+  await ui.submit();
+  await ui.verify();
+  assert.match(ui.find(".error")[0].children[0], /map verify.*Sync/);
+});
+
+test("a delayed Zenith sync cannot replace the Windia creator of an open queue draft", async t => {
+  const pending = Promise.withResolvers();
+  let created;
+  const ui = ownershipForm(t, { request(path, body) {
+    if (path === "/verify/handoff") return pending.promise;
+    if (path === "/rooms") {
+      created = body;
+      return { code: "demo" };
+    }
+  } });
+  ui.mockNavigation(() => {}, () => {});
+  ui.setProfile({ ...leaf, verified: true, verifiedToken: "leaf-pass" });
+  const syncing = ui.redeemHandoff("oak-sync");
+  ui.newQueue("custom");
+  ui.find("input")[0].value = "Forest";
+  assert.equal(ui.find("input").at(-1).disabled, true);
+  pending.resolve({ ign: "Oak", world: "Zenith", verifiedToken: "oak-pass" });
+  await syncing;
+  assert.equal(JSON.parse(ui.storage.get("ml_character")).ign, "Oak");
+  await ui.find("form")[0].onsubmit({ preventDefault() {} });
+  assert.equal(created.world, "Windia");
+  assert.equal(created.creator.name, "Leaf");
+  assert.equal(created.creator.ign, "Leaf");
+  assert.equal(created.creator.verifiedToken, "leaf-pass");
+});
+
+test("whisper verification with a matching guest seat resumes only the explicit join", async t => {
+  const room = { code: "demo", selected: [], state: {
+    status: "active", source: "web", world: "Windia", revision: 1, queue: [],
+    spots: [{ index: 0, label: "Left", occupant: { id: "guest_leaf", ign: "Leaf" } }],
+  } };
+  const actions = [];
+  const ui = ownershipForm(t, { room, request(path, body) {
+    actions.push(body);
+    return { state: room.state };
+  } });
+  ui.quickBar(room).children.at(-1).onclick();
+  await ui.submit();
+  await ui.verify();
+  await ui.poll();
+  await settle();
+  assert.deepEqual(actions.map(body => body.action), ["join"]);
+  assert.equal(actions[0].actor.verifiedToken, "mine");
+});
+
+test("lobby retry keeps the room credential and redeems a pasted pass only once", async t => {
+  const tokens = [], handoffs = [], opened = [];
+  const ui = ownershipForm(t, { request(path, body, token) {
+    if (path === "/verify/handoff") {
+      handoffs.push(body.token);
+      return { ...leaf, verifiedToken: "mine" };
+    }
+    tokens.push(token);
+    if (tokens.length === 1) throw new Error("Offline");
+    return { userId: "p_leaf", state: { status: "active" } };
+  } });
+  ui.mockNavigation(() => {}, route => opened.push(route.code));
+  ui.lobby();
+  const form = descendants(ui.view, ".join-link")[0];
+  const input = descendants(form, "input")[0];
+  const link = "https://maplelounge.app/#queue/demo?t=room.signed";
+  input.value = link + "&vp=sync.signed";
+  await form.onsubmit({ preventDefault() {} });
+  assert.equal(input.value, link);
+  await form.onsubmit({ preventDefault() {} });
+  assert.deepEqual(handoffs, ["sync.signed"]);
+  assert.deepEqual(tokens, ["room.signed", "room.signed"]);
+  assert.deepEqual(opened, ["demo"]);
 });
