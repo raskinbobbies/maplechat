@@ -920,6 +920,22 @@ test("socket leadership changes and profile switches refresh permissions without
   await respond(3, true);
 });
 
+test("a permission grant survives an unrelated socket revision without rolling back the room", async () => {
+  const state = { roomId: "room", source: "discord", status: "active", world: "Windia", spots: [], queue: [],
+    leaderId: "lead", leader: { ign: "Leaf", verified: true }, revision: 1, ch: 3 };
+  const current = { code: "party", state, selected: [], userId: null };
+  const pending = Promise.withResolvers();
+  const api = liveRoom(current, () => pending.promise);
+  api.setProfile({ ...leaf, verified: true, verifiedToken: "pass" });
+  const latest = { ...state, revision: 2, ch: 8 };
+  api.applyState(current, latest);
+  assert.equal(current.canManage, false);
+  pending.resolve({ state, canManage: true });
+  await settle();
+  assert.equal(current.canManage, true);
+  assert.equal(current.state, latest);
+});
+
 test("403 revokes management and redraws controls", async () => {
   const current = { code: "party", canManage: true, state: { status: "active", world: "Windia" } };
   const api = liveRoom(current, null, { AbortSignal, fetch: async () =>
@@ -1422,6 +1438,25 @@ test("hidden tabs pause, resume immediately and ignore late verification after c
   await pending;
   assert.equal(ui.storage.has("ml_verified_tokens"), false);
   assert.equal(ui.timers.size, 0);
+});
+
+test("a verified first-time web visitor can adopt a guest before getting a room session", async () => {
+  const current = { code: "party", userId: null, token: null, selected: [], state: {
+    revision: 1, status: "active", source: "web", world: "Windia", queue: [],
+    spots: [{ occupant: { id: "guest_leaf", ign: "Leaf" } }],
+  } };
+  const calls = [];
+  const api = liveRoom(current, async (path, body, token) => {
+    calls.push([path, body.action, body.actor.id, token]);
+    return { userId: "p_leaf", sessionToken: "signed", state: { ...current.state, revision: 2,
+      spots: [{ occupant: { id: "p_leaf", ign: "Leaf" } }] } };
+  });
+  await api.adopt({ ...leaf, verified: true, verifiedToken: "pass" });
+  const clientId = api.storage.get("ml_player_id");
+  assert.match(clientId, /^web_/);
+  assert.deepEqual(calls, [["/rooms/party/action", "adopt_guest", clientId, null]]);
+  assert.equal(current.userId, "p_leaf");
+  assert.equal(current.token, "signed");
 });
 
 test("guest adoption reports real failures but ignores claims already taken", async () => {

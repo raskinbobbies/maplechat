@@ -1621,7 +1621,8 @@ function maybeAdoptGuest(current) {
   if (!state || viewOnly(current)) return;
   if (state.source === "web" && !profile?.verifiedToken) return;
   if (current.adoptingRev === state.revision) return;
-  if (!findAdoptableGuest(state, profile, me(current))) return;
+  const claimant = me(current) || (state.source === "web" ? getWebClientId() : null);
+  if (!findAdoptableGuest(state, profile, claimant)) return;
   current.adoptingRev = state.revision;
   return action(current, "adopt_guest").catch(err => {
     if (room !== current || err.status === 404 || /already[ _-]claimed/i.test([err.code, err.reason, err.message].join(" "))) return;
@@ -1643,15 +1644,25 @@ function revokeManagement(current) {
   current.spotChanges = [];
 }
 
-async function refreshPermissions(current) {
+function sameLeader(a, b) {
+  return a.leaderId === b.leaderId && a.leader?.ign === b.leader?.ign && a.leader?.verified === b.leader?.verified;
+}
+
+async function refreshPermissions(current, retry = true) {
   if (!current.code || current.state.status !== "active") return;
   const requestId = Symbol();
   current.permissionRequest = requestId;
   try {
     const data = await fetchRoom(current, true);
     if (room !== current || current.permissionRequest !== requestId || current.state.status !== "active" ||
-      data.state.roomId !== current.state.roomId || data.state.revision < current.state.revision) return;
-    applyState(current, data.state, data);
+      data.state.roomId !== current.state.roomId) return;
+    // An unrelated socket update can advance the room while the viewer's grant is in flight.
+    const stale = data.state.revision < current.state.revision;
+    if (stale && !sameLeader(data.state, current.state)) {
+      if (retry) return refreshPermissions(current, false);
+      return;
+    }
+    applyState(current, stale ? current.state : data.state, data);
   } catch (err) {
     if (room === current && current.permissionRequest === requestId && err.canManage === false) {
       current.permissionRequest = null;
@@ -1675,8 +1686,7 @@ function applyState(current, state, response, identityChanged = false) {
     state = previous;
   }
   current.state = state;
-  const leaderChanged = previous && (previous.leaderId !== state.leaderId ||
-    previous.leader?.ign !== state.leader?.ign || previous.leader?.verified !== state.leader?.verified);
+  const leaderChanged = previous && !sameLeader(previous, state);
   if (response || identityChanged || !previous || leaderChanged) {
     current.permissionRequest = null;
     current.canManage = response?.canManage ?? Boolean(current.isMod ||
@@ -1697,7 +1707,8 @@ function applyState(current, state, response, identityChanged = false) {
     remember(current);
   }
   renderRoom(current);
-  maybeAdoptGuest(current);
+  // A permission-only refresh must not race an explicit join after verification.
+  if (state !== previous || identityChanged) maybeAdoptGuest(current);
 }
 
 async function action(current, action, fields = {}) {
