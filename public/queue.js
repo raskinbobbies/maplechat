@@ -341,10 +341,10 @@ function getWebClientId() {
   return playerId;
 }
 
-function actor(world) {
+function actor(world, character = profile) {
   return {
-    id: getWebClientId(), name: profile?.ign, ign: profile?.ign, maplePhotoUrl: profile?.photoUrl,
-    verifiedToken: profile?.world === world ? profile?.verifiedToken : undefined,
+    id: getWebClientId(), name: character?.ign, ign: character?.ign, maplePhotoUrl: character?.photoUrl,
+    verifiedToken: character?.world === world ? character?.verifiedToken : undefined,
   };
 }
 
@@ -456,7 +456,7 @@ async function redeemHandoff(token, bundled = false) {
     }
     const reason = err.status === 403 ? "Discord sync link revoked"
       : err.status === 429 ? "Too many sync attempts. Wait a moment" : "Couldn’t sync from Discord";
-    notify(`${reason} — click Sync ✓ to Website in Discord again or verify via whisper.`);
+    notify(`${reason} — run /map verify in Discord for a fresh link, or verify via whisper.`);
   } finally {
     syncing.delete(token);
     if (!syncing.size) {
@@ -466,9 +466,9 @@ async function redeemHandoff(token, bundled = false) {
   }
 }
 
-function savePass(character, token, { activate = false, syncMetadata = false } = {}) {
+function savePass(character, token, { activate = false, syncMetadata = false, adopt = true } = {}) {
   save(passesKey, updatedPasses(read(passesKey), character, token));
-  if (activate) setProfile(withVerification(character, token), { adopt: true });
+  if (activate) setProfile(withVerification(character, token), { adopt });
   else if (profile && characterKey(profile) === characterKey(character)) {
     setProfile(withVerification(syncMetadata ? character : profile, token), { adopt: Boolean(token), explicit: false });
   } else if (syncMetadata) upsertCharacter(character);
@@ -604,7 +604,7 @@ function verificationPanel(card, character, linkOnSuccess) {
       if (result.status === "expired") return expire();
       if (result.status === "verified" && validPass(result.verifiedToken)) {
         try {
-          savePass(character, result.verifiedToken, { activate: Boolean(linkOnSuccess) });
+          savePass(character, result.verifiedToken, { activate: Boolean(linkOnSuccess), adopt: linkOnSuccess?.adopt });
         } catch (err) {
           return finish(el("p", "error", err.message));
         }
@@ -612,7 +612,7 @@ function verificationPanel(card, character, linkOnSuccess) {
           pause();
           byId("queueDialog").close();
           notify(`✓ Verified · ${ign} on ${world}`);
-          linkOnSuccess();
+          linkOnSuccess.resume?.();
           return;
         }
         return finish(el("p", "verify-success", `✓ Verified · ${ign} on ${world}`));
@@ -772,7 +772,7 @@ function characterDialog(adding = false) {
 }
 
 // Both the link dialog and New Queue can change the active character.
-function characterLookup(form, name, server, resume = () => {}) {
+function characterLookup(form, name, server, continuation = {}) {
   const previous = profile;
   const warning = el("p", "error");
   form.classList.add("character-lookup");
@@ -788,7 +788,7 @@ function characterLookup(form, name, server, resume = () => {}) {
     const state = token ? await checkPass(character, token) : "unverified";
     if (state === "locked" || (isVerifiedBySomeone && !token)) {
       if (current !== revision || !form.isConnected) return;
-      const verify = button("Verify via Whisper", () => verifyCharacter(character, resume), "orange");
+      const verify = button("Verify via Whisper", () => verifyCharacter(character, continuation), "orange");
       prompt.replaceChildren(
         el("strong", "", `${character.ign} (${character.world}) is already ✓ Verified on Discord or another device.`),
         el("p", "", "Is this your character? Link this browser with a quick in-game whisper, or run /map verify in Discord and click ",
@@ -824,7 +824,7 @@ function characterLookup(form, name, server, resume = () => {}) {
     if (!character.verified && verifiedTokenFor(character)) {
       save(passesKey, updatedPasses(read(passesKey), character, null));
     }
-    setProfile(character, { adopt: true });
+    setProfile(character, { adopt: continuation.adopt ?? true });
     return character;
   };
 }
@@ -835,7 +835,8 @@ function linkProfile(world, next) {
   server.disabled = true;
   const form = modal("Link IGN", el("p", "", "Look up your MapleStory Classic character on ClassicRank."),
     field("In-game name", name), field("World", server));
-  const link = characterLookup(form, name, server, next);
+  // The resumed join handles guest adoption in the same server action.
+  const link = characterLookup(form, name, server, { resume: next, adopt: false });
   submit(form, "Link IGN", async () => {
     const character = await link();
     if (!character) return false;
@@ -1049,7 +1050,11 @@ function lobby() {
       if (route.vp) {
         void redeemHandoff(route.vp, true);
         delete route.vp;
-        code.value = route.code;
+        const link = code.value.trim();
+        const query = link.indexOf("?", link.indexOf("#"));
+        const params = new URLSearchParams(link.slice(query + 1));
+        params.delete("vp");
+        code.value = link.slice(0, query) + (params.size ? "?" + params : "");
       }
       go.disabled = code.readOnly = true;
       go.textContent = "Joining…";
@@ -1104,18 +1109,20 @@ function newQueue(slug = presets[0].slug, draft = {}) {
   };
   map.onchange();
   const ch = channelInput(draft.ch ?? 1);
-  const world = worldSelect(profile?.world);
-  const ign = ignInput(profile?.ign || "");
+  // A handoff may change the active profile while this draft is open.
+  const initialCharacter = profile;
+  const world = worldSelect(initialCharacter?.world);
+  const ign = ignInput(initialCharacter?.ign || "");
   const character = field("Your IGN", ign);
   world.onchange = () => {
-    character.hidden = ign.disabled = profile?.world === world.value;
+    character.hidden = ign.disabled = initialCharacter?.world === world.value;
   };
   world.onchange();
   const form = modal("New Queue", el("p", "", "Private by default — only players with the link can join."),
     field("Map", map), preview, fields, div("pair", field("Channel", ch), field("World", world)), character);
-  const link = characterLookup(form, ign, world, () => newQueue(map.value, {
-    name: name.value, labels: labels.value, ch: ch.value,
-  }));
+  const link = characterLookup(form, ign, world, {
+    resume: () => newQueue(map.value, { name: name.value, labels: labels.value, ch: ch.value }),
+  });
   const create = async () => {
     const body = { mapSlug: map.value, ch: channelNumber(ch.value), world: world.value, isPublic: false };
     if (body.mapSlug === "custom") {
@@ -1132,8 +1139,9 @@ function newQueue(slug = presets[0].slug, draft = {}) {
         y: ((spots.length > 4 ? Math.floor(i / 2) : i) + 0.5) / rows,
       }));
     }
-    if (!ign.disabled && !await link()) return false;
-    const result = await request("/rooms", { ...body, creator: actor(body.world) });
+    const creator = ign.disabled ? initialCharacter : await link();
+    if (!creator) return false;
+    const result = await request("/rooms", { ...body, creator: actor(body.world, creator) });
     navigate({ code: result.code }, result, "create");
   };
   submit(form, "Create Queue", create);
