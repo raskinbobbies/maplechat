@@ -293,6 +293,7 @@ const el = {
   mapRegionHint: document.getElementById("mapRegionHint"),
   mapCancel: document.getElementById("mapCancel"),
   mapCount: document.getElementById("mapCount"),
+  mapFilterChip: document.getElementById("mapFilterChip"),
   mapRegionRoster: document.getElementById("mapRegionRoster"),
   mapRegionName: document.getElementById("mapRegionName"),
   mapRegionCities: document.getElementById("mapRegionCities"),
@@ -4131,7 +4132,7 @@ function initClockSearch() {
     resetUnsortedMove();
     state.clockFriendQuery = input.value.trim().toLowerCase();
     state.directory?.reset();
-    renderWorldClocks({ refreshFriends: true });
+    refreshClockResults(input);
   }
   function clear() {
     input.value = "";
@@ -4140,12 +4141,26 @@ function initClockSearch() {
   }
   input.addEventListener("input", search);
   el.clockSearchClear.addEventListener("click", clear);
+  el.mapFilterChip.addEventListener("click", () => {
+    state.clockTagFilter = "";
+    clear();
+  });
   input.addEventListener("keydown", event => {
     if (event.key !== "Escape" || event.isComposing) return;
     event.preventDefault();
     event.stopPropagation();
     clear();
   });
+}
+
+function refreshClockResults(control) {
+  // The roster above these controls can open or close on each keystroke or pill click.
+  const anchor = state.clockView === "map" && (control !== el.clockFriendSearch || document.activeElement === control);
+  const top = anchor ? control.getBoundingClientRect().top : null;
+  renderWorldClocks({ refreshFriends: true });
+  if (!Number.isFinite(top) || typeof globalThis.window?.scrollBy !== "function") return;
+  const delta = control.getBoundingClientRect().top - top;
+  if (Math.abs(delta) >= 1) window.scrollBy(0, delta);
 }
 
 function getClockView(now = new Date()) {
@@ -4254,7 +4269,7 @@ function renderClockTagFilter() {
         state.unsortedExpanded = false;
         state.mapExpanded = false;
         el.mapRegionFilter.value = "";
-        renderWorldClocks({ refreshFriends: true });
+        refreshClockResults(button);
       });
     }
     const label = `${clockTagLabel(key)} (${count})`;
@@ -4266,6 +4281,20 @@ function renderClockTagFilter() {
     bar.replaceChildren(...buttons);
     if (restore) (buttons.find(button => button.dataset.filter === focused.dataset.filter) || buttons[0]).focus();
   }
+}
+
+function renderMapFilterChip() {
+  const chip = el.mapFilterChip;
+  const filter = state.clockTagFilter;
+  const query = state.clockFriendQuery;
+  chip.hidden = !!state.placingFriend || (!filter && !query);
+  if (chip.hidden) return;
+
+  let summary = filter ? clockTagLabel(filter) : "Search:";
+  if (query) summary += `${filter ? " ·" : ""} "${el.clockFriendSearch.value.trim()}"`;
+  chip.firstElementChild.textContent = summary;
+  chip.title = summary;
+  chip.setAttribute("aria-label", `Clear map filter: ${summary}`);
 }
 
 function renderWorldClocks({ refreshFriends = false } = {}) {
@@ -4538,6 +4567,7 @@ function setClockView(view, preview = false) {
   }
   state.clockView = view;
   el.worldClockBar.dataset.view = view;
+  if (view === "list") el.mapFilterChip.hidden = true;
   for (const button of el.clockViews) {
     button.setAttribute("aria-pressed", button.dataset.clockView === view);
   }
@@ -4649,6 +4679,7 @@ function isNarrowMap() {
 
 function renderMapTargets() {
   const placing = state.placingFriend;
+  renderMapFilterChip();
   el.mapPlacement.hidden = !placing;
   if (!placing) {
     el.mapPlaceSearch.value = "";
@@ -4697,8 +4728,8 @@ function renderMapTargets() {
     } else if (!matches.includes(state.mapRegion)) selectMapRegion(null);
   }
   const summary = state.clockTagFilter === "unsorted"
-    ? `Needs a zone (${state.clockFriends.filter(friend => !friend.zoneId).length})`
-    : state.clockTagFilter ? `${total} of ${mapFriendCount(state.clockFriends.filter(friend => friend.zoneId).length)} · ${clockTagLabel(state.clockTagFilter)}`
+    ? `${state.clockFriends.filter(friend => !friend.zoneId).length} unplaced`
+    : state.clockTagFilter ? `${total} of ${mapFriendCount(state.clockFriends.filter(friend => friend.zoneId).length)}`
     : mapFriendCount(total);
   el.mapCount.textContent = `${summary} · ${visible.length} region${visible.length === 1 ? "" : "s"}`;
   if (state.mapRegion && mapRegions.get(state.mapRegion).button.hidden) selectMapRegion(null);
@@ -7202,7 +7233,7 @@ function syncClockStorage({ key }) {
   const placing = state.placingFriend;
   const focused = state.clockView === "map" && document.activeElement;
   const inPlacement = focused && el.mapPlacement.contains(focused);
-  const inMap = inPlacement || (focused && el.clockFriendsMap.contains(focused));
+  const inMap = inPlacement || focused === el.mapFilterChip || (focused && el.clockFriendsMap.contains(focused));
   // Read the latest avatar preference before any render can request a sprite.
   state.classicRankSprites = safeStorageGet(keys.classicRankSprites, "1") !== "0";
   const world = normalizeClassicRankWorld(safeStorageGet(keys.classicRankWorld));

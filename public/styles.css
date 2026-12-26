@@ -2751,13 +2751,6 @@ body.pip-mode .ms-reply-list { max-height: none; }
 #worldClockBar[data-view="map"] .list-only,
 #worldClockBar[data-view="list"] #clockUnsorted { display: none; }
 
-/* Bring the unplaced members into view while keeping all map targets available. */
-#worldClockBar[data-view="map"]:has([data-filter="unsorted"][aria-pressed="true"]) {
-  display: flex;
-  flex-direction: column;
-}
-#worldClockBar :is(#clockMapView, .map-legend, #mapRegionRoster) { order: 1; min-width: 0; }
-
 .world-clock-head h2 { font-size: 21px; letter-spacing: -.04em; margin: 0; }
 .world-clock-title, .world-clock-title strong { font-size: 13px; }
 .world-clock-title { color: var(--muted); font-weight: 500; }
@@ -2776,6 +2769,7 @@ body.pip-mode .ms-reply-list { max-height: none; }
   display: flex; gap: 8px; align-items: center; min-width: 0;
 }
 .directory-tools { margin-block: 10px; flex-wrap: wrap; }
+#worldClockBar[data-view="map"] .directory-tools { margin-bottom: 8px; }
 #mapExportBtn, #directoryPrev { margin-left: auto; }
 .directory-tools .clock-action-btn, .directory-pages button, .member-actions button {
   min-height: 30px; font-size: 12px; border-radius: 8px; padding-inline: 10px; background: var(--surface);
@@ -2823,7 +2817,7 @@ body.pip-mode .ms-reply-list { max-height: none; }
 .member-group .buddy-label { color: #3f6189; }
 .member-group span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .footer-link.buddies-credit {
-  display: block; width: fit-content; margin: 10px auto 0; order: 2;
+  display: block; width: fit-content; margin: 10px auto 0;
   font-size: 12px; color: var(--muted);
 }
 .member-pill.guilds { background: #f2eafe; color: #735295; }
@@ -2923,7 +2917,7 @@ body.pip-mode .ms-reply-list { max-height: none; }
   #mapExportStatus:not(:empty) { width: 100%; }
 }
 .friends-atlas-frame { container: atlas / inline-size; margin-bottom: 12px; }
-#mapPlacement:not([hidden]), .map-legend-key, #mapRegionRoster header {
+#mapPlacement:not([hidden]), .map-legend-stats, #mapRegionRoster header {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -3195,9 +3189,24 @@ body.pip-mode .ms-reply-list { max-height: none; }
   font-size: 12px;
   border-top: 1px solid #cbd3d7;
 }
-.map-legend-info { display: grid; align-items: center; overflow-wrap: anywhere; line-height: 1.25; }
+.map-legend-key { display: flex; align-items: center; gap: 10px; min-height: 26px; }
+.map-legend-info { flex: 1; display: grid; align-items: center; overflow-wrap: anywhere; line-height: 1.25; }
 .map-legend-info > * { grid-area: 1 / 1; }
-#mapRegionHint:not([hidden]) + .map-legend-key { visibility: hidden; }
+#mapRegionHint:not([hidden]) + .map-legend-stats { visibility: hidden; }
+#mapFilterChip:not([hidden]) {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 40%;
+  min-height: 26px;
+  border-radius: 16px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 15px;
+  line-height: 1.2;
+}
+#mapFilterChip span { font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#mapFilterChip:hover { border-color: var(--accent); }
 #mapRegionHint {
   text-align: center;
   color: var(--text);
@@ -3235,8 +3244,7 @@ body.pip-mode .ms-reply-list { max-height: none; }
 #unsortedFriends [draggable=true] { cursor: grab; }
 #unsortedFriends [draggable=true] img { -webkit-user-drag: none; }
 @media (min-width: 1120px) {
-  #clockMapView { margin: 12px 14px 0; }
-  #mapRegionRoster { margin-inline: 14px; }
+  #clockMapView, #mapRegionRoster { margin-inline: 14px; }
   .world-clock-actions button { padding: 6px 12px; font-size: 13px; }
 }
 @container atlas (width < 610px) {
@@ -3252,11 +3260,13 @@ body.pip-mode .ms-reply-list { max-height: none; }
   #clockFriendsMap:not(.dense) .map-time .ico { display: none; }
   #clockFriendsMap:not(.dense) [data-range="true"] .map-time { font-size: 2.4cqw; }
   .map-legend { font-size: 11px; padding: 6px; gap: 4px 8px; }
-  .map-legend-key { gap: 2px 8px; }
+  .map-legend-key { flex-direction: column; align-items: start; gap: 4px; }
+  .map-legend-stats { gap: 2px 8px; }
   .map-legend-info { min-height: 2lh; }
+  #mapFilterChip:not([hidden]) { max-width: 100%; }
 }
 @container (width < 450px) {
-  .map-legend-key { flex-direction: column; align-items: start; text-wrap: balance; }
+  .map-legend-stats { flex-direction: column; align-items: start; text-wrap: balance; }
 }
 @container atlas (width < 360px) {
   /* Leave headroom for the badge above the top row of initials. */
