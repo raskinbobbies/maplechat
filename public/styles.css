@@ -1623,8 +1623,9 @@ body.pip-mode .ms-reply-list { max-height: none; }
   margin-top: 12px;
 }
 
+.key-masked { -webkit-text-security: disc; }
+
 .field select,
-.field input[type="password"],
 .field input[type="text"] {
   width: 100%;
   background: var(--surface);

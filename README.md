@@ -4,6 +4,8 @@ Manage live **MapleStory Classic** map queues, check buddy and guild time zones,
 
 [Open MapleLounge](https://maplelounge.app)
 
+Before adding or redrawing a grinding map preset, follow the [map redraw guide](docs/MAP_REDRAW_GUIDE.md).
+
 In **Map Queues**, link your IGN through ClassicRank to start a private room. Share the room link or code with your party. **Your Queues** shows only active rooms opened or created in this browser. Pick one or more spots or choose **Any**. Change your preferences while waiting to keep your place. For a Discord room, use your personal **Open in Web** link to participate. Click the code to copy a link without your personal token.
 
 MapleStory Classic only renders basic ASCII and Korean Hangul, so players type Chinese in toneless Hanyu Pinyin (`5=1 lai ge nai ma`), Vietnamese without diacritics, Hebrish, Arabizi, and romaji. This tool watches your game chat box via standard browser screen share (`getDisplayMedia`), translates 21 languages into your chosen language, and lets you compose replies back into MapleStory-safe ASCII or Hangul.

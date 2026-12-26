@@ -145,6 +145,10 @@ async function request(path, body, token, signal) {
 // Strings passed to append() are always text nodes, including Discord names and labels.
 function el(tag, classes, ...children) {
   const node = document.createElement(tag);
+  if (tag === "form" || tag === "input") {
+    node.autocomplete = "off";
+    for (const attr of ["data-lpignore", "data-1p-ignore", "data-bwignore"]) node.setAttribute(attr, "true");
+  }
   if (classes) node.className = classes;
   node.append(...children.filter(child => child != null));
   return node;
@@ -175,7 +179,7 @@ function field(label, control) {
 }
 
 function input(value, props) {
-  return Object.assign(el("input"), { required: true, autocomplete: "off", value }, props);
+  return Object.assign(el("input"), { required: true, value }, props);
 }
 
 function select(options, value) {
@@ -961,9 +965,136 @@ async function refreshRooms() {
   if (!room) renderListings();
 }
 
-function schematic(spots) {
+// Geometry is independent of editable spot positions. Decks are [left, right, y],
+ // climbs are [x, top, bottom, optional width], and the origin is top left.
+const blueprints = {
+  pd3: {
+    walls: [
+      [[0,0],[.91,0],[1,.21],[.84,.16],[.72,.1],[.55,.17],[.52,.08],[.2,.06],[0,.14]],
+      [[0,.16],[.39,.16],[.47,.2],[.61,.29],[.66,.31],[.17,.6],[.13,.71],[.08,.91],[0,1]],
+      [[1,.37],[.7,.37],[.24,.66],[.35,.71],[.54,.66],[.9,.63],[1,.72]],
+    ],
+    decks: [[0,.39,.16],[.39,.47,.2],[.47,.55,.24],[.69,1,.39],[.43,.86,.79],[.89,.98,.72],[.14,1,.95]],
+    ramp: [[.68,.39],[.22,.64]],
+    ropes: [[.85,.18,.39],[.27,.64,.95]], ladders: [[.47,.79,.95]],
+    portals: [[.29,.16],[.91,.72]],
+  },
+  rotting2: {
+    walls: [
+      [[0,0],[.2,0],[.25,.15],[.2,.32],[.26,.44],[.21,.66],[.27,.81],[.21,1],[0,1]],
+      [[1,0],[.91,0],[.93,.19],[.86,.37],[.96,.59],[.88,.78],[.94,1],[1,1]],
+    ],
+    decks: [[.14,.99,.13],[.47,.94,.22],[.2,.72,.31],[.45,.95,.4],[.2,.73,.49],
+      [.47,.95,.58],[.21,.72,.67],[.47,.95,.77],[.2,.71,.86],[.14,1,.96]],
+    ropes: [[.72,.04,.13],[.69,.22,.31],[.69,.4,.49],[.69,.58,.67],[.69,.77,.86]],
+    ladders: [[.51,.31,.4],[.51,.49,.58],[.51,.67,.77],[.51,.86,.96]],
+    portals: [[.39,.13],[.76,.96]],
+  },
+  sleepy3: {
+    decks: [[.08,.55,.12],[.16,.26,.27],[.2,.87,.37],[.2,.87,.52],[.2,.87,.69],[0,1,.86]],
+    ladders: [[.36,0,.12],[.24,.12,.27]],
+    ropes: [[.3,.37,.86],[.51,.37,.52],[.51,.52,.69],[.73,.52,.69],[.71,.69,.86]],
+    portals: [[.22,.12],[.82,.86]],
+  },
+  sleepy4: {
+    decks: [[.65,.95,.16],[.08,.63,.39],[.08,.63,.61],[0,1,.82]],
+    ropes: [[.73,.16,.82],[.16,.39,.61],[.16,.61,.82]],
+    ladders: [[.82,0,.16]], arch: [.68,.82],
+    portals: [[.9,.16],[.66,.82]],
+  },
+  dv2: {
+    walls: [
+      [[.06,.26],[.11,.22],[.31,.22],[.23,.36],[.27,.49],[.34,.54],[.25,.67],[.2,.9],[.1,.9],[.07,.69],[.12,.56]],
+      [[.69,.22],[.83,.22],[.88,.42],[.84,.51],[.93,.58],[.95,.82],[.8,.87],[.76,.66],[.7,.51],[.74,.35]],
+      [[.74,.9],[.8,.82],[1,.82],[1,.9]],
+    ],
+    decks: [[.1,.83,.22],[.09,.64,.54],[.71,.86,.51],[0,.8,.9],[.8,1,.82]],
+    stones: [[.35,.37],[.41,.71],[.46,.74],[.57,.77],[.69,.74],[.74,.71]],
+    ropes: [[.28,.22,.54],[.42,.37,.54],[.45,.54,.71]], ladders: [[.57,.54,.9]],
+    portals: [[.15,.22],[.89,.82]],
+  },
+  tomb: {
+    columns: [.15,.36,.7,.94],
+    decks: [[.11,.31,.28],[.43,.89,.31],[.12,.54,.5],[.77,.99,.59],
+      [.12,.45,.73],[.45,.99,.78],[.12,.24,.85],[.1,1,.98]],
+    ropes: [[.44,.31,.5],[.48,.31,.5],[.3,.5,.73]],
+    ladders: [[.2,.04,.28],[.31,.73,.98,.065],[.52,.78,.98],[.84,.78,.98]],
+    stones: [[.65,.46],[.615,.5],[.685,.5],[.58,.54],[.65,.54],[.72,.54],[.615,.58],[.685,.58],[.65,.62]],
+    portals: [[.24,.28],[.44,.98]],
+  },
+};
+
+function architecture(plan, aspect) {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  const width = aspect * 1000;
+  svg.setAttribute("viewBox", `0 0 ${width} 1000`);
+  svg.setAttribute("preserveAspectRatio", "none");
+  svg.setAttribute("class", "architecture");
+  function path(kind, points, close = false) {
+    const shape = document.createElementNS(ns, "path");
+    shape.setAttribute("class", kind);
+    const coords = points.map(([x, y]) => `${Math.round(x * width)} ${Math.round(y * 1000)}`);
+    shape.setAttribute("d", "M" + coords.join("L") + (close ? "Z" : ""));
+    svg.append(shape);
+  }
+  function block(kind, left, right, top, bottom) {
+    path(kind, [[left, top], [right, top], [right, bottom], [left, bottom]], true);
+  }
+  for (const wall of plan.walls || []) {
+    path("wall", wall, true);
+    // Alternate recessed faces around each outcrop.
+    const center = wall.reduce(([x, y], [u, v]) => [x + u / wall.length, y + v / wall.length], [0, 0]);
+    for (let i = 1; i < wall.length; i += 2) path("facet", [wall[i - 1], wall[i], center], true);
+  }
+  for (const x of plan.columns || []) {
+    block("column", x - .039, x + .039, 0, 1);
+    block("facet", x - .028, x - .015, 0, 1);
+    for (const y of [.03, .29, .51, .8, .94]) block("capital", x - .056, x + .056, y, y + .033);
+  }
+  if (plan.arch) {
+    const [x, y] = plan.arch;
+    path("arch", [[x - .1, y], [x - .1, y - .13], [x - .06, y - .18], [x + .05, y - .18], [x + .1, y - .13], [x + .1, y]]);
+    block("capital", x - .045, x + .035, y - .21, y - .155);
+  }
+  for (const [x, top, bottom] of plan.ropes) path("rope", [[x, top], [x, bottom]]);
+  for (const [x, top, bottom, w = .035 / aspect] of plan.ladders) {
+    const l = x - w / 2, r = x + w / 2;
+    path("ladder", [[l, bottom], [l, top], [r, top], [r, bottom]]);
+    for (let y = top + .022; y < bottom; y += .022) path("rung", [[l, y], [r, y]]);
+  }
+  function deck(l, r, y, end = y, kind = "deck") {
+    const depth = kind === "stone" ? .016 : .033;
+    const inset = Math.min(.016 / aspect, (r - l) / 4);
+    path(kind, [[l, y], [r, end], [r - inset, end + depth], [l + inset, y + depth]], true);
+    path("rim", [[l, y], [r, end]]);
+    const count = Math.floor((r - l) * aspect / .062);
+    for (let i = 1; i < count; i++) {
+      const x = l + (r - l) * i / count, top = y + (end - y) * i / count;
+      path("joint", [[x, top + .006], [x - inset / 2, top + depth]]);
+    }
+  }
+  for (const args of plan.decks) deck(...args);
+  if (plan.ramp) {
+    const [[r, end], [l, y]] = plan.ramp;
+    deck(l, r, y, end, "ramp");
+  }
+  for (const [x, y] of plan.stones || []) deck(x - .024, x + .024, y, y, "stone");
+  for (const [x, y] of plan.portals) {
+    const radius = .018 / aspect;
+    path("portal", [[x - radius, y], [x - radius, y - .035], [x, y - .05], [x + radius, y - .035], [x + radius, y]], true);
+  }
+  return svg;
+}
+
+function schematic(spots, preset) {
   const base = span("schematic");
   base.setAttribute("aria-hidden", "true");
+  const plan = preset && blueprints[preset.slug];
+  if (plan) {
+    base.append(architecture(plan, preset.aspect));
+    return { base, platforms: [] };
+  }
   const platforms = spots.map((spot, i) => {
     const platform = span(`platform color-${i}`);
     place(platform, spot);
@@ -986,7 +1117,14 @@ export function thumbnail(slug) {
         tile.append(band);
       }
     }
-    tile.append(schematic(preset.spots).base);
+    const { base } = schematic(preset.spots, preset);
+    for (const [i, spot] of preset.spots.entries()) {
+      const marker = span(`marker color-${i}`);
+      place(marker, spot);
+      base.append(marker);
+    }
+    base.style.setProperty("--aspect", preset.aspect);
+    tile.prepend(base);
   } else tile.append(icon("layers"));
   return tile;
 }
@@ -1668,7 +1806,7 @@ function movableRow(current, row, user, choose) {
   makeDraggable(current, row, { user });
   row.tabIndex = 0;
   row.onclick = event => {
-    if (!row.classList.contains("dragging") && !event.target.closest("button")) choose();
+    if (!row.classList.contains("dragging") && !event.target.closest("button, .spot-note")) choose();
   };
   row.onkeydown = event => {
     if (event.target === row && (event.key === "Enter" || event.key === " ")) {
@@ -1680,7 +1818,8 @@ function movableRow(current, row, user, choose) {
 
 function spotCard(current, spot) {
   const { index: spotIndex, occupant, pendingOffer } = spot;
-  const card = div(`spot color-${spotIndex}`, div("kind", span("num", spotIndex + 1), spot.label));
+  const label = div("spot-label", div("kind", span("num", spotIndex + 1), spot.label), spotNote(current, spot));
+  const card = div(`spot color-${spotIndex}`, label);
   card.id = `queueSpot${spotIndex}`;
   card.dataset.key = card.id;
   card.tabIndex = -1;
@@ -1708,7 +1847,7 @@ function spotCard(current, spot) {
     open.disabled = !canSelectSpot(current);
     open.setAttribute("aria-label", `Queue for ${spot.label}`);
     if (!open.disabled) card.onclick = event => {
-      if (!event.target.closest("button")) open.click();
+      if (!event.target.closest("button, .spot-note")) open.click();
     };
     card.append(open);
     if (current.canManage) card.append(addPlayerButton(current, spotIndex));
@@ -1819,8 +1958,6 @@ function spotNote(current, spot) {
 
 function spotGroup(current, spot) {
   const group = div(`spot-group color-${spot.index}`, spotCard(current, spot));
-  const note = spotNote(current, spot);
-  if (note) group.append(note);
   dropTarget(current, group, spot);
   const queue = spotQueue(current.state.queue, spot.index);
   if (queue.length) {
@@ -2350,7 +2487,7 @@ function minimap(current) {
   mapObserver?.disconnect();
   const map = div("minimap");
   map.style.setProperty("--aspect", aspect);
-  const { base, platforms } = schematic(spots);
+  const { base, platforms } = schematic(spots, preset);
   map.append(base);
   const pins = spots.map(spot => {
     const pin = minimapPin(current, spot);

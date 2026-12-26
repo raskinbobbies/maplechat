@@ -333,7 +333,7 @@ function mockDocument(t) {
     setAttribute(name, value) { this[name] = value; },
     remove() { this.removed = true; },
   });
-  globalThis.document = { createElement: node, createElementNS: (_, tag) => node(tag) };
+  globalThis.document = { createElement: node, createElementNS: (namespaceURI, tag) => Object.assign(node(tag), { namespaceURI }) };
   t.after(() => {
     if (previous === undefined) delete globalThis.document;
     else globalThis.document = previous;
@@ -365,7 +365,7 @@ function editingMap(t, mapSlug, last = {}, canManage = true) {
 function descendants(node, selector) {
   return node.children.flatMap(child => {
     if (!child.tag) return [];
-    const match = selector.startsWith(".") ? child.className?.split(" ").includes(selector.slice(1)) : child.tag === selector;
+    const match = selector.startsWith(".") ? (child.className || child.class)?.split(" ").includes(selector.slice(1)) : child.tag === selector;
     return [...(match ? [child] : []), ...descendants(child, selector)];
   });
 }
@@ -375,12 +375,35 @@ test("all six lobby schematics use preset coordinates without any image requests
   for (const [slug, count] of Object.entries({ pd3: 5, rotting2: 4, sleepy3: 4, sleepy4: 3, dv2: 4, tomb: 5 })) {
     const tile = thumbnail(slug);
     assert.equal(descendants(tile, "img").length, 0);
-    assert.equal(descendants(tile, ".platform").length, count);
+    assert.equal(descendants(tile, ".marker").length, count);
     assert.equal(descendants(tile, ".zone").length, slug === "rotting2" ? 4 : 0);
-    for (const ledge of descendants(tile, ".platform")) {
+    for (const ledge of descendants(tile, ".marker")) {
       assert.ok(parseFloat(ledge.style.left) > 0 && parseFloat(ledge.style.top) > 0);
     }
   }
+});
+
+test("lobby and live rooms share original vector architecture independent of editable spots", t => {
+  const features = {
+    pd3: { wall: 3, ramp: 1, ladder: 1, rope: 2 },
+    rotting2: { wall: 2, deck: 10, ladder: 4, rope: 5 },
+    sleepy3: { deck: 6, ladder: 2, rope: 5 },
+    sleepy4: { arch: 1, deck: 4, ladder: 1, rope: 3 },
+    dv2: { wall: 3, stone: 6, ladder: 1, rope: 3 },
+    tomb: { column: 4, stone: 9, ladder: 4, rope: 3 },
+  };
+  for (const [slug, expected] of Object.entries(features)) {
+    const { card } = editingMap(t, slug);
+    const [live] = descendants(card, ".architecture");
+    const [thumb] = descendants(thumbnail(slug), ".architecture");
+    assert.equal(live.namespaceURI, "http://www.w3.org/2000/svg");
+    assert.deepEqual(live.children.map(p => p.d), thumb.children.map(p => p.d));
+    assert.ok(live.children.every(p => p.tag === "path" && !/NaN|png/i.test(p.d)));
+    for (const [kind, count] of Object.entries(expected)) {
+      assert.equal(descendants(live, "." + kind).length, count, slug + " " + kind);
+    }
+  }
+  assert.equal(descendants(editingMap(t, "custom").card, ".platform").length, 4);
 });
 
 test("shaft managers can rename directly with Enter, reposition pins and accept player drops", t => {
@@ -845,16 +868,25 @@ test("shaft label blur and Enter save only a changed non-empty name", async t =>
   assert.deepEqual(structuredClone(edits[0].spots), [{ label: "Hill", x: .5, y: .2, note: spot.note }]);
 });
 
-test("players see only nonblank notes, between the platform and its FIFO", t => {
+test("players see only nonblank notes, under the platform label and above its FIFO", t => {
   mockDocument(t);
   const spots = [null, undefined, " ", "", "Rec. Lv 55+"].map((note, index) => ({ index, label: "Top", note }));
   const queue = [{ user, preferredSpots: [4], joinedAt: 123 }];
   const groups = descendants(roomRoster({ state: { spots, queue } }), ".spot-group");
-  for (const group of groups.slice(0, 4)) assert.equal(group.children.length, 1);
-  const [, line, list] = groups.at(-1).children;
+  for (const group of groups.slice(0, 4)) assert.equal(descendants(group, ".spot-note").length, 0);
+  const [card, list] = groups.at(-1).children;
+  const [label] = card.children;
+  assert.equal(label.className, "spot-label");
+  const [kind, line] = label.children;
+  assert.equal(kind.className, "kind");
   assert.equal(line.className, "spot-note");
   assert.deepEqual(line.children, ["Rec. Lv 55+"]);
   assert.equal(list.className, "spot-queue");
+});
+
+test("mobile note editors use 16px text to avoid focus zoom", () => {
+  const css = readFileSync(new URL("../public/queue.css", import.meta.url), "utf8");
+  assert.match(css, /@media [^{]+\{[\s\S]*?\.spot-note input\s*\{\s*font-size: 16px/);
 });
 
 test("manager notes defer live renders, add on Enter, edit or clear on blur, and cancel on Escape", async t => {
@@ -876,6 +908,8 @@ test("manager notes defer live renders, add on Enter, edit or clear on blur, and
     const [field] = line.children;
     assert.equal(document.activeElement, field);
     assert.equal(field.maxLength, 60);
+    assert.equal(field.autocomplete, "off");
+    for (const attr of ["data-lpignore", "data-1p-ignore", "data-bwignore"]) assert.equal(field[attr], "true");
     assert.equal(field.value, spots[0].note || "");
     return field;
   }
