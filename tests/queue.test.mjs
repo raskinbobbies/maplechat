@@ -333,6 +333,7 @@ function mockDocument(t) {
   const previous = globalThis.document;
   const node = tag => ({
     closest() { return null; },
+    querySelector(selector) { return descendants(this, selector)[0] ?? null; },
     tag, children: [], classList: Object.assign(new Set(), {
       contains(name) { return this.has(name); },
       toggle(name, on) { if (on) this.add(name); else this.delete(name); },
@@ -346,7 +347,8 @@ function mockDocument(t) {
     setAttribute(name, value) { this[name] = value; },
     remove() { this.removed = true; },
   });
-  globalThis.document = { createElement: node, createElementNS: (namespaceURI, tag) => Object.assign(node(tag), { namespaceURI }) };
+  globalThis.document = { createElement: node, createElementNS: (namespaceURI, tag) => Object.assign(node(tag), { namespaceURI }),
+    querySelector() { return null; } };
   t.after(() => {
     if (previous === undefined) delete globalThis.document;
     else globalThis.document = previous;
@@ -770,7 +772,7 @@ function liveRoom(current, request, timers = {}) {
     notify = message => notices.push(message);
     modalController = new AbortController();
     renderRoom = () => { current.renders = (current.renders || 0) + 1; };
-    ({ action, applyState, fetchRoom, updateRoomSession, roomHeader, roomRoster, updateTimers, passLeadership, chooseMove, dragPin, makeDraggable, spotControls, spotNote, mapTools, tryRender, trackRoomPointer, verifyCharacter,
+    ({ action, applyState, fetchRoom, updateRoomSession, roomHeader, roomRoster, updateTimers, updateRoomClocks, passLeadership, chooseMove, dragPin, makeDraggable, spotControls, spotNote, mapTools, tryRender, trackRoomPointer, verifyCharacter,
       setProfile, quickBar, confirmRelease, characterLookup, handleQueueLink, linkProfile, newQueue, redeemHandoff, lobby,
       mockNavigation(select, open) { selectTool = select; openRoom = open; },
       adopt(character) { profile = character; return maybeAdoptGuest(current); } });
@@ -950,6 +952,72 @@ test("verified managers edit any seat without moving or dragging its occupant", 
   assert.match(api.notices.at(-1), /spot or your access changed/);
 });
 
+test("verified places on another device replace Join Queue with a confirmed Leave action", async t => {
+  mockDocument(t);
+  const dialog = Object.assign(document.createElement("dialog"), { open: true });
+  document.getElementById = () => dialog;
+  const remote = { id: "other", ign: "LEaF", verified: true };
+  const open = { index: 1, label: "Bottom" };
+  const state = { source: "web", status: "active", world: "Windia", spots: [], queue: [] };
+  const current = { state, selected: [], userId: "local" };
+  const calls = [];
+  const api = liveRoom(current, async (_, body, token, signal, verified) => {
+    calls.push([body.action, token, verified]);
+    return { state };
+  });
+  api.setProfile({ ...leaf, verified: true, verifiedToken: "proof" });
+  for (const [place, label] of [
+    [{ occupant: remote }, "Seated on"],
+    [{ pendingOffer: { user: remote, expiresAt: Date.now() + 30000 } }, "Offered"],
+    [{}, "Waiting #2"],
+  ]) {
+    state.spots = [{ index: 0, label: "Top", ...place }, open];
+    state.queue = place.occupant || place.pendingOffer ? [] : [{ user: { id: "oak", ign: "Oak" } }, { user: remote }];
+    const bar = api.quickBar(current);
+    assert.ok(bar.children.includes(label));
+    assert.deepEqual(bar.querySelector(".meta").children, ["(another device)"]);
+    if (!state.queue.length) assert.deepEqual(bar.querySelector(".pill").children, ["Top"]);
+    const buttons = descendants(bar, "button");
+    assert.deepEqual(buttons.map(b => b.children[0]), [place.occupant ? "Leave spot" : "Leave"]);
+    const before = calls.length;
+    buttons[0].onclick();
+    assert.equal(calls.length, before);
+    assert.match(dialog.querySelector("p").children[0], /Leaf.*other device/);
+    await dialog.querySelector("form").onsubmit({ preventDefault() {} });
+    assert.equal(calls.length, before + 1);
+    assert.deepEqual(calls.at(-1), ["leave", undefined, "proof"]);
+    assert.ok(descendants(api.roomRoster(current), ".open-info").every(button => button.disabled));
+    assert.equal(api.roomHeader(current).querySelector(".claim-leader"), null);
+    assert.equal(current.userId, "local");
+  }
+  current.userId = remote.id;
+  assert.ok(api.quickBar(current).querySelector(".pref"));
+  assert.equal(api.roomRoster(current).querySelector(".open-info").disabled, false);
+});
+
+test("only verified IGNs in the same world suppress joining, including after profile linking", t => {
+  mockDocument(t);
+  const occupant = { id: "remote", ign: "Leaf", verified: true };
+  const current = { selected: [], state: { source: "web", status: "active", world: "Windia", queue: [],
+    spots: [{ index: 0, label: "Top", occupant }, { index: 1, label: "Bottom" }] } };
+  const calls = [];
+  let resume;
+  const api = liveRoom(current, (_, body) => calls.push(body), { promptWorld(world, next) { resume = next; } });
+  api.quickBar(current).children.at(-1).onclick();
+  api.setProfile({ ...leaf, verified: true });
+  resume();
+  assert.deepEqual(calls, []);
+  for (const [character, verified] of [
+    [leaf, true], [{ ...leaf, verified: true, world: "Zenith" }, true],
+    [{ ...leaf, verified: true }, false], [{ ...leaf, verified: true, ign: "Oak" }, true],
+  ]) {
+    occupant.verified = verified;
+    api.setProfile(character);
+    assert.ok(api.quickBar(current).children.at(-1).children.includes("Join Queue"));
+    assert.equal(api.roomRoster(current).querySelector(".open-info").disabled, false);
+  }
+});
+
 test("Join with an existing room session asks for the room world after switching worlds", t => {
   mockDocument(t);
   const current = { userId: "p_leaf", selected: [], state: {
@@ -1060,18 +1128,289 @@ test("signed participants can claim vacant leadership after stepping down", asyn
   assert.equal(current.canManage, true);
 });
 
-test("Pass Leader includes seated, offered and queued participants but excludes guests and leader", t => {
+function leadershipRoom(t, overrides = {}, send) {
   mockDocument(t);
-  const dialog = Object.assign(document.createElement("dialog"), { open: true });
+  const dialog = Object.assign(document.createElement("dialog"), {
+    showModal() { this.open = true; }, close() { this.open = false; },
+  });
   document.getElementById = () => dialog;
-  const current = { state: { leaderId: user.id, spots: [
+  const clock = { time: Date.now(), now() { return this.time; } };
+  const leader = { id: "lead", ign: "Oak" };
+  const state = { ...seated, leader, leaderId: leader.id, source: "web", world: "Windia", revision: 1, ...overrides };
+  const current = { code: "party", selected: [], userId: user.id, token: "session", state };
+  const calls = [];
+  const api = liveRoom(current, async (path, body, token, signal, verified) => {
+    if (body) {
+      const { actor, ...fields } = body;
+      calls.push(fields);
+    } else calls.push({ path, token });
+    return send ? send(body, token, verified) : { state: current.state };
+  }, { Date: clock });
+  const claim = { requester: user, requestedAt: clock.time - 15000, expiresAt: clock.time + 45000 };
+  let header;
+  const render = () => header = api.roomHeader(current);
+  document.querySelectorAll = () => [];
+  document.querySelector = selector => {
+    if (selector === ".claim-leader:disabled") return header.querySelector(".claim-leader");
+    return header.querySelector(selector);
+  };
+  const submit = () => dialog.querySelector("form").onsubmit({ preventDefault() {} });
+  return { api, calls, current, state, claim, clock, dialog, submit, render };
+}
+
+test("an active Leader can only be challenged from a seat, or by any participant when nobody is seated", t => {
+  const { current, state, render, claim } = leadershipRoom(t);
+  const visible = () => Boolean(render().querySelector(".claim-leader"));
+  assert.ok(visible());
+  current.canManage = true;
+  assert.ok(!visible());
+  current.canManage = false;
+  current.userId = state.leaderId;
+  state.queue = [{ user: state.leader }];
+  state.spots = [];
+  assert.ok(!visible());
+  current.userId = user.id;
+  assert.ok(!visible());
+  state.queue = [{ user }];
+  state.spots = [{ occupant: state.leader }];
+  assert.ok(!visible());
+  state.spots = [{ index: 0 }];
+  assert.ok(visible());
+  state.queue = [];
+  state.spots = [{ pendingOffer: { user } }];
+  assert.ok(visible());
+  state.spots.push({ occupant: state.leader });
+  assert.ok(!visible());
+  state.spots = seated.spots;
+  state.pendingLeaderClaim = claim;
+  assert.ok(!visible());
+  state.pendingLeaderClaim = null;
+  current.userId = null;
+  state.source = "discord";
+  assert.ok(!visible());
+});
+
+test("claim cooldown ticks down, confirmation names the Leader, and a 409 refreshes the room", async t => {
+  const { api, current, clock, state, render, dialog, submit, calls } = leadershipRoom(t, {}, body => {
+    if (body) throw Object.assign(new Error("Please wait 1s."), { status: 409 });
+    return { state: current.state };
+  });
+  state.leaderClaimCooldownUntil = clock.time + 1000;
+  const button = render().querySelector(".claim-leader");
+  assert.equal(button.disabled, true);
+  assert.match(button.textContent, /in 1s/);
+  clock.time += 1000;
+  await api.updateRoomClocks();
+  assert.equal(button.disabled, false);
+  button.onclick();
+  assert.deepEqual(calls, []);
+  assert.match(dialog.querySelector("p").children[0], /from Oak\?.*60 seconds/);
+  await submit();
+  assert.equal(dialog.open, false);
+  assert.deepEqual(api.notices, ["Please wait 1s."]);
+  assert.deepEqual(calls, [{ action: "claim_leader" }, { path: "/rooms/party", token: "session" }]);
+});
+
+test("Mods can confirm an instant takeover in Manage only when someone else leads", async t => {
+  const { current, state, render, dialog, submit, calls } = leadershipRoom(t);
+  current.canManage = true;
+  const claim = () => descendants(render().querySelector(".menu"), "button")
+    .find(b => b.children.includes("👑 Claim Leader"));
+  assert.equal(claim(), undefined);
+  current.isMod = true;
+  claim().onclick();
+  assert.deepEqual(calls, []);
+  assert.deepEqual(dialog.querySelector("p").children, ["Take over Party Leader right now?"]);
+  await submit();
+  assert.deepEqual(calls, [{ action: "claim_leader" }]);
+  state.leaderId = current.userId;
+  assert.equal(claim(), undefined);
+  state.leaderId = null;
+  assert.equal(claim(), undefined);
+  assert.ok(render().querySelector(".claim-leader"));
+});
+
+test("managers, verified leaders without sessions, and requesters can cancel, others only see the countdown", async t => {
+  const auth = [];
+  const { api, current, state, render, claim, calls } = leadershipRoom(t, {}, (body, token, verified) => {
+    auth.push([token, verified]);
+    return { state };
+  });
+  state.pendingLeaderClaim = claim;
+  for (const [userId, canManage, label] of [
+    ["lead", true, "✋ Keep Leader"], ["mod", true, "✋ Keep Leader"], [user.id, false, "Cancel request"],
+    ["other", false], [null, false], [null, true, "✋ Keep Leader"],
+  ]) {
+    Object.assign(current, { userId, canManage, token: userId ? "session" : null });
+    if (!userId) state.source = "discord";
+    if (!userId && canManage) api.adopt({ ...leaf, ign: "Oak", verified: true, verifiedToken: "proof" });
+    const banner = render().querySelector(".leader-claim");
+    assert.deepEqual(banner.querySelector("strong").children, ["Leaf"]);
+    assert.equal(banner.querySelector(".claim-time").textContent, "transfers in 45s");
+    const button = banner.querySelector("button");
+    assert.equal(button?.children[0], label);
+    if (label) await button.onclick();
+  }
+  assert.deepEqual(calls, Array(4).fill({ action: "cancel_leader_claim" }));
+  assert.deepEqual(auth.at(-1), [null, "proof"]);
+});
+
+test("the claim clock updates in place, refreshes once at expiry and stops after the transfer", async t => {
+  const { api, current, state, render, claim, clock, calls } = leadershipRoom(t, {}, () => ({
+    state: { ...state, leaderId: user.id, leader: user, revision: 2, pendingLeaderClaim: null }, canManage: true,
+  }));
+  state.pendingLeaderClaim = claim;
+  const banner = render().querySelector(".leader-claim");
+  const time = banner.querySelector(".claim-time");
+  clock.time += 1000;
+  await api.updateRoomClocks();
+  assert.equal(time.textContent, "transfers in 44s");
+  clock.time = claim.expiresAt - 1;
+  await api.updateRoomClocks();
+  assert.equal(time.textContent, "transfers in 1s");
+  assert.deepEqual(calls, []);
+  clock.time++;
+  await Promise.all([api.updateRoomClocks(), api.updateRoomClocks()]);
+  assert.equal(time.textContent, "transferring…");
+  assert.ok(!banner.querySelector("button").disabled);
+  assert.equal(current.canManage, true);
+  assert.equal(render().querySelector(".leader-claim"), null);
+  clock.time += 6000;
+  await api.updateRoomClocks();
+  assert.deepEqual(calls, [{ path: "/rooms/party", token: "session" }]);
+});
+
+test("a fast client clock never locks the Leader or requester out of cancellation", async t => {
+  const { api, current, state, render, claim, clock, calls } = leadershipRoom(t);
+  state.pendingLeaderClaim = claim;
+  current.canManage = true;
+  const banner = render().querySelector(".leader-claim");
+  clock.time = claim.expiresAt + 5000;
+  await api.updateRoomClocks();
+  assert.equal(banner.querySelector(".claim-time").textContent, "transferring…");
+  const keep = banner.querySelector("button");
+  assert.deepEqual(keep.children, ["✋ Keep Leader"]);
+  assert.ok(!keep.disabled);
+  await keep.onclick();
+  current.canManage = false;
+  const withdraw = render().querySelector(".leader-claim").querySelector("button");
+  assert.deepEqual(withdraw.children, ["Cancel request"]);
+  assert.ok(!withdraw.disabled);
+  await withdraw.onclick();
+  assert.deepEqual(calls, [{ path: "/rooms/party", token: "session" },
+    { action: "cancel_leader_claim" }, { action: "cancel_leader_claim" }]);
+});
+
+test("a socket cancellation removes the countdown without a fallback GET", async t => {
+  const { api, current, state, render, claim, clock, calls } = leadershipRoom(t);
+  state.pendingLeaderClaim = claim;
+  render();
+  api.applyState(current, { ...state, revision: 2, pendingLeaderClaim: null });
+  clock.time = claim.expiresAt;
+  await api.updateRoomClocks();
+  assert.deepEqual(calls, []);
+});
+
+test("a manager editing a note sees an incoming request without losing focus or the draft", t => {
+  const { api, current, state, claim, render } = leadershipRoom(t);
+  current.canManage = true;
+  let header = render();
+  header.replaceWith = replacement => { header = replacement; };
+  document.querySelector = selector => selector === ".room-head" ? header : header.querySelector(selector);
+  const note = document.activeElement = { matches: selector => selector === ".spot-note input", value: "Draft" };
+  state.pendingLeaderClaim = claim;
+  api.tryRender(current);
+  assert.equal(current.renderPending, true);
+  assert.deepEqual(header.querySelector(".leader-claim").querySelector("button").children, ["✋ Keep Leader"]);
+  assert.equal(document.activeElement, note);
+  assert.equal(note.value, "Draft");
+});
+
+test("claim confirmation cannot challenge a different Leader after a socket change", async t => {
+  const { current, state, render, dialog, submit, calls } = leadershipRoom(t);
+  render().querySelector(".claim-leader").onclick();
+  current.state = { ...state, leaderId: "other", leader: { id: "other", ign: "Fir" } };
+  await submit();
+  assert.match(dialog.querySelector(".error").textContent, /room changed/);
+  assert.deepEqual(calls, []);
+});
+
+test("Pass Leader validates typed IGNs locally and confirms a valid targetIgn", async t => {
+  const { api, current, calls, dialog, submit } = leadershipRoom(t);
+  api.passLeadership(current);
+  const input = dialog.querySelector("input");
+  assert.equal(input.placeholder, "Type any IGN…");
+  assert.equal(input.maxLength, 13);
+  assert.equal(input.pattern, "[A-Za-z0-9]{2,13}");
+  assert.equal(input.autocomplete, "off");
+  for (const key of ["data-lpignore", "data-1p-ignore"]) assert.equal(input[key], "true");
+  for (const value of ["", "A", "a b", "Cherry!", "12345678901234", "oAK"]) {
+    input.value = value;
+    await submit();
+    assert.match(dialog.querySelector(".error").textContent, value === "oAK" ? /already/ : /2–13/);
+  }
+  input.value = "Berry123";
+  await submit();
+  assert.deepEqual(calls, []);
+  assert.match(dialog.querySelector("p").children[0], /Berry123/);
+  await submit();
+  assert.deepEqual(calls, [{ action: "pass_leader", targetIgn: "Berry123" }]);
+});
+
+test("Pass Leader can upgrade an unverified IGN placeholder by participant or typed IGN", async t => {
+  const { api, current, state, calls, dialog, submit } = leadershipRoom(t, {
+    leaderId: "ign_leaf", leader: { id: "ign_leaf", ign: "LEAF" },
+    spots: [{ index: 0, label: "Top", occupant: { ...user, verified: true } }],
+  });
+  api.passLeadership(current);
+  dialog.querySelector(".pass-player").onclick();
+  await submit();
+  assert.deepEqual(calls, [{ action: "pass_leader", targetUserId: user.id }]);
+  for (const id of ["ign_leaf", "p_opaque"]) {
+    state.leader.id = state.leaderId = id;
+    state.leaderIsIgnPlaceholder = id === "p_opaque";
+    api.passLeadership(current);
+    dialog.querySelector("input").value = "Leaf";
+    await submit();
+    await submit();
+    assert.deepEqual(calls.at(-1), { action: "pass_leader", targetIgn: "Leaf" });
+  }
+  state.leader.verified = true;
+  api.passLeadership(current);
+  assert.equal(dialog.querySelector(".pass-player"), null);
+  dialog.querySelector("input").value = "Leaf";
+  await submit();
+  assert.match(dialog.querySelector(".error").textContent, /already/);
+  assert.equal(calls.length, 3);
+});
+
+test("Pass Leader includes guests and up to eight distinct recent map IGNs, preferring IDs", async t => {
+  const { api, current, state, calls, dialog, submit } = leadershipRoom(t, { leaderId: user.id, leader: user, spots: [
     { index: 0, label: "Top", occupant: { id: "a", name: "Oak" } },
     { index: 1, label: "Mid", pendingOffer: { user: { id: "b", name: "Birch" } } },
     { index: 2, occupant: user },
-  ], queue: [{ user: { id: "c", name: "Pine" } }, { user: { id: "guest_d", name: "Elm" } }] } };
-  liveRoom(current).passLeadership(current);
-  assert.deepEqual(descendants(dialog.children.at(-1), "button").map(b => b.children[0]),
-    ["Oak · Spot 1 · Top", "Birch · Offer 2 · Mid", "Pine · Waitlist #1"]);
+    { index: 3, label: "Bottom", occupant: { id: "guest_leaf", ign: "LEAF" } },
+  ], queue: [{ user: { id: "c", name: "Pine" } }, { user: { id: "guest_d", name: "Elm" } }],
+  recentPlayers: ["leaf", "OAK", "birch", "pIne", "ELM"].map(name => ({ name })) });
+  api.passLeadership(current);
+  assert.deepEqual(descendants(dialog, "h3").map(h => h.children[0]), ["In This Room"]);
+  assert.deepEqual(descendants(dialog, ".pass-player").map(b => [b.children[1].children[0], b.querySelector("small").children[0]]),
+    [["Oak", "Spot 1 · Top"], ["Birch", "Offer 2 · Mid"], ["LEAF", "Spot 4 · Bottom"],
+      ["Pine", "Waitlist #1"], ["Elm", "Waitlist #2"]]);
+  state.recentPlayers.push({ id: "old", ign: "Fir", name: "Discord" }, { name: "FIR" }, { name: "Ivy" },
+    ...Array.from({ length: 7 }, (_, i) => ({ ign: "Maple" + i })));
+  for (const index of [4, 5, 6]) {
+    api.passLeadership(current);
+    const items = descendants(dialog, ".pass-player");
+    assert.equal(descendants(dialog, "h3")[1].children[0], "Recent Players on This Map");
+    assert.equal(descendants(dialog, ".avatar").length, 13);
+    assert.deepEqual(items.slice(5).map(b => b.children[1].children[0]),
+      ["Fir", "Ivy", "Maple0", "Maple1", "Maple2", "Maple3", "Maple4", "Maple5"]);
+    items[index].onclick();
+    await submit();
+  }
+  assert.deepEqual(calls, [{ action: "pass_leader", targetUserId: "guest_d" },
+    { action: "pass_leader", targetUserId: "old" }, { action: "pass_leader", targetIgn: "Ivy" }]);
 });
 
 test("socket leadership changes and profile switches refresh permissions without replaying stale grants", async () => {
@@ -1268,6 +1607,14 @@ test("selecting a platform note never starts a player drag and blur restores dra
   const [line] = descendants(card, ".spot-note");
   line.closest = selector => selector === "[draggable='true']" ? card : null;
   assert.equal(card.draggable, true);
+  const trigger = line.children[0];
+  trigger.closest = selector => selector.includes(".spot-note") ? line : null;
+  card.onpointerdown({ target: trigger });
+  let prevented = false;
+  card.ondragstart({ target: card, preventDefault() { prevented = true; } });
+  assert.ok(prevented);
+  assert.equal(current.drag, undefined);
+  card.onpointerdown({ target: card });
   for (const target of [line, { tag: "input" }]) {
     let cancelled = false;
     card.ondragstart({ target: { closest: selector => selector.includes("input, .spot-note") && target },
