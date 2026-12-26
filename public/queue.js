@@ -318,11 +318,11 @@ export function badgeText(user) {
   return user?.verified === true ? "✓" : "";
 }
 
-function verifiedBadge(user) {
+function verifiedBadge(user, title = "Verified character") {
   const check = badgeText(user);
   if (!check) return null;
   const badge = span("verified-badge", check);
-  badge.title = "Verified character";
+  badge.title = title;
   badge.setAttribute("role", "img");
   badge.setAttribute("aria-label", badge.title);
   return badge;
@@ -748,11 +748,10 @@ function characterGuild(guild) {
 }
 
 function characterName(item) {
-  const head = span("character-head", el("strong", "", item.ign),
+  const head = span("character-head", el("strong", "", item.ign), verifiedBadge(item, "Verified"),
     item.world ? span("character-world", item.world) : null);
   const guild = characterGuild(item.guild);
-  const badge = item.verified ? span("character-badge", "✓ Verified") : null;
-  return span("character-name", head, guild || badge ? el("small", "character-meta", guild, badge) : null);
+  return span("character-name", head, guild ? el("small", "character-meta", guild) : null);
 }
 
 function characterDialog(adding = false) {

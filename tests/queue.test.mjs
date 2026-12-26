@@ -46,7 +46,7 @@ test("Your Characters keeps guild details across switches and only renders Class
   assert.equal(store.characterGuild(null), null);
 });
 
-test("Your Characters groups IGN with world and only shows available guild and verification details below", t => {
+test("Your Characters places the verified tick between IGN and world and reserves line two for guilds", t => {
   mockDocument(t);
   const store = characterStore(null);
   store.setDocument(document);
@@ -55,15 +55,21 @@ test("Your Characters groups IGN with world and only shows available guild and v
   const [head, meta] = store.characterName({ ...item, guild, verified: true }).children;
   assert.equal(head.className, "character-head");
   assert.deepEqual(head.children.map(node => [node.className || node.tag, ...node.children]),
-    [["strong", "Leaf"], ["character-world", "Windia"]]);
+    [["strong", "Leaf"], ["verified-badge", "✓"], ["character-world", "Windia"]]);
+  const badge = head.children[1];
+  assert.equal(badge.title, "Verified");
+  assert.equal(badge.getAttribute("role"), "img");
+  assert.equal(badge.getAttribute("aria-label"), "Verified");
   assert.equal(meta.tag, "small");
   assert.equal(meta.className, "character-meta");
   assert.deepEqual(meta.children.map(node => [node.className, ...node.children]),
-    [["character-guild", "Delulu"], ["character-badge", "✓ Verified"]]);
-  for (const [details, expected] of [[{ guild }, "character-guild"], [{ verified: true }, "character-badge"]]) {
-    const row = store.characterName({ ...item, ...details });
-    assert.deepEqual(row.children[1].children.map(node => node.className), [expected]);
-  }
+    [["character-guild", "Delulu"]]);
+  const unverified = store.characterName({ ...item, guild });
+  assert.deepEqual(unverified.children[0].children.map(node => node.className || node.tag), ["strong", "character-world"]);
+  assert.equal(unverified.children[1].children[0].className, "character-guild");
+  const verified = store.characterName({ ...item, verified: true });
+  assert.equal(verified.children.length, 1);
+  assert.ok(verified.querySelector(".verified-badge"));
   assert.equal(store.characterName(item).children.length, 1);
   assert.equal(store.characterName({ ign: "Leaf" }).children[0].children.length, 1);
 });

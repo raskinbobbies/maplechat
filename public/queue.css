@@ -669,15 +669,14 @@ dialog.ml:has(.characters) { width: min(470px, 94%); }
 .ml .character-choice:enabled:hover { background: #fff1de; }
 .ml .character-choice, .ml .character-name { min-width: 0; }
 .ml .character-name { display: grid; gap: 3px; font-size: 14px; }
-.ml .character-head, .ml .character-meta { display: flex; gap: 6px; min-width: 0; white-space: nowrap; }
-.ml .character-head { align-items: baseline; }
-.ml .character-meta { align-items: center; }
+.ml .character-head { display: flex; align-items: baseline; gap: 6px; min-width: 0; white-space: nowrap; }
+.ml .character-head .verified-badge { align-self: center; margin-left: 0; }
+.ml .character-meta { display: flex; min-width: 0; white-space: nowrap; }
 .ml .character-world, .ml .character-meta { font-size: 12px; font-weight: 550; color: var(--muted); }
 .ml .character-head strong, .ml .character-guild { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .ml .character-guild img { vertical-align: middle; image-rendering: pixelated; margin-right: 3px; }
-.ml .character-world, .ml .character-badge { flex: none; }
-.ml .character-badge { color: #126b35; }
-.ml .active-label { margin-left: auto; color: #994011; font-size: 11px; }
+.ml .character-world { flex: none; }
+.ml .active-label { flex: none; white-space: nowrap; margin-left: auto; color: #994011; font-size: 11px; }
 .ml .character-actions { display: flex; }
 .ml .character-actions button { min-height: 34px; font-size: 12px; }
 @media (max-width: 480px) {
