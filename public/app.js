@@ -3705,28 +3705,26 @@ function setMemberGroup(pill, friend) {
   pill.dataset.ign = friend.name;
   pill.replaceChildren();
   pill.hidden = !tag && !guild && pill.tagName === "SPAN";
+  const text = document.createElement("span");
+  let buddyLabel = "";
   if (guild) {
     pill.className = "member-pill member-group guilds";
-    const text = document.createElement("span");
     text.textContent = guild.saved ? tag : guild.name;
-    pill.title = text.textContent;
     const image = guildEmblem(guild.emblem);
     if (image) pill.append(image);
-    pill.append(text);
-    if (tag && !guild.saved) {
-      const buddy = document.createElement("span");
-      buddy.className = "buddy-label";
-      buddy.textContent = "· " + tag;
-      pill.title += " · " + tag;
-      pill.append(buddy);
-    }
-    return;
+    if (tag && !guild.saved) buddyLabel = "· " + tag;
+  } else {
+    pill.className = "member-pill member-group " + clockTagCategory(tag);
+    text.textContent = tag || "+ Add group";
   }
-  pill.className = "member-pill member-group " + clockTagCategory(tag);
-  const text = document.createElement("span");
-  text.textContent = tag || "+ Add group";
-  pill.title = text.textContent;
   pill.append(text);
+  if (buddyLabel) {
+    const buddy = document.createElement("span");
+    buddy.className = "buddy-label";
+    buddy.textContent = buddyLabel;
+    pill.append(buddy);
+  }
+  if (!pill.dataset.friendHover) pill.title = text.textContent + (buddyLabel ? " " + buddyLabel : "");
 }
 
 function initDirectory() {
@@ -3998,11 +3996,12 @@ function createFriendPill(friend, focusAfterRemove, roster = false) {
   dot.dataset.sender = friend.name.toLowerCase();
   if (roster) dot.hidden = !state.seenSenders.has(dot.dataset.sender);
   label.append(dot, friend.name);
-  if (roster) label.title = friend.name;
   if (roster || !friend.zoneId) {
     const stack = document.createElement("span");
     stack.className = "member-stack";
     const group = document.createElement("span");
+    if (!roster && state.classicRankSprites) group.dataset.friendHover = "1";
+    else label.title = friend.name;
     setMemberGroup(group, friend);
     stack.append(label, group);
     link.append(stack);

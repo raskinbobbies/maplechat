@@ -950,6 +950,7 @@ test("ClassicRank batches saved IGNs once per world for six hours and decorates 
   assert.deepEqual([image.src, image.width, image.height, image.className], [emblem, 16, 16, "member-emblem"]);
   assert.equal(guild.textContent, "Delulu");
   assert.equal(group.textContent, "· sg");
+  assert.equal(pill.title, "Delulu · sg");
   assert.equal(state.clockFriends[0].tag, "sg");
   setMemberGroup(pill, { name: "Leaf1", tag: "Guild: Delulu" });
   assert.equal(pill.children[0].src, emblem);
@@ -4188,6 +4189,7 @@ test("Directory includes unpinned and unassigned friends, searches guilds and ci
   assert.equal(stack.className, "member-stack");
   const [link, group, seen] = stack.children;
   assert.equal(group.children[0].textContent, "Guild: Delulu");
+  assert.equal(group.title, "Guild: Delulu");
   assert.match(group.className, /member-group/);
   assert.match(link.href, /classicrank.com.*Sky$/);
   assert.ok(seen.hidden);
@@ -5163,12 +5165,14 @@ test("Unsorted stacks update in place when ClassicRank returns guilds, preservin
     const [label, group] = stack.children;
     assert.equal(label.className, "clock-friend-name");
     assert.equal(label.children.at(-1), friends[i].name);
+    assert.ok(!label.title);
     assert.equal(group.tagName, "SPAN");
     assert.match(group.className, /\bmember-group\b/);
     assert.equal(group.dataset.ign, friends[i].name);
     return group;
   });
   assert.equal(groups[0].children[0].textContent, "bl");
+  assert.ok(groups.every(group => !group.title));
   assert.deepEqual(groups.map(group => group.hidden), [false, true, true]);
   document.body = { dataset: { tab: "buddies" } };
   document.querySelectorAll = selector => selector === ".member-group[data-ign]" ? groups : [];
@@ -5180,6 +5184,7 @@ test("Unsorted stacks update in place when ClassicRank returns guilds, preservin
   ] }) });
   await nextTick();
   assert.equal(el.unsortedFriends.children, rows);
+  assert.ok(groups.every(group => !group.title));
   assert.deepEqual(groups.map(group => group.hidden), [false, false, true]);
   const [image, guild, buddy] = groups[0].children;
   assert.deepEqual([image.className, image.src, image.width, image.height], ["member-emblem", emblem, 16, 16]);
@@ -5190,12 +5195,14 @@ test("Unsorted stacks update in place when ClassicRank returns guilds, preservin
 
   state.classicRankSprites = false;
   renderWorldClocks({ refreshFriends: true });
-  const [tagged, untagged] = el.unsortedFriends.children.map(row => {
+  const [tagged, untagged] = el.unsortedFriends.children.map((row, i) => {
     const stack = row.children[0].children.at(-1);
+    assert.equal(stack.children[0].title, friends[i].name);
     return stack.children[1];
   });
   assert.equal(tagged.hidden, false);
   assert.equal(tagged.children[0].textContent, "bl");
+  assert.equal(tagged.title, "bl");
   assert.equal(untagged.hidden, true);
 });
 
@@ -5208,6 +5215,7 @@ test("Region roster stacks guilds and groups under the IGN before the actions", 
     assert.equal(stack.className, "member-stack");
     assert.equal(stack.children[0].className, "clock-friend-name");
     assert.equal(stack.children[1].children[0].textContent, tag);
+    assert.equal(stack.children[1].title, tag);
     assert.equal(edit.textContent, "Edit");
     assert.equal(remove.textContent, "×");
   }
@@ -6405,16 +6413,18 @@ test("World Clock skips disabled avatars and reuses sprites across ticks, edits 
   );
   render();
   assert.equal(images.length, 0);
-  state.clockFriends.push({ name: "Maple", zoneId: "utc" });
+  state.clockFriends.push({ name: "Maple", zoneId: "utc", tag: "Raiders" });
   state.classicRankSprites = false;
   render();
   tick();
   assert.equal(images.length, 0);
   assert.deepEqual(requests, []);
   assert.equal(tiles[0].children[0].href, "https://classicrank.com/user/windia/Maple");
+  assert.equal(tiles[0].children[0].children.at(-1).className, "clock-friend-name");
 
   state.classicRankSprites = true;
   render();
+  assert.equal(tiles[0].children[0].children.at(-1).className, "clock-friend-name");
   const stage = tiles[0].children[0].children[0];
   render(); // Still loading.
   assert.equal(images[0].referrerPolicy, "no-referrer");
