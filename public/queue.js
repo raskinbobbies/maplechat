@@ -2650,7 +2650,7 @@ function observeLeaderHud(current, previous) {
     if (firstAlert(current, `soon:${spot.occupant.id}:${spot.leavingAt}`)) sound = true;
   }
   for (const { user, joinedAt } of state.queue) {
-    if (!firstAlert(current, `join:${user.id}`) || !previous) continue;
+    if (!firstAlert(current, `join:${user.id}:${joinedAt ?? 0}`) || !previous) continue;
     const adopted = joinedAt != null && previous.queue.some(entry => entry.joinedAt === joinedAt &&
       guest(entry.user) && displayName(entry.user)?.toLowerCase() === displayName(user)?.toLowerCase());
     if (!adopted) {
@@ -2679,7 +2679,10 @@ function updateLeaderAlerts(current, previous) {
     alert.notification?.close();
     expired.delete(index);
   }
-  for (const prior of previous.spots) {
+  // A missed revision could have canceled the offer before its deadline.
+  const consecutive = typeof previous.revision === "number" && typeof state.revision === "number" &&
+    state.revision === previous.revision + 1;
+  for (const prior of consecutive ? previous.spots : []) {
     const { index, pendingOffer } = prior;
     if (!Number.isFinite(pendingOffer?.expiresAt) || !Number.isFinite(state.updatedAt) ||
       state.updatedAt < pendingOffer.expiresAt) continue;
@@ -2884,16 +2887,16 @@ function renderHud(current) {
   }
 
   hud.title.textContent = hud.title.title = `Ch. ${state.ch} · ${state.mapName}`;
-  hud.pill.textContent = !canManage && offer ? "🔔 Your turn!" : !canManage && waiting
+  hud.pill.textContent = offer ? "🔔 Your turn!" : !canManage && waiting
     ? `#${queue.indexOf(waiting) + 1} in queue` : `${spots.filter(s => s.occupant).length}/${spots.length}`;
+  if (offer) {
+    const remaining = countdown(offer.expiresAt, true);
+    line(`claim:${mine.index}:${offer.offeredAt}`, "hud-claim", "", "", `✓ Claim ${mine.label} (${remaining})`,
+      () => claimOffer(current, mine));
+  }
   if (canManage) {
     renderLeaderHud(current, line);
   } else if (waiting || offer) {
-    if (offer) {
-      const remaining = countdown(offer.expiresAt, true);
-      line(`claim:${mine.index}:${offer.offeredAt}`, "hud-claim", "", "", `✓ Claim ${mine.label} (${remaining})`,
-        () => claimOffer(current, mine));
-    }
     const prefs = waiting?.preferredSpots ?? current.offerPrefs;
     for (const spot of spots) {
       if (prefs?.length && !prefs.includes(spot.index)) continue;

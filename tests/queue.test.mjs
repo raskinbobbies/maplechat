@@ -948,6 +948,51 @@ test("leader HUD keeps live controls mounted, chimes once per ETA and new waiter
   assert.ok(control("↗ Open room"));
 });
 
+test("manager HUD can claim a personal offer while keeping leadership controls", async t => {
+  const { open, update, clock, top, bot, control, calls, current, text } = hudRoom(t);
+  const win = await open();
+  const leader = { id: current.userId, ign: "Ash" };
+  const pendingOffer = { user: leader, offeredAt: clock.time, expiresAt: clock.time + 300000 };
+  update({ spots: [top, { ...bot, pendingOffer }], pendingLeaderClaim: { requester: user, expiresAt: clock.time + 45000 } });
+  assert.match(text(), /Your turn!/);
+  const claim = control("✓ Claim Lower (5m 0s)");
+  clock.time += 1000;
+  win.tick();
+  assert.equal(control("✓ Claim Lower (4m 59s)"), claim);
+  current.respond = () => ({ state: { ...current.state, revision: 3, spots: [top, { ...bot, occupant: leader }] } });
+  await claim.onclick();
+  assert.deepEqual(calls, [{ action: "claim", spotIndex: 1 }]);
+  assert.equal(control("✓ Claim"), undefined);
+  assert.ok(control("Keep Leader"));
+});
+
+test("leader HUD chimes and pulses again only for a new join timestamp", async t => {
+  const { open, update, sounds, body } = hudRoom(t);
+  await open();
+  const join = joinedAt => update({ queue: [{ user: { id: "oak", ign: "Oak" }, joinedAt }] });
+  join(100);
+  const first = body().querySelector(".hud-pulse");
+  update({ queue: [] });
+  join(200);
+  const second = body().querySelector(".hud-pulse");
+  assert.ok(second && second !== first);
+  join(200);
+  assert.equal(body().querySelector(".hud-pulse"), second);
+  assert.equal(sounds.length, 2);
+});
+
+test("leader expiry skips a revision gap that could hide an earlier cancellation", async t => {
+  const { open, update, top, bot, sounds, alerts, text, api, current } = hudRoom(t);
+  await open();
+  const pendingOffer = { user: { id: "oak", ign: "Oak" }, offeredAt: 100, expiresAt: 500 };
+  update({ revision: 2, updatedAt: 100, spots: [top, { ...bot, pendingOffer }] });
+  update({ revision: 4, updatedAt: 501, ch: 7, spots: [top, bot] });
+  assert.equal(sounds.length, 0);
+  assert.equal(alerts.length, 0);
+  assert.doesNotMatch(text(), /expired/);
+  assert.equal(api.roomHeader(current).querySelector(".expired-offer"), null);
+});
+
 test("leader expiry alerts work without PiP, deduplicate replays, dismiss, and skip claimed offers", async t => {
   const { open, toggle, sounds, alerts, bot, update, text, control, api, current, calls } = hudRoom(t);
   const top = { index: 0, label: "Upper", occupant: { id: "lead", ign: "Ash" } };
