@@ -1779,29 +1779,37 @@ function waiter(current, spot, entry, rank) {
 }
 
 function spotNote(current, spot) {
-  const original = spot.note?.trim() || "";
+  const saved = spot.note?.trim() || "";
   if (!current.canManage) {
-    if (!original) return null;
-    const line = div("spot-note", original);
-    line.title = original;
+    if (!saved) return null;
+    const line = div("spot-note", saved);
+    line.title = saved;
     return line;
   }
   const line = div("spot-note");
-  const trigger = button(original || "+ Add note", () => {
+  let displayed = current.pendingNotes?.get(spot.index) ?? saved;
+  const trigger = button(null, () => {
+    const original = displayed;
     const field = input(original, {
       type: "text", required: false, maxLength: 60, placeholder: "Add note (e.g. Rec. Lv 55+)…",
     });
     field.setAttribute("aria-label", `Spot ${spot.index + 1} note`);
+    let returnFocus = false;
     field.onkeydown = event => {
       if (event.isComposing || !["Enter", "Escape"].includes(event.key)) return;
       event.preventDefault();
       if (event.key === "Escape") field.value = original;
+      returnFocus = true;
       field.blur();
     };
     field.onblur = () => {
       const note = field.value.replace(/[\r\n\u2028\u2029]+/g, " ").trim() || null;
       line.replaceChildren(trigger);
+      if (returnFocus) trigger.focus({ preventScroll: true });
       if (note !== (original || null)) {
+        displayed = note || "";
+        (current.pendingNotes ??= new Map()).set(spot.index, displayed);
+        updateTrigger();
         editSpots(current, spots => {
           const target = spots[spot.index];
           if (!target || (target.note?.trim() || null) === note) return false;
@@ -1813,8 +1821,13 @@ function spotNote(current, spot) {
     line.replaceChildren(field);
     field.focus();
   }, "bare");
-  trigger.title = original || "Add note";
-  trigger.setAttribute("aria-label", `${original ? "Edit" : "Add"} note for ${spot.label}${original ? ": " + original : ""}`);
+  function updateTrigger() {
+    trigger.textContent = displayed || "+ Add note";
+    trigger.title = displayed || "Add note";
+    trigger.setAttribute("aria-label", displayed ? `Edit note for ${spot.label}: ${displayed}` : `Add note for ${spot.label}`);
+  }
+  trigger.dataset.key = `spot-note-${spot.index}`;
+  updateTrigger();
   line.append(trigger);
   return line;
 }
@@ -2105,7 +2118,8 @@ function renderRoom(current) {
   // Identify controls by their platform, player and action across live queue changes.
   const focused = document.activeElement;
   const key = focused.closest("[data-key]")?.dataset.key;
-  const action = node => node.getAttribute("aria-label") || node.textContent;
+  const action = node => node.dataset.key?.startsWith("spot-note-") ? node.dataset.key
+    : node.getAttribute("aria-label") || node.textContent;
   const opened = [...view.querySelectorAll("details[open]")].map(node => node.dataset.key);
   const buddyScroll = view.querySelector(".friends")?.scrollTop || 0;
   const chipScroll = view.querySelector(".quick .prefs")?.scrollLeft || 0;
@@ -2253,6 +2267,7 @@ async function saveSpots(current) {
     current.spotChanges = [];
   } finally {
     current.savingSpots = false;
+    if (!current.spotChanges.length) current.pendingNotes?.clear();
     if (room === current) renderRoom(current);
   }
 }

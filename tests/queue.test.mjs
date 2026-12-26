@@ -939,7 +939,7 @@ test("manager notes defer live renders, add on Enter, edit or clear on blur, and
   function open() {
     const line = spotNote(current, spots[0]);
     const [trigger] = line.children;
-    assert.deepEqual(trigger.children, [spots[0].note || "+ Add note"]);
+    assert.equal(trigger.textContent, spots[0].note || "+ Add note");
     trigger.onclick();
     const [field] = line.children;
     assert.equal(document.activeElement, field);
@@ -983,6 +983,36 @@ test("manager notes defer live renders, add on Enter, edit or clear on blur, and
   echoed.blur();
   await settle();
   assert.equal(edits.length, 4);
+});
+
+test("note shortcuts restore trigger focus, ordinary blur leaves focus alone and failed saves roll back", async t => {
+  mockDocument(t);
+  const spot = { index: 0, label: "Top", note: "Original" };
+  const current = { canManage: true, state: { status: "active", spots: [spot] } };
+  const { promise, reject } = Promise.withResolvers();
+  const { spotNote, notices } = liveRoom(current, () => promise);
+  const line = spotNote(current, spot);
+  const [trigger] = line.children;
+  function edit(value, key) {
+    trigger.onclick();
+    const [field] = line.children;
+    field.value = value;
+    if (key) field.onkeydown({ key, preventDefault() {} });
+    else field.blur();
+    assert.equal(document.activeElement, key ? trigger : null);
+  }
+  edit("Discard", "Escape");
+  assert.equal(trigger.textContent, "Original");
+  edit("<b>test</b>", "Enter");
+  assert.equal(trigger.textContent, "<b>test</b>");
+  assert.equal(spotNote(current, spot).children[0].textContent, "<b>test</b>");
+  edit("", null);
+  assert.equal(trigger.textContent, "+ Add note");
+  assert.equal(spot.note, "Original");
+  reject(new Error("Save failed"));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(notices, ["Save failed"]);
+  assert.equal(spotNote(current, spot).children[0].textContent, "Original");
 });
 
 test("Rename spots and last-spot removal keep every remaining note", async t => {

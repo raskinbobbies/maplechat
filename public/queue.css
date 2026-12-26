@@ -483,7 +483,7 @@ dialog.ml:has(.characters) { width: min(470px, 94%); }
   .ml .code-field { flex: 1; }
   .ml .code-field input { width: 100%; }
   .ml .divider { display: none; }
-  .ml .field :is(input,select) { font-size: 16px; }
+  .ml .field :is(input,select), .ml .spot-note input { font-size: 16px; }
   .ml .listings { padding: 0 10px; }
   .ml .listing { grid-template-columns: 66px auto 1fr auto; gap: 5px 10px; }
   .ml .listing .thumb { grid-row: 1 / 3; }
