@@ -1958,7 +1958,7 @@ function updateEta(item, now) {
   const { label, urgency } = etaStatus(Number(item.dataset.leaving), now);
   item.textContent = label;
   if (item.dataset.spotLabel != null) {
-    item.setAttribute("aria-label", `${label} — change or clear leaving ETA for ${item.dataset.spotLabel}`);
+    item.setAttribute("aria-label", `${label} — change or clear leave time for ${item.dataset.spotLabel}`);
   }
   item.classList.toggle("eta-soon", urgency === "eta-soon");
   item.classList.toggle("eta-due", urgency === "eta-due");
@@ -2061,14 +2061,14 @@ function chooseEta(current, spot) {
   custom.setAttribute("aria-label", "Custom minutes (1–720)");
   const go = el("button", "orange", "Set");
   go.type = "submit";
-  const form = modal(`Leaving ETA · ${spot.label}`, player(current, spot.occupant),
+  const form = modal(`Leaving in~ · ${spot.label}`, player(current, spot.occupant),
     div("eta-presets", ...presets), div("eta-custom", custom, go));
   form.onsubmit = event => {
     event.preventDefault();
     const minutes = Number(custom.value);
     if (Number.isInteger(minutes) && minutes >= 1 && minutes <= 720) return set(minutes);
   };
-  if (spot.leavingAt != null) form.append(button("Clear ETA", () => set(null), "bare danger"));
+  if (spot.leavingAt != null) form.append(button("Clear time", () => set(null), "bare danger"));
 }
 
 function leavingEta(current, spot) {
@@ -2079,13 +2079,13 @@ function leavingEta(current, spot) {
   if (editable) item.dataset.key = `spot-eta-${spot.index}`;
   if (unset) {
     item.classList.add("eta-add");
-    item.textContent = "+ ETA";
+    item.textContent = "+ Leaving in~";
     item.title = "Set when leaving";
-    item.setAttribute("aria-label", `Set leaving ETA for ${spot.label}`);
+    item.setAttribute("aria-label", `Set when leaving ${spot.label}`);
   } else {
     if (editable) {
       item.dataset.spotLabel = spot.label;
-      item.title = `Change or clear leaving ETA for ${spot.label}`;
+      item.title = `Change or clear leave time for ${spot.label}`;
     }
     item.dataset.leaving = spot.leavingAt;
     updateEta(item);

@@ -856,15 +856,16 @@ test("room redraws keep keyboard focus on the same ETA button as its accessible 
     clock.time = now + (30 - minutes) * 60000;
     api.tryRender(current);
     assert.equal(document.activeElement, trigger());
-    assert.equal(trigger()["aria-label"], `leaving in ${minutes}m — change or clear leaving ETA for Mid`);
+    assert.equal(trigger().title, "Change or clear leave time for Mid");
+    assert.equal(trigger()["aria-label"], `leaving in ${minutes}m — change or clear leave time for Mid`);
   }
   clock.time = spots[1].leavingAt;
   api.updateTimers();
-  assert.equal(trigger()["aria-label"], "leaving soon — change or clear leaving ETA for Mid");
+  assert.equal(trigger()["aria-label"], "leaving soon — change or clear leave time for Mid");
   spots[1].leavingAt = null;
   api.tryRender(current);
   assert.equal(document.activeElement, trigger());
-  assert.equal(trigger()["aria-label"], "Set leaving ETA for Mid");
+  assert.equal(trigger()["aria-label"], "Set when leaving Mid");
 });
 
 test("only seated owners and active managers get ETA buttons, never for open or offered spots", t => {
@@ -890,11 +891,12 @@ test("seated non-leaders can set presets, validate custom minutes and clear thei
   const find = label => descendants(dialog, "button").find(b => b.children.includes(label));
   const [add] = descendants(cards()[1], ".eta-btn");
   assert.equal(add.type, "button");
-  assert.equal(add.textContent, "+ ETA");
-  assert.equal(add["aria-label"], "Set leaving ETA for Mid");
+  assert.equal(add.title, "Set when leaving");
+  assert.equal(add.textContent, "+ Leaving in~");
+  assert.equal(add["aria-label"], "Set when leaving Mid");
   for (const label of ["15m", "30m", "45m", "1h", "2h"]) {
     open();
-    assert.equal(find("Clear ETA"), undefined);
+    assert.equal(find("Clear time"), undefined);
     await find(label).onclick();
     assert.equal(dialog.open, false);
   }
@@ -918,7 +920,7 @@ test("seated non-leaders can set presets, validate custom minutes and clear thei
     assert.equal(dialog.open, false);
   }
   open();
-  await find("Clear ETA").onclick();
+  await find("Clear time").onclick();
   assert.deepEqual(calls, [15, 30, 45, 60, 120, 1, 37, 720, null].map(minutes => ({
     path: "/rooms/party/action", action: "set_eta", spotIndex: 1, minutes, expectedOccupantId: user.id,
     token: "session", verified: undefined,
@@ -939,7 +941,7 @@ test("verified managers edit any seat without moving or dragging its occupant", 
   assert.equal(current.drag, undefined);
   eta.onclick();
   card.onclick({ target: eta });
-  assert.deepEqual(descendants(dialog, "h2")[0].children, ["Leaving ETA · Top"]);
+  assert.deepEqual(descendants(dialog, "h2")[0].children, ["Leaving in~ · Top"]);
   assert.deepEqual(descendants(dialog, "strong")[0].children, ["Fern"]);
   const preset = () => descendants(dialog, "button").find(b => b.children.includes("30m")).onclick();
   await preset();
