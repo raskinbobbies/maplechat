@@ -156,3 +156,18 @@ test("privacy disclosures distinguish web sessions, tab sign-ins, internal IDs a
   }
   assert.doesNotMatch(readFileSync(new URL("../public/queue.js", import.meta.url), "utf8"), /hasImage|\/maps\/.*\.png/);
 });
+
+test("guide and privacy notices explain separate Scanner whispers and Discord auto-verification", () => {
+  const privacy = readFileSync(new URL("../public/privacy.html", import.meta.url), "utf8");
+  const modal = html.match(/id="privacyModal"[\s\S]*?<\/dialog>/)[0];
+  for (const text of [privacy, modal]) {
+    assert.match(text, /in-game Scanner.*whisper.*browser player ID, IGN and world.*MapleLounge and ClassicRank/);
+    assert.match(text, /No screenshots, screen sharing or Gemini key/);
+    assert.match(text, /\/map ign.*auto-verify characters already verified on ClassicRank/);
+    assert.doesNotMatch(text, /verification.*full window frame|server’s key/i);
+  }
+  assert.match(html, /\/w ScannerName.*press Enter[\s\S]*LOUNGE-XXXXXX.*second message.*Incorrect ID/);
+  assert.doesNotMatch(html, /live (window )?IGN verification|white speech bubble|ML-XXXX/i);
+  assert.match(TOUR_STEPS[0].copy, /\/w.*Scanner.*Enter.*LOUNGE-XXXXXX.*separately/);
+  assert.match(TOUR_STEPS[0].tip, /\/map ign.*auto-verify.*ClassicRank/);
+});

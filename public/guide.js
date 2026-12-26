@@ -9,8 +9,8 @@ export const GUIDE_TABS = [
 export const TOUR_STEPS = [
   {
     tool: "queues", target: "#queueProfile", title: "Link & Verify your IGN",
-    copy: "Link your MapleStory Classic character once to show your sprite on maps. A live window scan locks your IGN and adds a ✓ Verified badge.",
-    tip: "Use your exact in-game name and world.",
+    copy: "For a ✓ Verified badge, type /w followed by the ClassicRank Scanner’s name, press Enter, then send your LOUNGE-XXXXXX code separately.",
+    tip: "Discord’s /map ign can auto-verify characters already verified on ClassicRank.",
   },
   {
     tool: "queues", target: "#queueHub", title: "Private Party Queues",

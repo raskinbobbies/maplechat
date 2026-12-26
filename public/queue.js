@@ -112,7 +112,7 @@ async function request(path, body, token, signal) {
   if (token) headers.Authorization = `Bearer ${token}`;
   if (body) headers["Content-Type"] = "application/json";
   let response;
-  const timeout = AbortSignal.timeout(path === "/verify/submit" ? 60000 : 15000);
+  const timeout = AbortSignal.timeout(15000);
   try {
     response = await fetch(api + path, {
       method: body ? "POST" : "GET", headers, body: JSON.stringify(body),
@@ -134,7 +134,7 @@ async function request(path, body, token, signal) {
     const message = data?.code === "VERIFY_UNAVAILABLE"
       ? "Automated IGN verification is temporarily unavailable. Existing verification passes still work. Please try again later."
       : data?.error || data?.reply || reasons[data?.reason] || `Queue service error (${response.status}).`;
-    const detail = path === "/verify/submit" ? message : message.replaceAll("**", "");
+    const detail = message.replaceAll("**", "");
     throw Object.assign(new Error(detail), { status: response.status, code: data?.code, reason: data?.reason, verified: data?.verified });
   }
   return data;
@@ -420,322 +420,138 @@ async function refreshPass(character) {
   return state;
 }
 
-const maxChecks = 5;
-const checkCooldown = 2500;
-const frameLimit = 3.5 * 1024 * 1024;
-let lastChallenge;
-
-// Reopening Your Character may return the same code. Keep the local budget
-// across dialog lifetimes even when /verify/start omits the attempt count.
-export function verificationBudget(identity, result, previous) {
-  const id = JSON.stringify([identity.ownerId, characterKey(identity), result.code, result.expiresAt]);
-  const same = previous?.id === id;
-  const attempts = Number.isInteger(result.attempts) ? result.attempts : 0;
-  return {
-    id, checks: Math.max(attempts, same ? previous.checks : 0),
-    cooldownUntil: same ? previous.cooldownUntil : 0,
-  };
-}
-
-// Small white bubbles occupy only a fraction of a percent of a full window.
-// Ignore compression noise and isolated pixel changes in the 240 × 135 sample.
-export function verificationFrameChanged(before, after) {
-  if (!before || !after || before.length !== after.length) return false;
-  const threshold = Math.max(8, Math.ceil(before.length * 0.0006));
-  let changed = 0;
-  for (let i = 0; i < before.length; i++) {
-    if (Math.abs(before[i] - after[i]) >= 36 && ++changed >= threshold) return true;
-  }
-  return false;
-}
-
-function sampleWindow(video, context) {
-  const { width, height } = context.canvas;
-  context.drawImage(video, 0, 0, width, height);
-  const { data } = context.getImageData(0, 0, width, height);
-  const luma = new Uint8Array(width * height);
-  for (let i = 0, j = 0; i < luma.length; i++, j += 4) {
-    luma[i] = (data[j] + 2 * data[j + 1] + data[j + 2]) >> 2;
-  }
-  return luma;
-}
-
-export function verificationFrameSize(width, height, bytes) {
-  if (bytes <= frameLimit) return { width, height };
-  const scale = Math.min(0.95, Math.sqrt(frameLimit / bytes));
-  return { width: Math.max(1, Math.floor(width * scale)), height: Math.max(1, Math.floor(height * scale)) };
-}
-
-function captureVerificationFrame(video) {
-  // Freeze just one frame. Always try native resolution before reducing nameplate detail.
-  let frame = el("canvas");
-  frame.width = video.videoWidth;
-  frame.height = video.videoHeight;
-  frame.getContext("2d").drawImage(video, 0, 0);
-  while (true) {
-    const url = frame.toDataURL("image/jpeg", 0.92);
-    if (!url.startsWith("data:image/jpeg;base64,")) throw new Error("Couldn’t capture this window. Try sharing it again.");
-    const bytes = (url.length - "data:image/jpeg;base64,".length) * 0.75;
-    if (bytes <= frameLimit) return url;
-    const smaller = Object.assign(el("canvas"), verificationFrameSize(frame.width, frame.height, bytes));
-    smaller.getContext("2d").drawImage(frame, 0, 0, smaller.width, smaller.height);
-    frame = smaller;
-  }
-}
-
-// Only a negative vision result can continue an automatic scan. Service failures
-// and challenges that need user action must never cause background retries.
-export function verificationIssue({ code, status, message, reason, verified }) {
-  if (code === "VERIFY_UNAVAILABLE") return "stop";
-  const detail = [code, message, reason].join(" ").replaceAll("_", " ");
-  if (/quota|rate limit|too many requests|resource exhausted/i.test(detail)) return "stop";
-  if (/api key|invalid key/i.test(detail) || status === 401) return "stop";
-  if (/expired|too many attempts|attempts (?:used|exhausted)|new code|attempt limit|max attempts/i.test(detail)) return "renew";
-  if (status === 429 || status >= 500 || status === 403 || status === 409) return "stop";
-  if (verified === false || status === 422 || /mismatch|no match|not verified|speech bubble|nameplate|not visible|not found/i.test(detail)) return "miss";
-  return "stop";
-}
-
 export function codeExpiry(expiresAt, now = Date.now()) {
   const seconds = Math.max(0, Math.ceil((expiresAt - now) / 1000));
   return seconds ? `Expires in ${Math.floor(seconds / 60)}m ${seconds % 60}s` : "Code expired";
 }
 
-export function submitVerification({ ownerId, ign, world }, imageDataUrl, signal) {
-  return request("/verify/submit", { ownerId, ign, world, imageDataUrl }, undefined, signal);
-}
-
-function verificationPanel(card, character, actions) {
+function verificationPanel(card, character) {
   const { signal } = modalController;
   const { ign, world } = character;
   const identity = { ownerId: `web:${getWebClientId()}`, ign, world };
-  const video = byId("captureVideo");
-  if (!navigator.mediaDevices?.getDisplayMedia) {
-    card.append(span("pill", "Unverified"), el("p", "", "Live window scanning requires desktop Chrome, Edge, or Brave."));
-    return;
-  }
+  const credit = el("a", "verify-credit", "Verification powered by ClassicRank");
+  credit.href = "https://classicrank.com/";
+  credit.target = "_blank";
+  credit.rel = "noopener noreferrer";
+  const clock = span("expires");
+  const heard = el("p", "verify-heard");
+  heard.setAttribute("role", "alert");
+  const note = el("p", "verify-note");
+  note.setAttribute("role", "status");
   const error = el("p", "error");
   error.setAttribute("role", "alert");
-  const terms = el("a", "", "Gemini eligibility terms");
-  terms.href = "/terms.html";
-  terms.target = "_blank";
-  terms.rel = "noopener noreferrer";
-  const eligibility = el("p", "verify-note", "18+ only. Gemini requires paid service in the EEA, UK and Switzerland. ", terms);
-  const start = button("Verify IGN (15s)", () => getCode(false), "orange");
-  card.append(span("pill", "Unverified"),
-    el("p", "", "Verify once (~15s) to get a ✓ badge and lock your IGN so nobody else can claim it."), eligibility, error, start);
+  const check = button("Check now", () => run("poll"), "bare");
+  const swap = button("Try another Scanner", () => run("swap"), "bare");
+  let challenge, active, pollTimer, clockTimer, finished = false;
 
-  const code = el("code");
-  const clock = span("expires");
-  const renew = button("New code", () => getCode(true), "bare");
-  const copy = button("Copy", async () => {
-    try {
-      await navigator.clipboard.writeText(code.textContent);
-      copy.textContent = "Copied!";
-    } catch {
-      error.textContent = "Select the code and copy it manually.";
-    }
-  }, "small");
-  const preview = el("canvas");
-  preview.setAttribute("aria-label", "Live MapleStory window preview");
-  const share = button(el("strong", "", "Share MapleStory Window"), pickWindow, "verify-share", "monitor");
-  share.append(el("small", "", "Reuses the same MapleStory window as Chat Translator"));
-  const change = button("Change window", pickWindow, "bare");
-  const disconnect = button("Stop", () => video.dispatchEvent(new Event("capturestop")), "bare");
-  disconnect.setAttribute("aria-label", "Stop sharing window");
-  const tools = div("line verify-tools", span("flex", span("dot"), "Live window"), change, disconnect);
-  const watch = button("Start Scanning", () => run ? stop("Scanning stopped.") : begin(true), "orange");
-  const now = button("Scan Now", () => begin(false));
-  const status = el("p", "verify-status");
-  status.setAttribute("role", "status");
-  const sample = Object.assign(el("canvas"), { width: 240, height: 135 });
-  const context = sample.getContext("2d", { willReadFrequently: true });
-  let challenge, budget, interval, previewTimer, expiryTimer, run;
-  let busy = false, picking = false;
-  const expired = () => challenge && Date.now() >= challenge.expiresAt;
-  const live = () => video.srcObject?.getVideoTracks().some(track => track.readyState === "live")
-    && video.videoWidth > 0 && video.videoHeight > 0;
-
-  function update() {
-    if (signal.aborted) return;
-    if (challenge) clock.textContent = codeExpiry(challenge.expiresAt);
-    const blocked = !live() || picking || busy || !challenge || expired()
-      || budget.checks >= maxChecks || Date.now() < budget.cooldownUntil;
-    copy.disabled = busy || expired();
-    watch.disabled = !run && blocked;
-    watch.textContent = run ? "Stop Scanning" : "Start Scanning";
-    now.disabled = !!run || blocked;
-    share.disabled = change.disabled = picking;
-    for (const control of [start, renew, ...actions]) control.disabled = busy || !!run;
-  }
-
-  function stop(message) {
-    if (run) {
-      clearTimeout(run.timer);
-      run.controller.abort();
-      run = null;
-      video.dispatchEvent(new CustomEvent("verificationactivity", { detail: false }));
-    }
-    if (message) status.textContent = message;
-    update();
-  }
-
-  update();
-
-  function pickWindow() {
-    if (picking) return;
-    picking = true;
-    error.textContent = "";
-    stop(run ? "Scanning stopped." : "");
-    video.dispatchEvent(new CustomEvent("capturerequest", { detail: signal }));
-  }
-
-  function drawPreview() {
-    if (!live()) return syncWindow();
-    preview.getContext("2d").drawImage(video, 0, 0, preview.width, preview.height);
-  }
-
-  function syncWindow(event) {
-    if (!challenge) return;
-    if (event?.type === "capturechange") {
-      picking = false;
-      error.textContent = event.detail;
-    }
-    const connected = live();
-    preview.hidden = tools.hidden = !connected;
-    share.hidden = !!connected;
-    if (connected) {
-      preview.width = Math.min(760, video.videoWidth);
-      preview.height = Math.round(preview.width * video.videoHeight / video.videoWidth);
-      drawPreview();
-      previewTimer ??= setInterval(drawPreview, 100);
-      if (run && event?.type === "resize") run.baseline = sampleWindow(video, context);
-    } else {
-      clearInterval(previewTimer);
-      previewTimer = null;
-      preview.width = 0;
-      if (run) stop("Window sharing ended. Share MapleStory to scan again.");
-    }
-    update();
-  }
-  for (const event of ["capturechange", "resize", "loadeddata", "playing", "canplay"]) video.addEventListener(event, syncWindow, { signal });
-
-  async function getCode(regenerate) {
-    busy = true;
-    error.textContent = "";
-    const control = regenerate ? renew : start;
-    const label = control.textContent;
-    control.textContent = "Getting code…";
-    update();
-    try {
-      const result = await request("/verify/start", { ...identity, regenerate }, undefined, signal);
-      if (signal.aborted) return;
-      challenge = result;
-      budget = lastChallenge = verificationBudget(identity, challenge, lastChallenge);
-      status.textContent = budget.checks >= maxChecks ? "5/5 checks used. Get a new code." : "";
-      copy.replaceChildren(icon("copy"), "Copy");
-      code.textContent = challenge.code;
-      card.replaceChildren(
-        el("h3", "", span("num", "1"), "Type your code in All Chat"),
-        div("line verify-code", code, copy), div("line", clock, renew),
-        el("h3", "", span("num", "2"), "Scan your live MapleStory window"),
-        div("verify-monitor", preview, share, tools),
-        el("p", "verify-guide", "Start Scanning before you Alt‑Tab and send the code. If your white speech bubble and nameplate are already visible, use Scan Now."),
-        eligibility, div("pair", watch, now), status, error,
-        el("p", "verify-note", "Preview stays local. Each check sends a full window frame to MapleLounge for Gemini analysis using the server’s key. Hide private chat first."));
-      interval ??= setInterval(update, 1000);
-      clearTimeout(expiryTimer);
-      expiryTimer = setTimeout(() => stop("Code expired. Get a new code to scan again."), Math.max(0, challenge.expiresAt - Date.now()));
-      syncWindow();
-    } catch (err) {
-      if (signal.aborted) return;
-      if (err.code === "VERIFY_UNAVAILABLE") {
-        clearTimeout(expiryTimer);
-        challenge = null;
-        clearInterval(previewTimer);
-        previewTimer = null;
-        status.textContent = err.message;
-        card.replaceChildren(span("pill", "Unverified"), eligibility, status, error, start);
-      } else error.textContent = err.message;
-    } finally {
-      control.textContent = label;
-      busy = false;
-      update();
-    }
-  }
-
-  function begin(automatic) {
-    if (run || (automatic ? watch.disabled : now.disabled) || !live() || expired()) return;
-    error.textContent = "";
-    run = { automatic, controller: new AbortController() };
-    video.dispatchEvent(new CustomEvent("verificationactivity", { detail: true }));
-    update();
-    if (!automatic) return checkFrame();
-    status.textContent = `Watching MapleStory… Alt‑Tab and say ${challenge.code} in All Chat · ${budget.checks}/${maxChecks} checks`;
-    run.baseline = sampleWindow(video, context);
-    run.timer = setTimeout(poll, 250);
-  }
-
-  function poll() {
-    if (!live()) return syncWindow();
-    if (expired()) return stop("Code expired. Get a new code.");
-    if (verificationFrameChanged(run.baseline, sampleWindow(video, context))) {
-      run.timer = setTimeout(checkFrame, 450);
-    } else {
-      run.timer = setTimeout(poll, 250);
-    }
-  }
-
-  async function checkFrame() {
-    if (!live()) return syncWindow();
-    if (expired()) return stop("Code expired. Get a new code.");
-    const { controller, automatic } = run;
-    let failure;
-    try {
-      // Compare against the submitted scene after cooldown. A bubble can appear
-      // while Gemini is checking the previous frame and disappear seconds later.
-      if (automatic) run.baseline = sampleWindow(video, context);
-      const imageDataUrl = captureVerificationFrame(video);
-      budget.checks++;
-      status.textContent = `Checking frame ${budget.checks}/${maxChecks}…`;
-      const result = await submitVerification(identity, imageDataUrl, controller.signal);
-      if (controller.signal.aborted) return;
-      if (result.verified && validPass(result.verifiedToken)) {
-        savePass(character, result.verifiedToken);
-        if (byId("queueDialog").open) characterDialog();
-        return;
+  function step(number, title, value, hint) {
+    const code = el("code", "", value);
+    const copy = button("Copy", async () => {
+      try {
+        await navigator.clipboard.writeText(value);
+        copy.textContent = "Copied";
+      } catch {
+        copy.textContent = "Select text";
+        window.getSelection()?.selectAllChildren(code);
       }
-      const message = result.error || result.reply || result.reason ||
-        (result.verified === false ? "Speech bubble not found yet." : "Verification pass missing. Please try again.");
-      failure = { message, code: result.code, verified: result.verified };
-    } catch (err) {
-      if (controller.signal.aborted) return;
-      failure = err;
-    }
-
-    if (failure.code === "VERIFY_UNAVAILABLE") return stop(failure.message);
-    const issue = verificationIssue(failure);
-    if (issue !== "miss") {
-      if (issue === "renew") challenge.expiresAt = 0;
-      error.textContent = failure.message;
-      return stop(issue === "renew" || budget.checks >= maxChecks ? "Get a new code to continue." : "Scanning stopped.");
-    }
-    const reason = String(failure.reason || failure.message || "Speech bubble not found yet.").slice(0, 140);
-    const feedback = `Check ${budget.checks}/${maxChecks} — ${reason}`;
-    if (budget.checks >= maxChecks) return stop(`${feedback} Get a new code for more checks.`);
-    budget.cooldownUntil = Date.now() + checkCooldown;
-    if (!automatic) return stop(feedback);
-    status.textContent = `${feedback} Still watching…`;
-    run.timer = setTimeout(poll, checkCooldown);
+    }, "small");
+    copy.onblur = () => { copy.textContent = "Copy"; };
+    copy.setAttribute("aria-label", `Copy ${value}`);
+    return div("stack verify-step", el("h3", "", span("num", number), title),
+      div("flex verify-code", code, copy), el("p", "", hint));
   }
 
-  signal.addEventListener("abort", () => {
-    stop();
-    for (const action of actions) action.disabled = false;
-    clearInterval(previewTimer);
-    clearInterval(interval);
-    clearTimeout(expiryTimer);
-  }, { once: true });
+  function pause() {
+    clearInterval(pollTimer);
+    clearInterval(clockTimer);
+    pollTimer = clockTimer = undefined;
+    active?.abort();
+    active = null;
+  }
+
+  function finish(message, retry) {
+    pause();
+    finished = true;
+    challenge = null;
+    message.setAttribute("role", "status");
+    card.replaceChildren(message, ...(retry ? [button(retry, () => run("start"), "orange")] : []), credit);
+  }
+
+  function expire() {
+    finish(el("p", "error", "Code expired. Get a new code to try again."), "Get new code");
+  }
+
+  function tick() {
+    clock.textContent = codeExpiry(challenge.expiresAt);
+    if (Date.now() >= challenge.expiresAt && !active) expire();
+  }
+
+  function pending(result) {
+    if (!result.scanner || !result.code || !Number.isFinite(result.expiresAt)) {
+      throw new Error("Missing whisper instructions. Please try again.");
+    }
+    if (challenge?.scanner !== result.scanner || challenge?.code !== result.code) {
+      card.replaceChildren(
+        step("1", "Whisper the ClassicRank Scanner", "/w " + result.scanner, "Press Enter to target the Scanner"),
+        step("2", "Send your verification code", result.code, "Send as a second message — not on the same line"),
+        div("line verify-status", span("flex", span("dot"), "Waiting for whisper…"), clock),
+        heard, note, error, div("line", check, swap), credit);
+    }
+    challenge = result;
+    heard.textContent = result.heard?.message || "";
+    note.textContent = result.note || "";
+    error.textContent = "";
+  }
+
+  async function run(action) {
+    if (signal.aborted || document.hidden || active || (finished && action !== "start")) return;
+    if (action === "start") {
+      finished = false;
+      card.replaceChildren(el("p", "", "Finding a ClassicRank Scanner…"), credit);
+    }
+    const controller = new AbortController();
+    active = controller;
+    check.disabled = swap.disabled = true;
+    try {
+      const body = challenge ? { ...identity, code: challenge.code } : identity;
+      const result = await request("/verify/" + action, body, undefined, controller.signal);
+      if (controller.signal.aborted) return;
+      if (result.status === "expired") return expire();
+      if (result.status === "verified" && validPass(result.verifiedToken)) {
+        savePass(character, result.verifiedToken);
+        return finish(el("p", "verify-success", `✓ Verified · ${ign} on ${world}`));
+      }
+      if (result.status !== "pending") throw new Error("Couldn’t confirm verification. Please try again.");
+      pending(result);
+    } catch (err) {
+      if (controller.signal.aborted) return;
+      if (err.status === 409) return finish(el("p", "error", lockedWarning));
+      const message = err.code === "NO_SCANNER"
+        ? (action === "swap" ? "No other Scanner is available right now." : `No Scanner is online in ${world} right now. Try again later.`)
+        : err.message;
+      if (!challenge || err.code === "VERIFY_UNAVAILABLE") return finish(el("p", "error", message), "Try again");
+      error.textContent = message;
+    } finally {
+      if (active === controller) {
+        active = null;
+        check.disabled = swap.disabled = false;
+        tick();
+        if (!finished && !pollTimer) {
+          pollTimer = setInterval(() => run("poll"), 2500);
+          clockTimer = setInterval(tick, 1000);
+        }
+      }
+    }
+  }
+
+  function resume() {
+    if (!finished && !pollTimer) run(challenge ? "poll" : "start");
+  }
+  signal.addEventListener("abort", pause, { once: true });
+  document.addEventListener("visibilitychange", () => document.hidden ? pause() : resume(), { signal });
+  window.addEventListener("pagehide", pause, { signal });
+  window.addEventListener("pageshow", resume, { signal });
+  resume();
 }
 
 function confirmRelease(character, remove) {
@@ -770,13 +586,7 @@ function verifyCharacter(character) {
   const back = button("Back to Characters", () => characterDialog(), "bare");
   modal("Verify Character", div("flex", avatar(character, character.world),
     el("strong", "", character.ign), character.world), card, back);
-  verificationPanel(card, character, [back]);
-  checkPass(character).then(state => {
-    if (state === "locked" && card.isConnected) {
-      modalController.abort();
-      card.replaceChildren(el("p", "error", lockedWarning));
-    }
-  }).catch(() => {});
+  verificationPanel(card, character);
 }
 
 export function isGuildEmblemUrl(url) {

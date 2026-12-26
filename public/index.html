@@ -1030,7 +1030,7 @@
               <li><strong>Chat Translator and Buddy/Guild Importer.</strong> Your browser sends your Gemini API key only to <code>generativelanguage.googleapis.com</code>, never to MapleLounge servers. Google receives chat crops or reply text with recent context, the entire image for full-screen translation, and full window frames for imports until the list is located, then the padded list area. Re-detect resumes full-window scans.</li>
               <li><strong>Gemini eligibility.</strong> You must be 18+. This app requires paid Gemini service in the EEA, UK and Switzerland. Google may use free-tier submissions for product improvement and human review. Never submit personal, confidential or sensitive data on the free tier. Read <a href="https://ai.google.dev/gemini-api/terms" target="_blank" rel="noopener noreferrer">Google’s terms</a>.</li>
               <li><strong>Map Queues and Discord.</strong> Cloudflare hosts MapleLounge. Durable Objects store room and player IDs internally, along with room activity, Discord profiles linked via <code>/map ign</code> and verified IGN claims that expire after 1 year. Web visitors see opaque per-room IDs, names, timers and preferences. Closed rooms are automatically purged after 24 hours. Keep personal sign-in links private.</li>
-              <li><strong>Optional IGN verification.</strong> Each check sends a full window frame and character details to MapleLounge for analysis by Gemini using the server’s key. Use <strong>Unverify</strong> in Your Character to release your claim before clearing data.</li>
+              <li><strong>Optional IGN verification.</strong> ClassicRank’s in-game Scanner checks your whisper. Your browser player ID, IGN and world go to MapleLounge and ClassicRank. No screenshots, screen sharing or Gemini key are needed. Discord’s <code>/map ign</code> can auto-verify characters already verified on ClassicRank. Use <strong>Unverify</strong> in Your Character to release your claim before clearing data.</li>
               <li><strong>ClassicRank.</strong> Buddies &amp; Guild and Map Queues request avatars from ClassicRank by IGN and world or photo ID. With avatars enabled, saved IGNs and world are also used to look up guilds. Disable Show ClassicRank avatars in Customize to stop automatic buddy lookups. Guild imports and linked characters may display ClassicRank emblems. Queue character lookups still use the ClassicRank API through MapleLounge.</li>
               <li><strong>Browser storage.</strong> <code>localStorage</code> keeps your Gemini API key, eligibility confirmation, crop box, languages, last 8 unpinned and up to 6 pinned replies, display and scan settings, daily counts, buddies, guild, tags, time zones, world clock and avatar settings, player ID, character, verification passes, recent rooms, web-room session tokens (up to 24 hours), queue alerts, active tab and tour flag. <code>sessionStorage</code> keeps Discord sign-in tokens and Quick Guide state in this tab.</li>
               <li><strong>Google Fonts.</strong> The app requests styles from <code>fonts.googleapis.com</code> and fonts from <code>fonts.gstatic.com</code>.</li>
@@ -1074,7 +1074,7 @@
           <div class="guide-note">
             <svg aria-hidden="true"><use href="#ml-monitor"/></svg>
             <div><h3>Share MapleStory once, use everywhere</h3>
-              <p>Choose your game window once. Chat Translator, the Buddy/Guild Importer and live IGN verification can all use it until you stop sharing.</p>
+              <p>Choose your game window once. Chat Translator and the Buddy/Guild Importer can both use it until you stop sharing.</p>
             </div>
           </div>
           <div class="line">
@@ -1178,13 +1178,13 @@
             <button type="button" id="guideApiKeyBtn" class="orange">Open API Key Settings</button>
           </section>
           <section class="panel">
-            <h3><svg aria-hidden="true"><use href="#ml-link"/></svg>Live Window IGN Verification</h3>
+            <h3><svg aria-hidden="true"><use href="#ml-link"/></svg>ClassicRank Whisper Verification</h3>
             <div class="guide-detail">
-              <div class="guide-art guide-key" aria-hidden="true"><span>ML-7K2P</span><svg><use href="#ml-people"/></svg><b>✓ Verified</b></div>
+              <div class="guide-art guide-key" aria-hidden="true"><span>LOUNGE-89147E</span><svg><use href="#ml-people"/></svg><b>✓ Verified</b></div>
               <ol>
-                <li>Choose <b>Link IGN</b>, link your character and choose <b>Verify</b>. Get a fresh <code>ML-XXXX</code> code, then share your MapleStory window. When available, verification sends full frames to MapleLounge for Gemini analysis using the server’s key.</li>
-                <li>Click <b>Start Scanning</b>, then Alt-Tab and send the code in <b>All Chat</b>. Keep your white speech bubble and nameplate visible together for automatic detection.</li>
-                <li>If both are already visible, use <b>Scan Now</b>. A match adds a <b>✓ Verified</b> badge and a one-to-one IGN lock so only you can claim that name.</li>
+                <li>Choose <b>Verify</b> in Your Characters. In MapleStory, type <code>/w ScannerName</code> using the displayed Scanner name and press Enter.</li>
+                <li>Send your <code>LOUNGE-XXXXXX</code> code as a second message from the character you’re verifying. Sending both on one line causes “Incorrect ID”.</li>
+                <li>Your ✓ Verified badge appears automatically. No screen sharing or Gemini key needed. Discord’s <code>/map ign</code> can auto-verify characters already verified on ClassicRank.</li>
               </ol>
             </div>
           </section>
