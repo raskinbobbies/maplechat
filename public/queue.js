@@ -1840,7 +1840,8 @@ function previewEdit(state, edit) {
     if (name === "seat_move") {
       // An echo may already include this move. Never replay a swap against a different player.
       if (!dest || dest.occupant?.id === targetUserId || (dest.pendingOffer && dest !== from) ||
-        from?.index !== edit.fromIndex || (dest.occupant?.id ?? null) !== edit.expectedOccupantId) return false;
+        (from?.occupant ? from.index : null) !== edit.expectedFromSpot ||
+        (dest.occupant?.id ?? null) !== edit.expectedOccupantId) return false;
       if (from?.occupant) {
         for (const key of ["occupant", "seatedAt", "leavingAt"]) [from[key], dest[key]] = [dest[key], from[key]];
       } else {
@@ -1875,15 +1876,18 @@ function renderEdits(current) {
   if (room === current) renderRoom(current);
 }
 
-function optimisticRun(current, name, fields, expectedOccupantId) {
+function optimisticRun(current, name, fields, expectedOccupantId, expectedFromSpot) {
   if (room !== current || current.state.status !== "active") return;
   current.serverState ??= current.state;
   const pending = current.pendingEdits ??= [];
   const edit = { name, fields, now: Date.now(), userId: me(current), owner: activeCharacterKey() };
   if (name === "seat_move") {
     const dest = current.state.spots[fields.spotIndex];
-    if (!dest || (dest.occupant?.id ?? null) !== expectedOccupantId) return notify(roomChanged);
-    edit.fromIndex = current.state.spots.find(s => spotUser(s)?.id === fields.targetUserId)?.index;
+    // A seated player swaps with the occupant. A waiter or offer holder replaces them.
+    const from = current.state.spots.find(s => s.occupant?.id === fields.targetUserId);
+    if (!dest || (dest.occupant?.id ?? null) !== expectedOccupantId ||
+      (from?.index ?? null) !== expectedFromSpot) return notify(roomChanged);
+    edit.expectedFromSpot = expectedFromSpot;
     edit.expectedOccupantId = expectedOccupantId;
   }
   // Keep the latest choice in a burst of preference clicks behind an outstanding request.
@@ -1913,7 +1917,7 @@ async function drainEdits(current, pending) {
       const terminal = terminalRoomError(err);
       if (terminal) pending.length = 0;
       renderEdits(current);
-      if (room === current && !failed) notify(err.message);
+      if (room === current) notify(err.message);
       failed = true;
       if (terminal) return false;
     }
@@ -1921,8 +1925,10 @@ async function drainEdits(current, pending) {
   return current.pendingEdits === pending && current.state.status === "active";
 }
 
-function run(current, name, fields, expectedOccupantId) {
-  if (current.state.source === "web" && instantActions.has(name)) return optimisticRun(current, name, fields, expectedOccupantId);
+function run(current, name, fields, expectedOccupantId, expectedFromSpot = null) {
+  if (current.state.source === "web" && instantActions.has(name)) {
+    return optimisticRun(current, name, fields, expectedOccupantId, expectedFromSpot);
+  }
   return action(current, name, fields).catch(err => {
     if (room !== current) return;
     notify(err.message);
@@ -1986,7 +1992,7 @@ function addGuest(current, initial = "", spotIndex = null, preferredSpots = []) 
   });
 }
 
-function chooseMove(current, user) {
+function chooseMove(current, user, expectedFromSpot) {
   const targetUserId = user.id;
   const options = div("prefs");
   for (const spot of current.state.spots) {
@@ -1995,7 +2001,7 @@ function chooseMove(current, user) {
     const expectedOccupantId = spot.occupant?.id ?? null;
     options.append(button(label, () => {
       byId("queueDialog").close();
-      run(current, "seat_move", { targetUserId, spotIndex: spot.index }, expectedOccupantId);
+      run(current, "seat_move", { targetUserId, spotIndex: spot.index }, expectedOccupantId, expectedFromSpot);
     }));
   }
   options.append(button("Move to waitlist", () => {
@@ -2112,15 +2118,16 @@ function dropTarget(current, node, spot) {
     const drop = route();
     if (!drop) return;
     const { action, fields } = drop;
+    const { expectedFromSpot } = current.drag;
     if (action === "choose") {
       const form = modal(`${displayName(current.drag.user)} · ${spot.label}`);
       for (const [name, label] of [["fill", "Offer Spot"], ["seat_move", "Seat Now"]]) {
         form.append(button(label, () => {
           byId("queueDialog").close();
-          run(current, name, fields, expectedOccupantId);
+          run(current, name, fields, expectedOccupantId, expectedFromSpot);
         }, name === "fill" ? "green" : ""));
       }
-    } else run(current, action, fields, expectedOccupantId);
+    } else run(current, action, fields, expectedOccupantId, expectedFromSpot);
   };
 }
 
@@ -2274,8 +2281,8 @@ function leavingEta(current, spot) {
   return item;
 }
 
-function movableRow(current, row, user, choose) {
-  makeDraggable(current, row, { user });
+function movableRow(current, row, user, choose, expectedFromSpot = null) {
+  makeDraggable(current, row, { user, expectedFromSpot });
   row.tabIndex = 0;
   row.onclick = event => {
     if (!row.classList.contains("dragging") && !event.target.closest("button, .spot-note")) choose();
@@ -2299,7 +2306,7 @@ function spotCard(current, spot) {
     card.append(div("seat-info", player(current, occupant),
       div("seat-times", timer(spot.seatedAt), leavingEta(current, spot))));
     if (current.canManage) {
-      movableRow(current, card, occupant, () => chooseMove(current, occupant));
+      movableRow(current, card, occupant, () => chooseMove(current, occupant, spotIndex), spotIndex);
       card.title = "Drag to move or swap, or click to choose a spot";
       card.append(div("tools", queueButton(current, spot), removeButton(current, occupant)));
     }

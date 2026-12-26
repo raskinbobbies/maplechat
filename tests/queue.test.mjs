@@ -933,7 +933,7 @@ for (const replace of [false, true]) {
         row.onclick({ target: row });
         click("Bot · Replace Oak (leaves party)");
       } else {
-        current.drag = { user: state.spots[0].occupant };
+        view.querySelector(".spot").ondragstart({ dataTransfer: { setData() {} } });
         descendants(view, ".spot-group")[1].ondrop({ preventDefault() {} });
       }
     };
@@ -1041,8 +1041,8 @@ test("a second socket edit supersedes a confirmed ETA even while the original PO
 });
 
 test("a queued replacement never displaces an unexpected player when a preceding swap fails", async t => {
-  const { api, current, requests, view, click, seats, waiters } = pendingRoom(t);
-  current.drag = { user: current.state.spots[0].occupant };
+  const { api, requests, view, click, seats, waiters } = pendingRoom(t);
+  view.querySelector(".spot").ondragstart({ dataTransfer: { setData() {} } });
   descendants(view, ".spot-group")[1].ondrop({ preventDefault() {} });
   const row = view.querySelector(".wait");
   row.onclick({ target: row });
@@ -1057,8 +1057,8 @@ test("a queued replacement never displaces an unexpected player when a preceding
 });
 
 test("a Place dialog opened before a swap rolls back cannot evict the restored occupant", async t => {
-  const { api, current, requests, view, click, seats, waiters } = pendingRoom(t);
-  current.drag = { user: current.state.spots[0].occupant };
+  const { api, requests, view, click, seats, waiters } = pendingRoom(t);
+  view.querySelector(".spot").ondragstart({ dataTransfer: { setData() {} } });
   descendants(view, ".spot-group")[1].ondrop({ preventDefault() {} });
   const row = view.querySelector(".wait");
   row.onclick({ target: row });
@@ -1069,6 +1069,35 @@ test("a Place dialog opened before a swap rolls back cannot evict the restored o
   assert.deepEqual(waiters(), [["Leaf"], []]);
   assert.equal(requests.length, 1);
   assert.equal(api.notices.at(-1), "The room changed. Check the roster and try again.");
+});
+
+test("a stale Move dialog cannot turn a swap into a replacement after seating rolls back", async t => {
+  const { api, requests, view, click, cards, seats, waiters } = pendingRoom(t);
+  const row = view.querySelector(".wait");
+  row.onclick({ target: row });
+  click("Top · Replace Pine (leaves party)");
+  assert.deepEqual(seats(), ["Leaf", "Oak"]);
+  const top = cards()[0];
+  top.onclick({ target: top });
+  requests[0].reject(new Error("Seat failed"));
+  await settle();
+  click("Bot · Oak");
+  assert.equal(requests.length, 1);
+  assert.deepEqual(seats(), ["Pine", "Oak"]);
+  assert.deepEqual(waiters(), [["Leaf"], []]);
+  assert.equal(api.notices.at(-1), "The room changed. Check the roster and try again.");
+});
+
+test("independent edit failures in the same batch each report their server error", async t => {
+  const { api, requests, remove, channel } = pendingRoom(t);
+  remove("Oak");
+  const saving = channel(17);
+  requests[0].reject(new Error("Removal denied"));
+  await settle();
+  assert.equal(requests[1].body.action, "edit_ch");
+  requests[1].reject(new Error("Channel unavailable"));
+  await saving;
+  assert.deepEqual(api.notices, ["Removal denied", "Channel unavailable"]);
 });
 
 test("a Seat control held through a live update cannot replace the occupant of a formerly open spot", async t => {
@@ -1994,7 +2023,7 @@ test("Place warns that the replaced player leaves the party and seats the waiter
 test("occupied drops replace from the waitlist, swap seated players and queue buddies", async t => {
   const { roster, current, calls } = placementRoom(t);
   const target = descendants(roster, ".spot-group")[1];
-  for (const source of [{ user }, { user: current.state.spots[0].occupant }, { buddy: { name: "Elm" } }]) {
+  for (const source of [{ user }, { user: current.state.spots[0].occupant, expectedFromSpot: 0 }, { buddy: { name: "Elm" } }]) {
     current.drag = source;
     target.ondrop({ preventDefault() {} });
     await settle();
