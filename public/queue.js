@@ -3233,6 +3233,43 @@ function flushRoomRender(current) {
   }, 0);
 }
 
+const historyReasons = {
+  left: "Left", removed: "Removed", replaced: "Replaced", moved: "Moved",
+  swapped: "Swapped", vacated: "Waitlisted", closed: "Closed",
+};
+const historyTime = new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit" });
+const historyDay = new Intl.DateTimeFormat("en-US", { weekday: "short" });
+
+function historyRow(entry, world) {
+  const { spotIndex, spotLabel, startedAt, endedAt } = entry;
+  const overnight = new Date(startedAt).toDateString() !== new Date(endedAt).toDateString();
+  const time = at => (overnight ? historyDay.format(at) + " " : "") + historyTime.format(at);
+  const duration = endedAt - startedAt < 60000 ? "<1m" : elapsed(startedAt, endedAt);
+  return el("li", "history-row",
+    div("history-seat",
+      div("player", avatar(entry, world), el("strong", "", entry.ign), verifiedBadge(entry)),
+      spotPill(spotIndex, `${spotIndex + 1} · ${spotLabel}`)),
+    span("history-range", `${time(startedAt)} – ${time(endedAt)}`),
+    el("b", "history-duration", duration),
+    span("history-reason", historyReasons[entry.reason] ?? "Ended"));
+}
+
+function mapHistory(current) {
+  const { world, spotHistory = [] } = current.state;
+  // Socket snapshots include fresh copies of unchanged stints. Keep their avatars and rows.
+  const key = JSON.stringify([world, read(spriteKey), spotHistory]);
+  if (current.historyPanel?.key === key) return current.historyPanel.node;
+  const entries = [...spotHistory].reverse().sort((a, b) => b.endedAt - a.endedAt);
+  const node = el("section", "panel map-history",
+    div("meta", el("h3", "", "Map History", span("ml-count", entries.length)),
+      span("", "Completed spot stints on this map")),
+    entries.length
+      ? el("ol", "history-list", ...entries.map(entry => historyRow(entry, world)))
+      : el("p", "", "No completed spots yet — players appear here once they leave or switch spots."));
+  current.historyPanel = { key, node };
+  return node;
+}
+
 function renderRoom(current) {
   const { state, canManage, status } = current;
   if (state.status === "active" && (current.press != null ||
@@ -3251,10 +3288,19 @@ function renderRoom(current) {
   stopDragAutoScroll();
   current.drag = null;
   const view = byId("queueView");
+  const historyScroll = view.querySelector(".history-list")?.scrollTop;
+  const history = mapHistory(current);
   if (state.status !== "active") {
-    view.replaceChildren(div("panel loading", `${state.mapName} · Queue closed`, button("Back to lobby", () => navigate(null))));
-    return;
+    view.replaceChildren(div("panel loading", `${state.mapName} · Queue closed`, button("Back to lobby", () => navigate(null))), history);
+  } else {
+    renderActiveRoom(current, view, history);
   }
+  const list = history.querySelector(".history-list");
+  if (historyScroll && list) list.scrollTop = historyScroll;
+}
+
+function renderActiveRoom(current, view, history) {
+  const { canManage, status } = current;
   // Identify controls by their platform, player and action across live queue changes.
   const focused = document.activeElement;
   const key = focused.closest("[data-key]")?.dataset.key;
@@ -3271,9 +3317,11 @@ function renderRoom(current) {
     view.querySelector(".room-head").replaceWith(roomHeader(current));
     view.querySelector(".quick").replaceWith(quickBar(current));
     view.querySelector(".roster").replaceWith(roster);
+    const previous = view.querySelector(".map-history");
+    if (previous !== history) previous.replaceWith(history);
   } else {
     current.mapStale = false;
-    view.replaceChildren(roomHeader(current), quickBar(current), div("desk", mapCard(current), roster));
+    view.replaceChildren(roomHeader(current), quickBar(current), div("desk", mapCard(current), roster), history);
   }
   updateAlertButton();
   const chips = view.querySelector(".quick .prefs");
