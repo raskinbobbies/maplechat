@@ -19,16 +19,17 @@ body[data-tab="queues"] .workspace-grid,
   display: block; flex: none; width: 15px; height: 15px;
   stroke: currentColor; fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round;
 }
-.ml :is(button,input,select), button.ml {
+.ml :is(button,input,select,.discord-invite), button.ml {
   border: 1px solid var(--border); border-radius: 9px; color: var(--text);
   background: var(--surface); font: inherit; padding: 0 11px; min-height: 36px; min-width: 0;
 }
-.ml button, button.ml {
+.ml button, .ml .discord-invite, button.ml {
   display: inline-flex; justify-content: center; align-items: center; gap: 5px;
   font-size: 12.5px; font-weight: 670; line-height: 1.25; cursor: pointer;
   box-shadow: var(--shadow); transition: background .14s, border-color .14s, transform .1s;
 }
-.ml button:hover, button.ml:hover { background: #faf5ed; border-color: var(--border-strong); }
+.ml button:hover, .ml .discord-invite:hover, button.ml:hover { background: #faf5ed; border-color: var(--border-strong); }
+.ml .discord-invite { text-decoration: none; justify-self: start; }
 .ml button:active { transform: translateY(1px); }
 .ml button:disabled { opacity: .5; cursor: default; }
 .ml .bare { border: 0; background: transparent; box-shadow: none; min-height: 28px; padding: 0 5px; color: var(--muted); }
@@ -254,7 +255,10 @@ button.ml-profile { border-radius: 99px; gap: 6px; background: var(--bg); overfl
 }
 .ml .sync.web { color: #197351; background: #e4f5eb; }
 .ml .sync-button { color: #514db0; background: #f5f4ff; border-color: #d4d2fa; }
-.ml .sync-hint { display: flex; align-items: center; gap: 6px; font-size: 12px; margin-top: 10px; }
+.ml .sync-hint {
+  display: grid; grid-template-columns: auto 1fr auto; align-items: center;
+  gap: 6px; font-size: 12px; margin-top: 10px;
+}
 .ml .sync-command { display: grid; gap: 8px; }
 .ml .sync-command input { font: 14px Consolas, monospace; background: var(--surface-subtle); }
 .ml .sync-steps { padding-left: 18px; margin: 4px 0; line-height: 1.5; }
@@ -463,6 +467,8 @@ dialog.ml:has(.characters) { width: min(470px, 94%); }
   .ml .preset { font-size: 13px; text-wrap: balance; }
 }
 @media (max-width: 719px) {
+  .ml .sync-hint { grid-template-columns: auto 1fr; }
+  .ml .sync-hint .discord-invite { grid-column: 2; }
   body[data-tab] .app-shell { padding: 12px; }
   .topbar { margin-bottom: 16px; }
   .ml .desk { grid-template-columns: minmax(0,1fr); }

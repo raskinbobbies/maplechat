@@ -915,6 +915,16 @@ function renderListings() {
   if (!list.childElementCount) list.append(el("p", "loading", "No active queues yet — open a party link above or start a private queue below."));
 }
 
+export function discordSyncHint() {
+  const invite = el("a", "discord-invite small", "Add Bot to Discord");
+  invite.href = "/api/web/discord-invite";
+  invite.target = "_blank";
+  invite.rel = "noopener noreferrer";
+  return el("p", "sync-hint", icon("discord"), span("", "Choose ", el("strong", "", "Sync to Discord"),
+    " in a web room or ", el("strong", "", "Open in Web"), " on a Discord queue card. ",
+    button("Learn more", openDiscordGuide, "bare discord-guide")), invite);
+}
+
 function lobby() {
   const code = input("", { placeholder: "Room code or link...", required: false });
   code.setAttribute("aria-label", "Room code or link");
@@ -958,9 +968,7 @@ function lobby() {
   list.id = "recentQueues";
   byId("queueView").replaceChildren(div("lobby",
     div("line", el("h2", "flex", span("dot"), "Your Queues"), join), error, list,
-    el("p", "sync-hint", icon("discord"), span("", "Choose ", el("strong", "", "Sync to Discord"),
-      " in a web room or ", el("strong", "", "Open in Web"), " on a Discord queue card. ",
-      button("Learn more", openDiscordGuide, "bare discord-guide"))),
+    discordSyncHint(),
     div("line start", el("h2", "", "Start a queue"), button("Custom map…", () => newQueue("custom"), "bare", "edit")),
     presetCards()));
   renderListings();
