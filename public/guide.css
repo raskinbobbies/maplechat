@@ -29,9 +29,13 @@
 #queueHub:not(:has(.lobby)) #tourWelcome { display: none; }
 #tourWelcome .art { width: 85px; height: 59px; stroke: none; }
 #tourWelcome h2 { font-size: 18px; margin-bottom: 3px; }
-#tourWelcome p { color: #745743; font-size: 13.5px; }
+#tourWelcome p { color: #745743; font-size: 13.5px; text-wrap: balance; }
 #tourWelcome .actions { flex: none; }
 #tourWelcome .actions button, #tourCoach .actions button { flex: none; }
+#tourWelcome button[data-done="true"] { background: #edf8ee; border-color: #afd5b8; color: #21613a; }
+#tourWelcome button[data-done="true"]:hover { background: #ddf1e1; }
+#tourWelcome button[data-done="true"]::before { content: "✓" / "Completed"; font-weight: 800; }
+#startTourBtn[data-done="true"] svg { display: none; }
 #dismissTourBtn { min-height: 36px; color: #745743; }
 .ml .discord-guide {
   font-size: inherit; display: inline; padding: 0; min-height: 0; color: #514dac;
@@ -195,6 +199,9 @@ body:has(#tourModal[open]) #friendsAtlas {
   #tourWelcome { display: grid; grid-template-columns: 64px 1fr; gap: 12px; padding: 14px; margin-bottom: 20px; }
   #tourWelcome h2 { font-size: 16px; padding-right: 14px; }
   #tourWelcome .actions { grid-column: 1 / -1; margin: 0; display: grid; grid-template-columns: 1fr 1fr; }
+}
+@media (max-width: 380px) {
+  #tourWelcome .actions button { padding-inline: 4px; gap: 3px; font-size: 12px; }
 }
 @media (max-width: 700px) {
   .guide-head { padding: 12px 14px 0; }

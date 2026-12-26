@@ -28,8 +28,8 @@ export const TOUR_STEPS = [
     tip: "Zoom in first, then drag to pan.",
   },
   {
-    tool: "buddies", target: "#clockImportBtn", title: "Scan Your Buddy or Guild List",
-    copy: "Share your MapleStory window to scan your in-game Buddy or Guild list automatically. Open List to search the Directory, bulk-edit regions and groups, or Undo changes.",
+    tool: "buddies", target: "#clockImportBtn", title: "Import Buddies & Guildmates",
+    copy: "Look up a guild on ClassicRank, or share your MapleStory window to scan your Buddy or Guild list. Open List to search the Directory, bulk-edit regions and groups, or Undo changes.",
     tip: "Open the list in-game before scanning.",
   },
   {
@@ -49,8 +49,18 @@ const commands = [
   ["/map close", "Close the queue"],
 ];
 
+const welcomeSteps = ["claim", "tour", "guide"];
+
+// Every pre-checklist value (including an empty string) means dismissed.
+function welcomeProgress(seen) {
+  if (seen == null) return [];
+  if (typeof seen !== "string" || !seen.startsWith("steps:")) return null;
+  const done = [...new Set(seen.slice(6).split(","))];
+  return done.length < welcomeSteps.length && done.every(step => welcomeSteps.includes(step)) ? done : null;
+}
+
 export function shouldShowWelcomeBar(hash, seenFlag, search = "", path = "") {
-  return seenFlag == null && !/^\/queue\/[^/]+/i.test(path) && !/^#queue\//i.test(hash) && !new URLSearchParams(search).has("room");
+  return welcomeProgress(seenFlag) !== null && !/^\/queue\/[^/]+/i.test(path) && !/^#queue\//i.test(hash) && !new URLSearchParams(search).has("room");
 }
 
 const clamp = (n, low, high) => Math.max(low, Math.min(n, high));
@@ -109,31 +119,53 @@ function initCommands() {
 
 export function initWelcome() {
   const welcome = byId("tourWelcome");
-  function refreshWelcome() {
+  const chip = byId("queueProfile");
+  const buttons = { claim: byId("welcomeClaimBtn"), tour: byId("startTourBtn"), guide: byId("welcomeGuideBtn") };
+  const key = "ml_tour_seen";
+  let unsaved;
+
+  function save(value) {
+    try { localStorage.setItem(key, value); unsaved = undefined; }
+    catch { unsaved = value; } // Keep progress for this page if storage is blocked.
+  }
+
+  function refreshWelcome(step) {
+    // Re-read before each change so another tab or Discord sync can dismiss the bar.
     let seen;
-    try { seen = localStorage.getItem("ml_tour_seen"); } catch { /* Storage may be disabled. */ }
+    try { seen = localStorage.getItem(key); } catch { /* Storage may be disabled. */ }
+    if (unsaved && welcomeProgress(seen)) seen = unsaved;
+    const done = welcomeProgress(seen);
+    if (done && step && !done.includes(step)) {
+      done.push(step);
+      seen = done.length === welcomeSteps.length ? "1" : "steps:" + done.join(",");
+      save(seen);
+    }
+    for (const name of welcomeSteps) {
+      buttons[name].dataset.done = String(Boolean(done?.includes(name)));
+    }
     welcome.hidden = Boolean(welcome.dataset.syncing) || !shouldShowWelcomeBar(location.hash, seen, location.search, location.pathname);
   }
-  refreshWelcome();
-  welcome.addEventListener("syncend", refreshWelcome);
-  function dismiss() {
-    welcome.hidden = true;
-    try { localStorage.setItem("ml_tour_seen", "1"); } catch { /* Dismiss for this page. */ }
+
+  function updateProfile() {
+    buttons.claim.textContent = chip.dataset.world ? "Add Character" : "Link Character";
+    refreshWelcome(chip.dataset.world ? "claim" : undefined);
   }
-  byId("dismissTourBtn").onclick = dismiss;
-  const claim = byId("welcomeClaimBtn");
-  const chip = byId("queueProfile");
-  const update = () => { claim.textContent = chip.dataset.world ? "Add Character" : "Link Character"; };
-  update();
-  chip.addEventListener("profilechange", update);
-  claim.onclick = () => {
-    dismiss();
-    emit("addmlcharacter");
+  updateProfile();
+  chip.addEventListener("profilechange", updateProfile);
+  welcome.addEventListener("syncend", updateProfile);
+  window.addEventListener("storage", event => {
+    if (event.key === key || event.key === null) updateProfile();
+  });
+  buttons.claim.onclick = () => emit("addmlcharacter");
+  byId("dismissTourBtn").onclick = () => {
+    welcome.hidden = true;
+    save("1");
   };
-  return dismiss;
+  return refreshWelcome;
 }
 
-function initGuide() {
+export function initGuide() {
+  const complete = initWelcome();
   const modal = byId("guideModal");
   const tabs = modal.querySelector(".guide-tabs");
   initCommands();
@@ -159,6 +191,7 @@ function initGuide() {
     }
     byId("commandStatus").textContent = "";
     if (!modal.open) modal.showModal();
+    complete("guide");
     modal.querySelector(".guide-body").scrollTop = 0;
     byId("guide-tab-" + current).focus({ preventScroll: true });
   }
@@ -180,22 +213,16 @@ function initGuide() {
     modal.close();
     emit("openmlapikey");
   };
-  byId("footerGuideBtn").onclick = byId("openGuideBtn").onclick = () => openGuide();
+  byId("footerGuideBtn").onclick = byId("openGuideBtn").onclick = byId("welcomeGuideBtn").onclick = () => openGuide();
   document.addEventListener("openmlguide", event => openGuide(event.detail?.tab));
 
-  const dismiss = initWelcome();
-  byId("welcomeGuideBtn").onclick = () => {
-    dismiss();
-    openGuide();
-  };
   byId("startTourBtn").onclick = byId("replayTourBtn").onclick = () => {
     modal.close();
-    dismiss();
-    startTour();
+    startTour(() => complete("tour"));
   };
 }
 
-function startTour() {
+function startTour(onComplete) {
   const tour = byId("tourModal");
   const coach = byId("tourCoach");
   const ring = byId("tourRing");
@@ -270,9 +297,14 @@ function startTour() {
     (trigger?.getClientRects().length ? trigger : byId("openGuideBtn")).focus({ preventScroll: true });
   }
 
+  function completeTour() {
+    onComplete();
+    finish();
+  }
+
   function show(i) {
     if (i < 0) return;
-    if (i >= TOUR_STEPS.length) return finish();
+    if (i >= TOUR_STEPS.length) return completeTour();
     index = i;
     const step = TOUR_STEPS[i];
     const last = i === TOUR_STEPS.length - 1;
@@ -300,7 +332,7 @@ function startTour() {
   back.addEventListener("click", () => show(index - 1), { signal });
   next.addEventListener("click", () => show(index + 1), { signal });
   guide.addEventListener("click", () => {
-    finish();
+    completeTour();
     emit("openmlguide", { tab: "overview" });
   }, { signal });
   byId("skipTourBtn").addEventListener("click", () => finish(), { signal });

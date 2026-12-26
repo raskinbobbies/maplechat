@@ -1,54 +1,213 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { GUIDE_TABS, TOUR_STEPS, computePopoverPosition, initWelcome, shouldShowWelcomeBar } from "../public/guide.js";
+import { GUIDE_TABS, TOUR_STEPS, computePopoverPosition, initGuide, shouldShowWelcomeBar } from "../public/guide.js";
 import { parseRoomLink, parseRoomQuery } from "../public/queue.js";
 
 const html = readFileSync(new URL("../public/index.html", import.meta.url), "utf8");
 
-test("first visit only offers the tour when the seen key is absent", () => {
+test("only new visitors and partial checklists see the welcome bar", () => {
   assert.equal(shouldShowWelcomeBar("", null), true);
   assert.equal(shouldShowWelcomeBar("#other", undefined, "?from=discord"), true);
-  for (const seen of ["1", "0", "", "true"]) assert.equal(shouldShowWelcomeBar("", seen), false);
+  for (const seen of ["steps:claim", "steps:guide,tour"]) assert.equal(shouldShowWelcomeBar("", seen), true);
+  for (const seen of ["1", "0", "", "true", "steps:other", "steps:claim,tour,guide"]) {
+    assert.equal(shouldShowWelcomeBar("", seen), false);
+  }
 });
 
-test("welcome links a first character, adapts for alts and remembers either dismissal", t => {
-  const elements = Object.fromEntries(["tourWelcome", "queueProfile", "welcomeClaimBtn", "dismissTourBtn"]
-    .map(id => [id, Object.assign(new EventTarget(), { dataset: {} })]));
+function guidePage(t) {
   const storage = new Map();
-  const doc = Object.assign(new EventTarget(), { getElementById: id => elements[id] });
-  for (const [key, value] of Object.entries({
-    document: doc, location: new URL("https://maplelounge.app/"),
-    localStorage: { getItem: key => storage.get(key), setItem: (key, value) => storage.set(key, value) },
-  })) {
+  const globals = {
+    localStorage: { getItem: key => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, value) },
+    location: new URL("https://maplelounge.app/"), document: null, window: null,
+    ResizeObserver: class { observe() {} disconnect() {} },
+    matchMedia: () => ({ matches: false }), cancelAnimationFrame() {},
+  };
+  for (const [key, value] of Object.entries(globals)) {
     const previous = globalThis[key];
     globalThis[key] = value;
     t.after(() => { if (previous === undefined) delete globalThis[key]; else globalThis[key] = previous; });
   }
+
+  function load({ world = "", syncing = false } = {}) {
+    const elements = {};
+    function element() {
+      return Object.assign(new EventTarget(), {
+        dataset: {}, children: [], style: { setProperty() {} }, classList: { toggle() {} },
+        append(...children) {
+          this.children.push(...children);
+          for (const child of children) if (child.id) elements[child.id] = child;
+        },
+        setAttribute() {}, focus() {}, replaceChildren() {}, cloneNode: element,
+        showModal() { this.open = true; }, close() { this.open = false; },
+        querySelector: selector => selector === ".guide-tabs" ? tabs : element(),
+        getBoundingClientRect: () => ({ top: 0, bottom: 40, left: 0, right: 100, width: 100, height: 40 }),
+      });
+    }
+    const tabs = element();
+    for (const [, id] of html.matchAll(/\bid="([^"]+)"/g)) elements[id] = element();
+    globalThis.document = Object.assign(new EventTarget(), {
+      getElementById: id => elements[id], body: element(), createElement: element, createElementNS: element,
+      querySelector: selector => elements[selector.slice(1)] || element(),
+    });
+    globalThis.window = Object.assign(new EventTarget(), { scrollY: 0, scrollTo() {} });
+    elements.queueProfile.dataset.world = world;
+    if (syncing) elements.tourWelcome.dataset.syncing = "1";
+    initGuide();
+    return elements;
+  }
+  return { load, storage, seen: () => storage.get("ml_tour_seen") };
+}
+
+test("cancelling Link Character leaves the checklist untouched until a profile is linked", t => {
+  const { load, seen } = guidePage(t);
+  const ui = load();
   let claims = 0;
-  doc.addEventListener("addmlcharacter", () => claims++);
-  elements.tourWelcome.dataset.syncing = "1";
-  initWelcome();
-  assert.equal(elements.tourWelcome.hidden, true);
-  delete elements.tourWelcome.dataset.syncing;
-  elements.tourWelcome.dispatchEvent(new Event("syncend"));
-  assert.equal(elements.tourWelcome.hidden, false);
-  assert.equal(elements.welcomeClaimBtn.textContent, "Link Character");
-  elements.welcomeClaimBtn.onclick();
+  document.addEventListener("addmlcharacter", () => claims++);
+  assert.equal(ui.welcomeClaimBtn.textContent, "Link Character");
+  ui.welcomeClaimBtn.onclick();
   assert.equal(claims, 1);
-  assert.equal(storage.get("ml_tour_seen"), "1");
+  ui.queueProfile.dispatchEvent(new Event("profilechange"));
+  assert.equal(seen(), undefined);
+  assert.equal(ui.welcomeClaimBtn.dataset.done, "false");
+  assert.equal(ui.tourWelcome.hidden, false);
+
+  ui.queueProfile.dataset.world = "windia";
+  ui.queueProfile.dispatchEvent(new Event("profilechange"));
+  assert.equal(ui.welcomeClaimBtn.textContent, "Add Character");
+  assert.equal(ui.welcomeClaimBtn.dataset.done, "true");
+  ui.welcomeClaimBtn.onclick();
+  assert.equal(claims, 2);
+  assert.equal(seen(), "steps:claim");
+  assert.equal(ui.tourWelcome.hidden, false);
+});
+
+test("Dismiss permanently hides even a partial checklist", t => {
+  assert.match(html, /id="dismissTourBtn"[^>]*>Dismiss<\/button>/);
+  const { load, seen } = guidePage(t);
+  const ui = load({ world: "windia" });
+  assert.equal(seen(), "steps:claim");
+  ui.dismissTourBtn.onclick();
+  assert.equal(ui.tourWelcome.hidden, true);
+  ui.openGuideBtn.onclick();
+  assert.equal(seen(), "1");
+  assert.equal(load({ world: "windia" }).tourWelcome.hidden, true);
+});
+
+test("starting, skipping and cancelling a tour do not count as finishing", t => {
+  const { load, seen } = guidePage(t);
+  const ui = load();
+  ui.startTourBtn.onclick();
+  assert.equal(ui.tourModal.open, true);
+  assert.equal(ui.tourWelcome.hidden, false);
+  assert.equal(seen(), undefined);
+  ui.tourNextBtn.dispatchEvent(new Event("click"));
+  ui.skipTourBtn.dispatchEvent(new Event("click"));
+  assert.equal(ui.tourModal.open, false);
+  assert.equal(seen(), undefined);
+  ui.openGuideBtn.onclick();
+  ui.replayTourBtn.onclick();
+  ui.tourModal.dispatchEvent(new Event("cancel"));
+  assert.equal(ui.tourModal.open, false);
+  assert.equal(ui.startTourBtn.dataset.done, "false");
+  assert.equal(ui.tourWelcome.hidden, false);
+  assert.equal(seen(), "steps:guide");
+});
+
+function advanceToLastStep(ui) {
+  ui.startTourBtn.onclick();
+  for (let i = 1; i < TOUR_STEPS.length; i++) ui.tourNextBtn.dispatchEvent(new Event("click"));
+  assert.equal(ui.tourNextBtn.textContent, "Finish Tour");
+  assert.equal(ui.startTourBtn.dataset.done, "false");
+}
+
+test("finishing and opening Guide survive reloads until linking completes all three", t => {
+  const { load, seen } = guidePage(t);
+  const ui = load();
+  advanceToLastStep(ui);
+  ui.tourNextBtn.dispatchEvent(new Event("click"));
+  assert.equal(ui.tourModal.open, false);
+  assert.equal(ui.startTourBtn.dataset.done, "true");
+  assert.equal(seen(), "steps:tour");
+  assert.equal(ui.tourWelcome.hidden, false);
+  ui.welcomeGuideBtn.onclick();
+  assert.equal(ui.guideModal.open, true);
+  assert.equal(ui.welcomeGuideBtn.dataset.done, "true");
+  assert.equal(seen(), "steps:tour,guide");
+  assert.equal(ui.tourWelcome.hidden, false);
+
+  const reloaded = load();
+  assert.equal(reloaded.startTourBtn.dataset.done, "true");
+  assert.equal(reloaded.welcomeGuideBtn.dataset.done, "true");
+  assert.equal(reloaded.tourWelcome.hidden, false);
+  reloaded.queueProfile.dataset.world = "zenith";
+  reloaded.queueProfile.dispatchEvent(new Event("profilechange"));
+  assert.equal(reloaded.tourWelcome.hidden, true);
+  assert.equal(seen(), "1");
+  assert.equal(load().tourWelcome.hidden, true);
+});
+
+test("the final right arrow completes the tour and Open Guide completes both actions", t => {
+  const { load, seen, storage } = guidePage(t);
+  const ui = load();
+  advanceToLastStep(ui);
+  ui.tourModal.dispatchEvent(Object.assign(new Event("keydown"), { key: "ArrowRight" }));
+  assert.equal(seen(), "steps:tour");
   storage.clear();
-  elements.queueProfile.dataset.world = "windia";
-  initWelcome();
-  assert.equal(elements.welcomeClaimBtn.textContent, "Add Character");
-  elements.dismissTourBtn.onclick();
-  assert.equal(elements.tourWelcome.hidden, true);
-  assert.equal(claims, 1);
-  initWelcome();
-  assert.equal(elements.tourWelcome.hidden, true);
+  const linked = load({ world: "windia" });
+  advanceToLastStep(linked);
+  linked.tourGuideBtn.dispatchEvent(new Event("click"));
+  assert.equal(linked.guideModal.open, true);
+  assert.equal(linked.tourModal.open, false);
+  assert.equal(linked.tourWelcome.hidden, true);
+  assert.equal(seen(), "1");
+});
+
+test("sync and other tabs preserve partial progress and permanent dismissal", t => {
+  const { load, storage, seen } = guidePage(t);
+  const ui = load({ syncing: true });
+  assert.equal(ui.tourWelcome.hidden, true);
+  delete ui.tourWelcome.dataset.syncing;
+  ui.tourWelcome.dispatchEvent(new Event("syncend"));
+  assert.equal(ui.tourWelcome.hidden, false);
+  storage.set("ml_tour_seen", "steps:tour");
+  window.dispatchEvent(Object.assign(new Event("storage"), { key: "ml_tour_seen" }));
+  assert.equal(ui.startTourBtn.dataset.done, "true");
+  document.dispatchEvent(new CustomEvent("openmlguide"));
+  assert.equal(seen(), "steps:tour,guide");
+  storage.set("ml_tour_seen", "1");
+  ui.tourWelcome.dispatchEvent(new Event("syncend"));
+  assert.equal(ui.tourWelcome.hidden, true);
+  ui.queueProfile.dataset.world = "windia";
+  ui.queueProfile.dispatchEvent(new Event("profilechange"));
+  assert.equal(seen(), "1");
+});
+
+test("blocked storage still allows progress and dismissal on the current page", t => {
+  const { load } = guidePage(t);
+  localStorage.getItem = localStorage.setItem = () => { throw new Error("Storage disabled"); };
+  const ui = load({ world: "windia" });
+  ui.footerGuideBtn.onclick();
+  assert.equal(ui.welcomeClaimBtn.dataset.done, "true");
+  assert.equal(ui.welcomeGuideBtn.dataset.done, "true");
+  assert.equal(ui.tourWelcome.hidden, false);
+  ui.dismissTourBtn.onclick();
+  ui.queueProfile.dispatchEvent(new Event("profilechange"));
+  assert.equal(ui.tourWelcome.hidden, true);
+});
+
+test("guild import names ClassicRank and keeps window scanning a separate option", () => {
+  assert.match(html, /id="clockImportBtn"[^>]*title="[^"]*ClassicRank or scan a Buddy or Guild list"/);
+  const panel = html.split('id="buddyImportPanel"')[1].split("</section>")[0];
+  assert.match(panel, /ClassicRank \(no API key or screen share\), or scan your Buddy or Guild list/);
+  assert.match(panel, /id="guildLookup">\s*<label for="guildName">Import Guild via ClassicRank<\/label>/);
+  const buddies = html.split('id="guide-buddies"')[1].split("</section>")[0];
+  assert.match(buddies, /by name and world on <b>ClassicRank<\/b> \(no API key or screen share\)/);
+  assert.match(TOUR_STEPS[4].copy, /guild.*ClassicRank.*share your MapleStory window.*Buddy or Guild list/);
 });
 
 test("room invitations suppress the welcome bar even with other parameters or a Discord token", () => {
+  assert.equal(shouldShowWelcomeBar("#queue/test1234", "steps:guide"), false);
   assert.equal(shouldShowWelcomeBar("", null, "", "/queue/test1234"), false);
   for (const hash of ["#queue/test1234", "#QUEUE/Ab-1_?t=private"]) {
     assert.equal(shouldShowWelcomeBar(hash, null), false);
