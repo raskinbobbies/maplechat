@@ -141,6 +141,7 @@ test("Your Characters keeps guild details across switches and only renders Class
   image.onerror();
   assert.ok(image.removed);
   assert.equal(store.characterGuild({ ...guild, emblem: "https://classicrank.com/photos/7.png" }).children.length, 2);
+  assert.equal(store.characterGuild({ ...guild, emblem: guild.emblem.replace("7.png", "%2e%2e/7.png") }).children.length, 2);
   assert.equal(store.characterGuild(null), null);
 });
 

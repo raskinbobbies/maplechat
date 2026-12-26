@@ -1,4 +1,5 @@
 import { extractBuddyListFromImage, verifyGeminiKey, translateChatImage, translateReplyText } from "./gemini.js";
+import { isGuildEmblemUrl } from "./queue.js";
 
 // Calibrated for MapleStory Classic 16:9 & 4:3 UI Size = Ideal Ratio.
 const PRESETS = {
@@ -3602,7 +3603,7 @@ function removeFriends(removed) {
 }
 
 function guildEmblem(url) {
-  if (typeof url !== "string" || !url.startsWith("https://classicrank.com/assets/guildmarks/")) return null;
+  if (!isGuildEmblemUrl(url)) return null;
   const image = document.createElement("img");
   image.className = "member-emblem";
   image.width = image.height = 16;
@@ -3662,10 +3663,13 @@ function createGuildCache() {
       const params = new URLSearchParams({ world: world === "zenith" ? "Zenith" : "Windia", names: names.join(",") });
       const response = await fetch("/api/web/classicrank/batch?" + params, { signal: AbortSignal.timeout(15000) });
       const data = await response.json();
-      if (!response.ok || !data.ok || !data.characters) throw new Error();
+      if (!response.ok || !data.ok || !data.characters || typeof data.characters !== "object") throw new Error();
+      const characters = new Map(Array.isArray(data.characters)
+        ? data.characters.map(character => [String(character?.ign || "").toLowerCase(), character])
+        : Object.entries(data.characters));
       // A guild import can populate the cache while this request is in flight.
       remember(world, names.filter(name => !fresh(entries.get(key(world, name)))),
-        name => data.characters[name.toLowerCase()]?.guild);
+        name => characters.get(name.toLowerCase())?.guild);
       if (state.classicRankSprites && state.classicRankWorld === world) {
         for (const pill of document.querySelectorAll(".member-group[data-ign]")) {
           const friend = findClockFriend(pill.dataset.ign);
@@ -3683,7 +3687,7 @@ function createGuildCache() {
     if (!state.classicRankSprites || document.body.dataset.tab !== "buddies" || Date.now() < retryAt) return;
     const world = state.classicRankWorld;
     const names = state.clockFriends.map(friend => friend.name).filter(name =>
-      !name.includes(",") && !pending.has(key(world, name)) && !fresh(entries.get(key(world, name))));
+      /^[A-Za-z0-9]{2,13}$/.test(name) && !pending.has(key(world, name)) && !fresh(entries.get(key(world, name))));
     for (let i = 0; i < names.length; i += 40) batch(world, names.slice(i, i + 40));
   }
   return { load, lookup, remember };
@@ -6107,7 +6111,8 @@ function planGuildImport(guild, activeOnly, friends) {
       skipped++;
       continue;
     }
-    const friend = { ...saved, name: saved?.name || name, zoneId: saved?.zoneId || "", tag: cleanFriendText("Guild: " + guild.name) };
+    const tag = !saved?.tag || saved.tag.startsWith("Guild:") ? cleanFriendText("Guild: " + guild.name) : saved.tag;
+    const friend = { ...saved, name: saved?.name || name, zoneId: saved?.zoneId || "", tag };
     if (!saved) added++;
     merged.set(key, friend);
     changed.set(key, friend);
@@ -6159,11 +6164,15 @@ function initGuildLookup(close) {
       }
       guild = data.guild;
       link.textContent = guild.name;
-      if (typeof guild.url === "string" && guild.url.startsWith("https://classicrank.com/")) link.href = guild.url;
-      else link.removeAttribute("href");
+      const url = guild.url;
+      if (typeof url === "string" && /^https:\/\/classicrank\.com\/guild\/(windia|zenith)\/[^/?#\\\s]+$/.test(url)
+        && !url.includes("..") && !/%2e|\/\.$/i.test(url)) {
+        link.href = url;
+      } else link.removeAttribute("href");
       const image = guildEmblem(guild.emblem);
       if (image) link.prepend(image);
-      byId("guildCount").textContent = guild.members + " members";
+      const count = Number.isFinite(guild.members) ? guild.members : guild.roster.length;
+      byId("guildCount").textContent = count + " members";
       active.checked = true;
       preview.hidden = false;
       status.textContent = "";

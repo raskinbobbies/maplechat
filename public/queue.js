@@ -779,11 +779,16 @@ function verifyCharacter(character) {
   }).catch(() => {});
 }
 
+export function isGuildEmblemUrl(url) {
+  return typeof url === "string" && !url.includes("..") && !url.includes("/.")
+    && /^https:\/\/classicrank\.com\/assets\/guildmarks\/[A-Za-z0-9._@-]+(?:\/[A-Za-z0-9._@-]+)*\.png$/.test(url);
+}
+
 function characterGuild(guild) {
   if (!guild?.name) return null;
   const label = span("character-guild", " · ");
   label.title = guild.name;
-  if (typeof guild.emblem === "string" && guild.emblem.startsWith("https://classicrank.com/assets/guildmarks/")) {
+  if (isGuildEmblemUrl(guild.emblem)) {
     const image = el("img", "member-emblem");
     image.width = image.height = 16;
     image.alt = "";

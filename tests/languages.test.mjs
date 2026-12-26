@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { runInNewContext } from "node:vm";
+import { isGuildEmblemUrl } from "../public/queue.js";
 import {
   GEMINI_MODEL,
   GEMINI_FALLBACK_MODELS,
@@ -900,6 +901,7 @@ const nextTick = () => new Promise(resolve => setImmediate(resolve));
 test("ClassicRank batches saved IGNs once per world for six hours and decorates groups without editing them", async () => {
   const state = { classicRankWorld: "windia", classicRankSprites: false,
     clockFriends: Array.from({ length: 41 }, (_, i) => ({ name: "Leaf" + i, tag: "sg" })) };
+  for (const name of ["A", "Étoile", "FourteenChars1", "Bad,Name", "No space"]) state.clockFriends.push({ name });
   const calls = [];
   let now = 1000, stored;
   const emblem = "https://classicrank.com/assets/guildmarks/7.png";
@@ -907,12 +909,12 @@ test("ClassicRank batches saved IGNs once per world for six hours and decorates 
   const { createGuildCache, guildEmblem, setMemberGroup } = runInNewContext(
     APP_JS.match(/function guildEmblem[\s\S]*?(?=function initDirectory)/)[0]
       + "({ createGuildCache, guildEmblem, setMemberGroup })", {
-      ...clockFixture(), document, state, URLSearchParams, AbortSignal, Date: { now: () => now },
+      ...clockFixture(), document, state, isGuildEmblemUrl, URLSearchParams, AbortSignal, Date: { now: () => now },
       safeStorageGet: () => stored || "{}",
       safeStorageSet(key, value) { assert.equal(key, "ml_classicrank_guilds"); stored = value; },
       async fetch(url) {
         calls.push(new URL(url, "https://maplelounge.app"));
-        return { ok: true, json: async () => ({ ok: true, characters: { leaf0: { guild: { name: "Delulu", emblem } } } }) };
+        return { ok: true, json: async () => ({ ok: true, characters: [{ ign: "LeAf0", guild: { name: "Delulu", emblem } }] }) };
       },
     });
   state.guilds = createGuildCache();
@@ -935,6 +937,9 @@ test("ClassicRank batches saved IGNs once per world for six hours and decorates 
   setMemberGroup(pill, { name: "Leaf1", tag: "Guild: Delulu" });
   assert.equal(pill.children[0].src, emblem);
   assert.equal(guildEmblem("https://classicrank.com.evil/assets/guildmarks/7.png"), null);
+  for (const path of ["../7.png", "%2E%2e/7.png", "a//7.png", "a\\7.png", "7.svg", "7.png?x", "7.png#x", "./7.png"]) {
+    assert.equal(guildEmblem("https://classicrank.com/assets/guildmarks/" + path), null);
+  }
   now += 6 * 3600000 - 1;
   state.guilds = createGuildCache();
   state.guilds.load();
@@ -950,7 +955,7 @@ test("ClassicRank batches saved IGNs once per world for six hours and decorates 
 });
 
 test("Guild lookup imports once without a key, preserves zones, skips departed members and offers Undo", async () => {
-  const guild = { name: "Delulu", members: 3, url: "https://classicrank.com/guild/7",
+  const guild = { name: "Delulu", members: null, url: "https://classicrank.com/guild/zenith/Delulu",
     roster: [{ ign: "ivy" }, { ign: "Oak" }, { ign: "Gone", probablyLeft: true }] };
   const { state, control, stored, calls } = importerFixture({
     URLSearchParams, guildEmblem: () => null,
@@ -967,6 +972,8 @@ test("Guild lookup imports once without a key, preserves zones, skips departed m
   state.guilds = { remember(world, names, read) { cached = [world, ...names, read().name]; } };
   control("guildName").value = "Delulu";
   await control("guildLookup").submit({ preventDefault() {} });
+  assert.equal(control("guildCount").textContent, "3 members");
+  assert.equal(control("guildLink").href, guild.url);
   assert.equal(control("guildSummary").textContent, "1 new · 1 already saved");
   const active = control("guildActive");
   assert.equal(active.checked, true);
@@ -981,6 +988,33 @@ test("Guild lookup imports once without a key, preserves zones, skips departed m
   assert.deepEqual(undo, [previous, 2]);
   assert.deepEqual(cached, ["zenith", "ivy", "oak", "Delulu"]);
   assert.equal(calls.length, 0);
+});
+
+test("Guild imports preserve custom buddy tags and update blank or previous guild tags", () => {
+  const plan = runInNewContext(APP_JS.match(/function planGuildImport[\s\S]*?\n\}/)[0] + "\nplanGuildImport", clockFixture());
+  const friends = [{ name: "Ivy", tag: "sg" }, { name: "Oak" }, { name: "Pine", tag: "Guild: Old" }];
+  const roster = friends.map(friend => ({ ign: friend.name }));
+  const result = plan({ name: "Delulu", roster }, true, friends);
+  assert.deepEqual(Array.from(result.friends, friend => friend.tag), ["sg", "Guild: Delulu", "Guild: Delulu"]);
+});
+
+test("Guild previews reject unsafe ClassicRank links", async () => {
+  const guild = { name: "Delulu", roster: [] };
+  const { state, control } = importerFixture({
+    URLSearchParams, guildEmblem: () => null,
+    fetch: async () => ({ ok: true, json: async () => ({ ok: true, guild }) }),
+  });
+  state.classicRankWorld = "windia";
+  control("guildName").value = guild.name;
+  const link = control("guildLink");
+  link.removeAttribute = key => delete link[key];
+  for (const path of ["user/windia/Leaf", "guild/other/a", "guild/windia/..", "guild/windia/%2E%2e",
+    "guild/windia/a?x", "guild/windia/a#x", "guild/windia/a\\b", "guild/windia/a/b"]) {
+    guild.url = "https://classicrank.com/" + path;
+    link.href = "stale";
+    await control("guildLookup").submit({ preventDefault() {} });
+    assert.equal(link.href, undefined, path);
+  }
 });
 
 test("Full guild imports still update existing members at the friend cap", () => {
