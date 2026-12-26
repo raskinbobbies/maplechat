@@ -3999,7 +3999,7 @@ function createFriendPill(friend, focusAfterRemove, roster = false) {
   if (roster) dot.hidden = !state.seenSenders.has(dot.dataset.sender);
   label.append(dot, friend.name);
   if (roster) label.title = friend.name;
-  if (roster && (friend.tag || state.classicRankSprites)) {
+  if (roster || !friend.zoneId) {
     const stack = document.createElement("span");
     stack.className = "member-stack";
     const group = document.createElement("span");
@@ -4023,12 +4023,6 @@ function createFriendPill(friend, focusAfterRemove, roster = false) {
   });
   pill.append(link);
   if (roster || !friend.zoneId) {
-    if (!roster && friend.tag) {
-      const tag = document.createElement("span");
-      tag.className = "unsorted-tag";
-      tag.textContent = friend.tag;
-      pill.append(tag);
-    }
     const assign = document.createElement("button");
     assign.type = "button";
     assign.className = "clock-action-btn";
