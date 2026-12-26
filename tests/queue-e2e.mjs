@@ -43,7 +43,8 @@ function loadChromium() {
 async function launchChrome(chromium) {
   const executablePath = process.env.CHROME_PATH;
   try {
-    return await chromium.launch({ headless: !process.env.HEADED,
+    // Our own signal handlers close the browser, then stop the Worker and delete its state.
+    return await chromium.launch({ headless: !process.env.HEADED, handleSIGINT: false, handleSIGTERM: false,
       ...(executablePath ? { executablePath } : { channel: "chrome" }) });
   } catch (error) {
     throw new Error(`System Chrome could not start. Install Google Chrome or set CHROME_PATH.\n${error.message}`);
@@ -101,6 +102,7 @@ export { default } from ${JSON.stringify(source)};
 `;
 
 let worker, workerLog = "", stateDir, web, browser;
+const blockedOutbound = [];
 
 async function startWorker(dir, port) {
   stateDir = await mkdtemp(join(tmpdir(), "maplequeue-e2e-"));
@@ -111,13 +113,22 @@ async function startWorker(dir, port) {
     "--inspector-port", String(await freePort()), "--persist-to", join(stateDir, "state"),
     "--var", "DISCORD_BOT_TOKEN:e2e-test-token", "--var", `DISCORD_PUBLIC_KEY:${"0".repeat(64)}`,
     "--var", "DISCORD_APPLICATION_ID:123456789012345678"];
+  // Miniflare's scratch dirs go in stateDir too, so removing it leaves nothing in the system temp dir.
   worker = spawn(process.execPath, args, { cwd: dir, stdio: ["ignore", "pipe", "pipe"],
-    detached: process.platform !== "win32", env: { ...process.env, CI: "true", WRANGLER_SEND_METRICS: "false" } });
+    detached: process.platform !== "win32", env: { ...process.env, CI: "true", WRANGLER_SEND_METRICS: "false",
+      TEMP: stateDir, TMP: stateDir, TMPDIR: stateDir } });
   for (const stream of [worker.stdout, worker.stderr]) {
-    stream.on("data", chunk => { workerLog = (workerLog + chunk).slice(-20000); });
+    let partial = "";
+    stream.setEncoding("utf8");
+    stream.on("data", chunk => {
+      workerLog = (workerLog + chunk).slice(-20000);
+      const lines = (partial + chunk).split("\n");
+      partial = lines.pop();
+      blockedOutbound.push(...lines.filter(line => line.includes("[e2e] blocked outbound")));
+    });
   }
   for (const end = Date.now() + 90000; Date.now() < end; await delay(250)) {
-    if (worker.exitCode !== null) break;
+    if (worker?.exitCode !== null) break;
     const health = await fetch(`http://127.0.0.1:${port}/health`, { signal: AbortSignal.timeout(2000) }).catch(() => null);
     if (health?.status === 200) return;
   }
@@ -126,9 +137,19 @@ async function startWorker(dir, port) {
 
 // Synchronous so it also works from the process "exit" handler.
 function killWorker() {
-  if (!worker?.pid || worker.exitCode !== null) return;
-  if (process.platform === "win32") spawnSync("taskkill", ["/pid", String(worker.pid), "/T", "/F"], { stdio: "ignore" });
-  else try { process.kill(-worker.pid, "SIGKILL"); } catch { /* Already gone. */ }
+  const child = worker;
+  if (!child?.pid) return;
+  worker = null;
+  if (process.platform !== "win32") {
+    try { process.kill(-child.pid, "SIGKILL"); } catch { /* The whole group is already gone. */ }
+  } else if (child.exitCode === null && child.signalCode === null) {
+    spawnSync("taskkill", ["/pid", String(child.pid), "/T", "/F"], { stdio: "ignore" });
+  } else {
+    // taskkill cannot walk a tree from an exited parent, but its orphans still record that parent's PID.
+    spawnSync("powershell", ["-NoProfile", "-NonInteractive", "-Command",
+      `Get-CimInstance Win32_Process -Filter 'ParentProcessId=${child.pid}' | ` +
+      "ForEach-Object { taskkill /pid $_.ProcessId /T /F }"], { stdio: "ignore", timeout: 15000 });
+  }
 }
 
 // Windows releases workerd's file handles a moment after the process tree is killed.
@@ -148,11 +169,10 @@ async function cleanup() {
   await browser?.close().catch(() => {});
   web?.closeAllConnections();
   web?.close();
-  if (worker && worker.exitCode === null) {
-    const exited = new Promise(done => worker.once("exit", done));
-    killWorker();
-    await Promise.race([exited, delay(10000)]);
-  }
+  const running = worker?.exitCode === null && worker.signalCode === null;
+  const exited = running && new Promise(done => worker.once("exit", done));
+  killWorker();
+  if (exited) await Promise.race([exited, delay(10000)]);
   await removeState();
 }
 
@@ -494,18 +514,23 @@ async function journeys(origin, api) {
 
     await leader.locator(`.listing[data-code="${code}"]`).click();
     await live(leader);
+    // Leaving the room closed the Leader's HUD; every browser needs one open for the check below to mean anything.
+    await openHud(leader);
+    await openHud(q3);
+    const everyone = [leader, q1, q2, q3];
+    for (const page of everyone) await eventually("Mini HUD not open", () => page.locator("#e2e-pip").count(), 1);
     await leader.locator(".room-head summary").click();
     await button(leader.locator(".room-head"), "Close Map").click();
     await confirm(leader);
-    for (const page of [leader, q1, q2, q3]) {
+    for (const page of everyone) {
       await shows(page.locator(".panel", { hasText: "Rotting Shaft II · Queue closed" }), "room not closed");
       await gone(page.locator("#e2e-pip"), "Mini HUD stayed open");
     }
-    ok("Close Map: all four browsers show the closed state and their HUDs closed");
+    ok("Close Map: all four browsers show the closed state and their open HUDs closed");
   });
 
   assert.deepStrictEqual(pageErrors, [], "browsers reported script or CSP errors");
-  assert.ok(!workerLog.includes("[e2e] blocked outbound"), `Worker attempted outbound requests:\n${workerLog}`);
+  assert.deepStrictEqual(blockedOutbound, [], "the Worker attempted outbound requests");
 }
 
 const started = Date.now();
