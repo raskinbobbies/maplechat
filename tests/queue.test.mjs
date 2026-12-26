@@ -6,107 +6,8 @@ import {
   badgeText, codeExpiry, elapsed, findAdoptableGuest, spotQueue, parseBuddies, parseRoomHash, parseRoomLink,
   detectTurnAlert, dragAutoScrollDelta, dropAction, mapCard, minimapPin, pinPositions, recentPath, recentRooms, refreshedRooms,
   channelNumber, fetchRoom, roomHeader, thumbnail, updateRoomSession, roomSyncStatus, roomRoster, togglePreference, zoneBands,
-  submitVerification, updatedPasses, verificationState, verifiedTokenFor, withVerification,
-  verificationBudget, verificationFrameChanged, verificationFrameSize, verificationIssue,
+  updatedPasses, verificationState, verifiedTokenFor, withVerification,
 } from "../public/queue.js";
-
-test("IGN verification never reads or sends the translator key and reports server outages", async t => {
-  const requests = [];
-  const previous = globalThis.window;
-  const reads = [];
-  globalThis.window = { localStorage: { getItem(key) { reads.push(key); return "secret"; } } };
-  t.after(() => {
-    if (previous === undefined) delete globalThis.window;
-    else globalThis.window = previous;
-  });
-  t.mock.method(globalThis, "fetch", async (url, options) => {
-    requests.push({ url, ...options });
-    return requests.length === 1
-      ? Response.json({ ok: false, code: "VERIFY_UNAVAILABLE" }, { status: 503 })
-      : Response.json({ ok: true, verified: true, verifiedToken: "pass" });
-  });
-  const identity = { ownerId: "web:test", ign: "Maple", world: "Windia" };
-  const imageDataUrl = "data:image/jpeg;base64,AAAA";
-  await assert.rejects(submitVerification(identity, imageDataUrl), {
-    code: "VERIFY_UNAVAILABLE", status: 503, message: /temporarily unavailable.*passes still work/,
-  });
-  const scan = new AbortController();
-  assert.ok((await submitVerification(identity, imageDataUrl, scan.signal)).verified);
-  scan.abort();
-  assert.ok(requests[1].signal.aborted);
-  assert.ok(!requests[0].signal.aborted);
-  assert.equal(requests.length, 2);
-  assert.deepEqual(reads, []);
-  for (const request of requests) {
-    assert.equal(new URL(request.url).pathname, "/api/web/verify/submit");
-    assert.equal(request.method, "POST");
-    assert.equal(request.redirect, "error");
-    assert.deepEqual(request.headers, { "Content-Type": "application/json" });
-    assert.deepEqual(JSON.parse(request.body), { ...identity, imageDataUrl });
-  }
-});
-
-test("Window luma comparison ignores an idle scene, low-level noise and isolated pixels", () => {
-  const base = new Uint8Array(240 * 135).fill(120);
-  const next = base.slice();
-  assert.equal(verificationFrameChanged(null, next), false);
-  assert.equal(verificationFrameChanged(base, next.subarray(1)), false);
-  assert.equal(verificationFrameChanged(base, next), false);
-  next.fill(135);
-  next.fill(255, 0, 10);
-  assert.equal(verificationFrameChanged(base, next), false);
-  for (let row = 60; row < 64; row++) next.fill(245, row * 240 + 65, row * 240 + 76);
-  assert.equal(verificationFrameChanged(base, next), true);
-  assert.equal(verificationFrameChanged(next, base), true);
-  assert.equal(verificationFrameChanged(next, next.slice()), false);
-});
-
-test("Frame sizing preserves native resolution through 3.5 MiB and reduces oversized JPEGs proportionally", () => {
-  const limit = 3.5 * 1024 * 1024;
-  for (const bytes of [1, limit]) {
-    assert.deepEqual(verificationFrameSize(5120, 2880, bytes), { width: 5120, height: 2880 });
-  }
-  assert.deepEqual(verificationFrameSize(3840, 2160, limit * 4), { width: 1920, height: 1080 });
-  const { width, height } = verificationFrameSize(1920, 1080, limit + 1);
-  assert.ok(width < 1920 && height < 1080);
-  assert.ok(Math.abs(width / height - 16 / 9) < 0.002);
-  assert.deepEqual(verificationFrameSize(1, 500, limit * 4), { width: 1, height: 250 });
-});
-
-test("Reopening the same challenge preserves checks and cooldown without affecting another character or code", () => {
-  const identity = { ownerId: "web:test", ign: "Maple", world: "Windia" };
-  const challenge = { code: "ML-4829", expiresAt: 123456 };
-  const budget = verificationBudget(identity, { ...challenge, attempts: 2 });
-  assert.equal(budget.checks, 2);
-  budget.checks++;
-  budget.cooldownUntil = 56789;
-  assert.deepEqual(verificationBudget(identity, challenge, budget), budget);
-  assert.equal(verificationBudget(identity, { ...challenge, attempts: 5 }, budget).checks, 5);
-  for (const changed of [{ ownerId: "web:other" }, { ign: "Other" }, { world: "Zenith" }]) {
-    assert.equal(verificationBudget({ ...identity, ...changed }, challenge, budget).checks, 0);
-  }
-  for (const changed of [{ code: "ML-0001" }, { expiresAt: 234567 }]) {
-    const fresh = verificationBudget(identity, { ...challenge, ...changed }, budget);
-    assert.equal(fresh.checks, 0);
-    assert.equal(fresh.cooldownUntil, 0);
-  }
-});
-
-test("Only a vision miss continues watching, never an expired code, key, quota, or service error", () => {
-  for (const error of [{ verified: false }, { status: 422 }, { code: "NO_MATCH" }, { message: "Speech bubble not found" }, { reason: "nameplate mismatch" }]) {
-    assert.equal(verificationIssue(error), "miss");
-  }
-  for (const code of ["INVALID_KEY", "NO_API_KEY", "INVALID_API_KEY", "VERIFY_UNAVAILABLE"]) {
-    assert.equal(verificationIssue({ code, status: 400 }), "stop");
-  }
-  for (const code of ["EXPIRED", "TOO_MANY_ATTEMPTS", "ATTEMPT_LIMIT"]) {
-    assert.equal(verificationIssue({ code, status: 422 }), "renew");
-  }
-  for (const error of [{ code: "GEMINI_QUOTA_DAILY", verified: false }, { status: 429 }, { status: 500, message: "Speech bubble check failed" },
-    { code: "RATE_LIMITED", message: "API key rate limit" }, { status: 409 }, new Error("Offline")]) {
-    assert.equal(verificationIssue(error), "stop");
-  }
-});
 
 function characterStore(legacy) {
   const source = readFileSync(new URL("../public/queue.js", import.meta.url), "utf8");
@@ -800,19 +701,19 @@ function liveRoom(current, request, timers = {}) {
   const shared = { getItem: key => storage.get(key), setItem: (key, value) => storage.set(key, value), removeItem: key => storage.delete(key) };
   const events = new EventTarget();
   const notices = [];
-  const env = { current, send: request, setTimeout, clearTimeout, ...timers,
-    crypto, clearInterval, AbortController, notices, navigator: { mediaDevices: { getDisplayMedia() {} } },
+  const env = { current, send: request, setTimeout, clearTimeout, clearInterval, ...timers,
+    crypto, AbortController, notices,
     window: Object.assign(events, { localStorage: shared, sessionStorage: { getItem() { return null; } } }) };
   const api = runInNewContext(source.replaceAll("export ", "") + `
     room = current;
-    request = send;
+    if (send) request = send;
     renderProfile = () => {};
     if (typeof promptWorld === "function") linkProfile = promptWorld;
     const tryRender = renderRoom;
     notify = message => notices.push(message);
     modalController = new AbortController();
     renderRoom = () => { current.renders = (current.renders || 0) + 1; };
-    ({ action, dragPin, makeDraggable, spotControls, spotNote, mapTools, tryRender, trackRoomPointer, verificationPanel,
+    ({ action, dragPin, makeDraggable, spotControls, spotNote, mapTools, tryRender, trackRoomPointer, verifyCharacter,
       setProfile, quickBar, confirmRelease,
       adopt(character) { profile = character; return maybeAdoptGuest(current); } });
   `, env);
@@ -1057,28 +958,228 @@ test("Rename spots and last-spot removal keep every remaining note", async t => 
   assert.deepEqual(edits[1].map(s => s.note), ["Top"]);
 });
 
-test("early verification outage keeps the eligibility notice visible and never requests a window", async t => {
+const whisper = { status: "pending", scanner: "Islandbee", code: "LOUNGE-89147E", expiresAt: Date.now() + 900000 };
+const leaf = { ign: "Leaf", world: "Windia" };
+const settle = () => new Promise(resolve => setImmediate(resolve));
+
+async function whisperDialog(t, replies, room = {}) {
   mockDocument(t);
-  const video = new EventTarget();
-  let captures = 0;
-  video.addEventListener("capturerequest", () => captures++);
-  document.getElementById = () => video;
-  const { verificationPanel } = liveRoom({}, async path => {
-    assert.equal(path, "/verify/start");
-    throw Object.assign(new Error("Temporarily unavailable"), { code: "VERIFY_UNAVAILABLE", status: 503 });
+  const visibility = new EventTarget();
+  document.addEventListener = visibility.addEventListener.bind(visibility);
+  const dialog = Object.assign(document.createElement("dialog"), { open: true });
+  document.getElementById = () => dialog;
+  const timers = new Map(), calls = [], copied = [];
+  const api = liveRoom(room, null, {
+    Date: class extends Date { static now() { return whisper.expiresAt - 900000; } },
+    AbortSignal, navigator: { clipboard: { writeText: value => copied.push(value) } },
+    setInterval(fn, ms) { timers.set(fn, ms); return fn; },
+    clearInterval(fn) { timers.delete(fn); },
+    async fetch(url, options) {
+      calls.push({ path: new URL(url).pathname, method: options.method, body: JSON.parse(options.body), signal: options.signal });
+      const reply = await replies.shift();
+      if (reply instanceof Error) throw reply;
+      return Response.json({ ok: !reply.http, ...reply }, { status: reply.http || 200 });
+    },
   });
-  const card = document.createElement("div");
-  verificationPanel(card, { ign: "Leaf", world: "Windia" }, []);
-  const [note] = descendants(card, ".verify-note");
-  assert.match(note.children[0], /18\+.*paid service.*EEA, UK and Switzerland/);
-  assert.equal(descendants(note, "a")[0].href, "/terms.html");
-  const [start] = descendants(card, "button");
-  await start.onclick();
-  assert.equal(descendants(card, ".verify-status")[0].textContent, "Temporarily unavailable");
-  assert.equal(descendants(card, ".verify-share").length, 0);
-  assert.equal(descendants(card, ".verify-note")[0], note);
-  assert.equal(start.disabled, false);
-  assert.equal(captures, 0);
+  api.storage.set("ml_player_id", "web_test");
+  api.setProfile(leaf);
+  api.verifyCharacter(leaf);
+  await settle();
+  const find = selector => descendants(dialog, selector);
+  const close = () => { dialog.open = false; dialog.onclose(); };
+  t.after(close);
+  return { ...api, copied, close, calls, timers, find,
+    click: label => find("button").find(b => b.children.includes(label)).onclick(),
+    hide(hidden) { document.hidden = hidden; visibility.dispatchEvent(new Event("visibilitychange")); },
+    poll() { return [...timers].find(([, ms]) => ms === 2500)[0](); },
+  };
+}
+
+test("whisper steps copy separately and poll every 2.5 seconds until the pass is saved", async t => {
+  const message = "The code arrived from <Alt>. Send it from Leaf.";
+  const ui = await whisperDialog(t, [whisper, { ...whisper, heard: { message }, note: "Changing channels" },
+    { status: "verified", verifiedToken: "pass" }]);
+  const identity = { ownerId: "web:web_test", ...leaf };
+  assert.deepEqual(ui.calls[0].body, identity);
+  assert.deepEqual(ui.find(".num").map(n => n.children[0]), ["1", "2"]);
+  assert.deepEqual(ui.find("code").map(n => n.children[0]), ["/w Islandbee", whisper.code]);
+  for (const b of ui.find(".verify-code")) await descendants(b, "button")[0].onclick();
+  assert.deepEqual(ui.copied, ["/w Islandbee", whisper.code]);
+  await ui.poll();
+  assert.equal(ui.find(".verify-heard")[0].textContent, message);
+  assert.equal(ui.find(".verify-note")[0].textContent, "Changing channels");
+  await ui.poll();
+  assert.deepEqual(ui.calls.map(c => c.path), ["start", "poll", "poll"].map(x => "/api/web/verify/" + x));
+  assert.ok(ui.calls.every(c => c.method === "POST"));
+  assert.deepEqual(ui.calls[1].body, { ...identity, code: whisper.code });
+  assert.equal(verifiedTokenFor(leaf, ui.storage.get("ml_verified_tokens")), "pass");
+  assert.equal(JSON.parse(ui.storage.get("ml_character")).verifiedToken, "pass");
+  assert.match(ui.find(".verify-success")[0].children[0], /✓ Verified/);
+  assert.equal(ui.find("a")[0].href, "https://classicrank.com/");
+  assert.equal(ui.timers.size, 0);
+});
+
+test("already verified start adopts a matching guest in the active room without polling", async t => {
+  const room = { code: "abcd", userId: "p_leaf", state: { revision: 1, status: "active", source: "web", world: "Windia",
+    spots: [{ occupant: { id: "guest_leaf", ign: "Leaf" } }], queue: [] } };
+  const ui = await whisperDialog(t, [{ status: "verified", verifiedToken: "existing" }, { http: 409 }], room);
+  assert.equal(ui.calls[1].path, "/api/web/rooms/abcd/action");
+  assert.equal(ui.calls[1].body.action, "adopt_guest");
+  assert.equal(ui.calls[1].body.actor.verifiedToken, "existing");
+  assert.equal(ui.timers.size, 0);
+});
+
+test("whisper countdown accepts ISO dates, epoch seconds and relative expiry", async t => {
+  const ui = await whisperDialog(t, [
+    { ...whisper, expiresAt: new Date(whisper.expiresAt).toISOString() },
+    { ...whisper, expiresAt: (whisper.expiresAt - 60000) / 1000 },
+    { ...whisper, expiresAt: undefined, expiresIn: "125" },
+    { ...whisper, expiresAt: "invalid", expiresIn: 60 },
+  ]);
+  const countdown = () => ui.find(".expires")[0].textContent;
+  assert.equal(countdown(), "Expires in 15m 0s");
+  await ui.poll();
+  assert.equal(countdown(), "Expires in 14m 0s");
+  await ui.poll();
+  assert.equal(countdown(), "Expires in 2m 5s");
+  await ui.poll();
+  assert.equal(countdown(), "Expires in 1m 0s");
+});
+
+test("transient poll and swap outages keep the same code and polling until success", async t => {
+  const outage = { http: 503, code: "VERIFY_UNAVAILABLE" };
+  const ui = await whisperDialog(t, [whisper, outage, outage, { http: 503, code: "NO_SCANNER" },
+    new Error("timeout"), { status: "verified", verifiedToken: "recovered" }]);
+  const [pollTimer, clockTimer] = ui.timers.keys();
+  for (const action of ["poll", "swap", "poll", "poll"]) {
+    if (action === "swap") await ui.click("Try another Scanner");
+    else await ui.poll();
+    assert.ok(ui.find(".error")[0].textContent);
+    assert.equal(ui.find("code")[1].children[0], whisper.code);
+    assert.deepEqual([...ui.timers.keys()], [pollTimer, clockTimer]);
+  }
+  await ui.poll();
+  assert.equal(verifiedTokenFor(leaf, ui.storage.get("ml_verified_tokens")), "recovered");
+  assert.equal(ui.timers.size, 0);
+});
+
+test("check token stays in memory across polls, rate limits and swaps until swap verifies", async t => {
+  const checkToken = "signed-check-only";
+  const limit = { http: 429, error: "Please slow down" };
+  const ui = await whisperDialog(t, [{ ...whisper, checkToken }, whisper, limit, limit,
+    { status: "verified", verifiedToken: "swap-pass" }]);
+  const body = { ...ui.calls[0].body, code: whisper.code, checkToken };
+  assert.equal("checkToken" in ui.calls[0].body, false);
+  await ui.poll();
+  for (const action of ["swap", "poll"]) {
+    if (action === "swap") await ui.click("Try another Scanner");
+    else await ui.poll();
+    assert.equal(ui.find(".error")[0].textContent, limit.error);
+    assert.equal(ui.find("code")[1].children[0], whisper.code);
+    assert.equal(ui.timers.size, 2);
+  }
+  assert.ok([...ui.storage.values()].every(value => !value.includes(checkToken)));
+  await ui.click("Try another Scanner");
+  for (const call of ui.calls.slice(1)) assert.deepEqual(call.body, body);
+  assert.equal(verifiedTokenFor(leaf, ui.storage.get("ml_verified_tokens")), "swap-pass");
+  assert.match(ui.find(".verify-success")[0].children[0], /✓ Verified/);
+  assert.equal(ui.timers.size, 0);
+  assert.ok([...ui.storage.values()].every(value => !value.includes(checkToken)));
+});
+
+test("swap expiry clears the old check token before a fresh start", async t => {
+  const ui = await whisperDialog(t, [{ ...whisper, checkToken: "old" }, { status: "expired" },
+    { ...whisper, checkToken: "fresh" }, whisper]);
+  await ui.click("Try another Scanner");
+  assert.equal(ui.timers.size, 0);
+  await ui.click("Get new code");
+  assert.deepEqual(ui.calls[2].body, ui.calls[0].body);
+  await ui.poll();
+  assert.equal(ui.calls[3].body.checkToken, "fresh");
+});
+
+test("swap conflict immediately polls for a whisper that already verified", async t => {
+  const ui = await whisperDialog(t, [whisper, { http: 409 }, { status: "verified", verifiedToken: "claimed" }]);
+  await ui.click("Try another Scanner");
+  assert.deepEqual(ui.calls.map(c => c.path), ["/api/web/verify/start", "/api/web/verify/swap", "/api/web/verify/poll"]);
+  assert.deepEqual(ui.calls[2].body, ui.calls[1].body);
+  assert.equal(verifiedTokenFor(leaf, ui.storage.get("ml_verified_tokens")), "claimed");
+  assert.equal(ui.timers.size, 0);
+});
+
+test("poll 404 expires the code and offers a new one", async t => {
+  const ui = await whisperDialog(t, [whisper, { http: 404 }, whisper]);
+  await ui.poll();
+  assert.equal(ui.timers.size, 0);
+  await ui.click("Get new code");
+  assert.equal(ui.calls[2].path, "/api/web/verify/start");
+});
+
+test("poll 403 stops both timers and reports the session mismatch", async t => {
+  const ui = await whisperDialog(t, [whisper, { http: 403, error: "Session mismatch" }]);
+  await ui.poll();
+  assert.equal(ui.find(".error")[0].children[0], "Session mismatch");
+  assert.equal(ui.timers.size, 0);
+  ui.hide(true);
+  ui.hide(false);
+  assert.equal(ui.calls.length, 2);
+});
+
+test("a failed swap keeps the current Scanner and code usable", async t => {
+  const ui = await whisperDialog(t, [whisper, { http: 503, code: "NO_SCANNER" }, whisper]);
+  await ui.click("Try another Scanner");
+  assert.match(ui.find(".error")[0].textContent, /No other Scanner/);
+  assert.equal(ui.find("code")[0].children[0], "/w Islandbee");
+  await ui.poll();
+  assert.equal(ui.calls[2].body.code, whisper.code);
+});
+
+test("swap updates the whisper target, manual check expires and retry starts fresh", async t => {
+  const ui = await whisperDialog(t, [{ ...whisper, checkToken: "original" }, { ...whisper, scanner: "Birch", code: "LOUNGE-000001" },
+    { status: "expired" }, whisper]);
+  const swap = ui.click("Try another Scanner");
+  assert.ok(ui.find("button").find(b => b.children.includes("Try another Scanner")).disabled);
+  await swap;
+  assert.equal(ui.calls[1].path, "/api/web/verify/swap");
+  assert.deepEqual(ui.calls[1].body, { ...ui.calls[0].body, code: whisper.code, checkToken: "original" });
+  assert.equal(ui.find("code")[0].children[0], "/w Birch");
+  assert.equal(ui.find("code")[1].children[0], "LOUNGE-000001");
+  await ui.click("Check now");
+  assert.equal(ui.calls[2].body.code, "LOUNGE-000001");
+  assert.equal(ui.calls[2].body.checkToken, "original");
+  assert.equal(ui.timers.size, 0);
+  await ui.click("Get new code");
+  assert.deepEqual(ui.calls[3].body, ui.calls[0].body);
+  assert.equal(ui.timers.size, 2);
+  ui.close();
+  assert.equal(ui.timers.size, 0);
+});
+
+test("scanner and service outages offer retry, claimed names stop verification", async t => {
+  const ui = await whisperDialog(t, [{ http: 503, code: "NO_SCANNER" }, { http: 503, code: "VERIFY_UNAVAILABLE" }, { http: 409 }]);
+  assert.match(ui.find(".error")[0].children[0], /No Scanner.*Windia/);
+  await ui.click("Try again");
+  assert.match(ui.find(".error")[0].children[0], /temporarily unavailable/);
+  await ui.click("Try again");
+  assert.match(ui.find(".error")[0].children[0], /another player/);
+  assert.equal(ui.timers.size, 0);
+});
+
+test("hidden tabs pause, resume immediately and ignore late verification after close", async t => {
+  const late = Promise.withResolvers();
+  const ui = await whisperDialog(t, [whisper, whisper, late.promise]);
+  ui.hide(true);
+  assert.equal(ui.timers.size, 0);
+  ui.hide(false);
+  await settle();
+  assert.equal(ui.calls[1].path, "/api/web/verify/poll");
+  const pending = ui.poll();
+  ui.close();
+  assert.ok(ui.calls[2].signal.aborted);
+  late.resolve({ status: "verified", verifiedToken: "late" });
+  await pending;
+  assert.equal(ui.storage.has("ml_verified_tokens"), false);
+  assert.equal(ui.timers.size, 0);
 });
 
 test("guest adoption reports real failures but ignores claims already taken", async () => {
