@@ -1882,10 +1882,10 @@ function makeDraggable(current, node, source) {
   if (!current.canManage) return;
   node.draggable = true;
   // Native dragstart can target the draggable row instead of the pressed button.
-  let pressedEta = false;
-  node.onpointerdown = event => { pressedEta = Boolean(event.target.closest(".eta-btn")); };
+  let pressedControl = false;
+  node.onpointerdown = event => { pressedControl = Boolean(event.target.closest(".eta-btn, .spot-note")); };
   node.ondragstart = event => {
-    if (pressedEta || event.target?.closest?.("input, .spot-note, .eta-btn")) {
+    if (pressedControl || event.target?.closest?.("input, .spot-note, .eta-btn")) {
       event.preventDefault();
       return;
     }
@@ -2007,7 +2007,19 @@ export function roomSyncStatus(state, signedIn) {
 
 const viewOnly = current => roomSyncStatus(current.state, current.userId).viewOnly;
 const mySpot = current => current.state.spots.find(s => spotUser(s) && spotUser(s).id === me(current));
-const canSelectSpot = current => !viewOnly(current) && !mySpot(current);
+const canSelectSpot = current => !viewOnly(current) && !mySpot(current) && !otherDevicePlace(current);
+
+// A verified IGN explains a remote place but never grants the session that holds it.
+function otherDevicePlace(current) {
+  const { state } = current;
+  if (!profile?.verified || profile.world !== state.world || mySpot(current) || myEntry(current)) return null;
+  const ign = profile.ign.toLowerCase();
+  const matches = user => user?.verified === true && user.ign?.toLowerCase() === ign;
+  const spot = state.spots.find(s => matches(spotUser(s)));
+  if (spot) return { spot };
+  const index = state.queue.findIndex(entry => matches(entry.user));
+  return index < 0 ? null : { rank: index + 1 };
+}
 
 function selectSpot(index) {
   const chip = byId("queueView").querySelectorAll(".quick .pref")[index + 1];
@@ -2390,6 +2402,14 @@ function quickBar(current) {
   const { state } = current;
   const bar = div("quick", el("h3", "", "Your Spot"));
   bar.dataset.key = "quick";
+  const remote = otherDevicePlace(current);
+  if (remote) {
+    const { spot, rank } = remote;
+    if (spot) bar.append(spot.occupant ? "Seated on" : "Offered", spotPill(spot.index, spot.label));
+    else bar.append(`Waiting #${rank}`);
+    bar.append(span("meta", "(another device)"));
+    return bar;
+  }
   if (viewOnly(current)) {
     if (current.canManage) {
       bar.append(el("p", "", "You can manage this map. Use Open in Web in Discord to join or leave a spot."));
@@ -2416,7 +2436,10 @@ function quickBar(current) {
   }
   const join = button("", () => {
     unlockBell();
-    const send = () => run(current, "join", { preferredSpots: current.selected });
+    const send = () => {
+      // Linking a character can reveal an existing place before the join resumes.
+      if (!otherDevicePlace(current)) return run(current, "join", { preferredSpots: current.selected });
+    };
     if (profile ? profile.world === state.world : current.userId) send();
     else linkProfile(state.world, send);
   }, "orange push");

@@ -952,6 +952,58 @@ test("verified managers edit any seat without moving or dragging its occupant", 
   assert.match(api.notices.at(-1), /spot or your access changed/);
 });
 
+test("verified places on another device replace Join Queue without granting seat or waitlist controls", t => {
+  mockDocument(t);
+  const remote = { id: "other", ign: "LEaF", verified: true };
+  const open = { index: 1, label: "Bottom" };
+  const state = { source: "web", status: "active", world: "Windia", spots: [], queue: [] };
+  const current = { state, selected: [], userId: "local" };
+  const api = liveRoom(current);
+  api.setProfile({ ...leaf, verified: true });
+  for (const [place, label] of [
+    [{ occupant: remote }, "Seated on"],
+    [{ pendingOffer: { user: remote, expiresAt: Date.now() + 30000 } }, "Offered"],
+    [{}, "Waiting #2"],
+  ]) {
+    state.spots = [{ index: 0, label: "Top", ...place }, open];
+    state.queue = place.occupant || place.pendingOffer ? [] : [{ user: { id: "oak", ign: "Oak" } }, { user: remote }];
+    const bar = api.quickBar(current);
+    assert.ok(bar.children.includes(label));
+    assert.deepEqual(bar.querySelector(".meta").children, ["(another device)"]);
+    if (!state.queue.length) assert.deepEqual(bar.querySelector(".pill").children, ["Top"]);
+    assert.equal(descendants(bar, "button").length, 0);
+    assert.ok(descendants(api.roomRoster(current), ".open-info").every(button => button.disabled));
+    assert.equal(api.roomHeader(current).querySelector(".claim-leader"), null);
+    assert.equal(current.userId, "local");
+  }
+  current.userId = remote.id;
+  assert.ok(api.quickBar(current).querySelector(".pref"));
+  assert.equal(api.roomRoster(current).querySelector(".open-info").disabled, false);
+});
+
+test("only verified IGNs in the same world suppress joining, including after profile linking", t => {
+  mockDocument(t);
+  const occupant = { id: "remote", ign: "Leaf", verified: true };
+  const current = { selected: [], state: { source: "web", status: "active", world: "Windia", queue: [],
+    spots: [{ index: 0, label: "Top", occupant }, { index: 1, label: "Bottom" }] } };
+  const calls = [];
+  let resume;
+  const api = liveRoom(current, (_, body) => calls.push(body), { promptWorld(world, next) { resume = next; } });
+  api.quickBar(current).children.at(-1).onclick();
+  api.setProfile({ ...leaf, verified: true });
+  resume();
+  assert.deepEqual(calls, []);
+  for (const [character, verified] of [
+    [leaf, true], [{ ...leaf, verified: true, world: "Zenith" }, true],
+    [{ ...leaf, verified: true }, false], [{ ...leaf, verified: true, ign: "Oak" }, true],
+  ]) {
+    occupant.verified = verified;
+    api.setProfile(character);
+    assert.ok(api.quickBar(current).children.at(-1).children.includes("Join Queue"));
+    assert.equal(api.roomRoster(current).querySelector(".open-info").disabled, false);
+  }
+});
+
 test("Join with an existing room session asks for the room world after switching worlds", t => {
   mockDocument(t);
   const current = { userId: "p_leaf", selected: [], state: {
@@ -1473,6 +1525,14 @@ test("selecting a platform note never starts a player drag and blur restores dra
   const [line] = descendants(card, ".spot-note");
   line.closest = selector => selector === "[draggable='true']" ? card : null;
   assert.equal(card.draggable, true);
+  const trigger = line.children[0];
+  trigger.closest = selector => selector.includes(".spot-note") ? line : null;
+  card.onpointerdown({ target: trigger });
+  let prevented = false;
+  card.ondragstart({ target: card, preventDefault() { prevented = true; } });
+  assert.ok(prevented);
+  assert.equal(current.drag, undefined);
+  card.onpointerdown({ target: card });
   for (const target of [line, { tag: "input" }]) {
     let cancelled = false;
     card.ondragstart({ target: { closest: selector => selector.includes("input, .spot-note") && target },
