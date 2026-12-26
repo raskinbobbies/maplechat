@@ -6580,13 +6580,16 @@ test("Gemini eligibility requires explicit confirmation even with a previously s
   const state = { customApiKey: "old", keyVerifyGen: 0 };
   const saved = new Map([["key", state.customApiKey]]);
   assert.ok(APP_JS.includes('geminiEligibility: "ml_gemini_eligibility_ok"'));
-  const env = { el, state, STORAGE_KEYS: { apiKey: "key", geminiEligibility: "ml_gemini_eligibility_ok" }, setKeyFeedback() {}, setStatus() {}, updateKeyBadge() {}, updateControlsUI() {},
+  const env = { el, state, STORAGE_KEYS: { apiKey: "key", geminiEligibility: "ml_gemini_eligibility_ok" }, setKeyFeedback(message) { el.feedback = message; }, setStatus() {}, updateKeyBadge() {}, updateControlsUI() {},
     verifyGeminiKey(key) { calls.push(["verify", key]); return { ok: true }; },
     safeStorageSet(key, value) { calls.push([key, value]); saved.set(key, value); }, safeStorageGet(key) { return saved.get(key); } };
   const save = runInNewContext(code + "saveAndVerifyKey", env);
   assert.equal(el.geminiEligibilityChk.checked, false);
   assert.equal(el.apiKeyInput.value, "");
   assert.match(el.apiKeyInput.placeholder, /Key saved/);
+  await save();
+  assert.equal(el.feedback, "Your saved Gemini API key is active — paste a new key to replace it.");
+  assert.deepEqual(calls, []);
   el.apiKeyInput.value = "test";
   await save();
   assert.deepEqual(calls, []);

@@ -253,6 +253,10 @@ button.ml-profile { border-radius: 99px; gap: 6px; background: var(--bg); overfl
 .ml .room-head .copy { max-width: 100%; }
 .ml .title { border-left: 1px solid var(--border-strong); padding-left: 12px; max-width: 100%; }
 .ml .title .meta { margin-top: 3px; }
+.ml .room-head .leader {
+  padding: 5px 9px; border-radius: 12px; background: #fff3ce; color: #79500d;
+  font-size: 12px; font-weight: 650; overflow-wrap: anywhere;
+}
 .ml .sync {
   gap: 5px; min-height: 28px; padding-inline: 9px; border-radius: 99px; font-size: 11.5px; font-weight: 680;
   background: #eeedfd; color: #514db0;
@@ -302,8 +306,13 @@ button.ml-profile { border-radius: 99px; gap: 6px; background: var(--bg); overfl
 .ml .spot-note button, .ml .spot-note input {
   max-width: 100%; min-height: 24px; padding: 0; font: inherit; text-align: left;
 }
-.ml .spot:has(.spot-note input) { flex-wrap: wrap; }
-.ml .spot:has(.spot-note input) .spot-label { flex: 1 1 100%; }
+.ml button.spot-note {
+  font-weight: 500;
+  width: 100%; min-height: 24px; text-align: left; padding: 0; background: transparent; border: 0; box-shadow: none;
+}
+.ml button.spot-note.expanded { display: block; -webkit-line-clamp: unset; }
+.ml .spot:has(.spot-note input, .spot-note.expanded) { flex-wrap: wrap; }
+.ml .spot:has(.spot-note input, .spot-note.expanded) .spot-label { flex: 1 1 100%; }
 .ml .spot-note input { cursor: text; width: 100%; padding-inline: 6px; border-color: var(--accent); }
 .ml .num, .ml .pill {
   background: var(--pale,var(--surface-subtle)); color: var(--deep,var(--muted)); border-radius: 7px;
@@ -311,7 +320,6 @@ button.ml-profile { border-radius: 99px; gap: 6px; background: var(--bg); overfl
 }
 .ml .num { width: 24px; height: 24px; flex: none; display: grid; place-items: center; }
 .ml .player { min-width: 0; font-size: 14px; letter-spacing: -.01em; }
-.ml .player em { color: var(--muted); font-size: 11px; white-space: nowrap; }
 .ml .time { margin-left: auto; color: var(--muted); font-size: 12px; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .ml .spot.open:has(button.open-info:enabled) { cursor: pointer; }
 .ml .open-info { color: #197351; font-weight: 710; background: #e4f5eb; padding-inline: 9px; border-radius: 99px; }
@@ -359,7 +367,6 @@ button.ml-profile { border-radius: 99px; gap: 6px; background: var(--bg); overfl
   .ml .wait:has(.offer) .wait-info > .time { flex-basis: 100%; padding-left: 28px; }
   .ml .offered { flex-direction: column; align-items: flex-start; }
   .ml .player { gap: 5px; }
-  .ml .player em { white-space: normal; }
 }
 .ml .quick { margin: 16px 0 18px; padding: 11px 12px; background: #fff1e4; border: 1px solid #f2d6bc; border-radius: 12px; }
 .ml .quick h3 { font-size: 13px; margin: 0 6px 0 0; }
@@ -505,7 +512,7 @@ dialog.ml:has(.characters) { width: min(470px, 94%); }
   .ml .sync { font-size: 10.5px; padding-inline: 6px; }
   .ml .copy { margin-left: 0; margin-right: auto; }
   .ml .room-head::after { content: ""; flex-basis: 100%; order: 1; }
-  .ml .room-head > :is(.copy,.sync-button,.menu) { order: 2; }
+  .ml .room-head > :is(.copy,.sync-button,.claim-leader,.menu) { order: 2; }
   #queueView:has(.desk) { display: flex; flex-direction: column; }
   .ml .quick {
     order: 3; position: sticky; z-index: 4; bottom: env(safe-area-inset-bottom,0);

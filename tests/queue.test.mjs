@@ -262,7 +262,7 @@ test("buddy drops seat on open platforms and queue for exactly the occupied or p
   assert.equal(dropAction(null, { index: 1 }, []), null);
 });
 
-test("seated players move or swap and waiters choose offer or seat on open spots only", () => {
+test("seated players move or swap and waiters swap into occupied spots or choose offer or seat on open spots", () => {
   const open = { index: 1 };
   const occupied = { index: 1, occupant: { id: "other" } };
   const fields = { targetUserId: user.id, spotIndex: 1 };
@@ -270,7 +270,7 @@ test("seated players move or swap and waiters choose offer or seat on open spots
     assert.deepEqual(dropAction({ user }, spot, []), { action: "seat_move", fields });
   }
   assert.deepEqual(dropAction({ user }, open, waiting.queue), { action: "choose", fields });
-  assert.equal(dropAction({ user }, occupied, waiting.queue), null);
+  assert.deepEqual(dropAction({ user }, occupied, waiting.queue), { action: "seat_move", fields });
   for (const queue of [[], waiting.queue]) {
     for (const spot of [null, seated.spots[0], offered(100).spots[0]]) {
       assert.equal(dropAction({ user }, spot, queue), null);
@@ -468,10 +468,10 @@ for (const slug of ["pd3", "dv2", "sleepy3", "sleepy4", "tomb", "custom"]) {
 
 test("Manage has only channel, leadership and end actions, no room switcher", t => {
   mockDocument(t);
-  const header = roomHeader({ state: { source: "web" }, canManage: true });
+  const header = roomHeader({ state: { source: "web", leaderId: "lead" }, canManage: true });
   assert.deepEqual(descendants(header, "summary").map(s => s.children[0]), ["Manage"]);
   assert.deepEqual(descendants(descendants(header, ".menu")[0], "button").map(b => b.children[0]),
-    ["Edit Channel", "Pass Leadership", "End Queue"]);
+    ["Edit Channel", "Pass Leader", "Step down", "Close Map"]);
 });
 
 test("only whole channels 1 through 40 are valid", () => {
@@ -758,7 +758,7 @@ function liveRoom(current, request, timers = {}) {
     notify = message => notices.push(message);
     modalController = new AbortController();
     renderRoom = () => { current.renders = (current.renders || 0) + 1; };
-    ({ action, dragPin, makeDraggable, spotControls, spotNote, mapTools, tryRender, trackRoomPointer, verifyCharacter,
+    ({ action, applyState, fetchRoom, updateRoomSession, roomHeader, passLeadership, chooseMove, dragPin, makeDraggable, spotControls, spotNote, mapTools, tryRender, trackRoomPointer, verifyCharacter,
       setProfile, quickBar, confirmRelease, characterLookup, handleQueueLink, linkProfile, newQueue, redeemHandoff, lobby,
       mockNavigation(select, open) { selectTool = select; openRoom = open; },
       adopt(character) { profile = character; return maybeAdoptGuest(current); } });
@@ -805,6 +805,175 @@ test("Unverify & Remove finishes after the confirmation dialog disconnects", asy
   await pending;
   assert.deepEqual(JSON.parse(api.storage.get("ml_characters")), [alt]);
   assert.deepEqual(JSON.parse(api.storage.get("ml_character")), alt);
+});
+
+test("verified Discord manager has no participant session and can step down without a link", async t => {
+  mockDocument(t);
+  const dialog = Object.assign(document.createElement("dialog"), { open: true });
+  document.getElementById = () => dialog;
+  const create = document.createElement;
+  document.createElement = tag => Object.assign(create(tag), { querySelector() { return null; } });
+  const current = { code: "party", selected: [] };
+  const leader = { id: "discord", ign: "Leaf", name: "Discord name" };
+  const state = { roomId: "room", source: "discord", status: "active", world: "Windia", revision: 1,
+    leaderId: leader.id, leader, spots: [{ index: 0, label: "Top", occupant: leader }], queue: [] };
+  const calls = [];
+  const api = liveRoom(current, null, { AbortSignal, async fetch(url, { headers, body }) {
+    const operation = body && JSON.parse(body).action;
+    calls.push([operation, headers["X-Verified-Token"]]);
+    const down = operation === "step_down_leader";
+    return Response.json({ ok: true, userId: null, canManage: !down, state: { ...state, revision: (current.state?.revision ?? 0) + 1,
+      ...(operation && { spots: [{ index: 0, label: "Top" }] }), ...(down && { leader: null, leaderId: null }) } });
+  } });
+  api.setProfile({ ...leaf, verified: true, verifiedToken: "pass" });
+  const data = await api.fetchRoom(current);
+  api.updateRoomSession(current, data, "open");
+  api.applyState(current, data.state, data);
+  const click = async (parent, label) => {
+    descendants(parent, "button").find(b => b.children.includes(label)).onclick();
+    await dialog.children.at(-1).onsubmit({ preventDefault() {} });
+  };
+  assert.equal(current.userId ?? null, null);
+  assert.equal(current.token, null);
+  assert.equal(descendants(api.quickBar(current), "button").length, 0);
+  api.applyState(current, { ...current.state, revision: 3, spots: [] });
+  assert.equal(current.canManage, true);
+  const header = api.roomHeader(current);
+  assert.deepEqual(descendants(header, ".leader")[0].children, ["👑 Leader: Leaf"]);
+  await click(header, "Step down");
+  assert.equal(current.canManage, false);
+  assert.deepEqual(calls, [[undefined, "pass"], ["step_down_leader", "pass"]]);
+  api.setProfile({ ...leaf, world: "Zenith", verifiedToken: "other" });
+  await settle();
+  await api.action(current, "join");
+  assert.deepEqual(calls.slice(-2), [[undefined, undefined], ["join", undefined]]);
+});
+
+test("signed participants can claim vacant leadership after stepping down", async t => {
+  mockDocument(t);
+  const dialog = Object.assign(document.createElement("dialog"), { open: true });
+  document.getElementById = () => dialog;
+  const current = { code: "party", userId: user.id, canManage: true, selected: [], state: {
+    status: "active", source: "discord", leaderId: user.id, revision: 1,
+    spots: [{ index: 0, label: "Top", occupant: user }], queue: [],
+  } };
+  const calls = [];
+  const api = liveRoom(current, async (_, body) => {
+    calls.push(body.action);
+    const claimed = body.action === "claim_leader";
+    return { canManage: claimed, state: { ...current.state, revision: current.state.revision + 1,
+      leaderId: claimed ? user.id : null } };
+  });
+  const leave = descendants(api.quickBar(current), "button").find(b => b.children.includes("Leave spot"));
+  assert.match(leave.title, /keep your Leader controls.*Manage → Step down/);
+  await api.action(current, "step_down_leader");
+  const claim = () => descendants(api.roomHeader(current), "button").find(b => b.children.includes("👑 Claim Leader"));
+  assert.ok(claim());
+  current.state.spots = [];
+  assert.equal(claim(), undefined);
+  current.state.queue = [{ user }];
+  await claim().onclick();
+  assert.deepEqual(calls, ["step_down_leader", "claim_leader"]);
+  assert.equal(current.canManage, true);
+});
+
+test("Pass Leader includes seated, offered and queued participants but excludes guests and leader", t => {
+  mockDocument(t);
+  const dialog = Object.assign(document.createElement("dialog"), { open: true });
+  document.getElementById = () => dialog;
+  const current = { state: { leaderId: user.id, spots: [
+    { index: 0, label: "Top", occupant: { id: "a", name: "Oak" } },
+    { index: 1, label: "Mid", pendingOffer: { user: { id: "b", name: "Birch" } } },
+    { index: 2, occupant: user },
+  ], queue: [{ user: { id: "c", name: "Pine" } }, { user: { id: "guest_d", name: "Elm" } }] } };
+  liveRoom(current).passLeadership(current);
+  assert.deepEqual(descendants(dialog.children.at(-1), "button").map(b => b.children[0]),
+    ["Oak · Spot 1 · Top", "Birch · Offer 2 · Mid", "Pine · Waitlist #1"]);
+});
+
+test("socket leadership changes and profile switches refresh permissions without replaying stale grants", async () => {
+  const current = { code: "party", selected: [], state: { roomId: "room", source: "discord",
+    status: "active", world: "Windia", revision: 1, spots: [], queue: [] } };
+  const pending = [];
+  const api = liveRoom(current, (path, body, token, signal, pass) => {
+    assert.equal(path, "/rooms/party");
+    const { promise, resolve } = Promise.withResolvers();
+    pending.push({ pass, resolve, state: current.state });
+    return promise;
+  });
+  const respond = async (index, canManage) => {
+    const { state, resolve } = pending[index];
+    resolve({ state, canManage });
+    await settle();
+    assert.equal(current.canManage, canManage && index === pending.length - 1);
+  };
+  api.setProfile({ ...leaf, verifiedToken: "pass" });
+  await respond(0, false);
+  api.applyState(current, { ...current.state, revision: 2, leaderId: "new", leader: { ign: "Leaf", verified: true } });
+  await respond(1, true);
+  api.applyState(current, { ...current.state, revision: 3, leader: { ign: "Oak", verified: true } });
+  await respond(2, false);
+  api.applyState(current, { ...current.state, revision: 4, leader: { ign: "Oak", verified: false } });
+  api.setProfile({ ...leaf, ign: "Oak", verifiedToken: "other" });
+  assert.deepEqual(pending.map(p => p.pass), ["pass", "pass", "pass", "pass", "other"]);
+  await respond(4, false);
+  await respond(3, true);
+});
+
+test("a permission grant survives an unrelated socket revision without rolling back the room", async () => {
+  const state = { roomId: "room", source: "discord", status: "active", world: "Windia", spots: [], queue: [],
+    leaderId: "lead", leader: { ign: "Leaf", verified: true }, revision: 1, ch: 3 };
+  const current = { code: "party", state, selected: [], userId: null };
+  const pending = Promise.withResolvers();
+  const api = liveRoom(current, () => pending.promise);
+  api.setProfile({ ...leaf, verified: true, verifiedToken: "pass" });
+  const latest = { ...state, revision: 2, ch: 8 };
+  api.applyState(current, latest);
+  assert.equal(current.canManage, false);
+  pending.resolve({ state, canManage: true });
+  await settle();
+  assert.equal(current.canManage, true);
+  assert.equal(current.state, latest);
+});
+
+test("403 revokes management and redraws controls", async () => {
+  const current = { code: "party", canManage: true, state: { status: "active", world: "Windia" } };
+  const api = liveRoom(current, null, { AbortSignal, fetch: async () =>
+    Response.json({ ok: false, canManage: false, error: "Revoked" }, { status: 403 }) });
+  await assert.rejects(api.action(current, "edit_ch"), { status: 403, canManage: false });
+  assert.equal(current.canManage, false);
+  assert.equal(current.renders, 1);
+});
+
+test("a manager can move a seated player to the waitlist by ID", async t => {
+  mockDocument(t);
+  const dialog = Object.assign(document.createElement("dialog"), { open: true, close() { this.open = false; } });
+  document.getElementById = () => dialog;
+  const current = { code: "party", canManage: true, selected: [], state: {
+    status: "active", revision: 1, spots: [{ index: 0, occupant: user }], queue: [],
+  } };
+  const calls = [];
+  const api = liveRoom(current, async (path, body) => {
+    calls.push([path, body.action, body.targetUserId]);
+    return { state: current.state };
+  });
+  api.chooseMove(current, user);
+  descendants(dialog, "button").find(b => b.children.includes("Move to waitlist")).onclick();
+  await settle();
+  assert.equal(dialog.open, false);
+  assert.deepEqual(calls, [["/rooms/party/action", "move_to_queue", user.id]]);
+});
+
+test("explicit canManage overrides identity and older responses fall back to leaderId", () => {
+  const current = { userId: "same", selected: [] };
+  const { applyState } = liveRoom(current);
+  const state = { status: "active", revision: 1, spots: [], queue: [], leaderId: "same" };
+  applyState(current, state, { canManage: false });
+  assert.equal(current.canManage, false);
+  applyState(current, { ...state, revision: 2 }, {});
+  assert.equal(current.canManage, true);
+  applyState(current, { ...state, revision: 3, leaderId: "other" });
+  assert.equal(current.canManage, false);
 });
 
 for (const operation of ["join", "adopt_guest"]) {
@@ -885,7 +1054,8 @@ test("players see only nonblank notes, under the platform label and above its FI
   mockDocument(t);
   const spots = [null, undefined, " ", "", "Rec. Lv 55+"].map((note, index) => ({ index, label: "Top", note }));
   const queue = [{ user, preferredSpots: [4], joinedAt: 123 }];
-  const groups = descendants(roomRoster({ state: { spots, queue } }), ".spot-group");
+  const current = { state: { spots, queue } };
+  const groups = descendants(roomRoster(current), ".spot-group");
   for (const group of groups.slice(0, 4)) assert.equal(descendants(group, ".spot-note").length, 0);
   const [card, list] = groups.at(-1).children;
   const [label] = card.children;
@@ -894,6 +1064,16 @@ test("players see only nonblank notes, under the platform label and above its FI
   assert.equal(kind.className, "kind");
   assert.equal(line.className, "spot-note");
   assert.deepEqual(line.children, ["Rec. Lv 55+"]);
+  assert.equal(line["aria-expanded"], "false");
+  line.onclick();
+  assert.equal(line.className, "spot-note expanded");
+  current.state = { ...current.state, revision: 2 };
+  const [updated] = descendants(roomRoster(current), ".spot-note");
+  assert.equal(updated.className, "spot-note expanded");
+  assert.equal(updated["aria-expanded"], "true");
+  updated.onclick();
+  assert.equal(updated.className, "spot-note");
+  assert.equal(updated["aria-expanded"], "false");
   assert.equal(list.className, "spot-queue");
 });
 
@@ -1258,6 +1438,25 @@ test("hidden tabs pause, resume immediately and ignore late verification after c
   await pending;
   assert.equal(ui.storage.has("ml_verified_tokens"), false);
   assert.equal(ui.timers.size, 0);
+});
+
+test("a verified first-time web visitor can adopt a guest before getting a room session", async () => {
+  const current = { code: "party", userId: null, token: null, selected: [], state: {
+    revision: 1, status: "active", source: "web", world: "Windia", queue: [],
+    spots: [{ occupant: { id: "guest_leaf", ign: "Leaf" } }],
+  } };
+  const calls = [];
+  const api = liveRoom(current, async (path, body, token) => {
+    calls.push([path, body.action, body.actor.id, token]);
+    return { userId: "p_leaf", sessionToken: "signed", state: { ...current.state, revision: 2,
+      spots: [{ occupant: { id: "p_leaf", ign: "Leaf" } }] } };
+  });
+  await api.adopt({ ...leaf, verified: true, verifiedToken: "pass" });
+  const clientId = api.storage.get("ml_player_id");
+  assert.match(clientId, /^web_/);
+  assert.deepEqual(calls, [["/rooms/party/action", "adopt_guest", clientId, null]]);
+  assert.equal(current.userId, "p_leaf");
+  assert.equal(current.token, "signed");
 });
 
 test("guest adoption reports real failures but ignores claims already taken", async () => {
@@ -1679,6 +1878,7 @@ test("whisper verification with a matching guest seat resumes only the explicit 
   } };
   const actions = [];
   const ui = ownershipForm(t, { room, request(path, body) {
+    if (path === "/rooms/demo") return { state: room.state, canManage: false };
     actions.push(body);
     return { state: room.state };
   } });
@@ -1689,6 +1889,36 @@ test("whisper verification with a matching guest seat resumes only the explicit 
   await settle();
   assert.deepEqual(actions.map(body => body.action), ["join"]);
   assert.equal(actions[0].actor.verifiedToken, "mine");
+});
+
+test("a newer permission snapshot cannot adopt a guest during a whisper-resumed join", async t => {
+  const room = { code: "demo", selected: [], state: {
+    status: "active", source: "web", world: "Windia", revision: 1, queue: [],
+    spots: [{ index: 0, label: "Left", occupant: { id: "guest_leaf", ign: "Leaf" } }],
+  } };
+  const refresh = Promise.withResolvers();
+  const join = Promise.withResolvers();
+  const actions = [];
+  const ui = ownershipForm(t, { room, request(path, body) {
+    if (path === "/rooms/demo") return refresh.promise;
+    actions.push(body.action);
+    return join.promise;
+  } });
+  ui.quickBar(room).children.at(-1).onclick();
+  await ui.submit();
+  await ui.verify();
+  await ui.poll();
+  await settle();
+  assert.deepEqual(actions, ["join"]);
+  refresh.resolve({ state: { ...room.state, revision: 2 }, canManage: false });
+  await settle();
+  assert.equal(room.state.revision, 2);
+  assert.deepEqual(actions, ["join"]);
+  join.resolve({ state: { ...room.state, revision: 3, spots: [{ occupant: { id: "p_leaf", ign: "Leaf" } }] },
+    userId: "p_leaf", sessionToken: "signed" });
+  await settle();
+  assert.equal(room.userId, "p_leaf");
+  assert.deepEqual(actions, ["join"]);
 });
 
 test("lobby retry keeps the room credential and redeems a pasted pass only once", async t => {
