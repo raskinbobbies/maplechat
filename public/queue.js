@@ -1928,9 +1928,15 @@ function previewEdit(state, edit) {
   } else if (name === "set_pref") {
     const entry = state.queue.find(q => q.user.id === userId);
     if (!entry) return false;
-    const next = normalizePreferences(preferredSpots, state.spots.length);
-    if (edit.sent && normalizePreferences(entry.preferredSpots, state.spots.length).join() === next.join()) return false;
+    const seat = state.spots.find(s => s.occupant?.id === userId);
+    const anyOther = Boolean(seat && !preferredSpots.length);
+    const next = anyOther ? state.spots.filter(s => s !== seat).map(s => s.index)
+      : normalizePreferences(preferredSpots, state.spots.length);
+    if (edit.sent && Boolean(entry.anyOtherSpot) === anyOther &&
+      normalizePreferences(entry.preferredSpots, state.spots.length).join() === next.join()) return false;
     entry.preferredSpots = next;
+    if (anyOther) entry.anyOtherSpot = true;
+    else delete entry.anyOtherSpot;
   } else {
     const targetUserId = name === "leave" ? userId : name === "claim" ? dest?.pendingOffer?.user.id : fields.targetUserId;
     if (!targetUserId) return false;
@@ -1989,6 +1995,12 @@ function renderEdits(current) {
       const allowed = current.canManage || edit.name === "set_pref" || edit.name === "claim" || edit.name === "leave" ||
         (edit.name === "set_eta" && edit.fields.expectedOccupantId === me(current));
       edit.valid = allowed && edit.owner === activeCharacterKey() && edit.userId === me(current) && previewEdit(current.state, edit);
+    }
+    // Once a seat is vacated or replaced, “Any other” becomes an unrestricted wait.
+    for (const entry of current.state.queue) {
+      if (!entry.anyOtherSpot || current.state.spots.some(s => s.occupant?.id === entry.user.id)) continue;
+      delete entry.anyOtherSpot;
+      delete entry.preferredSpots;
     }
   }
   if (room === current) {
@@ -3072,13 +3084,11 @@ function seatedQueue(current, bar, spot, waiting) {
     bar.append(toggle);
     if (!current.otherPrefs) return;
   }
-  const others = spots.map(s => s.index).filter(i => i !== spot.index);
-  // The service stores “Any other” explicitly so each eligible platform gets a waiter chip.
-  const targets = selected => selected.length ? selected : others;
-  if (!waiting) current.otherPrefs = current.otherPrefs.filter(i => others.includes(i));
-  const initial = waiting ? waiting.preferredSpots ?? [] : current.otherPrefs;
-  const chips = preferences(spots, initial.length === others.length ? [] : initial, next => {
-    if (waiting) return run(current, "set_pref", { preferredSpots: targets(next) });
+  // An empty request tracks future platforms too. The snapshot expands it for the minimap.
+  if (!waiting) current.otherPrefs = current.otherPrefs.filter(i => spots[i] && i !== spot.index);
+  const initial = waiting ? (waiting.anyOtherSpot ? [] : waiting.preferredSpots ?? []) : current.otherPrefs;
+  const chips = preferences(spots, initial, next => {
+    if (waiting) return run(current, "set_pref", { preferredSpots: next });
     current.otherPrefs = next;
   }, spot.index);
   const control = waiting
@@ -3087,7 +3097,7 @@ function seatedQueue(current, bar, spot, waiting) {
     : button("Join Queue", () => {
       if (!current.otherPrefs || mySpot(current)?.index !== spot.index) return notify(roomChanged);
       unlockBell();
-      return runAction(current, "join", { preferredSpots: targets(current.otherPrefs) },
+      return runAction(current, "join", { preferredSpots: current.otherPrefs },
         () => mySpot(current)?.index === spot.index && !myEntry(current) && !myOffer(current));
     }, "orange");
   bar.append(div("line other-spots", chips, control));

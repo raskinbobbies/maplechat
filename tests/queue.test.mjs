@@ -1884,7 +1884,9 @@ test("Queue another excludes the current seat, updates the minimap and allows le
   assert.deepEqual(waiterLabels(target), ["#1 Leaf"]);
   find("Any other").onclick();
   assert.equal(requests[1].body.action, "set_pref");
-  assert.deepEqual([...requests[1].body.preferredSpots], [0, 2]);
+  assert.deepEqual([...requests[1].body.preferredSpots], []);
+  assert.equal(current.state.queue[0].anyOtherSpot, true);
+  assert.deepEqual([...current.state.queue[0].preferredSpots], [0, 2]);
   assert.deepEqual(descendants(view, ".pin-group").map(p => p.querySelector(".pin")["aria-label"]),
     ["1 · Top · Pine", "3 · Side · Open"]);
   requests[1].resolve({ state: { ...current.state, revision: 4 } });
@@ -1898,13 +1900,16 @@ test("Queue another excludes the current seat, updates the minimap and allows le
   assert.equal(quick().querySelector(".prefs"), null);
   requests[2].resolve({ state: { ...current.state, revision: 5 } });
   await leavingQueue;
-  socket({ ...queued, revision: 6 });
+  socket({ ...queued, revision: 6, queue: [{ user, preferredSpots: [0, 2], anyOtherSpot: true, joinedAt: now }] });
+  assert.equal(find("Any other")["aria-pressed"], true);
   find("Leave spot").onclick();
   const leavingSeat = submit();
   assert.equal(requests[3].body.action, "leave");
   assert.equal(requests[3].body.scope, "seat");
   assert.equal(current.state.spots[1].occupant, null);
   assert.equal(current.state.queue[0].user, user);
+  assert.equal(current.state.queue[0].anyOtherSpot, undefined);
+  assert.equal(current.state.queue[0].preferredSpots, undefined);
   requests[3].resolve({ state: { ...current.state, revision: 7 } });
   await leavingSeat;
 });
