@@ -1488,20 +1488,20 @@ function saveRoomSession(code, token) {
   save(webSessionPrefix + code, JSON.stringify({ token, savedAt: Date.now() }));
 }
 
-export function updateRoomSession(current, data, operation) {
+export function updateRoomSession(current, data, operation, persist = true) {
   const token = data.sessionToken || data.leaderToken;
   const newSession = isRoomEntry(operation) && data.sessionToken && token !== current.token;
   if (operation === "open") {
     current.token = data.roomToken;
   } else if (token) {
     current.token = token;
-    if (operation === "create" || isRoomEntry(operation)) saveRoomSession(current.code, token);
+    if (persist && (operation === "create" || isRoomEntry(operation))) saveRoomSession(current.code, token);
   }
   if (data.userId) current.userId = data.userId;
   if (newSession || data.isMod != null) current.isMod = data.isMod === true;
 }
 
-export async function fetchRoom({ code, token, state }, permissionsOnly = false) {
+export async function fetchRoom({ code, token, state }, permissionsOnly = false, retrySession = true) {
   const verifiedToken = !state || profile?.world === state.world ? profile?.verifiedToken : undefined;
   // Refresh the current session only. Never fall back to a different stored identity.
   if (permissionsOnly) return request(`/rooms/${code}`, undefined, token, undefined, verifiedToken);
@@ -1525,7 +1525,12 @@ export async function fetchRoom({ code, token, state }, permissionsOnly = false)
       forgetRoomSession(code);
       return { ...data, roomToken: null };
     }
-    if (!candidate) return { ...data, roomToken: null };
+    if (!candidate) {
+      // A join may finish while this unsigned GET is in flight. Verify the new session once.
+      const latest = retrySession && data.state?.status === "active" && webSession(code);
+      if (latest && !candidates.includes(latest)) return fetchRoom({ code }, false, false);
+      return { ...data, roomToken: null };
+    }
     if (!validPass(data.userId)) continue;
     if (candidate === token) save(tokenKey(code), candidate, "sessionStorage");
     return { ...data, roomToken: candidate };
@@ -1670,7 +1675,8 @@ function revokeManagement(current) {
 }
 
 function sameLeader(a, b) {
-  return a.leaderId === b.leaderId && a.leader?.ign === b.leader?.ign && a.leader?.verified === b.leader?.verified;
+  return a.leaderId === b.leaderId && a.leader?.ign === b.leader?.ign && a.leader?.verified === b.leader?.verified &&
+    Boolean(a.leaderIsIgnPlaceholder) === Boolean(b.leaderIsIgnPlaceholder);
 }
 
 function terminalRoomError(err) {
@@ -1804,19 +1810,24 @@ async function action(current, action, fields = {}, optimistic = false) {
     if (batch) batch.shift();
   }
   if (batch && batch !== current.pendingEdits) return applyState(current, data.state);
+  if (entering && current.state.status !== "active") return;
+  if (entering && (data.state.status !== "active" || data.state.roomId !== current.state.roomId)) {
+    return applyState(current, data.state);
+  }
+  // Keep this tab's signed identity without replacing a newer login saved by another tab.
+  const persist = !entering || savedSession === read(webSessionPrefix + current.code);
   if (room !== current) {
-    // Leaving for the lobby should not lose a signed seat or undo a dismissal or newer login.
-    if (entering && data.sessionToken && data.state.status === "active" &&
-      savedSession === read(webSessionPrefix + current.code) && recents().some(r => r.code === current.code)) {
-      saveRoomSession(current.code, data.sessionToken);
-    }
-    if (optimistic) applyState(current, data.state, data, false, true);
-    return;
+    if (optimistic) return applyState(current, data.state, data, false, true);
+    if (!entering || !data.sessionToken || !persist || !recents().some(r => r.code === current.code)) return;
+    if (room?.code !== current.code || !room.state) return saveRoomSession(current.code, data.sessionToken);
+    // A reopened view can use the same response, but only for the same unsigned, active room.
+    if (room.token || room.state.status !== "active" || room.state.roomId !== data.state.roomId) return;
+    current = room;
   }
   const previousId = current.userId;
   const previousMod = current.isMod;
   // A verified manager action alone does not establish a participant session.
-  if (current.userId || data.sessionToken || data.leaderToken) updateRoomSession(current, data, action);
+  if (current.userId || data.sessionToken || data.leaderToken) updateRoomSession(current, data, action, persist);
   const changed = previousId !== current.userId || previousMod !== current.isMod;
   const sameActor = sameCredentials(actingProfile);
   applyState(current, data.state, sameActor ? data : null, changed, optimistic);
@@ -2668,10 +2679,12 @@ function leaderName(state) {
   return leader ? displayName(leader) : state.leaderName;
 }
 
-// An unverified placeholder and a player who later proves that IGN are distinct targets.
+// A verified owner can manage a typed IGN while the roster still offers that player as a transfer target.
 function matchesCurrentLeader(state, user) {
+  const ownsPlaceholder = state.leaderIsIgnPlaceholder && user.verifiedToken && user.world === state.world;
   return state.leaderId && (user.id === state.leaderId ||
-    (state.leader?.verified && user.verified && displayName(user).toLowerCase() === leaderName(state)?.toLowerCase()));
+    ((state.leader?.verified || ownsPlaceholder) && user.verified &&
+      displayName(user).toLowerCase() === leaderName(state)?.toLowerCase()));
 }
 
 function passLeadership(current) {
