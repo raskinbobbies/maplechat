@@ -711,7 +711,7 @@ function liveRoom(current, request, timers = {}) {
   const events = new EventTarget();
   const notices = [];
   const env = { current, send: request, setTimeout, clearTimeout, clearInterval, ...timers,
-    crypto, AbortController, notices, URL, URLSearchParams,
+    crypto, AbortController, notices, URL, URLSearchParams, atob, Event,
     window: Object.assign(events, { localStorage: shared, sessionStorage: { getItem() { return null; } } }) };
   const api = runInNewContext(source.replaceAll("export ", "") + `
     room = current;
@@ -723,7 +723,7 @@ function liveRoom(current, request, timers = {}) {
     modalController = new AbortController();
     renderRoom = () => { current.renders = (current.renders || 0) + 1; };
     ({ action, dragPin, makeDraggable, spotControls, spotNote, mapTools, tryRender, trackRoomPointer, verifyCharacter,
-      setProfile, quickBar, confirmRelease, characterLookup, handleQueueLink,
+      setProfile, quickBar, confirmRelease, characterLookup, handleQueueLink, linkProfile, newQueue,
       mockNavigation(select, open) { selectTool = select; openRoom = open; },
       adopt(character) { profile = character; return maybeAdoptGuest(current); } });
   `, env);
@@ -1312,19 +1312,20 @@ test("a queue drag owns the only auto-scroll loop and every way of ending it can
   assert.deepEqual([frames.size, scrolls.length], [0, 0]);
 });
 
-function discordLink(t, hash, reply) {
+function discordLink(t, hash, reply, current = null) {
   mockDocument(t);
-  const welcome = { hidden: false };
+  const welcome = Object.assign(new EventTarget(), { hidden: false, dataset: {} });
   document.getElementById = id => id === "tourWelcome" ? welcome : null;
   const location = new URL("https://maplelounge.app/?keep=1" + hash);
   const calls = [], rooms = [], tabs = [];
-  const api = liveRoom(null, null, {
+  const api = liveRoom(current, null, {
     location, AbortSignal,
     history: { replaceState(_, title, path) { location.href = new URL(path, location).href; } },
     async fetch(url, options) {
       calls.push({ url, method: options.method, body: JSON.parse(options.body), hash: location.hash });
       if (reply instanceof Error) throw reply;
-      return Response.json(reply, { status: reply.http || 200 });
+      const data = await reply;
+      return Response.json(data, { status: data.http || 200 });
     },
   });
   api.storage.set("ml_player_id", "web_test");
@@ -1422,3 +1423,151 @@ for (const stale of [false, true]) {
     assert.equal(JSON.parse(ui.storage.get("ml_verified_tokens"))["leaf:Windia"], "mine");
   });
 }
+
+const syncToken = character => "mlh1." + Buffer.from(JSON.stringify({
+  ign: character.ign, w: character.world,
+})).toString("base64url") + ".signature";
+
+function fillCharacters(ui) {
+  for (let i = 0; i < 8; i++) ui.setProfile({ ...leaf, ign: "Oak" + i });
+}
+
+test("a full character list blocks handoff before redemption but allows a saved IGN", async t => {
+  const ui = discordLink(t, "#sync-pass=" + syncToken(leaf), { ok: true, ...leaf, ign: "Oak1", verifiedToken: "fresh" });
+  fillCharacters(ui);
+  ui.handleQueueLink(true);
+  assert.equal(ui.calls.length, 0);
+  assert.match(ui.notices[0], /8 saved characters.*map verify/);
+  assert.equal(ui.welcome.dataset.syncing, undefined);
+  ui.location.hash = "#sync-pass=" + syncToken({ ...leaf, ign: "oak1" });
+  ui.handleQueueLink();
+  await settle();
+  assert.equal(ui.calls.length, 1);
+  assert.equal(JSON.parse(ui.storage.get("ml_character")).ign, "Oak1");
+});
+
+test("late sync stores metadata and pass while preserving the manual selection and room fragment", async t => {
+  const pending = Promise.withResolvers();
+  const ui = discordLink(t, "#sync-pass=test", pending.promise, { code: "demo" });
+  ui.handleQueueLink();
+  assert.equal(ui.location.hash, "#queue/demo");
+  assert.equal(ui.welcome.dataset.syncing, "1");
+  ui.setProfile({ ...leaf, ign: "Oak" });
+  pending.resolve({ ok: true, ...leaf, job: "Mage", verifiedToken: "fresh" });
+  await settle();
+  assert.equal(JSON.parse(ui.storage.get("ml_character")).ign, "Oak");
+  assert.equal(JSON.parse(ui.storage.get("ml_characters"))[1].job, "Mage");
+  assert.equal(JSON.parse(ui.storage.get("ml_verified_tokens"))["leaf:Windia"], "fresh");
+  assert.equal(ui.welcome.dataset.syncing, undefined);
+});
+
+test("only bundled expired sync notices are silent for a locally verified target", async t => {
+  const token = syncToken(leaf);
+  const ui = discordLink(t, "#queue/demo?vp=" + token, { http: 401, code: "HANDOFF_EXPIRED" });
+  ui.storage.set("ml_verified_tokens", JSON.stringify({ "leaf:Windia": "mine" }));
+  ui.handleQueueLink();
+  await settle();
+  assert.equal(ui.notices.length, 0);
+  ui.location.hash = "#sync-pass=" + token;
+  ui.handleQueueLink();
+  await settle();
+  assert.match(ui.notices[0], /expired.*map verify/);
+});
+
+function ownershipForm(t, conflict = false) {
+  mockDocument(t);
+  const create = document.createElement;
+  document.createElement = tag => Object.assign(create(tag), {
+    isConnected: true, querySelector() { return null; }, addEventListener() {}, add() {},
+  });
+  const dialog = Object.assign(create("dialog"), {
+    showModal() { this.open = true; },
+    close() { this.open = false; this.onclose(); },
+  });
+  document.getElementById = () => dialog;
+  document.addEventListener = () => {};
+  const timers = new Map(), calls = [];
+  const ui = liveRoom(null, async path => {
+    calls.push(path);
+    if (path.startsWith("/classicrank")) return { character: leaf, isVerifiedBySomeone: true };
+    if (path === "/verify/start") {
+      if (conflict) throw Object.assign(new Error("Conflict"), { status: 409 });
+      return whisper;
+    }
+    if (path === "/verify/poll") return { status: "verified", verifiedToken: "mine" };
+    throw new Error(path);
+  }, {
+    Option: class {},
+    setInterval(fn, ms) { timers.set(fn, ms); return fn; },
+    clearInterval(fn) { timers.delete(fn); },
+  });
+  ui.storage.set("ml_player_id", "web_test");
+  const find = selector => descendants(dialog, selector);
+  return { ...ui, find, calls, dialog, timers,
+    async submit() {
+      find("input").at(-1).value = leaf.ign;
+      await find("form")[0].onsubmit({ preventDefault() {} });
+    },
+    async verify() {
+      find("button").find(b => b.children.includes("Verify via Whisper")).onclick();
+      await settle();
+    },
+    poll() { return [...timers].find(([, ms]) => ms === 2500)[0](); },
+  };
+}
+
+test("full list prevents a new whisper challenge", async t => {
+  const ui = ownershipForm(t);
+  fillCharacters(ui);
+  ui.linkProfile("Windia", () => assert.fail());
+  await ui.submit();
+  assert.equal(ui.find(".ownership")[0].children.length, 0);
+  assert.match(ui.find(".error").at(-1).textContent, /save up to 8/);
+  assert.equal(ui.calls.length, 1);
+});
+
+test("capacity reached during whisper stops polling and retains the issued pass", async t => {
+  const ui = ownershipForm(t);
+  ui.linkProfile("Windia", () => assert.fail());
+  await ui.submit();
+  await ui.verify();
+  fillCharacters(ui);
+  await ui.poll();
+  assert.equal(ui.timers.size, 0);
+  assert.match(ui.find(".error")[0].children[0], /save up to 8/);
+  assert.equal(JSON.parse(ui.storage.get("ml_verified_tokens"))["leaf:Windia"], "mine");
+});
+
+test("room linking resumes once after whisper success", async t => {
+  const ui = ownershipForm(t);
+  let joins = 0;
+  ui.linkProfile("Windia", () => joins++);
+  await ui.submit();
+  await ui.verify();
+  assert.equal(joins, 0);
+  await ui.poll();
+  assert.equal(joins, 1);
+  assert.equal(ui.dialog.open, false);
+});
+
+test("new queue restores the custom draft after whisper verification", async t => {
+  const ui = ownershipForm(t);
+  ui.newQueue("custom");
+  const values = ["Forest", "Left, Right", "12"];
+  values.forEach((value, i) => { ui.find("input")[i].value = value; });
+  await ui.submit();
+  await ui.verify();
+  await ui.poll();
+  assert.equal(ui.dialog.open, true);
+  assert.equal(ui.find("select")[0].value, "custom");
+  assert.deepEqual(ui.find("input").map(node => node.value), [...values, leaf.ign]);
+  assert.equal(ui.find("input").at(-1).disabled, true);
+});
+
+test("ownership start conflict suggests Discord verification", async t => {
+  const ui = ownershipForm(t, true);
+  ui.linkProfile("Windia", () => assert.fail());
+  await ui.submit();
+  await ui.verify();
+  assert.match(ui.find(".error")[0].children[0], /map verify.*Sync/);
+});

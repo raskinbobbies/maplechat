@@ -35,7 +35,7 @@
       <h2>Map Queues and Discord</h2>
       <p>Cloudflare hosts the site and queue service and processes network information such as IP addresses to deliver and protect them. Cloudflare Durable Objects store room and player IDs internally, along with names, preferences, timers and activity. The service receives your browser player ID for web actions and shows web visitors opaque per-room IDs. Room visitors and people with access to a synced Discord card can see player names and queue activity. Closed rooms are automatically purged after 24 hours (older rooms closed before this policy update are purged the next time they wake).</p>
       <p>The Discord bot stores profiles linked through <code>/map ign</code>, including your Discord ID, character and world. Verified IGN claims expire after 1 year.</p>
-      <p>Discord’s <strong>Sync ✓ to Website</strong> and <strong>Open in Web</strong> links can link this browser alongside your Discord verification. They pass a signed token valid for 5 minutes in the URL’s <code>#</code> fragment, which we clear immediately on load.</p>
+      <p>Discord’s <strong>Open in Web</strong> uses a personal 24-hour room token. It and <strong>Sync ✓ to Website</strong> can also carry a separate signed 5-minute verification token. Its readable payload includes your Discord ID, IGN and world. We clear the URL <code>#</code> fragment credentials immediately on load. Keep these links private.</p>
       <p>Optional web IGN verification uses ClassicRank’s in-game Scanner to check your whisper. Your browser player ID, IGN and world go to MapleLounge and ClassicRank. No screenshots, screen sharing or Gemini key are needed. Discord’s <code>/map ign</code> can auto-verify characters already verified on ClassicRank.</p>
 
       <h2>ClassicRank and Google Fonts</h2>
@@ -46,7 +46,7 @@
       <ol>
         <li>To release an IGN claim, choose <strong>Unverify</strong> in Your Character before removing your pass.</li>
         <li>Close other MapleLounge tabs, then open Chat Translator and choose <strong>Settings → General → Clear all local data</strong> and confirm. Repeat on other browsers or devices. This clears local copies only. To revoke a Gemini key, use Google AI Studio.</li>
-        <li>Run <code>/map deletedata</code> in each Discord server where you linked an IGN. This deletes your Discord bot profile in that server and releases your verified IGN claims globally. For other deletion requests or questions, contact us via <a href="https://github.com/raskinbobbies/maplechat">github.com/raskinbobbies/maplechat</a>. Keep tokens, keys and personal details out of public posts.</li>
+        <li>Run <code>/map deletedata</code> in each Discord server where you linked an IGN. This deletes your Discord bot profile in that server and releases Discord ownership of your IGN. Use <strong>Unverify</strong> separately in each synced browser. For other deletion requests or questions, contact us via <a href="https://github.com/raskinbobbies/maplechat">github.com/raskinbobbies/maplechat</a>. Keep tokens, keys and personal details out of public posts.</li>
       </ol>
     </main>
   </body>
