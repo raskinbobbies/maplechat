@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 import {
   badgeText, codeExpiry, elapsed, findAdoptableGuest, spotQueue, parseBuddies, parseRoomHash, parseRoomLink,
-  detectTurnAlert, dragAutoScrollDelta, dropAction, mapCard, minimapPin, pinPositions, recentPath, recentRooms, refreshedRooms,
+  detectTurnAlert, discordSyncHint, dragAutoScrollDelta, dropAction, mapCard, minimapPin, pinPositions, recentPath, recentRooms, refreshedRooms,
   channelNumber, fetchRoom, roomHeader, thumbnail, updateRoomSession, roomSyncStatus, roomRoster, togglePreference, zoneBands,
   updatedPasses, verificationState, verifiedTokenFor, withVerification,
 } from "../public/queue.js";
@@ -339,6 +339,15 @@ function mockDocument(t) {
     else globalThis.document = previous;
   });
 }
+
+test("the lobby sync hint opens the bot invite in a separate tab", t => {
+  mockDocument(t);
+  const invite = discordSyncHint().children.find(child => child.tag === "a");
+  assert.deepEqual(invite.children, ["Add Bot to Discord"]);
+  assert.equal(invite.href, "/api/web/discord-invite");
+  assert.equal(invite.target, "_blank");
+  assert.equal(invite.rel, "noopener noreferrer");
+});
 
 function editingMap(t, mapSlug, last = {}, canManage = true) {
   mockDocument(t);

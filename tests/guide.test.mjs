@@ -76,6 +76,14 @@ test("guide sections have unique accessible panels, with a dedicated Discord tut
   assert.doesNotMatch(html, /(?<!Buddies &amp; )Guild (World )?Map/i);
 });
 
+test("the Discord tutorial opens the bot invite in a separate tab", () => {
+  const panel = html.split('id="guide-discord"')[1].split("</section>")[0];
+  const [, attributes] = panel.match(/<a\b([^>]*)>(?:<svg\b.*?<\/svg>)?Add Bot to Discord<\/a>/s);
+  assert.match(attributes, /\bhref="\/api\/web\/discord-invite"/);
+  assert.match(attributes, /\btarget="_blank"/);
+  assert.match(attributes, /\brel="noopener noreferrer"/);
+});
+
 test("the six steps point at existing controls across all three tools", () => {
   assert.deepEqual(TOUR_STEPS.map(step => step.tool), ["queues", "queues", "queues", "buddies", "buddies", "chat"]);
   assert.deepEqual(TOUR_STEPS.map(step => step.target),
