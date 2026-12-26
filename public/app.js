@@ -1,4 +1,5 @@
 import { extractBuddyListFromImage, verifyGeminiKey, translateChatImage, translateReplyText } from "./gemini.js";
+import { isGuildEmblemUrl } from "./queue.js";
 
 // Calibrated for MapleStory Classic 16:9 & 4:3 UI Size = Ideal Ratio.
 const PRESETS = {
@@ -3601,7 +3602,120 @@ function removeFriends(removed) {
   saveClockFriends(state.clockFriends.filter(friend => !deleting.has(friend)));
 }
 
-function setMemberGroup(pill, tag) {
+function guildEmblem(url) {
+  if (!isGuildEmblemUrl(url)) return null;
+  const image = document.createElement("img");
+  image.className = "member-emblem";
+  image.width = image.height = 16;
+  image.alt = "";
+  image.loading = "lazy";
+  image.decoding = "async";
+  image.onerror = () => image.remove();
+  image.src = url;
+  return image;
+}
+
+function createGuildCache() {
+  const storageKey = "ml_classicrank_guilds";
+  const ttl = 6 * 60 * 60 * 1000;
+  const entries = new Map();
+  const pending = new Set();
+  const key = (world, name) => world + ":" + name.toLowerCase();
+  const fresh = entry => entry?.at > Date.now() - ttl && entry.at <= Date.now();
+  let retryAt = 0;
+  try {
+    for (const [id, entry] of Object.entries(JSON.parse(safeStorageGet(storageKey, "{}"))).slice(-1000)) {
+      if (fresh(entry)) entries.set(id, entry);
+    }
+  } catch { /* Ignore corrupted local data. */ }
+
+  function remember(world, names, getGuild) {
+    const at = Date.now();
+    for (const name of names) {
+      const id = key(world, name);
+      const guild = getGuild(name);
+      entries.delete(id);
+      entries.set(id, { at, name: cleanFriendText(guild?.name), emblem: guild?.emblem || null });
+    }
+    while (entries.size > 1000) entries.delete(entries.keys().next().value);
+    safeStorageSet(storageKey, JSON.stringify(Object.fromEntries(entries)));
+  }
+
+  function lookup(friend) {
+    const world = state.classicRankWorld;
+    const entry = entries.get(key(world, friend.name));
+    const saved = friend.tag?.match(/^Guild:\s*(.+)$/i)?.[1];
+    const name = saved || (fresh(entry) && cleanFriendText(entry.name));
+    if (!name) return null;
+    const matches = item => fresh(item) && typeof item.name === "string" && item.name.toLowerCase() === name.toLowerCase();
+    let emblem = matches(entry) && entry.emblem;
+    if (!emblem) {
+      for (const [id, item] of entries) {
+        if (id.startsWith(world + ":") && item.emblem && matches(item)) emblem = item.emblem;
+      }
+    }
+    return { name, emblem, saved };
+  }
+
+  async function batch(world, names) {
+    for (const name of names) pending.add(key(world, name));
+    try {
+      const params = new URLSearchParams({ world: world === "zenith" ? "Zenith" : "Windia", names: names.join(",") });
+      const response = await fetch("/api/web/classicrank/batch?" + params, { signal: AbortSignal.timeout(15000) });
+      const data = await response.json();
+      if (!response.ok || !data.ok || !data.characters || typeof data.characters !== "object") throw new Error();
+      const characters = new Map(Array.isArray(data.characters)
+        ? data.characters.map(character => [String(character?.ign || "").toLowerCase(), character])
+        : Object.entries(data.characters));
+      // A guild import can populate the cache while this request is in flight.
+      remember(world, names.filter(name => !fresh(entries.get(key(world, name)))),
+        name => characters.get(name.toLowerCase())?.guild);
+      if (state.classicRankSprites && state.classicRankWorld === world) {
+        for (const pill of document.querySelectorAll(".member-group[data-ign]")) {
+          const friend = findClockFriend(pill.dataset.ign);
+          if (friend) setMemberGroup(pill, friend);
+        }
+      }
+    } catch {
+      retryAt = Date.now() + 60000;
+    } finally {
+      for (const name of names) pending.delete(key(world, name));
+    }
+  }
+
+  function load() {
+    if (!state.classicRankSprites || document.body.dataset.tab !== "buddies" || Date.now() < retryAt) return;
+    const world = state.classicRankWorld;
+    const names = state.clockFriends.map(friend => friend.name).filter(name =>
+      /^[A-Za-z0-9]{2,13}$/.test(name) && !pending.has(key(world, name)) && !fresh(entries.get(key(world, name))));
+    for (let i = 0; i < names.length; i += 40) batch(world, names.slice(i, i + 40));
+  }
+  return { load, lookup, remember };
+}
+
+function setMemberGroup(pill, friend) {
+  const { tag } = friend;
+  const guild = state.classicRankSprites && state.guilds?.lookup(friend);
+  pill.dataset.ign = friend.name;
+  pill.replaceChildren();
+  pill.hidden = !tag && !guild && pill.tagName === "SPAN";
+  if (guild) {
+    pill.className = "member-pill member-group guilds";
+    const text = document.createElement("span");
+    text.textContent = guild.saved ? tag : guild.name;
+    pill.title = text.textContent;
+    const image = guildEmblem(guild.emblem);
+    if (image) pill.append(image);
+    pill.append(text);
+    if (tag && !guild.saved) {
+      const buddy = document.createElement("span");
+      buddy.className = "buddy-label";
+      buddy.textContent = "· " + tag;
+      pill.title += " · " + tag;
+      pill.append(buddy);
+    }
+    return;
+  }
   pill.className = "member-pill member-group " + clockTagCategory(tag);
   const text = document.createElement("span");
   text.textContent = tag || "+ Add group";
@@ -3692,7 +3806,7 @@ function initDirectory() {
       field?.focus();
     }
     const groupButton = action("", "", "Edit group for", () => edit(el.friendTag));
-    setMemberGroup(groupButton, friend.tag);
+    setMemberGroup(groupButton, friend);
     nick.append(link, groupButton, seen);
     const zone = action("Assign zone…", "member-pill " + (friend.zoneId ? "assigned" : "missing"),
       "Set region for", () => edit(el.friendZone));
@@ -3757,14 +3871,25 @@ function initDirectory() {
     saveClockFriends(friends, changes.zoneId ? [changes.zoneId] : []);
   }
 
+  let imported;
   function dismissUndo() {
+    imported = null;
     clearTimeout(undoTimer);
     removed.clear();
     originalOrder = null;
     toast.hidden = true;
   }
 
+  function offerImportUndo(previous, changed) {
+    dismissUndo();
+    imported = { previous: new Map(previous.map(friend => [key(friend), friend])), changed };
+    byId("friendRemoved").textContent = "Imported " + changed.size + " guildmates";
+    toast.hidden = false;
+    undoTimer = setTimeout(dismissUndo, 8000);
+  }
+
   function offerUndo(friends) {
+    if (imported) dismissUndo();
     // Combine rapid removals so the next click cannot erase an earlier Undo.
     originalOrder ??= new Map(state.clockFriends.map((friend, i) => [key(friend), i]));
     for (const friend of friends) removed.set(key(friend), friend);
@@ -3775,6 +3900,17 @@ function initDirectory() {
   }
 
   byId("friendRestore").addEventListener("click", () => {
+    if (imported) {
+      const { previous, changed } = imported;
+      const friends = state.clockFriends.flatMap(friend => {
+        const update = changed.get(key(friend));
+        if (!update || friend.tag !== update.tag || friend.zoneId !== update.zoneId) return [friend];
+        return previous.get(key(friend)) || [];
+      });
+      dismissUndo();
+      saveClockFriends(friends);
+      return;
+    }
     // Preserve later edits, including names re-added from another tab.
     const restore = [...removed.values()].filter(friend => !findClockFriend(friend.name));
     if (!removed.size) return;
@@ -3825,7 +3961,7 @@ function initDirectory() {
   byId("directoryRemove").addEventListener("click", () => {
     removeFriends(state.clockFriends.filter(friend => selected.has(key(friend))));
   });
-  return { render, reset, refreshTags, refreshSeen, offerUndo };
+  return { render, reset, refreshTags, refreshSeen, offerUndo, offerImportUndo };
 }
 
 function createFriendPill(friend, focusAfterRemove, roster = false) {
@@ -3856,11 +3992,12 @@ function createFriendPill(friend, focusAfterRemove, roster = false) {
   dot.dataset.sender = friend.name.toLowerCase();
   if (roster) dot.hidden = !state.seenSenders.has(dot.dataset.sender);
   label.append(dot, friend.name);
-  if (roster && friend.tag) {
+  if (roster) label.title = friend.name;
+  if (roster && (friend.tag || state.classicRankSprites)) {
     const stack = document.createElement("span");
     stack.className = "member-stack";
     const group = document.createElement("span");
-    setMemberGroup(group, friend.tag);
+    setMemberGroup(group, friend);
     stack.append(label, group);
     link.append(stack);
   } else {
@@ -4134,6 +4271,7 @@ function renderClockTagFilter() {
 
 function renderWorldClocks({ refreshFriends = false } = {}) {
   // Both a drop and a cancelled drag render again after releasing the row.
+  state.guilds?.load();
   if (refreshFriends) state.pendingClockFriendRefresh = true;
   if (!el.clockGrid || state.draggedClock) return;
   const now = new Date();
@@ -5959,6 +6097,105 @@ function showFriendConfirmation(message) {
   confirmationTimer = setTimeout(() => { confirmation.textContent = ""; }, 8000);
 }
 
+function planGuildImport(guild, activeOnly, friends) {
+  const merged = new Map(friends.map(friend => [friend.name.toLowerCase(), friend]));
+  const changed = new Map();
+  let added = 0, skipped = 0;
+  for (const member of guild.roster) {
+    if (!member || (activeOnly && member.probablyLeft)) continue;
+    const name = cleanFriendName(member.ign);
+    const key = name.toLowerCase();
+    if (!name || changed.has(key)) continue;
+    const saved = merged.get(key);
+    if (!saved && merged.size >= MAX_CLOCK_FRIENDS) {
+      skipped++;
+      continue;
+    }
+    const tag = !saved?.tag || saved.tag.startsWith("Guild:") ? cleanFriendText("Guild: " + guild.name) : saved.tag;
+    const friend = { ...saved, name: saved?.name || name, zoneId: saved?.zoneId || "", tag };
+    if (!saved) added++;
+    merged.set(key, friend);
+    changed.set(key, friend);
+  }
+  return { friends: [...merged.values()], changed, added, skipped };
+}
+
+function initGuildLookup(close) {
+  const byId = id => document.getElementById(id);
+  const form = byId("guildLookup"), input = byId("guildName"), search = byId("guildSearch");
+  const preview = byId("guildPreview"), status = byId("guildStatus"), link = byId("guildLink");
+  const active = byId("guildActive"), apply = byId("guildImport");
+  let guild, world, revision = 0;
+  function reset() {
+    revision++;
+    guild = null;
+    preview.hidden = true;
+    search.disabled = false;
+    status.textContent = "";
+  }
+  function refresh() {
+    if (world !== state.classicRankWorld) return reset();
+    if (!guild) return;
+    const { changed, added, skipped } = planGuildImport(guild, active.checked, state.clockFriends);
+    byId("guildSummary").textContent = added + " new · " + (changed.size - added) + " already saved"
+      + (skipped ? " · " + skipped + " over limit (" + MAX_CLOCK_FRIENDS + ")" : "");
+    apply.disabled = !changed.size;
+    apply.textContent = "Import " + changed.size + " guildmates";
+  }
+  input.addEventListener("input", reset);
+  active.addEventListener("change", refresh);
+  form.addEventListener("submit", async event => {
+    event.preventDefault();
+    reset();
+    const name = input.value.trim();
+    if (!name) return input.focus();
+    const current = revision;
+    world = state.classicRankWorld;
+    const params = new URLSearchParams({ world: world === "zenith" ? "Zenith" : "Windia", name });
+    search.disabled = true;
+    status.textContent = "Looking up guild…";
+    try {
+      const response = await fetch("/api/web/classicrank/guild?" + params, { signal: AbortSignal.timeout(15000) });
+      const data = await response.json();
+      if (current !== revision) return;
+      if (!response.ok || !data.ok || !cleanFriendText(data.guild?.name) || !Array.isArray(data.guild.roster)) {
+        status.textContent = "Guild unavailable. Check the name and world.";
+        return;
+      }
+      guild = data.guild;
+      link.textContent = guild.name;
+      const url = guild.url;
+      if (typeof url === "string" && /^https:\/\/classicrank\.com\/guild\/(windia|zenith)\/[^/?#\\\s]+$/.test(url)
+        && !url.includes("..") && !/%2e|\/\.$/i.test(url)) {
+        link.href = url;
+      } else link.removeAttribute("href");
+      const image = guildEmblem(guild.emblem);
+      if (image) link.prepend(image);
+      const count = Number.isFinite(guild.members) ? guild.members : guild.roster.length;
+      byId("guildCount").textContent = count + " members";
+      active.checked = true;
+      preview.hidden = false;
+      status.textContent = "";
+      refresh();
+    } catch {
+      if (current === revision) status.textContent = "Couldn’t look up guild. Try again.";
+    } finally {
+      if (current === revision) search.disabled = false;
+    }
+  });
+  apply.addEventListener("click", () => {
+    if (!guild || world !== state.classicRankWorld) return;
+    const previous = state.clockFriends;
+    const { friends, changed } = planGuildImport(guild, active.checked, previous);
+    if (!changed.size) return;
+    state.guilds.remember(world, [...changed.keys()], () => guild);
+    saveClockFriends(friends);
+    state.directory.offerImportUndo(previous, changed);
+    close();
+  });
+  return { reset, refresh };
+}
+
 function initBuddyImporter() {
   const panel = el.buddyImportPanel;
   const opener = document.getElementById("clockImportBtn");
@@ -6871,7 +7108,13 @@ function initBuddyImporter() {
   }
   panel.querySelector("#buddyCloseBtn").addEventListener("click", discardAndClose);
   cancel.addEventListener("click", discardAndClose);
+  const guildLookup = initGuildLookup(() => {
+    // Keep any live scan and unsaved scanner edits intact.
+    if (!rows.size && !recording && !controller) closeImporter();
+    else guildLookup.reset();
+  });
   function closeImporter() {
+    guildLookup.reset();
     const restoreFocus = panel.contains(document.activeElement);
     panel.hidden = true;
     opener.setAttribute("aria-expanded", "false");
@@ -6888,7 +7131,7 @@ function initBuddyImporter() {
     }
     if (restoreFocus) opener.focus();
   }
-  panel.querySelector("form").addEventListener("submit", event => {
+  panel.querySelector("#scannerForm").addEventListener("submit", event => {
     event.preventDefault();
     if (save.disabled) return;
     stopRecording();
@@ -6920,7 +7163,7 @@ function initBuddyImporter() {
       summarize();
       syncCapture();
     }
-    panel.scrollIntoView?.({ behavior: "smooth", block: "nearest" });
+    panel.scrollIntoView?.({ behavior: "smooth", block: "start" });
     focusPrimaryAction();
   });
   el.video.addEventListener("resize", () => {
@@ -6929,6 +7172,7 @@ function initBuddyImporter() {
     else syncCapture();
   });
   function refreshFriends({ zonesOnly = false } = {}) {
+    guildLookup.refresh();
     if (panel.hidden) return;
     panel.querySelector("#buddyPrivacy").hidden = !state.classicRankSprites;
     for (const row of rows) {
@@ -7084,6 +7328,8 @@ character.addEventListener("worldchange", () => {
   setClassicRankWorld(character.dataset.world);
   refreshClockFriends();
 });
+state.guilds = createGuildCache();
+document.addEventListener("toolchange", state.guilds.load);
 initWorldClock();
 const buddyImporter = initBuddyImporter();
 renderReplyHistory();

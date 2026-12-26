@@ -383,7 +383,7 @@
             </div>
             <div class="world-clock-actions">
               <button id="clockAddBtn" class="btn btn-secondary btn-sm" type="button" aria-haspopup="dialog" aria-controls="friendDialog">+ Add Friend</button>
-              <button id="clockImportBtn" class="btn btn-primary btn-sm" type="button" title="Scan your MapleStory Buddy or Guild list" aria-expanded="false" aria-controls="buddyImportPanel">Import Buddies / Guild</button>
+              <button id="clockImportBtn" class="btn btn-primary btn-sm" type="button" title="Look up a guild by name or scan a Buddy or Guild list" aria-expanded="false" aria-controls="buddyImportPanel">Import Buddies / Guild</button>
             </div>
           </div>
           <div class="directory-tools">
@@ -513,18 +513,31 @@
             </div>
           </div>
           <section class="buddy-import-panel" id="buddyImportPanel" hidden aria-labelledby="buddyTitle" data-stage="before">
-            <form>
-              <header class="modal-head">
-                <div class="buddy-heading">
-                  <h2 id="buddyTitle">Import Buddies &amp; Guild</h2>
-                  <span>Import now or pick time zones first. Sort friends anytime in World Clock.</span>
-                </div>
-                <div class="map-segment" role="group" aria-label="ClassicRank world">
-                  <button type="button" data-clock-world="windia">Windia</button>
-                  <button type="button" data-clock-world="zenith">Zenith</button>
-                </div>
-                <button id="buddyCloseBtn" class="modal-close" type="button" aria-label="Close importer">×</button>
-              </header>
+            <header class="modal-head">
+              <div class="buddy-heading">
+                <h2 id="buddyTitle">Import Buddies &amp; Guild</h2>
+                <span>Look up a guild without a key or screen share, or scan your Buddy or Guild list.</span>
+              </div>
+              <div class="map-segment" role="group" aria-label="ClassicRank world">
+                <button type="button" data-clock-world="windia">Windia</button>
+                <button type="button" data-clock-world="zenith">Zenith</button>
+              </div>
+              <button id="buddyCloseBtn" class="modal-close" type="button" aria-label="Close importer">×</button>
+            </header>
+            <form id="guildLookup">
+              <label for="guildName">Import Guild by Name</label>
+              <input id="guildName" placeholder="e.g. Delulu" maxlength="25" required autocomplete="off">
+              <button class="btn btn-primary btn-sm" id="guildSearch">Look up guild</button>
+              <span id="guildStatus" role="status"></span>
+              <div id="guildPreview" hidden>
+                <a id="guildLink" target="_blank" rel="noopener noreferrer"></a>
+                <span id="guildCount"></span>
+                <label><input type="checkbox" id="guildActive" checked> Hide inactive / probably left</label>
+                <span id="guildSummary" role="status"></span>
+                <button type="button" class="btn btn-primary btn-sm" id="guildImport"></button>
+              </div>
+            </form>
+            <form id="scannerForm">
               <div class="buddy-scanner-body">
                 <div class="buddy-monitor" data-scan-state="disconnected" data-detected="none" data-zoomed="false">
                   <canvas id="buddyPreviewCanvas" width="768" height="432" role="img" aria-label="Live MapleStory window preview"></canvas>
@@ -1018,7 +1031,7 @@
               <li><strong>Gemini eligibility.</strong> You must be 18+. This app requires paid Gemini service in the EEA, UK and Switzerland. Google may use free-tier submissions for product improvement and human review. Never submit personal, confidential or sensitive data on the free tier. Read <a href="https://ai.google.dev/gemini-api/terms" target="_blank" rel="noopener noreferrer">Google’s terms</a>.</li>
               <li><strong>Map Queues and Discord.</strong> Cloudflare hosts MapleLounge. Durable Objects store room and player IDs internally, along with room activity, Discord profiles linked via <code>/map ign</code> and verified IGN claims that expire after 1 year. Web visitors see opaque per-room IDs, names, timers and preferences. Closed rooms are automatically purged after 24 hours. Keep personal sign-in links private.</li>
               <li><strong>Optional IGN verification.</strong> Each check sends a full window frame and character details to MapleLounge for analysis by Gemini using the server’s key. Use <strong>Unverify</strong> in Your Character to release your claim before clearing data.</li>
-              <li><strong>ClassicRank.</strong> Buddies &amp; Guild and Map Queues request avatars from ClassicRank by IGN and world or photo ID. Disable Show ClassicRank avatars in Customize to stop new image requests. Queue character lookups still use the ClassicRank API through MapleLounge.</li>
+              <li><strong>ClassicRank.</strong> Buddies &amp; Guild and Map Queues request avatars from ClassicRank by IGN and world or photo ID. With avatars enabled, saved IGNs and world are also used to look up guilds. Disable Show ClassicRank avatars in Customize to stop automatic buddy lookups. Guild imports and linked characters may display ClassicRank emblems. Queue character lookups still use the ClassicRank API through MapleLounge.</li>
               <li><strong>Browser storage.</strong> <code>localStorage</code> keeps your Gemini API key, eligibility confirmation, crop box, languages, last 8 unpinned and up to 6 pinned replies, display and scan settings, daily counts, buddies, guild, tags, time zones, world clock and avatar settings, player ID, character, verification passes, recent rooms, web-room session tokens (up to 24 hours), queue alerts, active tab and tour flag. <code>sessionStorage</code> keeps Discord sign-in tokens and Quick Guide state in this tab.</li>
               <li><strong>Google Fonts.</strong> The app requests styles from <code>fonts.googleapis.com</code> and fonts from <code>fonts.gstatic.com</code>.</li>
               <li><strong>Data deletion.</strong> In Chat Translator, choose Settings → General → <strong>Clear all local data</strong>. Run <code>/map deletedata</code> in each Discord server where you linked an IGN. It deletes your bot profile in that server and releases verified IGN claims globally. See the <a href="/privacy.html">Privacy Policy</a> and <a href="/terms.html">Terms</a>.</li>
@@ -1132,7 +1145,7 @@
               <span class="guide-art guide-world" aria-hidden="true"><span>London · 9 AM</span><span>Seoul · 6 PM</span></span>
               <ol>
                 <li>Zoom <b>1×–3×</b> and pan across 30 regions to compare local times for both buddies and guildmates. Filter by group tag or export a <b>1440×950 PNG</b> poster.</li>
-                <li>Choose <b>Import Buddies / Guild</b>. Share your MapleStory window and scroll through your Buddy or Guild list for up to 15 live scans.</li>
+                <li>Choose <b>Import Buddies / Guild</b>. Look up a guild by name and world, or share your MapleStory window and scroll through your Buddy or Guild list for up to 15 live scans.</li>
                 <li>Open <b>List</b> to search the Directory. Select multiple names to set regions or groups in bulk. You have <b>8 seconds</b> to Undo a change.</li>
               </ol>
             </div>
