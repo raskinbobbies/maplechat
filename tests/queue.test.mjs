@@ -496,6 +496,89 @@ test("ordinary players have read-only labels and cannot move pins", t => {
   for (const pin of descendants(card, ".pin")) assert.equal(pin.onpointerdown, undefined);
 });
 
+function waiterLabels(node) {
+  return descendants(node, ".map-waiter").map(chip => {
+    const [avatar, rank, name] = chip.children;
+    assert.equal(avatar.className, "avatar");
+    assert.equal(rank.className, "waiter-rank");
+    assert.equal(name.className, "waiter-name");
+    assert.equal(avatar.querySelector("img").src, `https://classicrank.com/api/avatar/windia/${name.children[0]}`);
+    return `${rank.children[0]} ${name.children[0]}`;
+  });
+}
+
+test("targeted map waiters keep overall FIFO rank on each preferred pin and overflow separately", t => {
+  const { spots } = editingMap(t, "rotting2");
+  const queue = [[], [0, 2, 0], [2], [0], [0, 2], [0]].map((preferredSpots, i) =>
+    ({ user: { ign: "Leaf" + i }, preferredSpots }));
+  for (const mapSlug of ["rotting2", "dv2"]) {
+    const card = mapCard({ state: { mapSlug, spots, queue, world: "Windia" }, canManage: true });
+    const groups = descendants(card, ".pin-group");
+    assert.equal(groups.length, 2);
+    for (const [i, group] of groups.entries()) {
+      const [pin, chips] = group.children;
+      assert.equal(pin["aria-label"], i ? "3 · Lower · Open" : "1 · Top · Open");
+      assert.equal(typeof pin.onpointerdown, "function");
+      assert.equal(typeof pin.ondrop, "function");
+      assert.equal(pin.querySelector(".map-waiter"), null);
+      assert.deepEqual(waiterLabels(chips), ["#2 Leaf1", i ? "#3 Leaf2" : "#4 Leaf3"]);
+      assert.deepEqual(chips.querySelector(".waiter-more").children, [i ? "+1" : "+2"]);
+    }
+    assert.deepEqual(waiterLabels(card.querySelector(".queue-dock")), ["#1 Leaf0"]);
+  }
+});
+
+test("the ANY dock includes missing, empty and all-spot preferences and updates overflow on resize", t => {
+  const { spots } = editingMap(t, "tomb");
+  const queue = [[1], [], [3, 1, 2, 0], undefined, [], [], [], []].map((preferredSpots, i) =>
+    ({ user: { ign: "Pine" + i }, preferredSpots }));
+  let resize;
+  globalThis.ResizeObserver = class {
+    constructor(callback) { resize = callback; }
+    observe() {}
+    disconnect() {}
+  };
+  const card = mapCard({ state: { mapSlug: "tomb", world: "Windia", spots, queue } });
+  const cavern = card.querySelector(".cavern");
+  assert.deepEqual(waiterLabels(cavern.querySelector(".minimap")), ["#1 Pine0"]);
+  for (const [width, limit] of [[375, 5], [250, 3], [410, 5]]) {
+    cavern.clientWidth = width;
+    resize();
+    const dock = cavern.children.at(-1);
+    assert.deepEqual(dock.querySelector(".dock-any").children, ["ANY"]);
+    assert.deepEqual(waiterLabels(dock), ["#2 Pine1", "#3 Pine2", "#4 Pine3", "#5 Pine4", "#6 Pine5"].slice(0, limit));
+    assert.deepEqual(dock.querySelector(".waiter-more").children, [`+${7 - limit}`]);
+  }
+});
+
+test("the dock distinguishes an empty queue from spot waiters and counts only seated players", t => {
+  const { spots } = editingMap(t, "rotting2", { pendingOffer: { user } });
+  const state = { mapSlug: "rotting2", spots, queue: [], status: "active" };
+  const dock = () => mapCard({ state }).querySelector(".queue-dock");
+  assert.deepEqual(dock().querySelector(".dock-empty").children, ["No waiters"]);
+  state.queue.push({ user, preferredSpots: [1] });
+  spots[0].occupant = user;
+  assert.deepEqual(dock().querySelector(".dock-empty").children, ["Spot waiters"]);
+  assert.deepEqual(dock().querySelector(".available").children, ["1 / 4"]);
+  state.status = "closed";
+  assert.equal(dock().querySelector(".available"), null);
+  state.status = "active";
+  state.spots = spots.map(spot => ({ ...spot, pendingOffer: null, occupant: user }));
+  assert.deepEqual(dock().querySelector(".dock-count").children, ["4 / 4"]);
+  assert.equal(dock().querySelector(".available"), null);
+});
+
+test("crowded shaft zones reserve header and waiter space in vertical pin order", () => {
+  const bands = zoneBands([{ y: .5 }, { y: .02 }, { y: .01 }, { y: .99 }], [.03, .945], 96 / 424);
+  assert.deepEqual(bands.map(b => b.i), [2, 1, 0, 3]);
+  assert.equal(bands[0].start, .03);
+  assert.equal(bands.at(-1).end, .945);
+  for (const [i, band] of bands.entries()) {
+    assert.ok((band.end - band.start) * 424 >= 95.99);
+    if (i) assert.equal(bands[i - 1].end, band.start);
+  }
+});
+
 for (const last of [{ occupant: user }, { pendingOffer: { user } }]) {
   test(`shaft removal is hidden for a last spot with ${Object.keys(last)[0]}`, t => {
     assert.equal(descendants(editingMap(t, "rotting2", last).card, ".remove-spot").length, 0);
@@ -2021,6 +2104,27 @@ function etaRoom(t, overrides = {}) {
   const cards = () => descendants(api.roomRoster(current), ".spot");
   return { current, spots, calls, dialog, api, cards, now, clock };
 }
+
+test("the ETA control follows the player before seated time, including when unset and on narrow rows", t => {
+  const { cards, dialog, spots } = etaRoom(t, { canManage: true });
+  for (const [i, card] of cards().slice(0, 2).entries()) {
+    const [player, times] = card.querySelector(".seat-info").children;
+    assert.equal(player.className, "player");
+    const [eta, duration] = times.children;
+    assert.equal(eta, card.querySelector(".eta-btn"));
+    assert.equal(duration.dataset.since, spots[i].seatedAt);
+    assert.equal(eta.dataset.leaving, spots[i].leavingAt ?? undefined);
+    assert.equal(eta.textContent, i ? "+ Leaving in~" : "leaving in 11m");
+    eta.onclick();
+    assert.equal(dialog.open, true);
+    assert.ok(descendants(dialog, ".modal-title")[0].children.includes(`Leaving in~ · ${spots[i].label}`));
+    dialog.close();
+  }
+  const css = readFileSync(new URL("../public/queue.css", import.meta.url), "utf8");
+  assert.match(css, /\.seat-info, \.ml \.seat-times\s*\{[^}]*display: flex/);
+  assert.match(css, /@container \(max-width: 405px\)[\s\S]*?\.seat-times\s*\{[^}]*grid-column: 2 \/ -1/);
+  assert.doesNotMatch(css, /\.seat-times \.eta\s*\{[^}]*justify-self: center/);
+});
 
 test("timer ticks update seated titles and leaving urgency without rendering a new roster", t => {
   const { cards, api, now, clock } = etaRoom(t);

@@ -74,13 +74,16 @@ export function parseBuddies(value) {
   return [...unique.values()];
 }
 
-export function zoneBands(spots, [top, bottom] = [0, 1]) {
-  const clamp = y => Math.max(top, Math.min(bottom, y));
+export function zoneBands(spots, [top, bottom] = [0, 1], minBand = 0) {
   const order = spots.map(({ y }, i) => ({ y, i })).sort((a, b) => a.y - b.y);
-  return order.map(({ y, i }, n) => ({
-    i, start: n ? clamp((order[n - 1].y + y) / 2) : top,
-    end: n + 1 < order.length ? clamp((order[n + 1].y + y) / 2) : bottom,
-  }));
+  let edge = top;
+  return order.map(({ y, i }, n) => {
+    const start = edge;
+    const remaining = order.length - n - 1;
+    const mid = remaining ? (order[n + 1].y + y) / 2 : bottom;
+    edge = Math.max(start + minBand, Math.min(bottom - remaining * minBand, mid));
+    return { i, start, end: edge };
+  });
 }
 
 const buddyKey = "mc_translator_clock_friends_v1";
@@ -2350,7 +2353,7 @@ function spotCard(current, spot) {
   card.tabIndex = -1;
   if (occupant) {
     card.append(div("seat-info", player(current, occupant),
-      div("seat-times", timer(spot.seatedAt), leavingEta(current, spot))));
+      div("seat-times", leavingEta(current, spot), timer(spot.seatedAt))));
     if (current.canManage) {
       movableRow(current, card, occupant, () => chooseMove(current, occupant, spotIndex), spotIndex);
       card.title = "Drag to move or swap, or click to choose a spot";
@@ -3621,21 +3624,57 @@ export function minimapPin(current, spot) {
   return pin;
 }
 
+function mapWaiters({ spots, queue = [] }) {
+  const any = [], targeted = spots.map(() => []);
+  queue.forEach(({ user, preferredSpots }, i) => {
+    const waiter = { user, rank: i + 1 };
+    const prefs = normalizePreferences(preferredSpots, spots.length);
+    if (!prefs.length) any.push(waiter);
+    else for (const index of prefs) targeted[index].push(waiter);
+  });
+  return { any, targeted };
+}
+
+function waiterChips(waiters, world, limit) {
+  const chips = waiters.slice(0, limit).map(({ user, rank }) => {
+    const name = displayName(user);
+    const chip = span("map-waiter", avatar(user, world), span("waiter-rank", `#${rank}`), span("waiter-name", name));
+    chip.title = `#${rank} · ${name}`;
+    return chip;
+  });
+  if (waiters.length > limit) chips.push(span("waiter-more", `+${waiters.length - limit}`));
+  return chips;
+}
+
+function queueDock({ spots, queue = [], world, status }, any, limit) {
+  const active = spots.filter(spot => spot.occupant).length;
+  const available = status !== "closed" && active < spots.length;
+  const middle = any.length ? waiterChips(any, world, limit)
+    : [span("dock-empty", queue.length ? "Spot waiters" : "No waiters")];
+  return div("queue-dock", span("dock-any", "ANY"), ...middle,
+    span(`dock-count${available ? " available" : ""}`, `${active} / ${spots.length}`));
+}
+
 function minimap(current) {
   const { state, canManage } = current;
   const spots = state.spots.map(spot => ({ ...spot }));
   const preset = presets.find(p => p.slug === state.mapSlug);
   const aspect = preset?.aspect || 0.85;
-  const shaft = state.mapSlug === "rotting2";
+  const bounds = blueprints[state.mapSlug]?.zoneBands;
+  const shaft = Boolean(bounds);
+  const tall = aspect < 0.6;
+  const { any, targeted } = mapWaiters(state);
   mapObserver?.disconnect();
   const map = div("minimap");
   map.style.setProperty("--aspect", aspect);
   const { base, platforms } = schematic(spots, preset);
   map.append(base);
-  const pins = spots.map(spot => {
+  const pins = spots.map((spot, i) => {
     const pin = minimapPin(current, spot);
     if (canManage) dragPin(current, pin, map, spot, position);
-    return pin;
+    if (!targeted[i].length) return pin;
+    const waiters = div(`pin-waiters color-${spot.index}`, ...waiterChips(targeted[i], state.world, 2));
+    return div("pin-group", pin, waiters);
   });
   const rows = [];
   const zones = [];
@@ -3651,24 +3690,59 @@ function minimap(current) {
     map.append(zone);
   });
   map.append(...pins);
+  const hasWaiters = targeted.some(list => list.length);
+  // Reserve the editable header (42px), a chip row (47px) and a gap inside each shaft band.
+  const bandHeight = shaft && hasWaiters ? 96 : 0;
+  if (hasWaiters) {
+    // Stack chips under pins on wide maps. Tall maps have room alongside the pin instead.
+    const lines = tall ? spots.length : Math.ceil(spots.length / 2);
+    const lineHeight = shaft ? bandHeight / (bounds[1] - bounds[0]) : tall ? 60 : 104;
+    map.style.setProperty("--pin-space", `${Math.ceil(lines * lineHeight)}px`);
+  }
+  let dockLimit = 5;
+  let dock = queueDock(state, any, dockLimit);
+  const cavern = div(`cavern${tall ? " shaft" : ""}`, icon("hills"), map, dock);
+  cavern.dataset.map = state.mapSlug;
   function position() {
+    const limit = cavern.clientWidth < 340 ? 3 : 5;
+    if (limit !== dockLimit && any.length > 3) {
+      dockLimit = limit;
+      const next = queueDock(state, any, limit);
+      dock.replaceWith(next);
+      dock = next;
+    }
     platforms.forEach((platform, i) => place(platform, spots[i]));
-    if (shaft) for (const { i, start, end } of zoneBands(spots, blueprints[state.mapSlug].zoneBands)) {
-      zones[i].style.top = `${start * 100}%`;
-      zones[i].style.bottom = `${(1 - end) * 100}%`;
+    // Tall maps can use the empty margins beside the artwork for waiter chips.
+    const inset = tall && hasWaiters ? (cavern.clientWidth - map.clientWidth) / 2 - 7 : 0;
+    const frame = map.clientWidth + 2 * inset;
+    if (shaft) {
+      const minBand = map.clientHeight ? bandHeight / map.clientHeight : 0;
+      for (const { i, start, end } of zoneBands(spots, bounds, minBand)) {
+        zones[i].style.top = `${start * 100}%`;
+        zones[i].style.bottom = `${(1 - end) * 100}%`;
+        if (hasWaiters && map.clientWidth) {
+          const half = pins[i].offsetHeight / 2;
+          const y = Math.max(start * map.clientHeight + 42 + half,
+            Math.min(spots[i].y * map.clientHeight, end * map.clientHeight - half - 4));
+          pins[i].style.top = `${y}px`;
+          const x = clampPin(inset + spots[i].x * map.clientWidth, pins[i].offsetWidth, frame);
+          pins[i].style.left = `${x - inset}px`;
+        }
+      }
+      if (hasWaiters) return;
     }
     if (!map.clientWidth || !pins.length) return;
     const width = Math.max(...pins.map(pin => pin.offsetWidth));
     const height = Math.max(...pins.map(pin => pin.offsetHeight));
-    const positions = pinPositions(spots, map.clientWidth, map.clientHeight, width, height);
+    const anchors = inset ? spots.map(({ x, y }) => ({ x: (inset + x * map.clientWidth) / frame, y })) : spots;
+    const positions = pinPositions(anchors, frame, map.clientHeight, width, height);
     positions.forEach(({ x, y }, i) => {
-      pins[i].style.left = `${x}px`;
+      pins[i].style.left = `${x - inset}px`;
       pins[i].style.top = `${y}px`;
     });
   }
-  const cavern = div(`cavern${aspect < 0.6 ? " shaft" : ""}`, icon("hills"), map);
-  cavern.dataset.map = state.mapSlug;
   mapObserver = new ResizeObserver(position);
+  mapObserver.observe(cavern);
   mapObserver.observe(map);
   for (const pin of pins) mapObserver.observe(pin);
   return { cavern, rows };
