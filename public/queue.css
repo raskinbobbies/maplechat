@@ -175,11 +175,11 @@ button.ml-profile { border-radius: 99px; gap: 6px; background: var(--bg); overfl
   .ml .history-reason { min-width: 68px; text-align: center; }
 }
 .ml .map-card { position: sticky; top: 12px; min-width: 0; }
-.ml .cavern { container-type: inline-size; padding: 8px; border-radius: 12px; }
+.ml .cavern { container-type: inline-size; grid-template-columns: minmax(0,1fr); gap: 8px; padding: 8px; border-radius: 12px; }
 /* Reserve four rows of two 40px pins, including outlines and gaps. */
-.ml .minimap { position: relative; width: min(100%,calc(540px * var(--aspect))); aspect-ratio: var(--aspect); min-height: 200px; }
+.ml .minimap { position: relative; width: min(100%,calc(540px * var(--aspect))); aspect-ratio: var(--aspect); min-height: max(200px,var(--pin-space,0px)); }
 .ml .shaft { padding: 7px 0; }
-.ml .shaft .minimap { width: min(100%,calc(590px * var(--aspect))); min-height: 400px; }
+.ml .shaft .minimap { width: min(100%,calc(590px * var(--aspect))); min-height: max(400px,var(--pin-space,0px)); }
 .ml .schematic {
   position: absolute; inset: 0; pointer-events: none; border-radius: 8px;
   background: repeating-linear-gradient(90deg,#fff6dc0c 0 1px,transparent 1px 22px),
@@ -242,6 +242,8 @@ button.ml-profile { border-radius: 99px; gap: 6px; background: var(--bg); overfl
   flex: none; width: 22px; min-height: 22px; margin-right: -3px; padding: 0; border-radius: 50%; color: #ffb4ab;
 }
 .ml .zone-label .remove-spot:hover { background: #ffffff1c; }
+.ml .compact-zone .zone-label { top: 50%; transform: translateY(-50%); max-width: calc(50% - 14px); }
+.ml .compact-zone input { min-width: 0; }
 .ml button.pin {
   position: absolute; transform: translate(-50%,-50%); border-radius: 22px; padding: 3px 9px 3px 3px;
   width: max-content; max-width: min(136px,50% - 11px); min-height: 32px; gap: 4px; z-index: 1;
@@ -249,6 +251,7 @@ button.ml-profile { border-radius: 99px; gap: 6px; background: var(--bg); overfl
   box-shadow: 0 2px 6px #100d1d44;
 }
 .ml .shaft .pin { max-width: min(136px,100% - 12px); }
+.ml .shaft .compact-pin { max-width: min(136px,50cqw - 20px); }
 .ml .pin.filled-pin { border-color: var(--zone); padding-left: 6px; background: #17131ff7; }
 .ml .pin .avatar { box-shadow: 0 0 0 1px var(--zone); }
 .ml .filled-pin .num {
@@ -264,6 +267,43 @@ button.ml-profile { border-radius: 99px; gap: 6px; background: var(--bg); overfl
 .ml .pin.open { background: #102e28f5; border-color: #77efb8; color: #9bf3cb; }
 .ml .pin.open svg { width: 13px; height: 13px; }
 .ml .pin.pending { outline: 2px dashed #ffbb40; outline-offset: 2px; }
+.ml .pin-group {
+  position: absolute; transform: translate(-50%,-50%); width: max-content; max-width: min(144px,50% - 11px);
+  display: flex; flex-direction: column; align-items: center; gap: 5px; pointer-events: none;
+}
+.ml .pin-group button.pin { position: relative; transform: none; max-width: 100%; pointer-events: auto; }
+.ml .shaft .pin-group { flex-direction: row; max-width: min(280px,100cqw - 24px); }
+.ml .shaft .pin-group button.pin { max-width: 136px; }
+.ml .pin-waiters, .ml .queue-dock {
+  display: flex; align-items: center; min-width: 0; color: #fff6e9;
+  background: #201b2bf5; border: 1px solid #ffffff29; border-radius: 9px;
+}
+.ml .pin-waiters {
+  max-width: 100%; padding: 2px; border-color: color-mix(in srgb,var(--zone) 60%,transparent);
+}
+.ml .pin-waiters .map-waiter { pointer-events: auto; }
+.ml .minimap > .dragging { translate: var(--drag-x) var(--drag-y); z-index: 4; }
+.ml .map-waiter {
+  width: 56px; min-width: 0; display: grid; grid-template-columns: minmax(0,1fr); justify-items: center;
+  font-size: 10px; font-weight: 680; line-height: 12px;
+}
+.ml .map-waiter .avatar { width: 22px; height: 22px; box-shadow: 0 0 0 1px var(--zone,#ffae6c); }
+.ml .waiter-rank {
+  position: relative; margin-top: -5px; padding: 0 4px; background: #100e18; color: var(--zone,#ffc28d);
+  border-radius: 8px; font-size: 9px; font-variant-numeric: tabular-nums; white-space: nowrap;
+}
+.ml .waiter-name { max-width: 100%; padding-inline: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ml .waiter-more, .ml .dock-any, .ml .dock-count {
+  flex: none; font-size: 11px; font-weight: 760; line-height: 16px; background: #40394f;
+  padding: 3px 6px; border-radius: 7px; white-space: nowrap;
+}
+.ml .waiter-more { border-radius: 12px; padding: 1px 4px; }
+.ml .queue-dock { width: 100%; padding: 5px 6px; gap: 3px; }
+.ml .shaft .queue-dock { width: calc(100% - 12px); }
+.ml .dock-any { color: #ffb57d; letter-spacing: .05em; }
+.ml .dock-empty { margin-left: 6px; color: #b2a8be; font-size: 11px; }
+.ml .dock-count { margin-left: auto; font-variant-numeric: tabular-nums; color: #dfd9ea; }
+.ml .dock-count.available { background: #185941; color: #acf5c8; }
 .ml .movable-pin { cursor: grab; touch-action: none; user-select: none; }
 .ml .movable-pin:active { cursor: grabbing; }
 .ml .map-card:has(.rename[open]) { position: static; }
@@ -416,11 +456,15 @@ button.ml-profile { border-radius: 99px; gap: 6px; background: var(--bg); overfl
 .ml .num { width: 24px; height: 24px; flex: none; display: grid; place-items: center; }
 .ml .player { min-width: 0; font-size: 14px; letter-spacing: -.01em; }
 .ml .time { margin-left: auto; color: var(--muted); font-size: 12px; white-space: nowrap; font-variant-numeric: tabular-nums; }
-.ml .seat-info, .ml .seat-times { display: grid; align-items: center; gap: 8px; min-width: 0; }
-.ml .seat-info { flex: 1; grid-template-columns: minmax(0,1fr) auto; }
-.ml .seat-times { grid-template-columns: 56px 130px; }
-.ml .seat-times .time { margin: 0; text-align: right; }
-.ml .seat-times .eta { justify-self: center; }
+.ml .seat-info, .ml .seat-times { display: flex; align-items: center; gap: var(--spot-gap); }
+.ml .seat-info { flex: 1; min-width: 0; }
+.ml .seat-times { flex: 1 0 auto; }
+.ml .seat-times .eta { white-space: nowrap; }
+/* Long names can force a wrap before the phone breakpoint. Hang the avatar outside the text column. */
+@container (width > 405px) {
+  .ml .seat-info { flex-wrap: wrap; row-gap: 2px; padding-left: var(--name-inset,39px); }
+  .ml .seat-info .player { margin-left: calc(-1 * var(--name-inset,39px)); }
+}
 .ml .eta {
   display: inline-flex; align-items: center; min-height: 28px; padding: 3px 9px;
   border: 1px solid #ead9bf; border-radius: 99px; background: #fcf3e3; color: #765022;
@@ -470,7 +514,14 @@ button.ml-profile { border-radius: 99px; gap: 6px; background: var(--bg); overfl
 .ml .tools .bare { min-width: 28px; }
 .ml .tools .danger { color: var(--muted); }
 .ml .tools .danger:is(:hover,:focus-visible) { color: var(--danger); background: var(--accent-soft); }
-@container (max-width: 590px) {
+@container (max-width: 500px) {
+  .ml .spot:has(.seat-info) { --spot-gap: 4px; --name-inset: 30px; }
+  .ml .seat-info .player { font-size: 13px; gap: 4px; }
+  .ml .seat-info .avatar { width: 26px; height: 26px; }
+  .ml .seat-times .eta { padding-inline: 5px; font-size: 11px; }
+  .ml .spot .queue-add { gap: 2px; padding-inline: 2px; }
+}
+@container (max-width: 405px) {
   .ml .spot:has(.seat-info) {
     display: grid; grid-template-columns: var(--kind-width) minmax(0,1fr) auto; row-gap: 2px;
   }
@@ -478,11 +529,10 @@ button.ml-profile { border-radius: 99px; gap: 6px; background: var(--bg); overfl
   .ml .spot:has(.spot-note input,.spot-note.expanded) .spot-label { grid-column: 1 / -1; grid-row: auto; }
   .ml .seat-info { display: contents; }
   .ml .seat-info .player { grid-column: 2; }
-  .ml .seat-times { grid-column: 2 / -1; grid-template-columns: 52px minmax(0,130px); gap: 4px; }
-  .ml .seat-times .time { text-align: left; }
+  .ml .seat-times { grid-column: 2 / -1; padding-left: var(--name-inset); gap: 6px; flex-wrap: wrap; }
+  .ml .seat-times .time { margin: 0; }
   .ml .spot:has(.seat-info) .tools { grid-column: 3; grid-row: 1; }
   .ml .spot:has(.spot-note input,.spot-note.expanded) .tools { grid-row: 2; }
-  .ml .eta { padding-inline: 7px; }
 }
 @container (max-width: 335px) {
   .ml .tools .queue-label { display: none; }
@@ -693,6 +743,7 @@ dialog.ml:has(.characters) { width: min(470px, 94%); }
   .ml .spot-group { --kind-width: max(18%, 65px); --spot-gap: 6px; }
   .ml .wait { gap: 6px; }
   .ml .player { font-size: 13px; }
+  .ml .spot { --name-inset: 33px; }
   .ml .spot .avatar { width: 26px; height: 26px; }
   .ml .spot .small svg { display: none; }
 }
