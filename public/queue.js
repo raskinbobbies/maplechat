@@ -2407,7 +2407,10 @@ function quickBar(current) {
     const { spot, rank } = remote;
     if (spot) bar.append(spot.occupant ? "Seated on" : "Offered", spotPill(spot.index, spot.label));
     else bar.append(`Waiting #${rank}`);
-    bar.append(span("meta", "(another device)"));
+    const label = spot?.occupant ? "Leave spot" : "Leave";
+    const hint = `Give up ${profile.ign}’s place on the other device?`;
+    bar.append(span("meta", "(another device)"),
+      button(label, () => confirmAction(current, label, hint, "leave"), "push"));
     return bar;
   }
   if (viewOnly(current)) {
@@ -2482,10 +2485,10 @@ function leaderName(state) {
   return leader ? displayName(leader) : state.leaderName;
 }
 
-// Passing to a guest can make their IGN the Leader under a different room ID.
+// An unverified placeholder and a player who later proves that IGN are distinct targets.
 function matchesCurrentLeader(state, user) {
   return state.leaderId && (user.id === state.leaderId ||
-    displayName(user).toLowerCase() === leaderName(state)?.toLowerCase());
+    (state.leader?.verified && user.verified && displayName(user).toLowerCase() === leaderName(state)?.toLowerCase()));
 }
 
 function passLeadership(current) {
@@ -2506,8 +2509,11 @@ function passLeadership(current) {
   form.onsubmit = event => {
     event.preventDefault();
     const targetIgn = name.value.trim();
+    // Web snapshots use opaque IDs, so they identify IGN placeholders separately.
+    const { leader, leaderId, leaderIsIgnPlaceholder } = current.state;
+    const canUpgrade = !leader?.verified && (leaderIsIgnPlaceholder || leaderId?.startsWith("ign_"));
     if (!validIgn.test(targetIgn)) error.textContent = "Use 2–13 letters or numbers.";
-    else if (targetIgn.toLowerCase() === leaderName(current.state)?.toLowerCase()) {
+    else if (!canUpgrade && targetIgn.toLowerCase() === leaderName(current.state)?.toLowerCase()) {
       error.textContent = "This player is already the Leader.";
     } else confirm(targetIgn, { targetIgn });
   };
@@ -2567,9 +2573,8 @@ function updateClaimButton(control, until) {
 
 function updateClaimBanner(banner, claim) {
   const seconds = Math.ceil((claim.expiresAt - Date.now()) / 1000);
+  // The server decides whether cancellation is still possible, even if this clock runs fast.
   banner.querySelector(".claim-time").textContent = seconds > 0 ? `transfers in ${seconds}s` : "transferring…";
-  const cancel = banner.querySelector("button");
-  if (cancel) cancel.disabled = seconds <= 0;
 }
 
 function claimBanner(current) {
@@ -2636,6 +2641,9 @@ export function roomHeader(current) {
   if (canManage) header.append(menu("Manage",
     button("Edit Channel", () => editChannel(current), "bare"),
     button("Pass Leader", () => passLeadership(current), "bare"),
+    current.isMod && state.leaderId && current.userId !== state.leaderId
+      ? button("👑 Claim Leader", () => confirmAction(current, "Claim Leader",
+        "Take over Party Leader right now?", "claim_leader"), "bare") : null,
     state.leaderId && (!current.isMod || current.userId === state.leaderId)
       ? button("Step down", () => confirmAction(current, "Step down",
         "Give up your Leader controls for this map?", "step_down_leader"), "bare") : null,
