@@ -1486,8 +1486,8 @@ export function updateRoomSession(current, data, operation) {
     current.token = data.roomToken;
   } else if (token) {
     current.token = token;
-    const web = (data.state || current.state)?.source === "web";
-    if (web && ["create", "join", "adopt_guest"].includes(operation) &&
+    // Web sessions can be issued in either room type. Personal Discord links stay tab-local.
+    if (["create", "join", "adopt_guest"].includes(operation) &&
       token !== read(tokenKey(current.code), "sessionStorage")) {
       save(webSessionPrefix + current.code, JSON.stringify({ token, savedAt: Date.now() }));
     }
@@ -1549,7 +1549,7 @@ function openRoom(route, initial, operation = "open") {
   const { code } = route;
   const current = room = {
     code, token: null,
-    status: "Connecting", retries: 0, selected: [], pendingPrefs: null, seenTurns: new Set(),
+    status: "Connecting", retries: 0, selected: [], seenTurns: new Set(),
   };
   byId("queueView").replaceChildren(div("panel loading", "Opening room…"));
   selectTool("queues");
@@ -1639,10 +1639,9 @@ export function findAdoptableGuest(state, character, myUserId) {
 
 function maybeAdoptGuest(current) {
   const { state } = current;
-  if (!state || current.joining || viewOnly(current)) return;
-  if (state.source === "web" && !profile?.verifiedToken) return;
+  if (!state || current.joining || !profile?.verifiedToken) return;
   if (current.adoptingRev === state.revision) return;
-  const claimant = me(current) || (state.source === "web" ? getWebClientId() : null);
+  const claimant = me(current) || getWebClientId();
   if (!findAdoptableGuest(state, profile, claimant)) return;
   current.adoptingRev = state.revision;
   return action(current, "adopt_guest").catch(err => {
@@ -1926,7 +1925,7 @@ async function drainEdits(current, pending) {
 }
 
 function run(current, name, fields, expectedOccupantId, expectedFromSpot = null) {
-  if (current.state.source === "web" && instantActions.has(name)) {
+  if (instantActions.has(name)) {
     return optimisticRun(current, name, fields, expectedOccupantId, expectedFromSpot);
   }
   return action(current, name, fields).catch(err => {
@@ -1936,29 +1935,8 @@ function run(current, name, fields, expectedOccupantId, expectedFromSpot = null)
   });
 }
 
-// Preserve click order across slow POSTs and socket echoes. A preference change never rejoins.
-async function changePreference(current, selected) {
-  if (!myEntry(current)) {
-    current.selected = selected;
-    return;
-  }
-  if (current.state.source === "web") return run(current, "set_pref", { preferredSpots: selected });
-  current.pendingPrefs = selected;
-  if (current.savingPrefs) return;
-  current.savingPrefs = true;
-  while (room === current && myEntry(current) && current.pendingPrefs) {
-    const preferredSpots = current.pendingPrefs;
-    await run(current, "set_pref", { preferredSpots });
-    if (current.pendingPrefs === preferredSpots) current.pendingPrefs = null;
-  }
-  current.savingPrefs = false;
-  current.pendingPrefs = null;
-  if (room === current) renderRoom(current);
-}
-
-
 function submitAction(current, name, fields) {
-  if (current.state.source !== "web" || !instantActions.has(name)) return action(current, name, fields);
+  if (!instantActions.has(name)) return action(current, name, fields);
   byId("queueDialog").close();
   return optimisticRun(current, name, fields);
 }
@@ -2187,12 +2165,11 @@ export function roomSyncStatus(state, signedIn) {
   if (state.source === "web") {
     return { label: state.discordLinked ? "Discord · Synced" : "Web Room", viewOnly: false, canSync: !state.discordLinked };
   }
-  return { label: signedIn ? "Discord · Connected" : "Discord · View only", viewOnly: !signedIn, canSync: false };
+  return { label: signedIn ? "Discord · Connected" : "Discord · Synced", viewOnly: false, canSync: false };
 }
 
-const viewOnly = current => roomSyncStatus(current.state, current.userId).viewOnly;
 const mySpot = current => current.state.spots.find(s => spotUser(s) && spotUser(s).id === me(current));
-const canSelectSpot = current => !viewOnly(current) && !mySpot(current) && !otherDevicePlace(current);
+const canSelectSpot = current => !mySpot(current) && !otherDevicePlace(current);
 
 // A verified IGN explains a remote place but never grants the session that holds it.
 function otherDevicePlace(current) {
@@ -2230,7 +2207,7 @@ function queueButton(current, spot) {
 function canEditEta(current, spot) {
   const id = me(current);
   return current.state.status === "active" && spot.occupant &&
-    (current.canManage || (id && spot.occupant.id === id && !viewOnly(current)));
+    (current.canManage || (id && spot.occupant.id === id));
 }
 
 function chooseEta(current, spot) {
@@ -2603,14 +2580,6 @@ function quickBar(current) {
       button(label, () => confirmAction(current, label, hint, "leave"), "push"));
     return bar;
   }
-  if (viewOnly(current)) {
-    if (current.canManage) {
-      bar.append(el("p", "", "You can manage this map. Use Open in Web in Discord to join or leave a spot."));
-      return bar;
-    }
-    bar.append(el("p", "", "Synced from Discord — use ", el("strong", "", "Open in Web"), " in Discord to join or manage"));
-    return bar;
-  }
   const waiting = myEntry(current);
   const spot = mySpot(current);
   if (!spot) bar.append(button("", toggleAlerts, "small turn-alerts"));
@@ -2640,11 +2609,12 @@ function quickBar(current) {
     if (selected.length === 1) join.replaceChildren(`Queue for ${state.spots[selected[0]].label}`);
     else join.replaceChildren(icon("plus"), selected.length ? `Queue for ${selected.length} spots` : "Join Queue");
   };
-  const initial = current.pendingPrefs || (waiting ? waiting.preferredSpots || [] : current.selected);
+  const initial = waiting ? waiting.preferredSpots || [] : current.selected;
   if (!waiting) label(initial);
   bar.append(preferences(state.spots, initial, next => {
-    if (!waiting) label(next);
-    changePreference(current, next);
+    if (myEntry(current)) return run(current, "set_pref", { preferredSpots: next });
+    current.selected = next;
+    label(next);
   }), waiting ? leave : join);
   return bar;
 }
@@ -2741,7 +2711,7 @@ function passLeadership(current) {
 function canRequestLeadership(current) {
   const { state, canManage } = current;
   const id = me(current);
-  if (canManage || !id || viewOnly(current) || id === state.leaderId || state.pendingLeaderClaim) return false;
+  if (canManage || !id || id === state.leaderId || state.pendingLeaderClaim) return false;
   if (state.spots.some(spot => spot.occupant)) return state.spots.some(spot => spot.occupant?.id === id);
   return Boolean(mySpot(current) || myEntry(current));
 }
@@ -2817,18 +2787,18 @@ export function roomHeader(current) {
   const { state, canManage, code } = current;
   const live = span("");
   live.id = "queueConnection";
-  const { label, canSync, viewOnly: spectator } = roomSyncStatus(state, current.userId);
+  const { label, canSync } = roomSyncStatus(state, me(current));
   const copy = button(span("", "Code: ", el("b", "", code)), () => copyLink(code), "small copy", "copy");
   copy.title = "Copy room link";
   const header = div("room-head", button("Lobby", () => navigate(null), "bare", "left"),
     div("title", el("h2", "", state.mapName), span("meta", `Ch. ${state.ch} · ${state.world}`)),
     span("leader", "👑 Leader: " + (leaderName(state) || "Unassigned")),
-    span(`sync ${canSync ? "web" : ""}`, icon(canSync ? "globe" : "discord"), canManage && spectator ? "Discord · Manager" : label, live), copy,
+    span(`sync ${canSync ? "web" : ""}`, icon(canSync ? "globe" : "discord"), label, live), copy,
     canSync ? button("Sync to Discord", () => syncDiscord(code), "small sync-button", "discord") : null);
   header.dataset.key = "header";
-  if (!state.leaderId && !spectator && (current.isMod || mySpot(current) || myEntry(current))) {
+  if (!state.leaderId && me(current) && (current.isMod || mySpot(current) || myEntry(current))) {
     header.append(button("👑 Claim Leader", () => run(current, "claim_leader"), "small claim-leader"));
-  } else if (state.source === "web" && state.status === "active" && !state.leaderId &&
+  } else if (state.status === "active" && !state.leaderId &&
     !state.queue.length && state.spots.every(isOpen)) {
     header.append(span("meta", "Join the queue first to claim leadership."));
   } else if (state.leaderId && canRequestLeadership(current)) {
@@ -2839,7 +2809,7 @@ export function roomHeader(current) {
   if (canManage) header.append(menu("Manage",
     button("Edit Channel", () => editChannel(current), "bare"),
     button("Pass Leader", () => passLeadership(current), "bare"),
-    current.isMod && state.leaderId && current.userId !== state.leaderId
+    current.isMod && me(current) && state.leaderId && current.userId !== state.leaderId
       ? button("👑 Claim Leader", () => confirmAction(current, "Claim Leader",
         "Take over Party Leader right now?", "claim_leader"), "bare") : null,
     state.leaderId && (!current.isMod || current.userId === state.leaderId)
