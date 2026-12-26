@@ -3,7 +3,9 @@ export function parseRoomHash(hash) {
   const match = /^#queue\/([a-z0-9_-]{4,24})(?:\?([^#]*))?$/i.exec(hash);
   if (!match) return null;
   const code = match[1].toLowerCase();
-  return { code, token: new URLSearchParams(match[2]).get("t"), hash: `#queue/${code}` };
+  const params = new URLSearchParams(match[2]);
+  const vp = params.get("vp");
+  return { code, token: params.get("t"), ...(vp && { vp }), hash: `#queue/${code}` };
 }
 
 export function parseRoomQuery(search) {
@@ -226,8 +228,8 @@ function submit(form, label, run, classes = "orange") {
     error.textContent = "";
     go.textContent = "Working…";
     try {
-      await run();
-      if (form.isConnected) byId("queueDialog").close();
+      const close = await run();
+      if (close !== false && form.isConnected) byId("queueDialog").close();
     } catch (err) {
       error.textContent = err.message;
     } finally {
@@ -393,9 +395,48 @@ function setProfile(character, { adopt = false } = {}) {
 
 const lockedWarning = "This IGN is ✓ Verified by another player and can't be claimed.";
 
-function savePass(character, token) {
+const syncing = new Set();
+
+async function redeemHandoff(token) {
+  if (syncing.has(token)) return;
+  syncing.add(token);
+  try {
+    const result = await request("/verify/handoff", { token, ownerId: `web:${getWebClientId()}` });
+    const { ign, world, verifiedToken } = result;
+    if (typeof ign !== "string" || !validIgn.test(ign) || !worlds.includes(world) || !validPass(verifiedToken)) {
+      throw new Error("Invalid handoff");
+    }
+    const existing = characters.find(item => characterKey(item) === characterKey(result));
+    const character = { ...existing, ign, world };
+    for (const key of ["photoUrl", "level", "job", "guild"]) {
+      if (result[key] != null) character[key] = result[key];
+    }
+    if (character.guild) {
+      const { name, emblem } = character.guild;
+      character.guild = { name, emblem: isGuildEmblemUrl(emblem) ? emblem : undefined };
+    }
+    if (!existing && characters.length >= maxCharacters) {
+      return notify("Remove a saved character first, then sync again from Discord.");
+    }
+    savePass(character, verifiedToken, { activate: true });
+    byId("tourWelcome").hidden = true;
+    save("ml_tour_seen", "1");
+    if (!room) renderListings();
+    notify(`✓ Synced verified character ${ign} (${world}) from Discord`);
+  } catch (err) {
+    const reason = err.status === 401 ? "Discord sync link expired"
+      : err.status === 403 ? "Discord sync link revoked"
+      : err.status === 429 ? "Too many sync attempts. Wait a moment" : "Couldn’t sync from Discord";
+    notify(`${reason} — click Sync ✓ to Website in Discord again or verify via whisper.`);
+  } finally {
+    syncing.delete(token);
+  }
+}
+
+function savePass(character, token, { activate = false } = {}) {
+  if (activate) setProfile(withVerification(character, token), { adopt: true });
   save(passesKey, updatedPasses(read(passesKey), character, token));
-  if (profile && characterKey(profile) === characterKey(character)) {
+  if (!activate && profile && characterKey(profile) === characterKey(character)) {
     setProfile(withVerification(profile, token), { adopt: Boolean(token) });
   }
 }
@@ -433,7 +474,7 @@ function whisperExpiry({ expiresAt, expiresIn }) {
   return Number.isFinite(seconds) && seconds > 0 ? Date.now() + seconds * 1000 : NaN;
 }
 
-function verificationPanel(card, character) {
+function verificationPanel(card, character, linkOnSuccess) {
   const { signal } = modalController;
   const { ign, world } = character;
   const identity = { ownerId: `web:${getWebClientId()}`, ign, world };
@@ -529,6 +570,13 @@ function verificationPanel(card, character) {
       if (controller.signal.aborted) return;
       if (result.status === "expired") return expire();
       if (result.status === "verified" && validPass(result.verifiedToken)) {
+        if (linkOnSuccess) {
+          savePass(character, result.verifiedToken, { activate: true });
+          pause();
+          byId("queueDialog").close();
+          notify(`✓ Verified · ${ign} on ${world}`);
+          return;
+        }
         savePass(character, result.verifiedToken);
         return finish(el("p", "verify-success", `✓ Verified · ${ign} on ${world}`));
       }
@@ -602,12 +650,14 @@ function removeCharacter(character) {
   } else save(charactersKey, JSON.stringify(characters));
 }
 
-function verifyCharacter(character) {
+function verifyCharacter(character, linkOnSuccess = false) {
   const card = div("stack verify-card");
   const back = button("Back to Characters", () => characterDialog(), "bare");
   modal("Verify Character", div("flex", avatar(character, character.world),
     el("strong", "", character.ign), character.world), card, back);
-  verificationPanel(card, character);
+  verificationPanel(card, character, linkOnSuccess);
+  card.tabIndex = -1;
+  card.focus();
 }
 
 export function isGuildEmblemUrl(url) {
@@ -674,7 +724,8 @@ function characterDialog(adding = false) {
       div("pair", field("In-game name", name), field("World", server)));
     const link = characterLookup(form, name, server);
     submit(form, "Link Character", async () => {
-      if (await link()) characterDialog();
+      if (!await link()) return false;
+      characterDialog();
     });
     name.focus();
   } else {
@@ -687,25 +738,36 @@ function characterLookup(form, name, server) {
   const previous = profile;
   const warning = el("p", "error");
   form.classList.add("character-lookup");
-  form.append(warning);
+  const prompt = div("stack ownership");
+  prompt.setAttribute("aria-live", "polite");
+  form.append(prompt, warning);
   let timer, revision = 0;
-  async function resolve() {
+  async function resolve(current, focus = false) {
     const { character, guild, isVerifiedBySomeone } = await lookup(name.value, server.value);
     if (guild !== undefined) character.guild = guild;
     const token = verifiedTokenFor(character);
-    if (isVerifiedBySomeone && !token) throw new Error(lockedWarning);
     const state = token ? await checkPass(character, token) : "unverified";
-    if (state === "locked") throw new Error(lockedWarning);
+    if (state === "locked" || (isVerifiedBySomeone && !token)) {
+      if (current !== revision || !form.isConnected) return;
+      const verify = button("Verify via Whisper", () => verifyCharacter(character, true), "orange");
+      prompt.replaceChildren(
+        el("strong", "", `${character.ign} (${character.world}) is already ✓ Verified on Discord or another device.`),
+        el("p", "", "Is this your character? Prove ownership with a quick in-game whisper to link this browser too — or click ",
+          el("strong", "", "Sync ✓ to Website"), " from MapleQueue in Discord."), verify);
+      if (focus) verify.focus();
+      return;
+    }
     return withVerification(character, state === "verified" ? token : null);
   }
   function preview() {
     clearTimeout(timer);
     const current = ++revision;
     warning.textContent = "";
+    prompt.replaceChildren();
     if (name.disabled || !validIgn.test(name.value)) return;
     timer = setTimeout(async () => {
       if (!form.isConnected || current !== revision) return;
-      try { await resolve(); }
+      try { await resolve(current); }
       catch (err) { if (current === revision) warning.textContent = err.message; }
     }, 500);
   }
@@ -716,9 +778,10 @@ function characterLookup(form, name, server) {
     clearTimeout(timer);
     const current = ++revision;
     warning.textContent = "";
-    const character = await resolve();
+    const character = await resolve(current, true);
     if (!form.isConnected || !byId("queueDialog").open) return;
     if (current !== revision || previous !== profile) throw new Error("Character changed. Please check the IGN and try again.");
+    if (!character) return;
     if (!character.verified && verifiedTokenFor(character)) {
       save(passesKey, updatedPasses(read(passesKey), character, null));
     }
@@ -736,7 +799,7 @@ function linkProfile(world, next) {
   const link = characterLookup(form, name, server);
   submit(form, "Link IGN", async () => {
     const character = await link();
-    if (!character) return;
+    if (!character) return false;
     notify(`Linked ${character.ign} · ${character.world}`);
     next();
   });
@@ -1023,7 +1086,7 @@ function newQueue(slug = presets[0].slug) {
         y: ((spots.length > 4 ? Math.floor(i / 2) : i) + 0.5) / rows,
       }));
     }
-    if (!ign.disabled && !await link()) return;
+    if (!ign.disabled && !await link()) return false;
     const result = await request("/rooms", { ...body, creator: actor(body.world) });
     navigate({ code: result.code }, result, "create");
   };
@@ -2369,6 +2432,31 @@ async function loadPresets() {
   }
 }
 
+function handleQueueLink(initial = false) {
+  const url = new URL(location.href);
+  const invite = initial ? parseRoomQuery(url.search) : null;
+  const standalone = url.hash.startsWith("#sync-pass=");
+  const route = parseRoomHash(url.hash) || invite;
+  const token = standalone ? new URLSearchParams(url.hash.slice(1)).get("sync-pass") : route?.vp;
+  if (route) delete route.vp;
+  if (invite) {
+    url.searchParams.delete("room");
+    url.searchParams.delete("t");
+  }
+  if (standalone || invite || (route && url.hash !== route.hash)) {
+    history.replaceState(null, "", url.pathname + url.search + (route?.hash || "#queue"));
+  }
+  if (token) void redeemHandoff(token);
+  if (route) openRoom(route);
+  else if (standalone) selectTool("queues");
+  else if (!initial) openRoom(null);
+  else {
+    const saved = read("ml_active_tab");
+    const tabs = document.querySelectorAll("[data-tool]");
+    selectTool([...tabs].some(item => item.dataset.tool === saved) ? saved : "queues");
+  }
+}
+
 function init() {
   trackRoomPointer(byId("queueView"));
   pruneWebSessions();
@@ -2441,23 +2529,10 @@ function init() {
     }
   });
   renderProfile();
-  if (profile?.verified) refreshPass(profile).catch(() => {});
   renderBuddies();
-  const url = new URL(location.href);
-  const invite = parseRoomQuery(url.search);
-  const route = parseRoomHash(location.hash) || invite;
-  if (invite) {
-    url.searchParams.delete("room");
-    url.searchParams.delete("t");
-    url.hash = route.hash;
-    history.replaceState(null, "", url);
-  }
-  const saved = read("ml_active_tab");
-  if (route) openRoom(route);
-  else {
-    selectTool([...tabs].some(item => item.dataset.tool === saved) ? saved : "queues");
-  }
-  window.addEventListener("hashchange", () => openRoom(parseRoomHash(location.hash)));
+  handleQueueLink(true);
+  if (profile?.verified) refreshPass(profile).catch(() => {});
+  window.addEventListener("hashchange", () => handleQueueLink());
   setInterval(() => {
     pruneWebSessions();
     if (!document.hidden && document.body.dataset.tab === "queues") refreshRooms();

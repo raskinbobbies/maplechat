@@ -20,7 +20,7 @@ export const TOUR_STEPS = [
   {
     tool: "queues", target: "#queueView", title: "Spots, Turn Alerts & Discord Sync",
     copy: "Click open minimap pins to pick spots. Enable 🔔 Notify me for a desktop alert and chime when it’s your turn. Choose Sync to Discord to mirror the queue live.",
-    tip: "Paste /map attach <code> in Discord.",
+    tip: "Paste /map attach <code> in Discord. Use Sync ✓ to Website to link your verified IGN in one click, or Open in Web to link it and open the room.",
   },
   {
     tool: "buddies", target: "#friendsAtlas", title: "Interactive Buddies & Guild World Map",
