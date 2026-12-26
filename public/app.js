@@ -293,6 +293,7 @@ const el = {
   mapRegionHint: document.getElementById("mapRegionHint"),
   mapCancel: document.getElementById("mapCancel"),
   mapCount: document.getElementById("mapCount"),
+  mapFilterChip: document.getElementById("mapFilterChip"),
   mapRegionRoster: document.getElementById("mapRegionRoster"),
   mapRegionName: document.getElementById("mapRegionName"),
   mapRegionCities: document.getElementById("mapRegionCities"),
@@ -4140,6 +4141,10 @@ function initClockSearch() {
   }
   input.addEventListener("input", search);
   el.clockSearchClear.addEventListener("click", clear);
+  el.mapFilterChip.addEventListener("click", () => {
+    state.clockTagFilter = "";
+    clear();
+  });
   input.addEventListener("keydown", event => {
     if (event.key !== "Escape" || event.isComposing) return;
     event.preventDefault();
@@ -4268,6 +4273,20 @@ function renderClockTagFilter() {
   }
 }
 
+function renderMapFilterChip() {
+  const chip = el.mapFilterChip;
+  const filter = state.clockTagFilter;
+  const query = state.clockFriendQuery;
+  chip.hidden = state.clockView !== "map" || (!filter && !query);
+  if (chip.hidden) return;
+
+  let summary = filter ? clockTagLabel(filter) : "Search:";
+  if (query) summary += `${filter ? " ·" : ""} "${el.clockFriendSearch.value.trim()}"`;
+  chip.firstElementChild.textContent = summary;
+  chip.title = summary;
+  chip.setAttribute("aria-label", `Clear map filter: ${summary}`);
+}
+
 function renderWorldClocks({ refreshFriends = false } = {}) {
   // Both a drop and a cancelled drag render again after releasing the row.
   state.guilds?.load();
@@ -4285,6 +4304,7 @@ function renderWorldClocks({ refreshFriends = false } = {}) {
   const customizing = el.clockCustomizeModal?.open;
   if (state.pendingClockFriendRefresh) {
     renderClockTagFilter();
+    renderMapFilterChip();
     state.directory?.refreshTags();
   }
   const { ids, friends, group, placeId = "", searchRegion } = getClockView(now);
@@ -4697,8 +4717,8 @@ function renderMapTargets() {
     } else if (!matches.includes(state.mapRegion)) selectMapRegion(null);
   }
   const summary = state.clockTagFilter === "unsorted"
-    ? `Needs a zone (${state.clockFriends.filter(friend => !friend.zoneId).length})`
-    : state.clockTagFilter ? `${total} of ${mapFriendCount(state.clockFriends.filter(friend => friend.zoneId).length)} · ${clockTagLabel(state.clockTagFilter)}`
+    ? `${state.clockFriends.filter(friend => !friend.zoneId).length} unplaced`
+    : state.clockTagFilter ? `${total} of ${mapFriendCount(state.clockFriends.filter(friend => friend.zoneId).length)}`
     : mapFriendCount(total);
   el.mapCount.textContent = `${summary} · ${visible.length} region${visible.length === 1 ? "" : "s"}`;
   if (state.mapRegion && mapRegions.get(state.mapRegion).button.hidden) selectMapRegion(null);
@@ -7202,7 +7222,7 @@ function syncClockStorage({ key }) {
   const placing = state.placingFriend;
   const focused = state.clockView === "map" && document.activeElement;
   const inPlacement = focused && el.mapPlacement.contains(focused);
-  const inMap = inPlacement || (focused && el.clockFriendsMap.contains(focused));
+  const inMap = inPlacement || focused === el.mapFilterChip || (focused && el.clockFriendsMap.contains(focused));
   // Read the latest avatar preference before any render can request a sprite.
   state.classicRankSprites = safeStorageGet(keys.classicRankSprites, "1") !== "0";
   const world = normalizeClassicRankWorld(safeStorageGet(keys.classicRankWorld));

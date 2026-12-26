@@ -427,59 +427,6 @@
               </div>
             </div>
           </template>
-          <div id="clockSearchBar">
-            <input id="clockFriendSearch" type="search" placeholder="Search IGN, guild/group, or city…" autocomplete="off" aria-label="Search IGN, guild/group, or city" aria-controls="directoryRows clockGrid clockFriendsMap mapRegionRoster clockUnsorted" />
-            <button id="clockSearchClear" type="button" class="clock-action-btn" hidden>Clear</button>
-            <select id="directorySort" class="list-only" aria-label="Sort members">
-              <option value="name">Sort: Name</option>
-              <option value="region">Sort: Region</option>
-              <option value="group">Sort: Group</option>
-              <option value="time">Sort: Local time</option>
-            </select>
-            <label class="list-only"><input type="checkbox" role="switch" id="directoryGrouped" /> Group by region</label>
-            <span id="clockSearchMeta" role="status"></span>
-          </div>
-          <div id="clockTagFilter" role="group" aria-label="Filter friends by guild or group" hidden></div>
-          <section id="memberDirectory" class="list-only" aria-label="Member directory">
-            <div class="directory-table">
-              <div class="member-grid directory-heading">
-                <input type="checkbox" id="directoryAll" aria-label="Select all visible" title="Select all visible" />
-                <span>IGN · Guild / Group</span><span>Region &amp; local time</span><span>Actions</span>
-              </div>
-              <div id="directoryRows"></div>
-              <div class="directory-pages">
-                <span id="directoryCount" role="status"></span>
-                <button id="directoryPrev" class="clock-action-btn" type="button">← Previous</button>
-                <button id="directoryNext" class="clock-action-btn" type="button">Next →</button>
-              </div>
-            </div>
-            <div id="directoryBulk" role="group" aria-label="Bulk actions" hidden>
-              <button id="directoryClear" type="button" aria-label="Clear selection">×</button>
-              <strong id="directorySelected" aria-live="polite"></strong>
-              <select id="directoryRegion" aria-label="Set region"><option value="" disabled selected>Set region ▾</option><option value="unsorted">Needs a zone</option></select>
-              <button id="directoryGroup" type="button" aria-haspopup="dialog">Set group ▾</button>
-              <button id="directoryRemove" type="button">Remove</button>
-            </div>
-          </section>
-          <details class="list-only" id="pinnedClocks">
-            <summary>Pinned clocks</summary>
-            <div class="clock-grid" id="clockGrid"></div>
-          </details>
-          <div id="friendUndo" role="status" hidden>
-            <span id="friendRemoved"></span><button id="friendRestore" type="button">Undo</button>
-          </div>
-          <datalist id="friendTags"></datalist>
-          <dialog id="groupDialog" class="settings-modal" aria-labelledby="groupTitle">
-            <form class="field" id="groupForm">
-              <strong id="groupTitle">Set group</strong>
-              <label for="groupName">Guild / Group</label>
-              <input id="groupName" list="friendTags" maxlength="32" placeholder="Leave blank to clear" autofocus />
-              <div class="friend-actions">
-                <button id="groupCancel" class="btn btn-ghost" type="button">Cancel</button>
-                <button type="submit" class="btn btn-primary">Apply</button>
-              </div>
-            </form>
-          </dialog>
           <div id="clockMapView">
             <div id="mapPlacement" hidden>
               <strong role="status" id="mapPlacementText"></strong>
@@ -497,12 +444,15 @@
                 </div>
               </div>
               <div class="map-legend">
-                <div class="map-legend-info">
-                  <span id="mapRegionHint" role="status" hidden></span>
-                  <div class="map-legend-key">
-                    <span><i class="clock-friend-seen"></i>Seen in chat · ☀ Day · ☾ Night</span>
-                    <strong id="mapCount"></strong>
+                <div class="map-legend-key">
+                  <div class="map-legend-info">
+                    <span id="mapRegionHint" role="status" hidden></span>
+                    <div class="map-legend-stats">
+                      <span><i class="clock-friend-seen"></i>Seen in chat · ☀ Day · ☾ Night</span>
+                      <strong id="mapCount"></strong>
+                    </div>
                   </div>
+                  <button type="button" id="mapFilterChip" class="clock-action-btn" hidden><span></span>×</button>
                 </div>
                 <div class="map-zoom" role="group" aria-label="Map zoom">
                   <button type="button" id="mapZoomOut" aria-label="Zoom out" title="Zoom out (−)" disabled>−</button>
@@ -512,6 +462,17 @@
               </div>
             </div>
           </div>
+          <section id="mapRegionRoster" hidden aria-labelledby="mapRegionName">
+            <header>
+              <div><h3 id="mapRegionName" tabindex="-1"></h3><small id="mapRegionCities"></small></div>
+              <div><strong id="mapRegionTime"></strong><small id="mapRegionCount"></small></div>
+              <button type="button" class="clock-action-btn" id="mapRegionAdd">+ Add</button>
+              <button type="button" class="clock-action-btn" id="mapRegionClose" aria-label="Close region roster">×</button>
+            </header>
+            <input type="search" hidden id="mapRegionFilter" placeholder="Filter this region…" autocomplete="off" aria-label="Filter this region" />
+            <div id="mapRegionFriends"></div>
+            <button type="button" class="clock-friend-more" id="mapRegionMore" aria-controls="mapRegionFriends" hidden></button>
+          </section>
           <section class="buddy-import-panel" id="buddyImportPanel" hidden aria-labelledby="buddyTitle" data-stage="before">
             <header class="modal-head">
               <div class="buddy-heading">
@@ -603,17 +564,19 @@
               </footer>
             </form>
           </section>
-          <section id="mapRegionRoster" hidden aria-labelledby="mapRegionName">
-            <header>
-              <div><h3 id="mapRegionName" tabindex="-1"></h3><small id="mapRegionCities"></small></div>
-              <div><strong id="mapRegionTime"></strong><small id="mapRegionCount"></small></div>
-              <button type="button" class="clock-action-btn" id="mapRegionAdd">+ Add</button>
-              <button type="button" class="clock-action-btn" id="mapRegionClose" aria-label="Close region roster">×</button>
-            </header>
-            <input type="search" hidden id="mapRegionFilter" placeholder="Filter this region…" autocomplete="off" aria-label="Filter this region" />
-            <div id="mapRegionFriends"></div>
-            <button type="button" class="clock-friend-more" id="mapRegionMore" aria-controls="mapRegionFriends" hidden></button>
-          </section>
+          <div id="clockSearchBar">
+            <input id="clockFriendSearch" type="search" placeholder="Search IGN, guild/group, or city…" autocomplete="off" aria-label="Search IGN, guild/group, or city" aria-controls="directoryRows clockGrid clockFriendsMap mapRegionRoster clockUnsorted" />
+            <button id="clockSearchClear" type="button" class="clock-action-btn" hidden>Clear</button>
+            <select id="directorySort" class="list-only" aria-label="Sort members">
+              <option value="name">Sort: Name</option>
+              <option value="region">Sort: Region</option>
+              <option value="group">Sort: Group</option>
+              <option value="time">Sort: Local time</option>
+            </select>
+            <label class="list-only"><input type="checkbox" role="switch" id="directoryGrouped" /> Group by region</label>
+            <span id="clockSearchMeta" role="status"></span>
+          </div>
+          <div id="clockTagFilter" role="group" aria-label="Filter friends by guild or group" hidden></div>
           <section id="clockUnsorted" hidden aria-label="Unsorted friends">
             <div class="unsorted-head">
               <strong id="unsortedCount"></strong>
@@ -627,6 +590,46 @@
             <div id="unsortedFriends"></div>
             <button id="unsortedMore" type="button" class="clock-friend-more" aria-controls="unsortedFriends" hidden></button>
           </section>
+          <section id="memberDirectory" class="list-only" aria-label="Member directory">
+            <div class="directory-table">
+              <div class="member-grid directory-heading">
+                <input type="checkbox" id="directoryAll" aria-label="Select all visible" title="Select all visible" />
+                <span>IGN · Guild / Group</span><span>Region &amp; local time</span><span>Actions</span>
+              </div>
+              <div id="directoryRows"></div>
+              <div class="directory-pages">
+                <span id="directoryCount" role="status"></span>
+                <button id="directoryPrev" class="clock-action-btn" type="button">← Previous</button>
+                <button id="directoryNext" class="clock-action-btn" type="button">Next →</button>
+              </div>
+            </div>
+            <div id="directoryBulk" role="group" aria-label="Bulk actions" hidden>
+              <button id="directoryClear" type="button" aria-label="Clear selection">×</button>
+              <strong id="directorySelected" aria-live="polite"></strong>
+              <select id="directoryRegion" aria-label="Set region"><option value="" disabled selected>Set region ▾</option><option value="unsorted">Needs a zone</option></select>
+              <button id="directoryGroup" type="button" aria-haspopup="dialog">Set group ▾</button>
+              <button id="directoryRemove" type="button">Remove</button>
+            </div>
+          </section>
+          <details class="list-only" id="pinnedClocks">
+            <summary>Pinned clocks</summary>
+            <div class="clock-grid" id="clockGrid"></div>
+          </details>
+          <div id="friendUndo" role="status" hidden>
+            <span id="friendRemoved"></span><button id="friendRestore" type="button">Undo</button>
+          </div>
+          <datalist id="friendTags"></datalist>
+          <dialog id="groupDialog" class="settings-modal" aria-labelledby="groupTitle">
+            <form class="field" id="groupForm">
+              <strong id="groupTitle">Set group</strong>
+              <label for="groupName">Guild / Group</label>
+              <input id="groupName" list="friendTags" maxlength="32" placeholder="Leave blank to clear" autofocus />
+              <div class="friend-actions">
+                <button id="groupCancel" class="btn btn-ghost" type="button">Cancel</button>
+                <button type="submit" class="btn btn-primary">Apply</button>
+              </div>
+            </form>
+          </dialog>
           <a class="footer-link buddies-credit" href="https://classicrank.com/" target="_blank" rel="noopener noreferrer">Avatars by classicrank.com</a>
         </section>
         </div>
