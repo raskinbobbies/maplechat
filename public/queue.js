@@ -1778,8 +1778,64 @@ function waiter(current, spot, entry, rank) {
   return row;
 }
 
+function spotNote(current, spot) {
+  const saved = spot.note?.trim() || "";
+  if (!current.canManage) {
+    if (!saved) return null;
+    const line = div("spot-note", saved);
+    line.title = saved;
+    return line;
+  }
+  const line = div("spot-note");
+  let displayed = current.pendingNotes?.get(spot.index) ?? saved;
+  const trigger = button(null, () => {
+    const original = displayed;
+    const field = input(original, {
+      type: "text", required: false, maxLength: 60, placeholder: "Add note (e.g. Rec. Lv 55+)…",
+    });
+    field.setAttribute("aria-label", `Spot ${spot.index + 1} note`);
+    let returnFocus = false;
+    field.onkeydown = event => {
+      if (event.isComposing || !["Enter", "Escape"].includes(event.key)) return;
+      event.preventDefault();
+      if (event.key === "Escape") field.value = original;
+      returnFocus = true;
+      field.blur();
+    };
+    field.onblur = () => {
+      const note = field.value.replace(/[\r\n\u2028\u2029]+/g, " ").trim() || null;
+      line.replaceChildren(trigger);
+      if (returnFocus) trigger.focus({ preventScroll: true });
+      if (note !== (original || null)) {
+        displayed = note || "";
+        (current.pendingNotes ??= new Map()).set(spot.index, displayed);
+        updateTrigger();
+        editSpots(current, spots => {
+          const target = spots[spot.index];
+          if (!target || (target.note?.trim() || null) === note) return false;
+          target.note = note;
+        });
+      }
+      flushRoomRender(current);
+    };
+    line.replaceChildren(field);
+    field.focus();
+  }, "bare");
+  function updateTrigger() {
+    trigger.textContent = displayed || "+ Add note";
+    trigger.title = displayed || "Add note";
+    trigger.setAttribute("aria-label", displayed ? `Edit note for ${spot.label}: ${displayed}` : `Add note for ${spot.label}`);
+  }
+  trigger.dataset.key = `spot-note-${spot.index}`;
+  updateTrigger();
+  line.append(trigger);
+  return line;
+}
+
 function spotGroup(current, spot) {
   const group = div(`spot-group color-${spot.index}`, spotCard(current, spot));
+  const note = spotNote(current, spot);
+  if (note) group.append(note);
   dropTarget(current, group, spot);
   const queue = spotQueue(current.state.queue, spot.index);
   if (queue.length) {
@@ -2030,18 +2086,23 @@ function trackRoomPointer(view) {
     const current = room;
     if (current?.press == null || (event.type !== "blur" && current.press !== event.pointerId)) return;
     current.press = null;
-    if (current.renderPending) setTimeout(() => {
-      if (room === current && current.renderPending) renderRoom(current);
-    }, 0);
+    flushRoomRender(current);
   }
   window.addEventListener("pointerup", release, true);
   window.addEventListener("pointercancel", release, true);
   window.addEventListener("blur", release);
 }
 
+function flushRoomRender(current) {
+  if (current.renderPending) setTimeout(() => {
+    if (room === current && current.renderPending) renderRoom(current);
+  }, 0);
+}
+
 function renderRoom(current) {
   const { state, canManage, status } = current;
-  if (current.press != null && state.status === "active") {
+  if (state.status === "active" && (current.press != null ||
+    (canManage && document.activeElement?.matches(".spot-note input")))) {
     current.renderPending = true;
     return;
   }
@@ -2057,7 +2118,8 @@ function renderRoom(current) {
   // Identify controls by their platform, player and action across live queue changes.
   const focused = document.activeElement;
   const key = focused.closest("[data-key]")?.dataset.key;
-  const action = node => node.getAttribute("aria-label") || node.textContent;
+  const action = node => node.dataset.key?.startsWith("spot-note-") ? node.dataset.key
+    : node.getAttribute("aria-label") || node.textContent;
   const opened = [...view.querySelectorAll("details[open]")].map(node => node.dataset.key);
   const buddyScroll = view.querySelector(".friends")?.scrollTop || 0;
   const chipScroll = view.querySelector(".quick .prefs")?.scrollLeft || 0;
@@ -2193,15 +2255,19 @@ async function saveSpots(current) {
   try {
     while (current.spotChanges.length && !current.pinTimer && room === current &&
       current.canManage && current.state.status === "active") {
-      const spots = current.state.spots.map(({ label, x, y }) => ({ label, x, y }));
-      for (const change of current.spotChanges.splice(0)) change(spots);
-      await action(current, "edit_spots", { spots });
+      const spots = current.state.spots.map(({ label, x, y, note }) => ({ label, x, y, note: note ?? null }));
+      let changed = false;
+      for (const change of current.spotChanges.splice(0)) {
+        if (change(spots) !== false) changed = true;
+      }
+      if (changed) await action(current, "edit_spots", { spots });
     }
   } catch (error) {
     if (room === current) notify(error.message);
     current.spotChanges = [];
   } finally {
     current.savingSpots = false;
+    if (!current.spotChanges.length) current.pendingNotes?.clear();
     if (room === current) renderRoom(current);
   }
 }
@@ -2400,7 +2466,7 @@ function mapTools(current, rows) {
         }
         let n = spots.length + 1;
         while (spots.some(s => s.label.toLowerCase() === `spot ${n}`)) n++;
-        spots.push({ label: `Spot ${n}`, x: 0.5, y: (ys[gap] + ys[gap - 1]) / 2 });
+        spots.push({ label: `Spot ${n}`, x: 0.5, y: (ys[gap] + ys[gap - 1]) / 2, note: null });
       });
     }, "bare", "plus");
     tools.append(add);
