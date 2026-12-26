@@ -1891,6 +1891,36 @@ test("whisper verification with a matching guest seat resumes only the explicit 
   assert.equal(actions[0].actor.verifiedToken, "mine");
 });
 
+test("a newer permission snapshot cannot adopt a guest during a whisper-resumed join", async t => {
+  const room = { code: "demo", selected: [], state: {
+    status: "active", source: "web", world: "Windia", revision: 1, queue: [],
+    spots: [{ index: 0, label: "Left", occupant: { id: "guest_leaf", ign: "Leaf" } }],
+  } };
+  const refresh = Promise.withResolvers();
+  const join = Promise.withResolvers();
+  const actions = [];
+  const ui = ownershipForm(t, { room, request(path, body) {
+    if (path === "/rooms/demo") return refresh.promise;
+    actions.push(body.action);
+    return join.promise;
+  } });
+  ui.quickBar(room).children.at(-1).onclick();
+  await ui.submit();
+  await ui.verify();
+  await ui.poll();
+  await settle();
+  assert.deepEqual(actions, ["join"]);
+  refresh.resolve({ state: { ...room.state, revision: 2 }, canManage: false });
+  await settle();
+  assert.equal(room.state.revision, 2);
+  assert.deepEqual(actions, ["join"]);
+  join.resolve({ state: { ...room.state, revision: 3, spots: [{ occupant: { id: "p_leaf", ign: "Leaf" } }] },
+    userId: "p_leaf", sessionToken: "signed" });
+  await settle();
+  assert.equal(room.userId, "p_leaf");
+  assert.deepEqual(actions, ["join"]);
+});
+
 test("lobby retry keeps the room credential and redeems a pasted pass only once", async t => {
   const tokens = [], handoffs = [], opened = [];
   const ui = ownershipForm(t, { request(path, body, token) {

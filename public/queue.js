@@ -1618,7 +1618,7 @@ export function findAdoptableGuest(state, character, myUserId) {
 
 function maybeAdoptGuest(current) {
   const { state } = current;
-  if (!state || viewOnly(current)) return;
+  if (!state || current.joining || viewOnly(current)) return;
   if (state.source === "web" && !profile?.verifiedToken) return;
   if (current.adoptingRev === state.revision) return;
   const claimant = me(current) || (state.source === "web" ? getWebClientId() : null);
@@ -1713,6 +1713,10 @@ function applyState(current, state, response, identityChanged = false) {
 
 async function action(current, action, fields = {}) {
   if (room !== current) return;
+  if (action === "join") {
+    if (current.joining) return;
+    current.joining = true;
+  }
   const actingProfile = profile;
   let data;
   try {
@@ -1728,6 +1732,8 @@ async function action(current, action, fields = {}) {
     // A missing guest is a normal adoption race, not a missing room.
     if (err.status === 410 || (err.status === 404 && action !== "adopt_guest")) forgetRoomSession(current.code);
     throw err;
+  } finally {
+    if (action === "join") current.joining = false;
   }
   if (room !== current) return;
   const previousId = current.userId;
