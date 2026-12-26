@@ -556,7 +556,7 @@ button.ml-profile { border-radius: 99px; gap: 6px; background: var(--bg); overfl
 }
 .ml .tools .small { min-height: 28px; padding-inline: 8px; white-space: nowrap; }
 @container (width > 470px) {
-  .ml :is(.spot,.wait) { column-gap: 8px; }
+  .ml .roster :is(.spot,.wait) { column-gap: 8px; }
   .ml :is(.spot,.wait) .tools { min-width: 132px; justify-content: flex-end; }
 }
 @container (max-width: 470px) {
