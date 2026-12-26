@@ -399,7 +399,7 @@ function descendants(node, selector) {
 
 test("all six lobby schematics use preset coordinates without any image requests", t => {
   mockDocument(t);
-  for (const [slug, count] of Object.entries({ pd3: 5, rotting2: 4, sleepy3: 4, sleepy4: 3, dv2: 4, tomb: 5 })) {
+  for (const [slug, count] of Object.entries({ pd3: 5, rotting2: 4, sleepy3: 4, sleepy4: 3, dv2: 4, tomb: 4 })) {
     const tile = thumbnail(slug);
     assert.equal(descendants(tile, "img").length, 0);
     assert.equal(descendants(tile, ".marker").length, count);
@@ -408,6 +408,15 @@ test("all six lobby schematics use preset coordinates without any image requests
       assert.ok(parseFloat(ledge.style.left) > 0 && parseFloat(ledge.style.top) > 0);
     }
   }
+});
+
+test("tomb fallback preset has the four grinding spots", t => {
+  mockDocument(t);
+  const positions = descendants(thumbnail("tomb"), ".marker").map(m => [parseFloat(m.style.left), parseFloat(m.style.top)].map(Math.round));
+  assert.deepEqual(positions, [[38, 28], [44, 46], [60, 70], [58, 89]]);
+  const source = readFileSync(new URL("../public/queue.js", import.meta.url), "utf8");
+  const [line] = source.match(/\["tomb", "Dilapidated Tomb",.*/);
+  assert.deepEqual([...line.matchAll(/\["([^"]+)", \./g)].map(m => m[1]), ["Top", "Mid", "Lower", "Bot"]);
 });
 
 test("lobby and live rooms share original vector architecture independent of editable spots", t => {
