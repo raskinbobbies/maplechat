@@ -34,7 +34,7 @@
 #tourWelcome .actions button, #tourCoach .actions button { flex: none; }
 #tourWelcome button[data-done="true"] { background: #edf8ee; border-color: #afd5b8; color: #21613a; }
 #tourWelcome button[data-done="true"]:hover { background: #ddf1e1; }
-#tourWelcome button[data-done="true"]::before { content: "✓" / "Completed"; font-weight: 800; }
+#tourWelcome button[data-done="true"]::before { content: "✓"; content: "✓" / "Completed"; font-weight: 800; }
 #startTourBtn[data-done="true"] svg { display: none; }
 #dismissTourBtn { min-height: 36px; color: #745743; }
 .ml .discord-guide {
@@ -83,12 +83,12 @@ body:has(#tourModal[open]) #friendsAtlas {
 .guide-body h3 svg { width: 19px; height: 19px; color: var(--accent); }
 .guide-body a { color: var(--accent); }
 .guide-body :is(b, strong) { color: var(--text); font-weight: 750; }
-.guide-features, .guide-columns, #commandList {
+.guide-features, .guide-columns, .guide-visuals, #commandList {
   display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px;
 }
 .guide-features { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 13px; }
 .guide-features button {
-  display: block; text-align: left; padding: 0; overflow: hidden; border-radius: 12px;
+  display: grid; align-content: start; gap: 0; text-align: left; padding: 0; overflow: hidden; border-radius: 12px;
   font-weight: 500; line-height: 1.5; color: var(--muted);
 }
 .guide-features button:hover { background: #fffaf2; border-color: #e8b89b; }
@@ -99,20 +99,56 @@ body:has(#tourModal[open]) #friendsAtlas {
   display: flex; position: relative; overflow: hidden; height: 116px; font-size: 12px;
   flex-direction: column; gap: 5px; justify-content: center;
 }
-.guide-map { background: #704c49; --ridge: #543a43; --rock: #302333; }
-.guide-map svg { width: 100%; height: 100%; stroke: none; }
+.guide-map, .guide-minimap { background: #704c49; --ridge: #543a43; --rock: #302333; }
+.guide-map svg, .guide-minimap svg { width: 100%; height: 100%; stroke: none; }
 .guide-map span, .guide-world span {
-  position: absolute; left: 22%; top: 19%; font-size: 11px; font-weight: 700;
+  position: absolute; font-size: 11px; font-weight: 700;
   border-radius: 8px; padding: 4px 8px; box-shadow: 0 2px 6px #140e2244;
   background: white; color: var(--text); white-space: nowrap;
 }
-.guide-map span { background: #251f30; border: 1px solid #ffb465; color: white; border-radius: 20px; }
-.guide-map span:last-child, .guide-world span:last-child { left: auto; top: 58%; right: 15%; }
-.guide-map span:last-child { background: #143329; color: #a7ffd3; border-color: #75e4ae; }
-.guide-world { background: #e0eff5 url("/world-map.webp") center / cover; }
-.guide-chat { background: #383b46; color: white; padding: 14px; }
-.guide-chat b { color: #8edadd; }
-.guide-chat span { color: #ffadd6; }
+.guide-map span, .guide-minimap > span {
+  background: #251f30; border: 1px solid #ffb465; color: white; border-radius: 20px;
+}
+.guide-map span { left: 32%; top: 31%; transform: translate(-50%, -50%); }
+.guide-map span:last-child { left: 70%; top: 70%; }
+.guide-map span:last-child, .guide-minimap .guide-open { background: #143329; color: #a7ffd3; border-color: #75e4ae; }
+.guide-world { background: #e0eff5 url("/world-map.webp") 85% 25% / cover; }
+.guide-world span {
+  display: flex; align-items: center; gap: 4px; padding: 4px 7px 4px 4px;
+  left: max(6px, 49% - 74px); top: 7%;
+}
+.guide-world span:last-child { left: auto; right: max(6px, 15% - 22px); top: 54%; }
+.guide-world span::after {
+  content: ""; position: absolute; left: 63%; top: 100%;
+  border: 5px solid transparent; border-top-color: white;
+}
+.guide-world span:last-child::after { left: 72%; top: auto; bottom: 100%; transform: rotate(180deg); }
+.guide-world svg { padding: 2px; width: 18px; height: 18px; border-radius: 50%; color: #594595; background: #ebe4ff; }
+.guide-world span:first-child svg { background: #ffe8c8; fill: #ca501a; stroke: none; }
+.guide-chat { background: #383b46; color: white; padding: 11px; }
+.guide-chat .line b { color: #8edadd; }
+.guide-chat .line span { font-size: 11px; background: #535869; padding: 2px 6px; border-radius: 5px; }
+.guide-chat [lang] { color: #ffbddd; }
+.guide-reply {
+  display: flex; align-items: center; justify-content: space-between; color: #d4e2ff;
+  background: #262a35; padding: 5px 8px; border-radius: 6px; margin-top: 4px;
+}
+
+.guide-visuals .guide-art { height: 140px; border-radius: 12px; font-weight: 700; }
+.guide-minimap > span { position: absolute; padding: 4px 10px; box-shadow: 0 2px 4px #19152455; }
+.guide-minimap .guide-seated { bottom: 55%; left: 32%; transform: translateX(-50%); text-align: center; border-radius: 10px; }
+.guide-seated span { display: block; color: #ffcb92; font-size: 11px; }
+.guide-open { bottom: 19%; right: 12%; }
+.guide-minimap .guide-claim { bottom: 9%; left: 5%; background: #fff0d9; color: #85350d; }
+.guide-handoff { padding: 14px; background: #f3e8d9; }
+.guide-spot {
+  background: var(--surface); border: 1px solid #dfcbb6; border-left: 4px solid #df7943;
+  border-radius: 9px; padding: 0 12px; box-shadow: 0 3px 7px #5736150e;
+}
+.guide-spot .line { padding-block: 10px; }
+.guide-spot .line + .line { border-top: 1px solid var(--border); }
+.guide-spot .line span:last-child { padding: 4px 8px; border-radius: 7px; color: #924207; background: #ffecd1; }
+.guide-spot .line:last-child span:last-child { color: #11633c; background: #def5e7; }
 .guide-note {
   background: #fff2e1; border: 1px solid #f3d6b2; border-radius: 12px;
   display: flex; gap: 13px; padding: 16px;
@@ -123,6 +159,7 @@ body:has(#tourModal[open]) #friendsAtlas {
 }
 .guide-note p { margin-top: 4px; }
 .guide-body .panel { padding: 16px; display: grid; align-content: start; gap: 13px; }
+.guide-columns .panel p { border-top: 1px solid var(--border); padding-top: 10px; }
 .guide-body ol { list-style: none; margin: 0; padding: 0; display: grid; gap: 11px; counter-reset: step; }
 .guide-body li { padding-left: 32px; position: relative; color: #695e53; }
 .guide-body li::before {
@@ -131,25 +168,46 @@ body:has(#tourModal[open]) #friendsAtlas {
   font-size: 12px; font-weight: 760; width: 22px; height: 22px; border-radius: 50%;
 }
 .guide-body code {
-  font: 600 12px "Cascadia Mono", Consolas, monospace; background: #f1e9dd;
+  font: 600 12px "Cascadia Mono", Consolas, monospace; background: #f1e9dd; white-space: nowrap;
   border-radius: 5px; padding: 2px 5px; color: #69422d;
 }
 #guideModal .guide-sync, #guide-discord code { color: #47459a; border-color: #dad8f4; background: #f0efff; }
 #guideModal .guide-sync:hover { background: #e6e4fa; }
 #guideModal .guide-sync svg, #guide-discord h3 .discord { color: #5754b6; fill: currentColor; stroke: none; }
-#guide-discord code { white-space: nowrap; }
+.guide-body .guide-setup { grid-template-columns: 1fr 244px; border-color: #d6d4f2; }
+.guide-setup > .line { grid-column: 1 / -1; }
+#guideModal .guide-setup .guide-sync { background: #524eb8; border-color: #4642ab; color: white; }
+#guideModal .guide-setup .guide-sync:hover { background: #4541a6; }
+#guideModal .guide-setup .guide-sync svg { color: inherit; }
+.guide-setup li::before { background: #edecff; color: #47459a; }
+.guide-art-discord {
+  height: auto; align-items: center; border-radius: 10px; background: #292b38; color: white;
+  padding: 14px; gap: 4px; font-weight: 700;
+}
+.guide-authorize { display: flex; align-items: center; gap: 5px; background: #5753bf; border-radius: 20px; padding: 5px 10px; }
+.guide-authorize svg { fill: currentColor; stroke: none; }
+.guide-arrow { color: #bdbbff; transform: rotate(90deg); }
+.guide-launcher, .guide-board {
+  width: 100%; max-width: 218px; display: grid; justify-items: center; gap: 6px;
+  padding: 9px 4px; border-radius: 7px; background: #3d4051; border-left: 3px solid #a8a5ff;
+}
+.guide-board { border-color: #8be4b5; }
+.guide-board .dot { background: #8be4b5; }
+.guide-board div span { color: white; background: #5753bf; font-size: 11px; border-radius: 5px; padding: 3px 6px; }
+.guide-board div span:last-child { color: #abf6cf; background: #21473c; }
 #commandList { gap: 6px; }
 #commandList button { justify-content: start; font-size: 12px; font-weight: 550; padding: 5px 8px; gap: 8px; text-align: left; }
 #commandList svg { margin-left: auto; color: #5754b6; }
 #commandStatus { color: var(--live); }
-.guide-detail { display: grid; grid-template-columns: 26% 1fr; align-items: center; gap: 20px; }
+.guide-detail { display: grid; grid-template-columns: max(174px, 26%) 1fr; align-items: center; gap: 20px; }
 .guide-detail .guide-art { height: 136px; border-radius: 10px; }
-.guide-key { align-items: center; background: #f6ecde; gap: 9px; }
-.guide-key svg { width: 28px; height: 28px; color: var(--accent); }
-.guide-key b { padding: 4px 9px; background: #e3f4e9; color: #176847; border-radius: 16px; }
-.guide-key span, .guide-key code { padding: 5px 9px; background: white; border-radius: 7px; font-weight: 700; }
-.guide-key span { position: relative; }
-.guide-key span::after { content: ""; border: 5px solid transparent; border-top-color: white; position: absolute; top: 100%; left: 45%; }
+.guide-key { align-items: center; background: #faf0e1; gap: 8px; }
+.guide-key svg { width: 26px; height: 26px; color: var(--accent); }
+.guide-key b { padding: 5px 10px; background: #a64015; color: white; border-radius: 7px; }
+.guide-key code { padding: 6px 9px; background: white; border-radius: 7px; box-shadow: 0 1px 4px #32211018; }
+.guide-whisper { background: #e2f1ed; }
+.guide-whisper code { color: #274d46; border-bottom-left-radius: 0; }
+.guide-whisper b { background: #176847; border-radius: 16px; }
 
 #tourModal {
   position: fixed; inset: 0; margin: 0; width: 100%; height: 100%; max-width: none;
@@ -177,8 +235,8 @@ body:has(#tourModal[open]) #friendsAtlas {
 #tourTitle { font-size: 21px; margin: 13px 0 8px; letter-spacing: -.035em; text-wrap: balance; }
 #tourCopy { color: #64574b; font-size: 14px; line-height: 1.55; }
 #tourCoach .guide-art { height: 67px; border-radius: 9px; margin-top: 12px; }
-#tourCoach .guide-art span { top: 10%; }
-#tourCoach .guide-art span:last-child { top: 50%; }
+#tourCoach .guide-art span { top: 22%; }
+#tourCoach .guide-art span:last-child { top: 60%; }
 .tour-tip {
   display: flex; align-items: center; gap: 7px; width: fit-content; margin: 14px 0 18px;
   background: #f8efe3; color: #82522c; font-size: 12px; font-weight: 650; border-radius: 9px; padding: 7px 9px;
@@ -213,21 +271,42 @@ body:has(#tourModal[open]) #friendsAtlas {
   .guide-tabs [aria-selected="true"]::after { display: none; }
   .guide-body { padding: 14px; font-size: 13px; }
   .guide-body > .stack { gap: 12px; }
-  .guide-features, .guide-columns, #commandList, .guide-detail { grid-template-columns: 1fr; gap: 10px; }
-  .guide-features button { display: grid; grid-template-columns: 32% 1fr; gap: 0; }
+  .guide-features, .guide-columns, #commandList { grid-template-columns: 1fr; gap: 10px; }
+  .guide-features button { grid-template-columns: 34% 1fr; align-content: stretch; }
   .guide-features button > span:last-child { padding: 10px; }
   .guide-features strong { font-size: 14px; margin-bottom: 2px; }
-  .guide-features .guide-art { height: 100%; font-size: 10px; }
-  .guide-features .guide-art span { font-size: 10px; left: 6%; right: auto; padding: 3px 5px; }
-  .guide-features .guide-chat { padding: 8px; }
+  .guide-features .guide-art { height: 100%; min-height: 96px; }
+  .guide-features .guide-chat { padding: 10px; }
   .guide-note, .guide-body .panel { padding: 12px; gap: 9px; }
   .guide-note svg { width: 30px; height: 30px; padding: 6px; }
-  .guide-detail .guide-art { height: 98px; gap: 4px; }
-  .guide-detail .guide-key { flex-direction: row; flex-wrap: wrap; align-content: center; }
+  .guide-visuals { gap: 10px; }
+  .guide-handoff { padding: 10px; }
+  .guide-spot { padding-inline: 9px; }
+  .guide-art-discord { padding: 12px; }
   #tourCoach { padding: 16px; }
+}
+@media (max-width: 600px) {
+  .guide-visuals, .guide-detail, .guide-body .guide-setup { grid-template-columns: 1fr; gap: 10px; }
+  .guide-detail .guide-art { height: auto; min-height: 128px; }
+  .guide-visuals .guide-handoff { height: auto; }
+  .guide-spot .line { padding-block: 8px; gap: 4px; }
+  .guide-open { right: 8%; }
+  .guide-features button { grid-template-columns: 40% 1fr; }
+}
+@media (max-width: 460px) {
+  .guide-features button { grid-template-columns: 1fr; }
+  .guide-features .guide-art { height: 100px; }
+  .guide-tabs [role="tab"] { line-height: 1.15; }
+  .guide-note { flex-direction: column; }
+  #commandList button { display: grid; grid-template-columns: 1fr auto; gap: 4px; justify-items: start; }
+  #commandList svg { grid-column: 2; grid-row: 1 / 3; }
+  #commandStatus { display: block; }
+  .guide-commands h3 { flex-wrap: wrap; }
 }
 @media (max-height: 560px), (max-width: 360px) {
   #tourCoach { overflow: auto; padding: 12px; }
   #tourCoach::before { display: none; }
   #tourCoach .actions { flex-wrap: wrap; }
+  #tourCoach .tour-tip { margin-block: 8px; }
+  #tourTitle { font-size: 19px; }
 }
