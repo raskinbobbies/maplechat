@@ -242,6 +242,8 @@ button.ml-profile { border-radius: 99px; gap: 6px; background: var(--bg); overfl
   flex: none; width: 22px; min-height: 22px; margin-right: -3px; padding: 0; border-radius: 50%; color: #ffb4ab;
 }
 .ml .zone-label .remove-spot:hover { background: #ffffff1c; }
+.ml .compact-zone .zone-label { top: 50%; transform: translateY(-50%); max-width: calc(50% - 14px); }
+.ml .compact-zone input { min-width: 0; }
 .ml button.pin {
   position: absolute; transform: translate(-50%,-50%); border-radius: 22px; padding: 3px 9px 3px 3px;
   width: max-content; max-width: min(136px,50% - 11px); min-height: 32px; gap: 4px; z-index: 1;
@@ -249,6 +251,7 @@ button.ml-profile { border-radius: 99px; gap: 6px; background: var(--bg); overfl
   box-shadow: 0 2px 6px #100d1d44;
 }
 .ml .shaft .pin { max-width: min(136px,100% - 12px); }
+.ml .shaft .compact-pin { max-width: min(136px,50cqw - 20px); }
 .ml .pin.filled-pin { border-color: var(--zone); padding-left: 6px; background: #17131ff7; }
 .ml .pin .avatar { box-shadow: 0 0 0 1px var(--zone); }
 .ml .filled-pin .num {
@@ -277,8 +280,9 @@ button.ml-profile { border-radius: 99px; gap: 6px; background: var(--bg); overfl
 }
 .ml .pin-waiters {
   max-width: 100%; padding: 2px; border-color: color-mix(in srgb,var(--zone) 60%,transparent);
-  pointer-events: none;
 }
+.ml .pin-waiters .map-waiter { pointer-events: auto; }
+.ml .minimap > .dragging { translate: var(--drag-x) var(--drag-y); z-index: 4; }
 .ml .map-waiter {
   width: 56px; min-width: 0; display: grid; grid-template-columns: minmax(0,1fr); justify-items: center;
   font-size: 10px; font-weight: 680; line-height: 12px;
@@ -286,7 +290,7 @@ button.ml-profile { border-radius: 99px; gap: 6px; background: var(--bg); overfl
 .ml .map-waiter .avatar { width: 22px; height: 22px; box-shadow: 0 0 0 1px var(--zone,#ffae6c); }
 .ml .waiter-rank {
   position: relative; margin-top: -5px; padding: 0 4px; background: #100e18; color: var(--zone,#ffc28d);
-  border-radius: 8px; font-size: 9px; font-variant-numeric: tabular-nums;
+  border-radius: 8px; font-size: 9px; font-variant-numeric: tabular-nums; white-space: nowrap;
 }
 .ml .waiter-name { max-width: 100%; padding-inline: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ml .waiter-more, .ml .dock-any, .ml .dock-count {

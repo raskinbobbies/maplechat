@@ -335,13 +335,14 @@ function mockDocument(t) {
   const node = tag => ({
     closest() { return null; },
     matches() { return false; },
+    get firstElementChild() { return this.children.find(child => child.tag) ?? null; },
     get childElementCount() { return this.children.filter(child => child.tag).length; },
     querySelector(selector) { return descendants(this, selector)[0] ?? null; },
     tag, children: [], classList: Object.assign(new Set(), {
       contains(name) { return this.has(name); },
       remove(...names) { for (const name of names) this.delete(name); },
       toggle(name, on) { if (on) this.add(name); else this.delete(name); },
-    }), dataset: {}, style: { setProperty() {} },
+    }), dataset: {}, style: { setProperty(key, value) { this[key] = value; } },
     append(...children) {
       for (const child of children) if (child?.tag) parents.set(child, this);
       this.children.push(...children);
@@ -387,7 +388,7 @@ function editingMap(t, mapSlug, last = {}, canManage = true) {
   const previous = globalThis.ResizeObserver;
   globalThis.ResizeObserver = class {
     constructor(callback) { this.callback = callback; }
-    observe() { this.callback(); }
+    observe(node) { node.resize = this.callback; this.callback(); }
     disconnect() {}
   };
   t.after(() => {
@@ -569,14 +570,26 @@ test("the dock distinguishes an empty queue from spot waiters and counts only se
 });
 
 test("crowded shaft zones reserve header and waiter space in vertical pin order", () => {
-  const bands = zoneBands([{ y: .5 }, { y: .02 }, { y: .01 }, { y: .99 }], [.03, .945], 96 / 424);
+  const minimums = [96, 54, 96, 54].map(h => h / 424);
+  const bands = zoneBands([{ y: .5 }, { y: .02 }, { y: .01 }, { y: .99 }], [.03, .945], minimums);
   assert.deepEqual(bands.map(b => b.i), [2, 1, 0, 3]);
   assert.equal(bands[0].start, .03);
   assert.equal(bands.at(-1).end, .945);
   for (const [i, band] of bands.entries()) {
-    assert.ok((band.end - band.start) * 424 >= 95.99);
+    assert.ok(band.end - band.start >= minimums[band.i] - 1e-8);
     if (i) assert.equal(bands[i - 1].end, band.start);
   }
+});
+
+test("one targeted waiter keeps eight shaft spots compact and the dock in reach", t => {
+  editingMap(t, "rotting2");
+  const spots = Array.from({ length: 8 }, (_, index) => ({ index, label: "Spot " + index, x: .5, y: (index + .5) / 8 }));
+  const state = { mapSlug: "rotting2", spots, queue: [{ user, preferredSpots: [2] }] };
+  const card = mapCard({ state, canManage: true });
+  const map = card.querySelector(".minimap");
+  assert.ok(parseFloat(map.style["--pin-space"]) <= 590);
+  assert.equal(descendants(map, ".zone").filter(zone => zone.classList.contains("compact-zone")).length, 7);
+  assert.ok(card.querySelector(".queue-dock"));
 });
 
 for (const last of [{ occupant: user }, { pendingOffer: { user } }]) {
@@ -821,6 +834,72 @@ test("occupied and offered pins render ClassicRank, keep the fallback initial an
   assert.equal(open.children.some(child => child.className === "avatar"), false);
   const other = minimapPin(current, { index: 1, occupant: { ...user, id: "other" } });
   assert.equal(other.children.some(child => child.classList.has("royal")), false);
+});
+
+for (const [mapSlug, aspect, points] of [
+  ["dv2", 1.27, [[.44, .22], [.5, .54], [.28, .89], [.74, .89]]],
+  ["tomb", 1.17, [[.38, .28], [.44, .46], [.6, .7], [.58, .89]]],
+]) {
+  test(`${mapSlug} keeps individual pins near their platforms and tracks a drag with a targeted waiter`, t => {
+    editingMap(t, mapSlug);
+    for (const width of [397, 335]) for (const target of [0, 1, 2, 3]) {
+      const height = Math.round(width / aspect);
+      const spots = points.map(([x, y], index) => ({ x, y, index, label: "Spot " + index, occupant: user }));
+      const state = { mapSlug, spots, queue: [{ user, preferredSpots: [target] }] };
+      const map = mapCard({ state, canManage: true }).querySelector(".minimap");
+      Object.assign(map, { clientWidth: width, clientHeight: height });
+      const pins = descendants(map, ".pin");
+      const markers = pins.map((pin, i) => {
+        Object.assign(pin, { offsetWidth: 120, offsetHeight: 40 });
+        return i === target ? Object.assign(map.querySelector(".pin-group"), { offsetWidth: 120, offsetHeight: 92 }) : pin;
+      });
+      map.resize();
+      const centers = () => markers.map(({ style }, i) => ({
+        x: parseFloat(style.left), y: parseFloat(style.top) - (i === target ? 26 : 0),
+      }));
+      const before = centers();
+      before.forEach(({ x, y }, i) => {
+        assert.ok(Math.abs(x - spots[i].x * width) < 40);
+        assert.ok(Math.abs(y - spots[i].y * height) < 55);
+      });
+      if (mapSlug === "dv2") {
+        assert.ok(before[2].x < width / 2 && before[3].x > width / 2);
+        assert.ok(before[2].y > height * .65 && before[3].y > height * .65);
+      } else assert.ok(before[3].y > before[2].y);
+
+      const pin = Object.assign(pins[1], { setPointerCapture() {}, hasPointerCapture: () => true });
+      const marker = markers[1];
+      marker.offsetLeft = parseFloat(marker.style.left);
+      marker.offsetTop = parseFloat(marker.style.top);
+      const start = { button: 0, isPrimary: true, pointerId: 1, clientX: before[1].x, clientY: before[1].y };
+      pin.onpointerdown(start);
+      for (const [dx, dy] of [[15, 20], [30, 40]]) {
+        pin.onpointermove({ ...start, clientX: start.clientX + dx, clientY: start.clientY + dy });
+        assert.ok(marker.classList.contains("dragging"));
+        assert.equal(marker.style["--drag-x"], `${dx}px`);
+        assert.equal(marker.style["--drag-y"], `${dy}px`);
+        assert.deepEqual(centers(), before);
+      }
+      pin.onpointerup({ ...start, type: "pointerup" });
+      assert.ok(!marker.classList.contains("dragging"));
+      // A neighboring pin may constrain either axis. Stay within one pin height of the drop.
+      const landed = centers()[1];
+      assert.ok(Math.hypot(landed.x - start.clientX - 30, landed.y - start.clientY - 40) <= pin.offsetHeight + .01);
+    }
+  });
+}
+
+test("a small drag on an eight-spot Tomb stays near the drop even when the original label was displaced", () => {
+  const spots = [[.38, .28], [.44, .46], [.6, .7], [.58, .89], [.5, .14], [.5, .58], [.5, .795], [.5, .37]]
+    .map(([x, y], i) => ({ x, y, width: 120, height: i ? 40 : 92, offsetY: i ? 0 : 26 }));
+  const mid = pinPositions(spots, 335, 286)[1];
+  const drop = { left: mid.x + 30, top: mid.y + 40 };
+  spots[1].x += 30 / 335;
+  spots[1].y += 40 / 286;
+  spots[1].drop = drop;
+  const landed = pinPositions(spots, 335, 286);
+  assert.ok(Math.hypot(landed[1].x - drop.left, landed[1].y - drop.top) <= 40);
+  assert.ok(landed[3].y > landed[2].y);
 });
 
 test("eight avatar pins fit at crowded anchors and edges across phone and desktop map dimensions", () => {
@@ -3649,7 +3728,8 @@ test("narrow phone nudges and drags save normalized coordinates independent of p
     edits.push(body.spots[0]);
     return { state: current.state };
   }, { setTimeout(fn) { flush = fn; return 1; }, clearTimeout() {} });
-  const pin = { classList: new Set(), offsetWidth: 135, offsetHeight: 40, setPointerCapture() {}, hasPointerCapture: () => true, focus() {} };
+  const pin = { classList: { add() {}, remove() {} }, style: { setProperty() {} },
+    offsetWidth: 135, offsetHeight: 40, setPointerCapture() {}, hasPointerCapture: () => true, focus() {} };
   dragPin(current, pin, { clientWidth: 160, clientHeight: 300 }, { ...spot }, () => {});
   pin.onkeydown({ key: "ArrowDown", preventDefault() {} });
   flush();

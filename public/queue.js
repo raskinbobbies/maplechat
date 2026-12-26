@@ -74,14 +74,17 @@ export function parseBuddies(value) {
   return [...unique.values()];
 }
 
-export function zoneBands(spots, [top, bottom] = [0, 1], minBand = 0) {
+export function zoneBands(spots, [top, bottom] = [0, 1], minimums = []) {
   const order = spots.map(({ y }, i) => ({ y, i })).sort((a, b) => a.y - b.y);
   let edge = top;
+  let reserved = minimums.reduce((sum, value) => sum + value, 0);
   return order.map(({ y, i }, n) => {
     const start = edge;
-    const remaining = order.length - n - 1;
-    const mid = remaining ? (order[n + 1].y + y) / 2 : bottom;
-    edge = Math.max(start + minBand, Math.min(bottom - remaining * minBand, mid));
+    const min = minimums[i] || 0;
+    reserved -= min;
+    edge = order[n + 1]
+      ? Math.max(start + min, Math.min(bottom - reserved, (order[n + 1].y + y) / 2))
+      : bottom;
     return { i, start, end: edge };
   });
 }
@@ -3464,38 +3467,60 @@ const clampPin = (value, size, extent) => {
   return Math.max(inset, Math.min(extent - inset, value));
 };
 
-// Try the nearest free intersection of label edges. If early choices fragment
-// the remaining space, repack all pins on a grid, nearest anchor first.
+// Try each label at its anchor or just clear of the center line on either side.
+// At most eight spots. A pair of half-width columns always fits the reserved height.
 export function pinPositions(spots, width, height, pinWidth, pinHeight) {
-  const placed = [];
-  const dx = pinWidth + pinGap;
-  const dy = pinHeight + pinGap;
-  const anchors = spots.map(spot => ({
-    x: clampPin(spot.x * width, pinWidth, width),
-    y: clampPin(spot.y * height, pinHeight, height),
-  }));
-  const distance = (a, b) => (a.x - b.x) ** 2 + (a.y - b.y) ** 2;
-  for (const anchor of anchors) {
-    const xs = [anchor.x, ...placed.flatMap(p => [p.x - dx, p.x + dx])];
-    const ys = [anchor.y, ...placed.flatMap(p => [p.y - dy, p.y + dy])];
-    let best;
-    for (const x of xs) for (const y of ys) {
-      if (x !== clampPin(x, pinWidth, width) || y !== clampPin(y, pinHeight, height)) continue;
-      if (placed.some(p => Math.abs(p.x - x) < dx - 0.01 && Math.abs(p.y - y) < dy - 0.01)) continue;
-      if (!best || distance(anchor, { x, y }) < distance(anchor, best)) best = { x, y };
+  const boxes = spots.map(({ x, y, width: w = pinWidth, height: h = pinHeight, offsetY = 0, drop }, i) => {
+    const target = clampPin(drop?.left ?? x * width, w, width);
+    const ideal = clampPin(drop?.top ?? y * height + offsetY, h, height);
+    const left = (width - w - pinGap) / 2;
+    const choices = new Set([target]);
+    if (left >= w / 2 + pinInset) {
+      choices.add(Math.min(target, left));
+      choices.add(Math.max(target, width - left));
     }
-    if (!best) {
-      const cols = Math.max(1, Math.floor(width / dx));
-      const rows = Math.ceil(spots.length / cols);
-      const cells = Array.from({ length: cols * rows }, (_, i) => ({
-        x: (i % cols + 0.5) * width / cols,
-        y: (Math.floor(i / cols) + 0.5) * height / rows,
-      }));
-      return anchors.map(a => cells.sort((p, q) => distance(p, a) - distance(q, a)).shift());
+    return { i, w, h, choices, target, y, ideal, weight: drop ? spots.length : 1 };
+  }).sort((a, b) => a.y - b.y);
+
+  let best, cost = Infinity;
+  const overlaps = (a, b) => Math.abs(a.x - b.x) < (a.w + b.w) / 2 + pinGap - .01;
+  function arrange(n, score) {
+    if (score >= cost) return;
+    if (n < boxes.length) {
+      const box = boxes[n];
+      for (const x of box.choices) {
+        box.x = x;
+        arrange(n + 1, score + box.weight * (x - box.target) ** 2);
+      }
+      return;
     }
-    placed.push(best);
+    // Reserve room from the bottom up, then place from the top in platform order.
+    for (let i = n - 1; i >= 0; i--) {
+      const box = boxes[i];
+      box.bottom = height - pinInset;
+      for (let j = i + 1; j < n; j++) {
+        const next = boxes[j];
+        if (overlaps(box, next)) box.bottom = Math.min(box.bottom, next.bottom - next.h - pinGap);
+      }
+      if (box.bottom < pinInset + box.h) return;
+    }
+    for (let i = 0; i < n; i++) {
+      const box = boxes[i];
+      let top = pinInset;
+      for (let j = 0; j < i; j++) {
+        const prev = boxes[j];
+        if (overlaps(box, prev)) top = Math.max(top, prev.center + prev.h / 2 + pinGap);
+      }
+      box.center = Math.max(top + box.h / 2, Math.min(box.ideal, box.bottom - box.h / 2));
+      score += box.weight * (box.center - box.ideal) ** 2;
+      if (score >= cost) return;
+    }
+    cost = score;
+    best = [];
+    for (const box of boxes) best[box.i] = { x: box.x, y: box.center };
   }
-  return placed;
+  arrange(0, 0);
+  return best;
 }
 
 let mapObserver;
@@ -3547,15 +3572,14 @@ function refreshMapAfterEdit(current) {
   }, 0);
 }
 
-function dragPin(current, pin, map, spot, update) {
+function dragPin(current, pin, map, spot, update, marker = pin) {
   let origin, moved;
   pin.title = "Drag or use arrow keys to move this pin";
   pin.classList.add("movable-pin");
   function move(x, y) {
-    // Only pinPositions accounts for label size. Shared coordinates are device-independent.
+    // Shared coordinates are device-independent.
     spot.x = Math.max(0.05, Math.min(0.95, x));
     spot.y = Math.max(0.05, Math.min(0.95, y));
-    update();
   }
   function commit(delay) {
     const { index, x, y } = spot;
@@ -3576,14 +3600,30 @@ function dragPin(current, pin, map, spot, update) {
     const dx = event.clientX - origin.left, dy = event.clientY - origin.top;
     if (!moved && Math.hypot(dx, dy) < 4) return;
     moved = true;
+    // Follow the pointer from the displayed position. Resolve collisions only on release.
+    marker.classList.add("dragging");
+    marker.style.setProperty("--drag-x", `${dx}px`);
+    marker.style.setProperty("--drag-y", `${dy}px`);
     move(origin.x + dx / map.clientWidth, origin.y + dy / map.clientHeight);
   };
   pin.onpointerup = pin.onpointercancel = pin.onlostpointercapture = event => {
     if (!origin || !event.isPrimary) return;
     current.movingPin = null;
+    marker.classList.remove("dragging");
     const changed = origin.x !== spot.x || origin.y !== spot.y;
     if (event.type !== "pointerup") move(origin.x, origin.y);
-    else if (changed) commit();
+    else if (changed) {
+      // A crowded label may start away from its anchor. Favor the actual drop on this
+      // screen, but only save the normalized movement to the shared room.
+      current.pinDrop = {
+        index: spot.index, x: spot.x, y: spot.y, width: map.clientWidth, height: map.clientHeight,
+        markerHeight: marker.offsetHeight,
+        left: marker.offsetLeft + (spot.x - origin.x) * map.clientWidth,
+        top: marker.offsetTop + (spot.y - origin.y) * map.clientHeight,
+      };
+    }
+    if (moved) update();
+    if (event.type === "pointerup" && changed) commit();
     origin = null;
     refreshMapAfterEdit(current);
   };
@@ -3597,6 +3637,7 @@ function dragPin(current, pin, map, spot, update) {
     event.preventDefault();
     const { x, y } = spot;
     move(x + step[0] / 100, y + step[1] / 100);
+    update();
     if (x !== spot.x || y !== spot.y) commit(300);
   };
 }
@@ -3669,12 +3710,14 @@ function minimap(current) {
   map.style.setProperty("--aspect", aspect);
   const { base, platforms } = schematic(spots, preset);
   map.append(base);
+  const compact = i => shaft && spots.length > 5 && !targeted[i].length;
   const pins = spots.map((spot, i) => {
     const pin = minimapPin(current, spot);
-    if (canManage) dragPin(current, pin, map, spot, position);
-    if (!targeted[i].length) return pin;
-    const waiters = div(`pin-waiters color-${spot.index}`, ...waiterChips(targeted[i], state.world, 2));
-    return div("pin-group", pin, waiters);
+    const marker = targeted[i].length ? div("pin-group", pin,
+      div(`pin-waiters color-${spot.index}`, ...waiterChips(targeted[i], state.world, 2))) : pin;
+    if (compact(i)) pin.classList.add("compact-pin");
+    if (canManage) dragPin(current, pin, map, spot, position, marker);
+    return marker;
   });
   const rows = [];
   const zones = [];
@@ -3686,19 +3729,20 @@ function minimap(current) {
     }
     const label = controls || span("zone-label", el("b", "", i + 1), span("zone-name", spot.label));
     const zone = div(`zone color-${i}`, label);
+    if (compact(i)) zone.classList.add("compact-zone");
     zones.push(zone);
     map.append(zone);
   });
   map.append(...pins);
-  const hasWaiters = targeted.some(list => list.length);
-  // Reserve the editable header (42px), a chip row (47px) and a gap inside each shaft band.
-  const bandHeight = shaft && hasWaiters ? 96 : 0;
-  if (hasWaiters) {
-    // Stack chips under pins on wide maps. Tall maps have room alongside the pin instead.
-    const lines = tall ? spots.length : Math.ceil(spots.length / 2);
-    const lineHeight = shaft ? bandHeight / (bounds[1] - bounds[0]) : tall ? 60 : 104;
-    map.style.setProperty("--pin-space", `${Math.ceil(lines * lineHeight)}px`);
-  }
+  // Crowded shaft bands without waiters can fit their label and pin side by side.
+  const bandHeights = shaft ? spots.map((_, i) => compact(i) ? 54 : 96) : [];
+  // Reserve the tallest possible column before observing the map. A 47px strip
+  // adds 7px beside a 40px pin or 52px underneath it, including the gap.
+  const rowsNeeded = tall ? spots.length : Math.ceil(spots.length / 2);
+  const strips = Math.min(rowsNeeded, targeted.filter(list => list.length).length);
+  const space = shaft ? bandHeights.reduce((sum, h) => sum + h, 0) / (bounds[1] - bounds[0])
+    : rowsNeeded * (40 + pinGap) + strips * (tall ? 7 : 52);
+  map.style.setProperty("--pin-space", `${Math.ceil(space)}px`);
   let dockLimit = 5;
   let dock = queueDock(state, any, dockLimit);
   const cavern = div(`cavern${tall ? " shaft" : ""}`, icon("hills"), map, dock);
@@ -3713,29 +3757,38 @@ function minimap(current) {
     }
     platforms.forEach((platform, i) => place(platform, spots[i]));
     // Tall maps can use the empty margins beside the artwork for waiter chips.
-    const inset = tall && hasWaiters ? (cavern.clientWidth - map.clientWidth) / 2 - 7 : 0;
+    const inset = tall ? (cavern.clientWidth - map.clientWidth) / 2 - 7 : 0;
     const frame = map.clientWidth + 2 * inset;
     if (shaft) {
-      const minBand = map.clientHeight ? bandHeight / map.clientHeight : 0;
-      for (const { i, start, end } of zoneBands(spots, bounds, minBand)) {
+      const minimums = map.clientHeight ? bandHeights.map(h => h / map.clientHeight) : [];
+      for (const { i, start, end } of zoneBands(spots, bounds, minimums)) {
         zones[i].style.top = `${start * 100}%`;
         zones[i].style.bottom = `${(1 - end) * 100}%`;
-        if (hasWaiters && map.clientWidth) {
+        if (map.clientWidth) {
           const half = pins[i].offsetHeight / 2;
-          const y = Math.max(start * map.clientHeight + 42 + half,
+          const header = compact(i) ? 5 : 42;
+          const y = Math.max(start * map.clientHeight + header + half,
             Math.min(spots[i].y * map.clientHeight, end * map.clientHeight - half - 4));
           pins[i].style.top = `${y}px`;
-          const x = clampPin(inset + spots[i].x * map.clientWidth, pins[i].offsetWidth, frame);
-          pins[i].style.left = `${x - inset}px`;
+          const left = compact(i) ? zones[i].firstElementChild.offsetWidth + 10 : 0;
+          const x = clampPin(inset + spots[i].x * map.clientWidth - left, pins[i].offsetWidth, frame - left);
+          pins[i].style.left = `${left + x - inset}px`;
         }
       }
-      if (hasWaiters) return;
+      return;
     }
     if (!map.clientWidth || !pins.length) return;
-    const width = Math.max(...pins.map(pin => pin.offsetWidth));
-    const height = Math.max(...pins.map(pin => pin.offsetHeight));
-    const anchors = inset ? spots.map(({ x, y }) => ({ x: (inset + x * map.clientWidth) / frame, y })) : spots;
-    const positions = pinPositions(anchors, frame, map.clientHeight, width, height);
+    const drop = current.pinDrop;
+    if (drop && (drop.width !== map.clientWidth || drop.height !== map.clientHeight ||
+      pins[drop.index]?.offsetHeight !== drop.markerHeight ||
+      spots[drop.index]?.x !== drop.x || spots[drop.index]?.y !== drop.y)) current.pinDrop = null;
+    const anchors = spots.map(({ x, y }, i) => ({
+      x: (inset + x * map.clientWidth) / frame, y,
+      drop: !tall && current.pinDrop?.index === i ? current.pinDrop : null,
+      width: pins[i].offsetWidth, height: pins[i].offsetHeight,
+      offsetY: !tall && targeted[i].length ? (pins[i].offsetHeight - pins[i].firstElementChild.offsetHeight) / 2 : 0,
+    }));
+    const positions = pinPositions(anchors, frame, map.clientHeight);
     positions.forEach(({ x, y }, i) => {
       pins[i].style.left = `${x - inset}px`;
       pins[i].style.top = `${y}px`;
@@ -3745,6 +3798,7 @@ function minimap(current) {
   mapObserver.observe(cavern);
   mapObserver.observe(map);
   for (const pin of pins) mapObserver.observe(pin);
+  zones.forEach((zone, i) => { if (compact(i)) mapObserver.observe(zone.firstElementChild); });
   return { cavern, rows };
 }
 
