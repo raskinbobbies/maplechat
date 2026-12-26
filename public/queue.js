@@ -421,7 +421,7 @@ function setProfile(character, { adopt = false, explicit = true } = {}) {
     catch { notify("Couldn’t remove the saved character from this browser."); }
   }
   renderProfile();
-  if (room?.state?.status === "active") {
+  if (room?.state) {
     profileChanged(room);
     if (adopt) maybeAdoptGuest(room);
   }
@@ -948,8 +948,14 @@ export function recentPath(saved, currentCode) {
   return codes.length ? `/rooms?codes=${codes.join(",")}` : null;
 }
 
-function remember({ code, state }) {
-  if (state?.status !== "active") forgetRoomSession(code);
+// Auto-closed rooms can still carry the old active deadline. Retention starts at close.
+function closedRoomExpired(state) {
+  const deadline = Number.isFinite(state.updatedAt) ? state.updatedAt + 24 * 60 * 60 * 1000 : state.expiresAt;
+  return state.status === "closed" && deadline <= Date.now();
+}
+
+function remember({ code, state, canManage }) {
+  if (!state || (state.status === "closed" && !canManage)) forgetRoomSession(code);
   const entries = recents().filter(item => item.code !== code);
   if (state?.status === "active") {
     const { mapName, mapSlug, ch, world, source, status, spots, queue } = state;
@@ -968,9 +974,11 @@ async function refreshRooms() {
     const results = path ? (await request(path)).rooms : [];
     if (id !== refreshId) return;
     const refreshed = refreshedRooms(saved, results);
-    for (const { code, status, expiresAt } of results) {
-      if (code !== room?.code && saved.some(entry => entry.code === code) &&
-        (status === "closed" || expiresAt <= Date.now())) forgetRoomSession(code);
+    // The public directory cannot tell whether our signed session can reopen a closed room.
+    for (const { code, expiresAt } of results) {
+      if (code !== room?.code && saved.some(entry => entry.code === code) && expiresAt <= Date.now()) {
+        forgetRoomSession(code);
+      }
     }
     const entries = recents().flatMap(entry => {
       if (entry.code === room?.code || !saved.some(item => item.code === entry.code)) return [entry];
@@ -1354,7 +1362,7 @@ function lobby() {
       try {
         const data = await fetchRoom(route);
         if (!join.isConnected || document.body.dataset.tab !== "queues") return;
-        if (data.state.status === "active") return navigate(route, data);
+        if (data.state.status === "active" || (data.state.status === "closed" && data.canManage)) return navigate(route, data);
         remember({ code: route.code });
         error.textContent = "This queue has closed. Ask your party for a new link.";
       } catch (err) {
@@ -1531,9 +1539,10 @@ export async function fetchRoom({ code, token, state }, permissionsOnly = false,
       }
       throw err;
     }
-    if (data.state?.status === "closed") {
+    if (candidate && !validPass(data.userId)) continue;
+    if (data.state?.status === "closed" && (!data.canManage || closedRoomExpired(data.state))) {
       forgetRoomSession(code);
-      return { ...data, roomToken: null };
+      return { ...data, canManage: false, roomToken: null };
     }
     if (!candidate) {
       // A join may finish while this unsigned GET is in flight. Verify the new session once.
@@ -1541,7 +1550,6 @@ export async function fetchRoom({ code, token, state }, permissionsOnly = false,
       if (latest && !candidates.includes(latest)) return fetchRoom({ code }, false, false);
       return { ...data, roomToken: null };
     }
-    if (!validPass(data.userId)) continue;
     if (candidate === token) save(tokenKey(code), candidate, "sessionStorage");
     return { ...data, roomToken: candidate };
   }
@@ -1582,8 +1590,8 @@ function openRoom(route, initial, operation = "open") {
       if (room !== current) return;
       updateRoomSession(current, data, operation);
       applyState(current, data.state, data);
-      if (openingProfile !== profile && data.state.status === "active") profileChanged(current);
-      if (data.state.status === "active") connect(current);
+      if (openingProfile !== profile) profileChanged(current);
+      connect(current);
     } catch (err) {
       if (room !== current) return;
       if (err.status === 404 || err.status === 410) remember({ code });
@@ -1596,6 +1604,7 @@ function openRoom(route, initial, operation = "open") {
 
 function disconnect(current) {
   clearTimeout(current.retry);
+  current.retry = null;
   clearInterval(current.ping);
   const socket = current.socket;
   current.socket = null;
@@ -1613,7 +1622,8 @@ function connection(current, status) {
 }
 
 function connect(current) {
-  if (room !== current || current.state.status !== "active") return;
+  if (room !== current || current.socket || closedRoomExpired(current.state)) return;
+  clearTimeout(current.retry);
   const retry = () => {
     disconnect(current);
     connection(current, "Reconnecting");
@@ -1682,6 +1692,10 @@ function profileChanged(current) {
 
 function revokeManagement(current) {
   current.canManage = false;
+  clearManagerControls(current);
+}
+
+function clearManagerControls(current) {
   if (current.hud) current.hud.join = null;
   clearExpiredOffers(current);
   clearTimeout(current.pinTimer);
@@ -1705,12 +1719,12 @@ function invalidateEdits(current) {
 }
 
 async function refreshPermissions(current, retry = true) {
-  if (!current.code || current.state.status !== "active") return;
+  if (!current.code || closedRoomExpired(current.state)) return;
   const requestId = Symbol();
   current.permissionRequest = requestId;
   try {
     const data = await fetchRoom(current, true);
-    if (room !== current || current.permissionRequest !== requestId || current.state.status !== "active" ||
+    if (room !== current || current.permissionRequest !== requestId ||
       data.state.roomId !== current.state.roomId) return;
     // An unrelated socket update can advance the room while the viewer's grant is in flight.
     const stale = data.state.revision < current.state.revision;
@@ -1723,7 +1737,10 @@ async function refreshPermissions(current, retry = true) {
     if (room === current && current.permissionRequest === requestId && (err.canManage === false || terminalRoomError(err))) {
       current.permissionRequest = null;
       if (terminalRoomError(err)) invalidateEdits(current);
-      if (err.status === 404 || err.status === 410) closeHud(current);
+      if (err.status === 404 || err.status === 410) {
+        closeHud(current);
+        forgetRoomSession(current.code);
+      }
       revokeManagement(current);
       renderEdits(current);
     }
@@ -1761,23 +1778,29 @@ function applyState(current, state, response, identityChanged = false, settled =
       (current.userId && current.userId === state.leaderId) ||
       (refreshIdentity && current.canManage && matchesCurrentLeader(state, profile)));
   }
-  if (!current.canManage || state.status !== "active") revokeManagement(current);
+  const expired = closedRoomExpired(state);
+  if (expired) current.canManage = false;
+  if (!current.canManage || state.status !== "active") clearManagerControls(current);
   if (room !== current) return renderEdits(current);
   if (refreshIdentity || (!response && leaderChanged && (!current.userId || profile?.verifiedToken))) {
     refreshPermissions(current);
   }
   current.selected = current.selected.filter(i => i < state.spots.length);
   if (state.status !== "active") {
+    invalidateEdits(current);
     closeHud(current);
-    disconnect(current);
+    // Keep listening for another manager reopening this map.
+    if (expired) disconnect(current);
     mapObserver?.disconnect();
     byId("queueDialog").close();
-  } else if (state.discordLinked && byId("queueDialog").querySelector(".sync-command")) {
-    byId("queueDialog").close();
+  } else {
+    if (previous?.status === "closed") connect(current);
+    if (state.discordLinked && byId("queueDialog").querySelector(".sync-command")) byId("queueDialog").close();
   }
-  if (current.canManage && !wasManager) observeLeaderHud(current);
+  const activeManager = state.status === "active" && current.canManage;
+  if (activeManager && (!wasManager || previous?.status === "closed")) observeLeaderHud(current);
   if (state !== previous) {
-    const chimed = current.canManage && wasManager && previous && updateLeaderAlerts(current, previous);
+    const chimed = activeManager && wasManager && previous?.status === "active" && updateLeaderAlerts(current, previous);
     // The service removes the queue entry when it issues an offer.
     if (!myOffer(current, mySpot(current))) current.offerPrefs = null;
     else current.offerPrefs ??= previous?.queue.find(entry => entry.user.id === me(current))?.preferredSpots;
@@ -1804,7 +1827,10 @@ async function action(current, action, fields = {}, optimistic = false, validate
         return;
       }
     }
-    if (room !== current || current.state.status !== "active") return;
+    if (room !== current) return;
+    if (action === "reopen") {
+      if (current.state.status !== "closed" || !current.canManage) return;
+    } else if (current.state.status !== "active") return;
     if (validate && !validate()) return notify(roomChanged);
   }
   if (action === "join") {
@@ -1827,8 +1853,9 @@ async function action(current, action, fields = {}, optimistic = false, validate
       revokeManagement(current);
       if (gone) {
         closeHud(current);
-        forgetRoomSession(current.code);
+        if (current.state.status === "closed") disconnect(current);
       }
+      if (gone || current.state.status === "closed") forgetRoomSession(current.code);
       if (!optimistic) {
         if (terminalRoomError(err)) invalidateEdits(current);
         renderEdits(current);
@@ -3242,6 +3269,12 @@ async function updateRoomClocks() {
   for (const item of document.querySelectorAll("#queueHub [data-expires]")) {
     item.textContent = countdown(Number(item.dataset.expires));
   }
+  if (room?.state?.status === "closed" && (room.canManage || room.socket || room.retry) && closedRoomExpired(room.state)) {
+    disconnect(room);
+    forgetRoomSession(room.code);
+    revokeManagement(room);
+    renderRoom(room);
+  }
   if (room?.state?.status !== "active") return;
   const { pendingLeaderClaim: claim, leaderClaimCooldownUntil } = room.state;
   const control = document.querySelector(".claim-leader:disabled");
@@ -3433,7 +3466,23 @@ function renderRoom(current) {
   const historyScroll = view.querySelector(".history-list")?.scrollTop;
   const history = mapHistory(current);
   if (state.status !== "active") {
-    view.replaceChildren(div("panel loading", `${state.mapName} · Queue closed`, button("Back to lobby", () => navigate(null))), history.node);
+    const panel = div("panel loading", `${state.mapName} · Queue closed`);
+    if (state.status === "closed" && canManage) {
+      const reopen = button("Reopen Map", async () => {
+        if (current.reopening) return;
+        current.reopening = reopen.disabled = true;
+        try {
+          await runAction(current, "reopen");
+        } finally {
+          current.reopening = false;
+          if (room === current && current.state.status === "closed") renderRoom(current);
+        }
+      }, "orange");
+      reopen.disabled = Boolean(current.reopening);
+      panel.append(reopen);
+    }
+    panel.append(button("Back to lobby", () => navigate(null)));
+    view.replaceChildren(panel, history.node);
   } else {
     renderActiveRoom(current, view, history);
   }
@@ -3485,13 +3534,12 @@ function openDiscordGuide() {
 }
 
 function syncDiscord(code) {
-  const command = `/map attach ${code}`;
-  const text = input(command, { readOnly: true, required: false });
-  text.setAttribute("aria-label", "Discord command");
+  const text = input(code, { readOnly: true, required: false });
+  text.setAttribute("aria-label", "Room code");
   text.onclick = () => text.select();
-  const copy = button("Copy Command", async () => {
+  const copy = button("Copy Room Code", async () => {
     try {
-      await navigator.clipboard.writeText(command);
+      await navigator.clipboard.writeText(code);
       copy.textContent = "Copied!";
     } catch {
       text.select();
@@ -3502,9 +3550,10 @@ function syncDiscord(code) {
   hint.setAttribute("role", "status");
   const form = modal("Sync to Discord", div("sync-command", text, copy), hint,
     el("ol", "stack sync-steps",
-      el("li", "", "Paste the command in a Discord channel where MapleQueue is installed, or choose ",
-        el("strong", "", "Sync Web Room"), " on the Party Launcher card."),
-      el("li", "", "The Discord board and this room sync automatically. Everyone shares the same queue.")),
+      el("li", "", "In Discord, click ", el("strong", "", "Sync Web Room"), " on the Party Launcher card — or type ",
+        el("strong", "", "/map attach"), " and pick it from the slash menu (Discord won't run a pasted command)."),
+      el("li", "", "Paste the room code ", el("strong", "", code),
+        " into the code field. The Discord board and this room sync automatically.")),
     button("View full Discord Sync tutorial →", openDiscordGuide, "bare discord-guide"));
   form.onsubmit = event => event.preventDefault();
 }
@@ -4056,7 +4105,7 @@ function init() {
       const previous = profile;
       playerId = read("ml_player_id");
       profile = loadProfile();
-      if (room?.state?.status === "active" && (!sameCredentials(previous) || key === "ml_player_id" || key === null)) profileChanged(room);
+      if (room?.state && (!sameCredentials(previous) || key === "ml_player_id" || key === null)) profileChanged(room);
       characters = savedCharacters(json(read(charactersKey)), profile);
       // Avoid applying a pending verification or release to a different character.
       const dialog = byId("queueDialog");

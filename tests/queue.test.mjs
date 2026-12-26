@@ -705,6 +705,34 @@ for (const status of [200, 401, 403]) {
   });
 }
 
+test("closed rooms keep the signed Leader or Mod session until the retention window ends", async t => {
+  const { local, tab } = roomStores(t);
+  const now = Date.now();
+  local.ml_room_session_party = JSON.stringify({ token: "leader", savedAt: now });
+  let updatedAt = now;
+  t.mock.method(globalThis, "fetch", async (_, { headers }) => {
+    const isMod = headers.Authorization === "Bearer mod";
+    assert.ok(isMod || headers.Authorization === "Bearer leader");
+    return Response.json({ ok: true, userId: isMod ? "p_mod" : "p_leader", canManage: true, isMod,
+      state: { status: "closed", updatedAt, expiresAt: now - 1 } });
+  });
+  const leader = await fetchRoom({ code: "party" });
+  assert.equal(leader.canManage, true);
+  assert.equal(leader.roomToken, "leader");
+  assert.equal(JSON.parse(local.ml_room_session_party).token, "leader");
+  await fetchRoom({ code: "party", token: "mod" });
+  const mod = await fetchRoom({ code: "party" });
+  assert.equal(mod.roomToken, "mod");
+  assert.equal(mod.canManage, true);
+  assert.equal(tab.ml_queue_token_party, "mod");
+  updatedAt -= 86400000;
+  const expired = await fetchRoom({ code: "party" });
+  assert.equal(expired.roomToken, null);
+  assert.equal(expired.canManage, false);
+  assert.equal(tab.ml_queue_token_party, undefined);
+  assert.equal(local.ml_room_session_party, undefined);
+});
+
 test("closed, gone and expired sessions are pruned without affecting unrelated codes", async t => {
   const { local, tab } = roomStores(t);
   const saved = JSON.stringify({ token: "signed", savedAt: Date.now() });
@@ -720,11 +748,11 @@ test("closed, gone and expired sessions are pruned without affecting unrelated c
       assert.equal(options.headers.Authorization, undefined);
       return Response.json({ ok: true });
     }
-    if (url.endsWith("/closed")) return Response.json({ ok: true, state: { status: "closed" } });
+    if (url.endsWith("/closed")) return Response.json({ ok: true, userId: "viewer", canManage: false, state: { status: "closed" } });
     return Response.json({ ok: false }, { status: url.endsWith("/gone") ? 410 : 404 });
   });
   await fetchRoom({ code: "expired" });
-  await fetchRoom({ code: "closed" });
+  assert.equal((await fetchRoom({ code: "closed" })).roomToken, null);
   await assert.rejects(fetchRoom({ code: "gone" }), { status: 410 });
   await assert.rejects(fetchRoom({ code: "missing" }), { status: 404 });
   assert.equal(local.ml_room_session_expired, undefined);
@@ -991,7 +1019,7 @@ function liveRoom(current, request, timers = {}) {
       setProfile, quickBar, confirmRelease, characterLookup, handleQueueLink, linkProfile, newQueue, redeemHandoff, lobby, renderListings,
       mount(friends = []) { buddies = friends; renderRoom = tryRender; renderRoom(current); },
       switchRoom(next) { room = next; },
-      refreshPermissions, editSpots, openRoom, run,
+      refreshPermissions, refreshRooms, editSpots, openRoom, run, syncDiscord,
       mockNavigation(select, open) { selectTool = select; openRoom = open; },
       adopt(character) { profile = character; return maybeAdoptGuest(current); } });
   `, env);
@@ -1441,6 +1469,22 @@ test("seated HUD shows personal time and only the first waiter for this spot", a
   assert.match(text(), /#1 Elm waiting/);
 });
 
+test("Your Queues drops closed listings without discarding potential manager credentials", async t => {
+  mockDocument(t);
+  document.getElementById = () => null;
+  const api = liveRoom(null, async () => ({ rooms: [
+    { code: "party", status: "closed", expiresAt: Date.now() + 60000 },
+    { code: "gone", status: "closed", expiresAt: 1 },
+  ] }));
+  api.storage.set("ml_recent_rooms", JSON.stringify(["party", "gone"].map(code => ({ code, status: "active" }))));
+  api.session.set("ml_queue_token_party", "leader");
+  api.session.set("ml_queue_token_gone", "expired");
+  await api.refreshRooms();
+  assert.deepEqual(JSON.parse(api.storage.get("ml_recent_rooms")), []);
+  assert.equal(api.session.get("ml_queue_token_party"), "leader");
+  assert.equal(api.session.has("ml_queue_token_gone"), false);
+});
+
 test("Your Queues dismiss forgets both credentials without opening the room or disturbing other rows", t => {
   mockDocument(t);
   const list = document.createElement("div");
@@ -1490,7 +1534,7 @@ test("an empty leaderless Web room explains how to claim without sending a spect
   assert.ok(render().querySelector(".claim-leader"));
 });
 
-function pendingRoom(t, source = "web") {
+function pendingRoom(t, source = "web", env = {}) {
   mockDocument(t);
   const create = document.createElement;
   document.createElement = tag => tag === "select" ? Object.assign(create(tag), { add() {} }) : create(tag);
@@ -1513,7 +1557,7 @@ function pendingRoom(t, source = "web") {
     const request = Promise.withResolvers();
     requests.push({ ...request, path, body, token, verified });
     return request.promise;
-  }, { Option: class {}, Date: class extends Date { static now() { return now; } }, ResizeObserver: class { observe() {} disconnect() {} } });
+  }, { Option: class {}, Date: class extends Date { static now() { return now; } }, ResizeObserver: class { observe() {} disconnect() {} }, ...env });
   api.mount([{ name: "Pine" }, { name: "Ash" }, { name: "Elm", tag: "Guild: Trees" }]);
   const submit = () => dialog.querySelector("form").onsubmit({ preventDefault() {} });
   const click = label => descendants(dialog, "button").find(b => b.children.includes(label)).onclick();
@@ -1596,6 +1640,136 @@ test("unrelated room updates keep history rows and scroll position, then closing
   assert.equal(view.querySelector(".history-list").scrollTop, 85);
   assert.equal(view.querySelector(".history-reason").children[0], "Closed");
   assert.equal(view.querySelector(".history-row").querySelector("strong").children[0], "Pine");
+});
+
+test("Reopen Map uses the Leader session and verified proof, then restores live controls and Your Queues", async t => {
+  const sockets = [];
+  const { view, state, current, api, requests, socket, now } = pendingRoom(t, "web", {
+    WebSocket: class { constructor(url) { sockets.push(url); } },
+  });
+  api.adopt({ ...leaf, verified: true, verifiedToken: "proof" });
+  api.storage.set("ml_room_session_party", JSON.stringify({ token: current.token, savedAt: now }));
+  const closed = { ...state, revision: 2, status: "closed", mapName: "Forest" };
+  socket(closed);
+  assert.equal(view.children[0].children[0], "Forest · Queue closed");
+  assert.equal(view.children[1], view.querySelector(".map-history"));
+  assert.equal(JSON.parse(api.storage.get("ml_room_session_party")).token, "original");
+  assert.deepEqual(JSON.parse(api.storage.get("ml_recent_rooms")), []);
+  const [reopen, back] = descendants(view, "button");
+  assert.deepEqual(reopen.children, ["Reopen Map"]);
+  assert.deepEqual(back.children, ["Back to lobby"]);
+  await api.action(current, "close");
+  const pending = reopen.onclick();
+  assert.ok(reopen.disabled);
+  api.applyState(current, closed, { canManage: true });
+  assert.ok(view.querySelector("button").disabled);
+  await view.querySelector("button").onclick();
+  assert.equal(requests.length, 1);
+  const [post] = requests;
+  assert.equal(post.path, "/rooms/party/action");
+  assert.equal(post.body.action, "reopen");
+  assert.equal(post.token, "original");
+  assert.equal(post.verified, "proof");
+  post.resolve({ state: { ...state, revision: 3 }, canManage: true });
+  await pending;
+  assert.ok(view.querySelector(".desk"));
+  assert.ok(view.querySelector(".room-head"));
+  assert.equal(current.canManage, true);
+  assert.equal(JSON.parse(api.storage.get("ml_recent_rooms"))[0].code, "party");
+  assert.equal(sockets.length, 1);
+  assert.match(sockets[0], /\/api\/web\/rooms\/party\/ws$/);
+});
+
+test("a viewer on a closed link follows remote reopens over both live and retried sockets", t => {
+  const sockets = [];
+  let retry;
+  const { view, state, api } = pendingRoom(t, "web", {
+    WebSocket: class { constructor() { sockets.push(this); } close() { this.closed = true; } },
+    setInterval() {}, setTimeout(fn) { retry = fn; },
+  });
+  api.mockNavigation(() => {}, api.openRoom);
+  api.openRoom({ code: "party" }, { state: { ...state, status: "closed" }, canManage: false });
+  assert.deepEqual(descendants(view, "button").map(b => b.children[0]), ["Back to lobby"]);
+  assert.ok(view.querySelector(".map-history"));
+  let [socket] = sockets;
+  socket.onopen();
+  const send = (revision, status) => socket.onmessage({ data: JSON.stringify({ type: "state", state: { ...state, revision, status } }) });
+  send(2, "active");
+  assert.ok(view.querySelector(".desk"));
+  send(3, "closed");
+  assert.equal(view.querySelector(".desk"), null);
+  assert.ok(!socket.closed);
+  socket.onclose();
+  retry();
+  assert.equal(sockets.length, 2);
+  socket = sockets[1];
+  socket.onopen();
+  send(4, "active");
+  assert.ok(view.querySelector(".desk"));
+  assert.equal(sockets.length, 2);
+  api.openRoom(null);
+  assert.ok(socket.closed);
+});
+
+test("revoked management removes the reopen control and leaves the closed panel usable", async t => {
+  const { api, state, socket, requests, view } = pendingRoom(t);
+  api.session.set("ml_queue_token_party", "original");
+  socket({ ...state, revision: 2, status: "closed" });
+  const pending = view.querySelector("button").onclick();
+  requests[0].reject(Object.assign(new Error("Permission revoked"), { status: 403, canManage: false }));
+  await pending;
+  assert.equal(api.notices.at(-1), "Permission revoked");
+  assert.equal(api.session.has("ml_queue_token_party"), false);
+  assert.deepEqual(descendants(view, "button").map(b => b.children[0]), ["Back to lobby"]);
+  assert.ok(view.querySelector(".map-history"));
+});
+
+test("a closed tab stops listening and drops manager access when retention ends", async t => {
+  let now = Date.now();
+  const { api, current, state, socket, view } = pendingRoom(t, "web", { Date: { now: () => now } });
+  api.session.set("ml_queue_token_party", "original");
+  current.socket = { close() { this.closed = true; } };
+  const live = current.socket;
+  socket({ ...state, revision: 2, status: "closed", updatedAt: now });
+  assert.ok(current.canManage);
+  now += 86400000;
+  await api.updateRoomClocks();
+  assert.ok(live.closed);
+  assert.equal(api.session.has("ml_queue_token_party"), false);
+  assert.deepEqual(descendants(view, "button").map(b => b.children[0]), ["Back to lobby"]);
+});
+
+test("a Mod can retry a failed reopen and a purged map stays closed with its history", async t => {
+  const { current, state, api, requests, view } = pendingRoom(t, "discord");
+  api.applyState(current, { ...state, revision: 2, leaderId: "another", status: "closed" }, { canManage: true });
+  const reopen = () => descendants(view, "button").find(b => b.children.includes("Reopen Map"));
+  api.session.set("ml_queue_token_party", current.token);
+  const first = reopen().onclick();
+  requests[0].reject(new Error("Try again later"));
+  await first;
+  assert.equal(api.notices.at(-1), "Try again later");
+  assert.equal(reopen().disabled, false);
+  assert.ok(view.querySelector(".map-history"));
+  const retry = reopen().onclick();
+  requests[1].reject(Object.assign(new Error("Room expired"), { status: 410 }));
+  await retry;
+  assert.equal(api.notices.at(-1), "Room expired");
+  assert.equal(reopen(), undefined);
+  assert.ok(view.querySelector(".map-history"));
+  assert.equal(api.session.has("ml_queue_token_party"), false);
+});
+
+test("Sync to Discord copies only the code and explains both Discord entry points", async t => {
+  const copied = [];
+  const { api, dialog } = pendingRoom(t, "web", { navigator: { clipboard: { writeText: value => copied.push(value) } } });
+  api.syncDiscord("kavceq");
+  assert.equal(dialog.querySelector("input").value, "kavceq");
+  await descendants(dialog, "button").find(b => b.children.includes("Copy Room Code")).onclick();
+  assert.deepEqual(copied, ["kavceq"]);
+  const text = node => node.tag ? node.children.map(text).join("") : node;
+  const [first, second] = descendants(dialog, "li").map(text);
+  assert.match(first, /click Sync Web Room.*type \/map attach.*slash menu/);
+  assert.match(second, /Paste the room code kavceq into the code field/);
 });
 
 test("available buddies have a counted heading above the chips and only empty note prompts are quiet", t => {
@@ -4306,6 +4480,22 @@ test("a newer permission snapshot cannot adopt a guest during a whisper-resumed 
   assert.equal(room.userId, "p_leaf");
   assert.deepEqual(actions, ["join"]);
 });
+
+for (const canManage of [true, false]) {
+  test(`lobby ${canManage ? "opens a closed room for a manager" : "explains closure to a viewer"}`, async t => {
+    const opened = [];
+    const ui = ownershipForm(t, { request: () => ({ state: { status: "closed" }, userId: "p_leaf", canManage }) });
+    ui.session.set("ml_queue_token_demo", "signed");
+    ui.mockNavigation(() => {}, (route, data) => opened.push([route.code, data.roomToken]));
+    ui.lobby();
+    const form = descendants(ui.view, ".join-link")[0];
+    descendants(form, "input")[0].value = "demo";
+    await form.onsubmit({ preventDefault() {} });
+    assert.deepEqual(opened, canManage ? [["demo", "signed"]] : []);
+    assert.equal(ui.session.has("ml_queue_token_demo"), canManage);
+    if (!canManage) assert.match(descendants(ui.view, ".error")[0].textContent, /This queue has closed/);
+  });
+}
 
 test("lobby retry keeps the room credential and redeems a pasted pass only once", async t => {
   const tokens = [], handoffs = [], opened = [];
