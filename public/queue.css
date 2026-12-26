@@ -102,7 +102,7 @@ button.ml-profile { border-radius: 99px; gap: 6px; background: var(--bg); overfl
   display: grid; grid-template-columns: 100px 1fr 12% 12% 60px; text-align: left; width: 100%;
   padding: 12px 0; gap: 15px; border: none; border-radius: 0; box-shadow: none;
 }
-.ml .listing-row + .listing-row, .ml .spot-group + .spot-group { border-top: 1px solid var(--border); }
+.ml .listing-row + .listing-row { border-top: 1px solid var(--border); }
 .ml .listing:hover { background: transparent; }
 .ml .listing:hover :is(.go,strong), .ml .preset:hover { color: var(--accent); }
 .ml .listing strong { font-size: 16px; font-weight: 760; letter-spacing: -.035em; }
@@ -426,6 +426,7 @@ button.ml-profile { border-radius: 99px; gap: 6px; background: var(--bg); overfl
 .ml .roster h3 { flex-wrap: wrap; }
 .ml .spot, .ml .wait { display: flex; align-items: center; gap: 8px; }
 .ml .spot-group { --kind-width: max(19%, 82px); --spot-gap: 8px; padding-block: 4px; }
+.ml .spot-group + .spot-group { border-top: 1px solid var(--border-strong); }
 .ml .spot { min-height: 48px; padding: 6px 0; gap: var(--spot-gap); }
 .ml .spot-label { flex: 0 0 var(--kind-width); min-width: 0; }
 .ml .kind { font-size: 12px; font-weight: 700; }
@@ -512,7 +513,6 @@ button.ml-profile { border-radius: 99px; gap: 6px; background: var(--bg); overfl
 .ml .chip.dragging { opacity: .6; border-style: dashed; }
 .ml .spot-queue { list-style: none; margin: 0 0 6px 12px; padding: 0 0 0 14px; border-left: 2px solid var(--zone); }
 .ml .wait { padding-block: 2px; min-height: 33px; color: var(--muted); }
-.ml .wait + .wait { border-top: 1px solid var(--surface-subtle); }
 .ml .rank { min-width: 25px; font-size: 12px; font-weight: 680; text-align: center; font-variant-numeric: tabular-nums; }
 .ml .wait:first-child .rank { color: var(--deep); background: var(--pale); border-radius: 6px; padding-block: 2px; font-weight: 800; }
 .ml .wait-info { display: flex; flex-wrap: wrap; align-items: center; gap: 1px 7px; flex: 1; min-width: 0; }
@@ -526,6 +526,7 @@ button.ml-profile { border-radius: 99px; gap: 6px; background: var(--bg); overfl
 .ml .tools .bare.danger { color: var(--muted); }
 .ml .tools .danger:is(:hover,:focus-visible) { color: var(--danger); background: var(--accent-soft); }
 @media (hover: hover) {
+  .ml :where(.spot,.wait):hover { background: rgba(191, 67, 23, 0.03); border-radius: 8px; }
   .ml :is(.spot,.wait) :is(.eta-add,.queue-add,.note-add,.bare.danger) {
     opacity: 0; transition: opacity .14s, color .14s, background .14s, border-color .14s;
   }
@@ -604,7 +605,7 @@ button.ml-profile { border-radius: 99px; gap: 6px; background: var(--bg); overfl
   .ml .buddy-tools input { font-size: 16px; }
 }
 .ml .friends {
-  flex-wrap: wrap; gap: 6px; max-height: 116px; padding-block: 4px; overflow: auto;
+  flex-wrap: wrap; gap: 6px; max-height: 232px; padding-block: 4px; overflow: auto;
   scrollbar-width: thin; scrollbar-color: var(--border-strong) transparent;
 }
 .ml .chip {
@@ -792,6 +793,7 @@ dialog.ml:has(.characters) { width: min(470px, 94%); }
   .ml .track { width: 56px; margin-top: 3px; }
   .ml .thumb { height: 108px; }
   .ml .spot-group { --kind-width: 72px; }
+  .ml .friends { max-height: 194px; }
   .ml .kind { gap: 5px; font-size: 11px; }
   .ml .pref { padding: 0 8px; }
 }
