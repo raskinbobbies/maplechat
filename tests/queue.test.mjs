@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 import {
-  badgeText, codeExpiry, elapsed, findAdoptableGuest, spotQueue, parseBuddies, parseRoomHash, parseRoomLink,
+  badgeText, codeExpiry, elapsed, etaStatus, findAdoptableGuest, spotQueue, parseBuddies, parseRoomHash, parseRoomLink,
   detectTurnAlert, discordSyncHint, dragAutoScrollDelta, dropAction, mapCard, minimapPin, pinPositions, recentPath, recentRooms, refreshedRooms,
   channelNumber, fetchRoom, roomHeader, thumbnail, updateRoomSession, roomSyncStatus, roomRoster, togglePreference, zoneBands,
   updatedPasses, verificationState, verifiedTokenFor, withVerification,
@@ -173,6 +173,15 @@ test("seated and waiting times round down, pad minutes and tolerate clock skew",
   assert.equal(elapsed(now - 3900000, now), "1h 05m");
 });
 
+test("leaving estimates round up until due and change urgency at exactly ten minutes", () => {
+  const now = 100000000;
+  for (const [ms, label, urgency] of [
+    [7200000, "leaving in 2h", ""], [4500000, "leaving in 1h 15m", ""], [3600000, "leaving in 1h", ""],
+    [600001, "leaving in 11m", ""], [600000, "leaving in 10m", "eta-soon"], [1, "leaving in 1m", "eta-soon"],
+    [0, "leaving soon", "eta-due"], [-1, "leaving soon", "eta-due"],
+  ]) assert.deepEqual(etaStatus(now + ms, now), { label, urgency });
+});
+
 test("buddy storage includes Unsorted, deduplicates names and preserves guild tags", () => {
   const stored = [
     { name: "Milo", zoneId: "utc", tag: "Guild: Leaf" }, { name: " milo ", zoneId: "" },
@@ -324,7 +333,10 @@ function mockDocument(t) {
   const previous = globalThis.document;
   const node = tag => ({
     closest() { return null; },
-    tag, children: [], classList: new Set(), dataset: {}, style: { setProperty() {} },
+    tag, children: [], classList: Object.assign(new Set(), {
+      contains(name) { return this.has(name); },
+      toggle(name, on) { if (on) this.add(name); else this.delete(name); },
+    }), dataset: {}, style: { setProperty() {} },
     append(...children) { this.children.push(...children); },
     replaceChildren(...children) { this.children = children; },
     focus() { document.activeElement = this; },
@@ -758,7 +770,7 @@ function liveRoom(current, request, timers = {}) {
     notify = message => notices.push(message);
     modalController = new AbortController();
     renderRoom = () => { current.renders = (current.renders || 0) + 1; };
-    ({ action, applyState, fetchRoom, updateRoomSession, roomHeader, passLeadership, chooseMove, dragPin, makeDraggable, spotControls, spotNote, mapTools, tryRender, trackRoomPointer, verifyCharacter,
+    ({ action, applyState, fetchRoom, updateRoomSession, roomHeader, roomRoster, updateTimers, passLeadership, chooseMove, dragPin, makeDraggable, spotControls, spotNote, mapTools, tryRender, trackRoomPointer, verifyCharacter,
       setProfile, quickBar, confirmRelease, characterLookup, handleQueueLink, linkProfile, newQueue, redeemHandoff, lobby,
       mockNavigation(select, open) { selectTool = select; openRoom = open; },
       adopt(character) { profile = character; return maybeAdoptGuest(current); } });
@@ -766,6 +778,177 @@ function liveRoom(current, request, timers = {}) {
   env.document = globalThis.document;
   return { ...api, storage, events, notices };
 }
+
+function etaRoom(t, overrides = {}) {
+  mockDocument(t);
+  const dialog = Object.assign(document.createElement("dialog"), {
+    showModal() { this.open = true; }, close() { this.open = false; }, querySelector() { return null; },
+  });
+  document.getElementById = () => dialog;
+  const now = Date.now();
+  const spots = [
+    { index: 0, label: "Top", occupant: { id: "fern", ign: "Fern" }, seatedAt: now - 840000, leavingAt: now + 660000 },
+    { index: 1, label: "Mid", occupant: user, seatedAt: now, leavingAt: null },
+    { index: 2, label: "Lower" },
+    { index: 3, label: "Bot", pendingOffer: { user: { id: "pine", ign: "Pine" }, expiresAt: now + 5000 } },
+  ];
+  const current = { code: "party", userId: user.id, token: "session", canManage: false, selected: [],
+    state: { source: "web", status: "active", revision: 1, world: "Windia", spots, queue: [] }, ...overrides };
+  const calls = [];
+  const clock = { time: now, now() { return this.time; } };
+  const api = liveRoom(current, async (path, { action, spotIndex, minutes, expectedOccupantId }, token, signal, verified) => {
+    calls.push({ path, action, spotIndex, minutes, expectedOccupantId, token, verified });
+    return { state: current.state };
+  }, { Date: clock, ResizeObserver: class { observe() {} disconnect() {} } });
+  const cards = () => descendants(api.roomRoster(current), ".spot");
+  return { current, spots, calls, dialog, api, cards, now, clock };
+}
+
+test("timer ticks update seated titles and leaving urgency without rendering a new roster", t => {
+  const { cards, api, now, clock } = etaRoom(t);
+  const [card] = cards();
+  const [time] = descendants(card, ".time");
+  const [eta] = descendants(card, ".eta");
+  assert.equal(time.title, "Seated for 14m");
+  assert.equal(eta.dataset.leaving, now + 660000);
+  assert.equal(eta.textContent, "leaving in 11m");
+  document.querySelectorAll = selector => ({
+    "#queueHub [data-since]": [time], "#queueHub [data-leaving]": [eta],
+  })[selector];
+  for (const [minute, seated, label, soon, due] of [
+    [1, "15m", "leaving in 10m", true, false],
+    [11, "25m", "leaving soon", false, true],
+    [0, "14m", "leaving in 11m", false, false],
+  ]) {
+    clock.time = now + minute * 60000;
+    api.updateTimers();
+    assert.equal(time.textContent, seated);
+    assert.equal(time.title, `Seated for ${seated}`);
+    assert.equal(eta.textContent, label);
+    assert.equal(eta.classList.has("eta-soon"), soon);
+    assert.equal(eta.classList.has("eta-due"), due);
+  }
+});
+
+test("room redraws keep keyboard focus on the same ETA button as its accessible countdown changes", t => {
+  const { current, api, clock, now, spots } = etaRoom(t);
+  const create = document.createElement;
+  document.createElement = tag => Object.assign(create(tag), {
+    closest(selector) { return selector === "[data-key]" && this.dataset.key ? this : null; },
+    getAttribute(name) { return this[name]; },
+  });
+  const view = Object.assign(document.createElement("div"), {
+    querySelector() { return null; },
+    querySelectorAll(selector) { return selector.includes("button") ? descendants(this, "button") : []; },
+  });
+  document.getElementById = id => id === "queueView" ? view : null;
+  document.querySelector = () => null;
+  document.querySelectorAll = selector => selector.includes("[data-leaving]") ? descendants(view, ".eta-btn") : [];
+  view.focus();
+  api.tryRender(current);
+  const trigger = () => descendants(view, ".eta-btn")[0];
+  trigger().focus();
+  assert.equal(trigger().dataset.key, "spot-eta-1");
+  spots[1].leavingAt = now + 30 * 60000;
+  for (const minutes of [30, 29]) {
+    clock.time = now + (30 - minutes) * 60000;
+    api.tryRender(current);
+    assert.equal(document.activeElement, trigger());
+    assert.equal(trigger()["aria-label"], `leaving in ${minutes}m — change or clear leaving ETA for Mid`);
+  }
+  clock.time = spots[1].leavingAt;
+  api.updateTimers();
+  assert.equal(trigger()["aria-label"], "leaving soon — change or clear leaving ETA for Mid");
+  spots[1].leavingAt = null;
+  api.tryRender(current);
+  assert.equal(document.activeElement, trigger());
+  assert.equal(trigger()["aria-label"], "Set leaving ETA for Mid");
+});
+
+test("only seated owners and active managers get ETA buttons, never for open or offered spots", t => {
+  const { current, cards } = etaRoom(t);
+  const controls = () => cards().map(card => descendants(card, ".eta")[0]?.tag);
+  assert.deepEqual(controls(), ["span", "button", undefined, undefined]);
+  for (const userId of ["other", null]) {
+    current.userId = userId;
+    if (!userId) current.state.source = "discord";
+    assert.deepEqual(controls(), ["span", undefined, undefined, undefined]);
+    current.canManage = true;
+    assert.deepEqual(controls(), ["button", "button", undefined, undefined]);
+    current.canManage = false;
+  }
+  current.canManage = true;
+  current.state.status = "closed";
+  assert.deepEqual(controls(), ["span", undefined, undefined, undefined]);
+});
+
+test("seated non-leaders can set presets, validate custom minutes and clear their own ETA", async t => {
+  const { cards, dialog, spots, now, calls } = etaRoom(t);
+  const open = () => descendants(cards()[1], ".eta-btn")[0].onclick();
+  const find = label => descendants(dialog, "button").find(b => b.children.includes(label));
+  const [add] = descendants(cards()[1], ".eta-btn");
+  assert.equal(add.type, "button");
+  assert.equal(add.textContent, "+ ETA");
+  assert.equal(add["aria-label"], "Set leaving ETA for Mid");
+  for (const label of ["15m", "30m", "45m", "1h", "2h"]) {
+    open();
+    assert.equal(find("Clear ETA"), undefined);
+    await find(label).onclick();
+    assert.equal(dialog.open, false);
+  }
+  spots[1].leavingAt = now + 60000;
+  for (const valid of ["1", "37", "720"]) {
+    open();
+    const [custom] = descendants(dialog, "input");
+    assert.equal(custom.autocomplete, "off");
+    assert.equal(custom["data-1p-ignore"], "true");
+    assert.equal(custom["data-lpignore"], "true");
+    const submit = () => descendants(dialog, "form")[0].onsubmit({ preventDefault() {} });
+    const count = calls.length;
+    for (const value of ["", "0", "721", "3.5"]) {
+      custom.value = value;
+      submit();
+      assert.equal(calls.length, count);
+      assert.equal(dialog.open, true);
+    }
+    custom.value = valid;
+    await submit();
+    assert.equal(dialog.open, false);
+  }
+  open();
+  await find("Clear ETA").onclick();
+  assert.deepEqual(calls, [15, 30, 45, 60, 120, 1, 37, 720, null].map(minutes => ({
+    path: "/rooms/party/action", action: "set_eta", spotIndex: 1, minutes, expectedOccupantId: user.id,
+    token: "session", verified: undefined,
+  })));
+});
+
+test("verified managers edit any seat without moving or dragging its occupant", async t => {
+  const { current, api, calls, cards, dialog, spots } = etaRoom(t, { userId: null, token: null, canManage: true });
+  current.state.source = "discord";
+  await api.adopt({ ...leaf, verified: true, verifiedToken: "pass" });
+  const [card] = cards();
+  const [eta] = descendants(card, ".eta-btn");
+  eta.closest = selector => selector.includes("button") || selector.includes(".eta-btn") ? eta : null;
+  card.onpointerdown({ target: eta });
+  let cancelled = false;
+  card.ondragstart({ target: card, preventDefault() { cancelled = true; } });
+  assert.ok(cancelled);
+  assert.equal(current.drag, undefined);
+  eta.onclick();
+  card.onclick({ target: eta });
+  assert.deepEqual(descendants(dialog, "h2")[0].children, ["Leaving ETA · Top"]);
+  assert.deepEqual(descendants(dialog, "strong")[0].children, ["Fern"]);
+  const preset = () => descendants(dialog, "button").find(b => b.children.includes("30m")).onclick();
+  await preset();
+  assert.deepEqual(calls, [{ path: "/rooms/party/action", action: "set_eta", spotIndex: 0,
+    minutes: 30, expectedOccupantId: "fern", token: null, verified: "pass" }]);
+  eta.onclick();
+  spots[0].occupant = user;
+  await preset();
+  assert.equal(calls.length, 1);
+  assert.match(api.notices.at(-1), /spot or your access changed/);
+});
 
 test("Join with an existing room session asks for the room world after switching worlds", t => {
   mockDocument(t);
@@ -1087,7 +1270,7 @@ test("selecting a platform note never starts a player drag and blur restores dra
   assert.equal(card.draggable, true);
   for (const target of [line, { tag: "input" }]) {
     let cancelled = false;
-    card.ondragstart({ target: { closest: selector => selector === "input, .spot-note" && target },
+    card.ondragstart({ target: { closest: selector => selector.includes("input, .spot-note") && target },
       preventDefault() { cancelled = true; } });
     assert.ok(cancelled);
     assert.equal(current.drag, undefined);

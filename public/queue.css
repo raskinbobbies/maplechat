@@ -321,6 +321,23 @@ button.ml-profile { border-radius: 99px; gap: 6px; background: var(--bg); overfl
 .ml .num { width: 24px; height: 24px; flex: none; display: grid; place-items: center; }
 .ml .player { min-width: 0; font-size: 14px; letter-spacing: -.01em; }
 .ml .time { margin-left: auto; color: var(--muted); font-size: 12px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.ml .seat-info, .ml .seat-times {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; min-width: 0;
+}
+.ml .seat-info { flex: 1; justify-content: space-between; }
+.ml .seat-times .time { margin: 0; }
+.ml .eta {
+  display: inline-flex; align-items: center; min-height: 28px; padding: 3px 9px;
+  border: 1px solid #ead9bf; border-radius: 99px; background: #fcf3e3; color: #765022;
+  font-size: 12px; font-weight: 650; font-variant-numeric: tabular-nums; line-height: 1.25;
+  box-shadow: none; transition: background .15s, border-color .15s, color .15s;
+}
+.ml .eta-soon { background: #ffe3b7; border-color: #efb45c; color: #883d05; }
+.ml .eta-due { background: #f8e6e0; border-color: #ebc7bc; color: #934533; }
+.ml .eta-add { background: transparent; border-style: dashed; border-color: var(--border-strong); color: var(--muted); }
+.ml .eta-btn:hover { background: #f9ebd4; border-color: var(--accent); color: var(--accent-hover); }
+.ml .eta-btn.eta-soon:hover { background: #ffd89c; color: #883d05; }
+.ml .eta-btn.eta-due:hover { background: #f5d8cf; color: #934533; }
 .ml .spot.open:has(button.open-info:enabled) { cursor: pointer; }
 .ml .open-info { color: #197351; font-weight: 710; background: #e4f5eb; padding-inline: 9px; border-radius: 99px; }
 .ml .open-info:disabled { opacity: 1; }
@@ -353,6 +370,10 @@ button.ml-profile { border-radius: 99px; gap: 6px; background: var(--bg); overfl
 .ml .tools { gap: 4px; flex: none; }
 .ml .tools .bare { min-width: 28px; }
 .ml .tools .queue-label { font-size: 12px; }
+@container (max-width: 540px) {
+  .ml .seat-info:has(.eta) .seat-times { flex-basis: 100%; gap: 4px 6px; }
+  .ml .eta { padding-inline: 7px; }
+}
 @container (max-width: 335px) {
   .ml .tools .queue-label { display: none; }
 }
@@ -397,6 +418,12 @@ dialog.ml { width: min(390px,92%); }
 dialog.ml .modal-title { font-size: 16px; }
 dialog.ml .modal-close { min-height: 30px; padding: 0; border: 0; box-shadow: none; background: transparent; color: var(--muted); }
 dialog.ml form { padding: 18px; overflow: auto; }
+.ml .eta-presets { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; }
+.ml .eta-presets button { padding: 0; min-height: 40px; background: #fcf3e3; border-color: #ead9bf; }
+.ml .eta-presets button:hover { background: #ffe3b7; border-color: #efb45c; }
+.ml .eta-custom { display: flex; gap: 8px; }
+.ml .eta-custom input { flex: 1; font-size: 16px; }
+.ml .eta-custom button { min-width: 62px; min-height: 40px; }
 dialog.ml:has(.verify-card) { width: min(440px,94%); }
 .ml .ownership:empty { display: none; }
 .ml .ownership:not(:empty) ~ button[type="submit"] { display: none; }

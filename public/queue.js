@@ -46,6 +46,14 @@ export function elapsed(start, now = Date.now()) {
   return minutes < 60 ? `${minutes}m` : `${Math.floor(minutes / 60)}h ${String(minutes % 60).padStart(2, "0")}m`;
 }
 
+export function etaStatus(leavingAt, now = Date.now()) {
+  const minutes = Math.ceil((leavingAt - now) / 60000);
+  if (minutes <= 0) return { label: "leaving soon", urgency: "eta-due" };
+  const hours = Math.floor(minutes / 60);
+  const duration = [hours && `${hours}h`, minutes % 60 && `${minutes % 60}m`].filter(Boolean).join(" ");
+  return { label: `leaving in ${duration}`, urgency: minutes <= 10 ? "eta-soon" : "" };
+}
+
 function json(value) {
   try { return JSON.parse(value); } catch { return null; }
 }
@@ -1871,8 +1879,11 @@ function startDragAutoScroll(current) {
 function makeDraggable(current, node, source) {
   if (!current.canManage) return;
   node.draggable = true;
+  // Native dragstart can target the draggable row instead of the pressed button.
+  let pressedEta = false;
+  node.onpointerdown = event => { pressedEta = Boolean(event.target.closest(".eta-btn")); };
   node.ondragstart = event => {
-    if (event.target?.closest?.("input, .spot-note")) {
+    if (pressedEta || event.target?.closest?.("input, .spot-note, .eta-btn")) {
       event.preventDefault();
       return;
     }
@@ -1934,16 +1945,30 @@ function dropTarget(current, node, spot) {
 }
 
 function timer(start, waiting = false) {
-  const time = span("time", elapsed(start));
-  if (start) time.dataset.since = start;
+  const time = span("time");
+  time.textContent = elapsed(start);
+  if (!waiting) time.title = `Seated for ${time.textContent}`;
+  if (start != null) time.dataset.since = start;
   return waiting ? span("time", "waiting ", time) : time;
+}
+
+function updateEta(item, now) {
+  const { label, urgency } = etaStatus(Number(item.dataset.leaving), now);
+  item.textContent = label;
+  if (item.dataset.spotLabel != null) {
+    item.setAttribute("aria-label", `${label} — change or clear leaving ETA for ${item.dataset.spotLabel}`);
+  }
+  item.classList.toggle("eta-soon", urgency === "eta-soon");
+  item.classList.toggle("eta-due", urgency === "eta-due");
 }
 
 function updateTimers() {
   const now = Date.now();
   for (const item of document.querySelectorAll("#queueHub [data-since]")) {
     item.textContent = elapsed(Number(item.dataset.since), now);
+    if (item.title) item.title = `Seated for ${item.textContent}`;
   }
+  for (const item of document.querySelectorAll("#queueHub [data-leaving]")) updateEta(item, now);
 }
 
 function countdown(expiresAt) {
@@ -2000,6 +2025,60 @@ function queueButton(current, spot) {
   return add;
 }
 
+function canEditEta(current, spot) {
+  const id = me(current);
+  return current.state.status === "active" && spot.occupant &&
+    (current.canManage || (id && spot.occupant.id === id && !viewOnly(current)));
+}
+
+function chooseEta(current, spot) {
+  const occupantId = spot.occupant.id;
+  function set(minutes) {
+    byId("queueDialog").close();
+    const latest = current.state.spots.find(s => s.index === spot.index);
+    if (latest?.occupant?.id !== occupantId || !canEditEta(current, latest)) {
+      return notify("This spot or your access changed. Check the roster and try again.");
+    }
+    return run(current, "set_eta", { spotIndex: spot.index, minutes, expectedOccupantId: occupantId });
+  }
+  const presets = [15, 30, 45, 60, 120].map(minutes =>
+    button(minutes < 60 ? `${minutes}m` : `${minutes / 60}h`, () => set(minutes)));
+  const custom = input("", { type: "number", min: 1, max: 720, step: 1, inputMode: "numeric", placeholder: "Custom min (1–720)" });
+  custom.setAttribute("aria-label", "Custom minutes (1–720)");
+  const go = el("button", "orange", "Set");
+  go.type = "submit";
+  const form = modal(`Leaving ETA · ${spot.label}`, player(current, spot.occupant),
+    div("eta-presets", ...presets), div("eta-custom", custom, go));
+  form.onsubmit = event => {
+    event.preventDefault();
+    const minutes = Number(custom.value);
+    if (Number.isInteger(minutes) && minutes >= 1 && minutes <= 720) return set(minutes);
+  };
+  if (spot.leavingAt != null) form.append(button("Clear ETA", () => set(null), "bare danger"));
+}
+
+function leavingEta(current, spot) {
+  const editable = canEditEta(current, spot);
+  const unset = spot.leavingAt == null;
+  if (unset && !editable) return null;
+  const item = editable ? button(null, () => chooseEta(current, spot), "eta eta-btn") : span("eta");
+  if (editable) item.dataset.key = `spot-eta-${spot.index}`;
+  if (unset) {
+    item.classList.add("eta-add");
+    item.textContent = "+ ETA";
+    item.title = "Set when leaving";
+    item.setAttribute("aria-label", `Set leaving ETA for ${spot.label}`);
+  } else {
+    if (editable) {
+      item.dataset.spotLabel = spot.label;
+      item.title = `Change or clear leaving ETA for ${spot.label}`;
+    }
+    item.dataset.leaving = spot.leavingAt;
+    updateEta(item);
+  }
+  return item;
+}
+
 function movableRow(current, row, user, choose) {
   makeDraggable(current, row, { user });
   row.tabIndex = 0;
@@ -2022,7 +2101,8 @@ function spotCard(current, spot) {
   card.dataset.key = card.id;
   card.tabIndex = -1;
   if (occupant) {
-    card.append(player(current, occupant), timer(spot.seatedAt));
+    card.append(div("seat-info", player(current, occupant),
+      div("seat-times", timer(spot.seatedAt), leavingEta(current, spot))));
     if (current.canManage) {
       movableRow(current, card, occupant, () => chooseMove(current, occupant));
       card.title = "Drag to move or swap, or click to choose a spot";
@@ -2480,7 +2560,7 @@ function renderRoom(current) {
   // Identify controls by their platform, player and action across live queue changes.
   const focused = document.activeElement;
   const key = focused.closest("[data-key]")?.dataset.key;
-  const action = node => node.dataset.key?.startsWith("spot-note-") ? node.dataset.key
+  const action = node => node.dataset.key?.startsWith("spot-") ? node.dataset.key
     : node.getAttribute("aria-label") || node.textContent;
   const opened = [...view.querySelectorAll("details[open]")].map(node => node.dataset.key);
   const buddyScroll = view.querySelector(".friends")?.scrollTop || 0;
