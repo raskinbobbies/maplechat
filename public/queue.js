@@ -425,6 +425,14 @@ export function codeExpiry(expiresAt, now = Date.now()) {
   return seconds ? `Expires in ${Math.floor(seconds / 60)}m ${seconds % 60}s` : "Code expired";
 }
 
+function whisperExpiry({ expiresAt, expiresIn }) {
+  if (Number.isFinite(expiresAt)) return expiresAt < 1e12 ? expiresAt * 1000 : expiresAt;
+  const parsed = typeof expiresAt === "string" ? Date.parse(expiresAt) : NaN;
+  if (Number.isFinite(parsed)) return parsed;
+  const seconds = Number(expiresIn);
+  return Number.isFinite(seconds) && seconds > 0 ? Date.now() + seconds * 1000 : NaN;
+}
+
 function verificationPanel(card, character) {
   const { signal } = modalController;
   const { ign, world } = character;
@@ -487,7 +495,8 @@ function verificationPanel(card, character) {
   }
 
   function pending(result) {
-    if (!result.scanner || !result.code || !Number.isFinite(result.expiresAt)) {
+    const expiresAt = whisperExpiry(result);
+    if (!result.scanner || !result.code || !Number.isFinite(expiresAt)) {
       throw new Error("Missing whisper instructions. Please try again.");
     }
     if (challenge?.scanner !== result.scanner || challenge?.code !== result.code) {
@@ -497,7 +506,7 @@ function verificationPanel(card, character) {
         div("line verify-status", span("flex", span("dot"), "Waiting for whisper…"), clock),
         heard, note, error, div("line", check, swap), credit);
     }
-    challenge = result;
+    challenge = { scanner: result.scanner, code: result.code, expiresAt };
     heard.textContent = result.heard?.message || "";
     note.textContent = result.note || "";
     error.textContent = "";
@@ -525,11 +534,18 @@ function verificationPanel(card, character) {
       pending(result);
     } catch (err) {
       if (controller.signal.aborted) return;
+      if (action === "swap" && err.status === 409) {
+        // The challenge ended during the swap. Let poll collect the final result.
+        active = null;
+        return run("poll");
+      }
       if (err.status === 409) return finish(el("p", "error", lockedWarning));
+      if (action === "poll" && err.status === 404) return expire();
+      if (action === "poll" && err.status === 403) return finish(el("p", "error", err.message));
       const message = err.code === "NO_SCANNER"
         ? (action === "swap" ? "No other Scanner is available right now." : `No Scanner is online in ${world} right now. Try again later.`)
         : err.message;
-      if (!challenge || err.code === "VERIFY_UNAVAILABLE") return finish(el("p", "error", message), "Try again");
+      if (!challenge) return finish(el("p", "error", message), "Try again");
       error.textContent = message;
     } finally {
       if (active === controller) {

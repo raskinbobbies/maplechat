@@ -970,12 +970,14 @@ async function whisperDialog(t, replies, room = {}) {
   document.getElementById = () => dialog;
   const timers = new Map(), calls = [], copied = [];
   const api = liveRoom(room, null, {
+    Date: class extends Date { static now() { return whisper.expiresAt - 900000; } },
     AbortSignal, navigator: { clipboard: { writeText: value => copied.push(value) } },
     setInterval(fn, ms) { timers.set(fn, ms); return fn; },
     clearInterval(fn) { timers.delete(fn); },
     async fetch(url, options) {
       calls.push({ path: new URL(url).pathname, method: options.method, body: JSON.parse(options.body), signal: options.signal });
       const reply = await replies.shift();
+      if (reply instanceof Error) throw reply;
       return Response.json({ ok: !reply.http, ...reply }, { status: reply.http || 200 });
     },
   });
@@ -1025,6 +1027,67 @@ test("already verified start adopts a matching guest in the active room without 
   assert.equal(ui.calls[1].body.action, "adopt_guest");
   assert.equal(ui.calls[1].body.actor.verifiedToken, "existing");
   assert.equal(ui.timers.size, 0);
+});
+
+test("whisper countdown accepts ISO dates, epoch seconds and relative expiry", async t => {
+  const ui = await whisperDialog(t, [
+    { ...whisper, expiresAt: new Date(whisper.expiresAt).toISOString() },
+    { ...whisper, expiresAt: (whisper.expiresAt - 60000) / 1000 },
+    { ...whisper, expiresAt: undefined, expiresIn: "125" },
+    { ...whisper, expiresAt: "invalid", expiresIn: 60 },
+  ]);
+  const countdown = () => ui.find(".expires")[0].textContent;
+  assert.equal(countdown(), "Expires in 15m 0s");
+  await ui.poll();
+  assert.equal(countdown(), "Expires in 14m 0s");
+  await ui.poll();
+  assert.equal(countdown(), "Expires in 2m 5s");
+  await ui.poll();
+  assert.equal(countdown(), "Expires in 1m 0s");
+});
+
+test("transient poll and swap outages keep the same code and polling until success", async t => {
+  const outage = { http: 503, code: "VERIFY_UNAVAILABLE" };
+  const ui = await whisperDialog(t, [whisper, outage, outage, { http: 503, code: "NO_SCANNER" },
+    new Error("timeout"), { status: "verified", verifiedToken: "recovered" }]);
+  const [pollTimer, clockTimer] = ui.timers.keys();
+  for (const action of ["poll", "swap", "poll", "poll"]) {
+    if (action === "swap") await ui.click("Try another Scanner");
+    else await ui.poll();
+    assert.ok(ui.find(".error")[0].textContent);
+    assert.equal(ui.find("code")[1].children[0], whisper.code);
+    assert.deepEqual([...ui.timers.keys()], [pollTimer, clockTimer]);
+  }
+  await ui.poll();
+  assert.equal(verifiedTokenFor(leaf, ui.storage.get("ml_verified_tokens")), "recovered");
+  assert.equal(ui.timers.size, 0);
+});
+
+test("swap conflict immediately polls for a whisper that already verified", async t => {
+  const ui = await whisperDialog(t, [whisper, { http: 409 }, { status: "verified", verifiedToken: "claimed" }]);
+  await ui.click("Try another Scanner");
+  assert.deepEqual(ui.calls.map(c => c.path), ["/api/web/verify/start", "/api/web/verify/swap", "/api/web/verify/poll"]);
+  assert.deepEqual(ui.calls[2].body, ui.calls[1].body);
+  assert.equal(verifiedTokenFor(leaf, ui.storage.get("ml_verified_tokens")), "claimed");
+  assert.equal(ui.timers.size, 0);
+});
+
+test("poll 404 expires the code and offers a new one", async t => {
+  const ui = await whisperDialog(t, [whisper, { http: 404 }, whisper]);
+  await ui.poll();
+  assert.equal(ui.timers.size, 0);
+  await ui.click("Get new code");
+  assert.equal(ui.calls[2].path, "/api/web/verify/start");
+});
+
+test("poll 403 stops both timers and reports the session mismatch", async t => {
+  const ui = await whisperDialog(t, [whisper, { http: 403, error: "Session mismatch" }]);
+  await ui.poll();
+  assert.equal(ui.find(".error")[0].children[0], "Session mismatch");
+  assert.equal(ui.timers.size, 0);
+  ui.hide(true);
+  ui.hide(false);
+  assert.equal(ui.calls.length, 2);
 });
 
 test("a failed swap keeps the current Scanner and code usable", async t => {
