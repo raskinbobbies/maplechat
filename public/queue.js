@@ -1480,20 +1480,25 @@ function pruneWebSessions() {
   }
 }
 
+const isRoomEntry = operation => operation === "join" || operation === "adopt_guest";
+
+function saveRoomSession(code, token) {
+  // Web sessions can be issued in either room type. Personal Discord links stay tab-local.
+  if (token === read(tokenKey(code), "sessionStorage")) return;
+  save(webSessionPrefix + code, JSON.stringify({ token, savedAt: Date.now() }));
+}
+
 export function updateRoomSession(current, data, operation) {
   const token = data.sessionToken || data.leaderToken;
+  const newSession = isRoomEntry(operation) && data.sessionToken && token !== current.token;
   if (operation === "open") {
     current.token = data.roomToken;
   } else if (token) {
     current.token = token;
-    // Web sessions can be issued in either room type. Personal Discord links stay tab-local.
-    if (["create", "join", "adopt_guest"].includes(operation) &&
-      token !== read(tokenKey(current.code), "sessionStorage")) {
-      save(webSessionPrefix + current.code, JSON.stringify({ token, savedAt: Date.now() }));
-    }
+    if (operation === "create" || isRoomEntry(operation)) saveRoomSession(current.code, token);
   }
   if (data.userId) current.userId = data.userId;
-  if (data.isMod != null) current.isMod = data.isMod;
+  if (newSession || data.isMod != null) current.isMod = data.isMod === true;
 }
 
 export async function fetchRoom({ code, token, state }, permissionsOnly = false) {
@@ -1714,6 +1719,8 @@ function applyState(current, state, response, identityChanged = false, settled =
   }
   // A socket echo can arrive before the signed join or adoption response.
   // Refresh controls for the new identity without replaying older room data.
+  const refreshIdentity = identityChanged && response && previous?.revision > state.revision &&
+    profile?.verifiedToken && profile.world === state.world;
   if (previous && previous.revision >= state.revision) {
     if (previous.revision > state.revision) response = null;
     if (!identityChanged && response?.canManage == null) {
@@ -1726,12 +1733,16 @@ function applyState(current, state, response, identityChanged = false, settled =
   const leaderChanged = previous && !sameLeader(previous, state);
   if (response || identityChanged || !previous || leaderChanged) {
     current.permissionRequest = null;
+    // Retain an existing verified Leader grant only while the latest roster still matches.
     current.canManage = response?.canManage ?? Boolean(current.isMod ||
-      (current.userId && current.userId === state.leaderId));
+      (current.userId && current.userId === state.leaderId) ||
+      (refreshIdentity && current.canManage && matchesCurrentLeader(state, profile)));
   }
   if (!current.canManage || state.status !== "active") revokeManagement(current);
   if (room !== current) return renderEdits(current);
-  if (!response && leaderChanged && (!current.userId || profile?.verifiedToken)) refreshPermissions(current);
+  if (refreshIdentity || (!response && leaderChanged && (!current.userId || profile?.verifiedToken))) {
+    refreshPermissions(current);
+  }
   current.selected = current.selected.filter(i => i < state.spots.length);
   if (state.status !== "active") {
     disconnect(current);
@@ -1768,6 +1779,8 @@ async function action(current, action, fields = {}, optimistic = false) {
     current.joining = true;
   }
   const actingProfile = profile;
+  const entering = isRoomEntry(action);
+  const savedSession = entering && read(webSessionPrefix + current.code);
   let data;
   try {
     const player = actor(current.state.world);
@@ -1792,6 +1805,11 @@ async function action(current, action, fields = {}, optimistic = false) {
   }
   if (batch && batch !== current.pendingEdits) return applyState(current, data.state);
   if (room !== current) {
+    // Leaving for the lobby should not lose a signed seat or undo a dismissal or newer login.
+    if (entering && data.sessionToken && data.state.status === "active" &&
+      savedSession === read(webSessionPrefix + current.code) && recents().some(r => r.code === current.code)) {
+      saveRoomSession(current.code, data.sessionToken);
+    }
     if (optimistic) applyState(current, data.state, data, false, true);
     return;
   }

@@ -549,6 +549,20 @@ test("creator and join sessions reopen across tabs while verified personal links
   assert.deepEqual(headers, ["Bearer signed", "Bearer invite", "Bearer invite", "Bearer signed", undefined]);
 });
 
+for (const operation of ["join", "adopt_guest"]) {
+  test(`${operation} clears an expired moderator grant only when a new session replaces it`, t => {
+    const { tab } = roomStores(t);
+    const current = { code: "party", userId: "discord", token: "personal", isMod: true };
+    tab.ml_queue_token_party = current.token;
+    updateRoomSession(current, { userId: "discord" }, operation);
+    assert.equal(current.isMod, true);
+    updateRoomSession(current, { userId: "p_leaf", sessionToken: "fresh" }, operation);
+    assert.equal(current.isMod, false);
+    updateRoomSession(current, { userId: "p_leaf", sessionToken: "renewed", isMod: true }, operation);
+    assert.equal(current.isMod, true);
+  });
+}
+
 for (const status of [200, 401, 403]) {
   test(`invalid link (HTTP ${status}) cannot clobber an existing Discord or web session`, async t => {
     const { local, tab } = roomStores(t);
@@ -860,9 +874,9 @@ function pendingRoom(t, source = "web") {
     ], queue: [{ user, preferredSpots: [0], joinedAt: now - 2000 }] };
   const current = { code: "party", token: "original", userId: user.id, canManage: true, selected: [], seenTurns: new Set(), state };
   const requests = [];
-  const api = liveRoom(current, (_, body, token) => {
+  const api = liveRoom(current, (_, body, token, signal, verified) => {
     const request = Promise.withResolvers();
-    requests.push({ ...request, body, token });
+    requests.push({ ...request, body, token, verified });
     return request.promise;
   }, { Date: { now: () => now }, ResizeObserver: class { observe() {} disconnect() {} } });
   api.mount([{ name: "Pine" }, { name: "Ash" }, { name: "Elm", tag: "Guild: Trees" }]);
@@ -1070,6 +1084,28 @@ test("Discord seat swaps and ETAs preview immediately and discard edits for a st
   await saving;
   assert.equal(requests.length, 2);
   assert.deepEqual(api.notices, ["The room changed. Check the roster and try again."]);
+});
+
+test("a verified Discord manager can preview a swap and channel edit without a participant session", async t => {
+  const { api, current, requests, view, cards, seats, channel } = pendingRoom(t, "discord");
+  current.userId = current.token = null;
+  await api.adopt({ ...leaf, verified: true, verifiedToken: "proof" });
+  cards()[0].ondragstart({ dataTransfer: { setData() {} } });
+  descendants(view, ".spot-group")[1].ondrop({ preventDefault() {} });
+  const swapped = { ...current.state, revision: 2 };
+  const saving = channel(17);
+  assert.deepEqual(seats(), ["Oak", "Pine"]);
+  assert.equal(current.state.ch, 17);
+  assert.equal(requests.length, 1);
+  requests[0].resolve({ state: swapped, canManage: true });
+  await settle();
+  assert.deepEqual(requests.map(r => [r.body.action, r.token, r.verified]),
+    [["seat_move", null, "proof"], ["edit_ch", null, "proof"]]);
+  requests[1].resolve({ state: { ...swapped, revision: 3, ch: 17 }, canManage: true });
+  await saving;
+  assert.equal(current.canManage, true);
+  assert.equal(current.userId, null);
+  assert.equal(current.token, null);
 });
 
 test("a queued replacement never displaces an unexpected player when a preceding swap fails", async t => {
@@ -1534,6 +1570,38 @@ async function openDiscordRoom(t, state, replies, token = null) {
 function discordRoom(occupant) {
   return { roomId: "party", source: "discord", discordLinked: true, status: "active", world: "Windia",
     revision: 1, spots: [{ index: 0, label: "Top", occupant }, { index: 1, label: "Bot" }], queue: [] };
+}
+
+for (const operation of ["join", "adopt_guest"]) {
+  test(`late ${operation} saves a session after returning to Lobby unless dismissed or replaced`, async t => {
+    mockDocument(t);
+    const list = document.createElement("div");
+    list.querySelectorAll = selector => descendants(list, selector);
+    document.getElementById = () => list;
+    for (const outcome of ["saved", "dismissed", "replaced"]) {
+      const current = { code: "party", selected: [] };
+      const pending = Promise.withResolvers();
+      const api = liveRoom(current, () => pending.promise);
+      const state = discordRoom();
+      api.applyState(current, state, { canManage: false });
+      const saving = api.action(current, operation);
+      api.switchRoom(null);
+      if (outcome === "dismissed") {
+        api.renderListings();
+        list.children[0].children[1].onclick();
+      } else if (outcome === "replaced") {
+        api.updateRoomSession({ code: "party" }, { sessionToken: "newer" }, "join");
+      }
+      pending.resolve({ state: { ...state, revision: 2 }, userId: "p_leaf", sessionToken: "late" });
+      await saving;
+      const saved = api.storage.get("ml_room_session_party");
+      if (outcome === "dismissed") {
+        assert.equal(saved, undefined);
+        assert.deepEqual(JSON.parse(api.storage.get("ml_recent_rooms")), []);
+      } else assert.equal(JSON.parse(saved).token, outcome === "saved" ? "late" : "newer");
+      assert.equal(current.renders, 1);
+    }
+  });
 }
 
 test("a Discord room code lets a Web player join, save preferences, receive a turn and leave", async t => {
@@ -2130,6 +2198,35 @@ test("socket leadership changes and profile switches refresh permissions without
   assert.deepEqual(pending.map(p => p.pass), ["pass", "pass", "pass", "pass", "other"]);
   await respond(4, false);
   await respond(3, true);
+});
+
+test("a verified Discord leader retains controls while a late join refreshes the new session", async t => {
+  mockDocument(t);
+  document.getElementById = () => document.createElement("dialog");
+  const state = { ...discordRoom(), leaderId: "discord", leader: { ign: "Leaf", verified: true } };
+  const current = { code: "party", selected: [], token: null };
+  const join = Promise.withResolvers(), refresh = Promise.withResolvers();
+  const calls = [];
+  const api = liveRoom(current, (path, body, token, signal, verified) => {
+    calls.push([path, body?.action, token, verified]);
+    return body ? join.promise : refresh.promise;
+  });
+  api.setProfile({ ...leaf, verified: true, verifiedToken: "proof" });
+  api.applyState(current, state, { canManage: true });
+  const saving = api.action(current, "join");
+  const joined = { ...state, revision: 2, queue: [{ user: { id: "p_leaf", ign: "Leaf", verified: true } }] };
+  const latest = { ...joined, revision: 3, ch: 9 };
+  api.applyState(current, joined);
+  api.applyState(current, latest);
+  join.resolve({ state: joined, userId: "p_leaf", sessionToken: "signed", canManage: true });
+  await saving;
+  assert.equal(current.canManage, true);
+  assert.deepEqual(calls, [["/rooms/party/action", "join", null, "proof"], ["/rooms/party", undefined, "signed", "proof"]]);
+  refresh.resolve({ state: latest, canManage: true });
+  await settle();
+  assert.equal(current.canManage, true);
+  assert.equal(current.state, latest);
+  assert.equal(current.userId, "p_leaf");
 });
 
 test("a permission grant survives an unrelated socket revision without rolling back the room", async () => {
