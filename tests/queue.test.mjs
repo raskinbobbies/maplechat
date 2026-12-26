@@ -1263,7 +1263,7 @@ function pendingRoom(t, source = "web") {
     const request = Promise.withResolvers();
     requests.push({ ...request, body, token, verified });
     return request.promise;
-  }, { Date: { now: () => now }, ResizeObserver: class { observe() {} disconnect() {} } });
+  }, { Date: class extends Date { static now() { return now; } }, ResizeObserver: class { observe() {} disconnect() {} } });
   api.mount([{ name: "Pine" }, { name: "Ash" }, { name: "Elm", tag: "Guild: Trees" }]);
   const submit = () => dialog.querySelector("form").onsubmit({ preventDefault() {} });
   const click = label => descendants(dialog, "button").find(b => b.children.includes(label)).onclick();
@@ -1282,6 +1282,71 @@ function pendingRoom(t, source = "web") {
   };
   return { current, api, requests, view, dialog, state, now, submit, click, cards, seats, waiters, socket, channel, remove };
 }
+
+test("missing and empty map history show a single note below the room grid", t => {
+  const { view, state, socket } = pendingRoom(t);
+  for (const spotHistory of [undefined, []]) {
+    if (spotHistory) socket({ ...state, revision: 2, spotHistory });
+    const panel = view.querySelector(".map-history");
+    assert.equal(view.children.at(-2), view.querySelector(".desk"));
+    assert.equal(view.children.at(-1), panel);
+    assert.equal(panel.querySelector("h3").children[0], "Map History");
+    assert.equal(panel.querySelector(".ml-count").children[0], 0);
+    assert.equal(panel.querySelector(".history-list"), null);
+    assert.equal(panel.querySelector("p").children[0], "No completed spots yet — players appear here once they leave or switch spots.");
+  }
+});
+
+test("map history shows local ranges, durations, safe avatars and outcomes in descending end time", t => {
+  const { view, state, socket } = pendingRoom(t);
+  const local = (hour, minute) => new Date(2026, 11, 25, hour, minute).getTime();
+  const entry = { spotIndex: 0, spotLabel: "Spore/Mye", startedAt: local(21, 12) };
+  const spotHistory = [
+    { ...entry, ign: "Oak", endedAt: entry.startedAt - 1000, reason: "removed" },
+    { ...entry, ign: "Pine", endedAt: entry.startedAt + 59000, reason: "moved" },
+    { ...entry, ign: "Maple", endedAt: local(21, 54), reason: "vacated" },
+    { ...entry, ign: "Ash", endedAt: local(22, 45), reason: "replaced", maplePhotoUrl: "https://example.org/bad.png" },
+    { ...entry, ign: "Elm", endedAt: local(22, 30), reason: "swapped" },
+    { ...entry, ign: "Fern", endedAt: local(22, 30), reason: "swapped" },
+    { ...entry, ign: "Skyze", startedAt: local(23, 40), endedAt: local(24, 25), reason: "left",
+      verified: true, maplePhotoUrl: "https://classicrank.com/photos/123.png" },
+  ];
+  socket({ ...state, revision: 2, spotHistory: Object.freeze(spotHistory) });
+  const panel = view.querySelector(".map-history");
+  assert.equal(view.children.at(-1), panel);
+  assert.equal(panel.querySelector(".ml-count").children[0], 7);
+  const rows = descendants(panel, ".history-row");
+  const column = selector => rows.map(row => row.querySelector(selector).children[0]);
+  assert.deepEqual(column("strong"), ["Skyze", "Ash", "Fern", "Elm", "Maple", "Pine", "Oak"]);
+  assert.deepEqual(column(".history-reason"), ["Left", "Replaced", "Swapped", "Swapped", "Waitlisted", "Moved", "Removed"]);
+  assert.deepEqual(column(".history-duration"), ["45m", "1h 33m", "1h 18m", "1h 18m", "42m", "<1m", "<1m"]);
+  assert.deepEqual(column(".history-range").slice(0, 2), ["Fri 11:40 PM – Sat 12:25 AM", "9:12 PM – 10:45 PM"]);
+  assert.equal(rows[0].querySelector(".verified-badge").children[0], "✓");
+  assert.equal(rows[1].querySelector(".verified-badge"), null);
+  assert.equal(rows[0].querySelector(".color-0").children[0], "1 · Spore/Mye");
+  assert.equal(rows[0].querySelector("img").src, "https://classicrank.com/photos/123.png");
+  assert.equal(rows[1].querySelector("img").src, "https://classicrank.com/api/avatar/windia/Ash");
+});
+
+test("unrelated room updates keep history rows and scroll position, then closing shows final stints", t => {
+  const { view, state, socket, now } = pendingRoom(t);
+  const spotHistory = Array.from({ length: 12 }, (_, i) => ({
+    ign: "Leaf" + i, spotIndex: 1, spotLabel: "Bot", startedAt: now - 60000, endedAt: now + i, reason: "left",
+  }));
+  socket({ ...state, revision: 2, spotHistory });
+  const list = view.querySelector(".history-list");
+  list.scrollTop = 85;
+  socket({ ...state, revision: 3, ch: 7, spotHistory: structuredClone(spotHistory) });
+  assert.equal(view.querySelector(".history-list"), list);
+  assert.equal(list.scrollTop, 85);
+  const last = { ...spotHistory[0], ign: "Pine", reason: "closed", endedAt: now + 30000 };
+  socket({ ...state, revision: 4, status: "closed", spotHistory: [...spotHistory, last] });
+  assert.equal(view.querySelector(".desk"), null);
+  assert.equal(view.children.at(-1), view.querySelector(".map-history"));
+  assert.equal(view.querySelector(".history-list").scrollTop, 85);
+  assert.equal(view.querySelector(".history-reason").children[0], "Closed");
+  assert.equal(view.querySelector(".history-row").querySelector("strong").children[0], "Pine");
+});
 
 test("available buddies have a counted heading above the chips and only empty note prompts are quiet", t => {
   const { view, cards } = pendingRoom(t);
