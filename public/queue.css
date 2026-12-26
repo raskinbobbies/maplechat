@@ -526,10 +526,10 @@ button.ml-profile { border-radius: 99px; gap: 6px; background: var(--bg); overfl
 .ml .tools .bare.danger { color: var(--muted); }
 .ml .tools .danger:is(:hover,:focus-visible) { color: var(--danger); background: var(--accent-soft); }
 @media (hover: hover) {
-  .ml :is(.spot,.wait) :is(.eta-add,.queue-add,.bare.danger) {
+  .ml :is(.spot,.wait) :is(.eta-add,.queue-add,.note-add,.bare.danger) {
     opacity: 0; transition: opacity .14s, color .14s, background .14s, border-color .14s;
   }
-  .ml :is(.spot,.wait):is(:hover,:focus-within) :is(.eta-add,.queue-add,.bare.danger) { opacity: 1; }
+  .ml :is(.spot,.wait):is(:hover,:focus-within) :is(.eta-add,.queue-add,.note-add,.bare.danger) { opacity: 1; }
 }
 @container (max-width: 500px) {
   .ml .spot:has(.seat-info) { --spot-gap: 4px; --name-inset: 30px; }
@@ -555,6 +555,10 @@ button.ml-profile { border-radius: 99px; gap: 6px; background: var(--bg); overfl
   .ml .tools .queue-label { display: none; }
 }
 .ml .tools .small { min-height: 28px; padding-inline: 8px; white-space: nowrap; }
+@container (width > 470px) {
+  .ml :is(.spot,.wait) { column-gap: 8px; }
+  .ml :is(.spot,.wait) .tools { min-width: 132px; justify-content: flex-end; }
+}
 @container (max-width: 470px) {
   .ml .roster h3 { font-size: 14px; gap: 4px; }
   .ml .roster .ml-count { font-size: 10.5px; }
