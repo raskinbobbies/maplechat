@@ -19,7 +19,7 @@ export const TOUR_STEPS = [
   },
   {
     tool: "queues", target: "#queueView", title: "Turn Alerts & Discord Sync",
-    copy: "Pick spots on the minimap. Turn on 🔔 Notify me for a desktop alert and chime. For live updates, click Sync to Discord and paste /map attach <code> in Discord.",
+    copy: "Pick spots on the minimap. Turn on 🔔 Notify me for a desktop alert and chime. Click Sync to Discord and copy the 6-letter room code. In Discord, click Sync Web Room on the Party Launcher card or type /map attach, then paste the code.",
     tip: "Link your IGN with /map verify → Sync ✓ to Website or Open in Web. Open in Web still opens the room after the 5-minute sync pass expires.",
   },
   {
