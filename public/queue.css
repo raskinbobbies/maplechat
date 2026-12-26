@@ -123,15 +123,13 @@ button.ml-profile { border-radius: 99px; gap: 6px; background: var(--bg); overfl
   background: radial-gradient(ellipse at 48% 35%,var(--glow,#594252),#302432 68%,#1d1928);
   border-radius: 10px; color: #ffc49e;
 }
-.ml .thumb { width: 100%; height: clamp(143px,17vw,192px); transition: box-shadow .16s; }
+.ml .thumb { container-type: size; width: 100%; height: clamp(143px,17vw,192px); transition: box-shadow .16s; }
 .ml .listing .thumb { height: 74px; border-radius: 8px; }
 .ml .hills { position: absolute; inset: 0; width: 100%; height: 100%; stroke: none; z-index: -1; pointer-events: none; }
-.ml [data-map=pd3] { --glow: #744339; --rock: #271a22; --ridge: #44282b; }
-.ml [data-map=rotting2] { --glow: #613c48; --ledge: 62%; }
-.ml [data-map=sleepy3] { --glow: #415e54; --rock: #152428; --ridge: #223a39; --ledge: 52%; }
-.ml [data-map=sleepy4] { --glow: #494c72; --rock: #191e32; --ridge: #272d44; --ledge: 46%; }
-.ml [data-map=dv2] { --glow: #805332; --rock: #281e24; --ridge: #412e31; }
-.ml [data-map=tomb] { --glow: #584264; --rock: #211928; --ridge: #34223b; --ledge: 30%; }
+.ml :is(.thumb,.cavern):has(.architecture) {
+  background: #17121d;
+}
+.ml :is(.thumb,.cavern):has(.architecture) .hills { display: none; }
 .ml .field { display: grid; gap: 6px; font-weight: 670; min-width: 0; }
 .ml .field :is(input,select) { width: 100%; font-size: 14px; font-weight: 500; background: white; min-height: 40px; }
 
@@ -158,22 +156,28 @@ button.ml-profile { border-radius: 99px; gap: 6px; background: var(--bg); overfl
     linear-gradient(180deg,#ffb16609,transparent 40%,#0a061635);
 }
 .ml .platform {
-  position: absolute; width: var(--ledge,36%); height: 8px; border-radius: 3px;
+  position: absolute; width: 36%; height: 8px; border-radius: 3px;
   transform: translate(-50%,21px); border-top: 3px solid var(--zone);
   background: linear-gradient(90deg,#140f1d66,transparent,#140f1d66),color-mix(in srgb,var(--zone) 38%,#2b1c29);
   box-shadow: 0 3px 0 #140f1d, 0 -2px 12px color-mix(in srgb,var(--zone) 42%,transparent);
 }
-.ml .thumb .platform { transform: translate(-50%,-50%); height: 6px; border-top-width: 2px; }
-.ml .thumb .platform::before {
-  content: ""; position: absolute; bottom: 6px; left: 50%; transform: translateX(-50%);
-  width: 5px; height: 5px; border-radius: 50%; background: #fff3da;
-  box-shadow: 0 0 0 1px var(--zone), 0 0 8px 2px var(--zone);
+.ml .thumb .schematic {
+  inset: 50% 0 auto; margin-inline: auto; transform: translateY(-50%);
+  aspect-ratio: var(--aspect); width: min(94cqw, 94cqh * var(--aspect));
 }
-.ml .thumb .platform::after {
-  content: ""; position: absolute; inset: 4px 12% auto; height: 5px;
-  background: repeating-linear-gradient(90deg,#130e19aa 0 3px,transparent 3px 8px);
+.ml .schematic:has(.architecture) { background: linear-gradient(var(--map-bgTop), var(--map-bgBottom)); }
+.ml svg.architecture { width: 100%; height: 100%; stroke: none; }
+.ml .architecture .wall { fill: var(--map-wall); fill-opacity: .82; stroke: var(--map-wallEdge); stroke-width: 4; }
+.ml .architecture :is(.deck,.stone,.floor) { fill: var(--map-deck); }
+.ml .architecture .rim { stroke: var(--map-deckTop); stroke-width: 9; }
+.ml .architecture :is(.ladder,.rung) { stroke: var(--map-ladder); stroke-width: 5; }
+.ml .architecture .rope { stroke: var(--map-rope); stroke-width: 6; }
+.ml .architecture .portal { fill: var(--map-accent); fill-opacity: .35; stroke: var(--map-accent); stroke-width: 6; }
+.ml .thumb .marker {
+  position: absolute; width: 6px; height: 6px; border-radius: 50%; transform: translate(-50%,-50%);
+  background: var(--zone); border: 1px solid #fff3da; box-shadow: 0 0 5px var(--zone);
 }
-.ml .listing .thumb .platform::before { display: none; }
+.ml .listing .marker { display: none; }
 .ml .thumb .zone { inset-inline: 4px; border-radius: 4px; margin-block: 1px; }
 .ml .zone {
   position: absolute; left: calc(50% - 50cqw + 6px); right: calc(50% - 50cqw + 6px);
@@ -285,19 +289,22 @@ button.ml-profile { border-radius: 99px; gap: 6px; background: var(--bg); overfl
 .ml .spot { min-height: 48px; padding: 7px 0; }
 .ml .spot-group { --kind-width: max(18%, 76px); --spot-gap: 8px; }
 .ml .spot { gap: var(--spot-gap); }
-.ml .kind { width: var(--kind-width); min-width: 76px; font-size: 12px; font-weight: 650; color: var(--muted); }
+.ml .spot-label { flex: 0 0 var(--kind-width); min-width: 0; }
+.ml .kind { font-size: 12px; font-weight: 650; color: var(--muted); }
 .ml .spot-note {
-  margin: -5px 0 7px calc(var(--kind-width) + var(--spot-gap));
-  color: var(--muted); font-size: 12px; line-height: 22px;
+  margin-top: 2px;
+  color: var(--muted); font-size: 12px; line-height: 1.35;
 }
-.ml .spot-note, .ml .spot-note button {
-  display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+.ml .spot-note:not(:has(button,input)), .ml .spot-note button {
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+  overflow-wrap: anywhere; white-space: normal;
 }
 .ml .spot-note button, .ml .spot-note input {
   max-width: 100%; min-height: 24px; padding: 0; font: inherit; text-align: left;
 }
-.ml .spot-note input { width: 100%; padding-inline: 6px; border-color: var(--accent); }
-.ml .spot-note:has(:focus) { overflow: visible; }
+.ml .spot:has(.spot-note input) { flex-wrap: wrap; }
+.ml .spot:has(.spot-note input) .spot-label { flex: 1 1 100%; }
+.ml .spot-note input { cursor: text; width: 100%; padding-inline: 6px; border-color: var(--accent); }
 .ml .num, .ml .pill {
   background: var(--pale,var(--surface-subtle)); color: var(--deep,var(--muted)); border-radius: 7px;
   font-size: 11.5px; font-weight: 760; padding: 3px 7px;
@@ -508,7 +515,6 @@ dialog.ml:has(.characters) { width: min(470px, 94%); }
   .ml .quick .pref { flex: none; }
   .ml .desk :is(button,input,.cavern) { scroll-margin-bottom: 110px; }
   .ml .quick:has(p) { position: static; order: 0; margin: 0 0 12px; }
-  .ml .kind { min-width: 65px; }
   .ml .spot-group { --kind-width: max(18%, 65px); --spot-gap: 6px; }
   .ml .wait { gap: 6px; }
   .ml .player { font-size: 13px; }
@@ -535,7 +541,7 @@ dialog.ml:has(.characters) { width: min(470px, 94%); }
   .ml .track { width: 56px; margin-top: 3px; }
   .ml .thumb { height: 108px; }
   .ml .spot-group { --kind-width: 72px; }
-  .ml .kind { min-width: 60px; gap: 5px; font-size: 11px; }
+  .ml .kind { gap: 5px; font-size: 11px; }
   .ml .pref { padding: 0 8px; }
 }
 

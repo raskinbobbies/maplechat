@@ -296,6 +296,23 @@ function makeMockGeminiFetch(responseObj) {
     );
 }
 
+test("Settings masks the API key without presenting a password field", () => {
+  assert.doesNotMatch(HTML, /<input\b[^>]*\btype\s*=\s*["']?password\b/i);
+  const [key] = HTML.match(/<input\b[^>]*id="apiKeyInput"[^>]*>/);
+  for (const attr of ['type="text"', 'class="key-masked"', 'autocomplete="off"', 'spellcheck="false"',
+    'autocapitalize="off"', 'autocorrect="off"', 'data-lpignore="true"', 'data-1p-ignore="true"', 'data-bwignore="true"']) {
+    assert.ok(key.includes(attr), attr);
+  }
+  const styles = fs.readFileSync(path.join(PUBLIC_DIR, "styles.css"), "utf8");
+  assert.match(styles, /\.key-masked\s*\{[^}]*-webkit-text-security:\s*disc/);
+});
+
+test("map redraw guide is linked from contributor entry points", () => {
+  const guide = "docs/MAP_REDRAW_GUIDE.md";
+  assert.ok(fs.existsSync(path.join(ROOT, guide)));
+  for (const file of ["README.md", "CLAUDE.md"]) assert.ok(fs.readFileSync(path.join(ROOT, file), "utf8").includes(guide));
+});
+
 test("Site cleanliness: static-only public/ with no test files or test UI", () => {
   const files = fs.readdirSync(PUBLIC_DIR);
   assert.deepEqual(files.sort(), ["_headers", "app.js", "gemini.js", "guide.css", "guide.js", "index.html", "privacy.html", "queue.css", "queue.js", "styles.css", "terms.html", "world-map.webp"]);
@@ -6557,7 +6574,7 @@ test("World Clock uses live DST offsets, calendar days and fractional hours", ()
 
 test("Gemini eligibility requires explicit confirmation even with a previously saved key", async () => {
   assert.match(HTML, /id="geminiEligibilityChk" type="checkbox" required[\s\S]*?18\+[\s\S]*?EEA, UK, or Switzerland[\s\S]*?personal data[\s\S]*?id="saveKeyBtn"/);
-  const code = APP_JS.slice(APP_JS.indexOf("el.apiKeyInput.value = state.customApiKey;"), APP_JS.indexOf("el.continueWatch.addEventListener"));
+  const code = APP_JS.slice(APP_JS.indexOf("function resetApiKeyInput()"), APP_JS.indexOf("el.continueWatch.addEventListener"));
   const el = { apiKeyInput: {}, saveKeyBtn: {}, geminiEligibilityChk: { focus() {} }, quickGuideDetails: {}, settingsDrawer: {} };
   const calls = [];
   const state = { customApiKey: "old", keyVerifyGen: 0 };
@@ -6568,12 +6585,14 @@ test("Gemini eligibility requires explicit confirmation even with a previously s
     safeStorageSet(key, value) { calls.push([key, value]); saved.set(key, value); }, safeStorageGet(key) { return saved.get(key); } };
   const save = runInNewContext(code + "saveAndVerifyKey", env);
   assert.equal(el.geminiEligibilityChk.checked, false);
-  assert.equal(el.apiKeyInput.value, "old");
+  assert.equal(el.apiKeyInput.value, "");
+  assert.match(el.apiKeyInput.placeholder, /Key saved/);
   el.apiKeyInput.value = "test";
   await save();
   assert.deepEqual(calls, []);
   el.geminiEligibilityChk.checked = true;
   await save();
+  assert.equal(el.apiKeyInput.value, "");
   assert.deepEqual(calls, [["verify", "test"], ["key", "test"], ["ml_gemini_eligibility_ok", "1"]]);
   el.geminiEligibilityChk.checked = false;
   runInNewContext(code, env);

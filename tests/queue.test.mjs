@@ -323,6 +323,7 @@ test("seating alerts once from the waitlist and ignores claiming, seat moves and
 function mockDocument(t) {
   const previous = globalThis.document;
   const node = tag => ({
+    closest() { return null; },
     tag, children: [], classList: new Set(), dataset: {}, style: { setProperty() {} },
     append(...children) { this.children.push(...children); },
     replaceChildren(...children) { this.children = children; },
@@ -333,7 +334,7 @@ function mockDocument(t) {
     setAttribute(name, value) { this[name] = value; },
     remove() { this.removed = true; },
   });
-  globalThis.document = { createElement: node, createElementNS: (_, tag) => node(tag) };
+  globalThis.document = { createElement: node, createElementNS: (namespaceURI, tag) => Object.assign(node(tag), { namespaceURI }) };
   t.after(() => {
     if (previous === undefined) delete globalThis.document;
     else globalThis.document = previous;
@@ -352,7 +353,11 @@ test("the lobby sync hint opens the bot invite in a separate tab", t => {
 function editingMap(t, mapSlug, last = {}, canManage = true) {
   mockDocument(t);
   const previous = globalThis.ResizeObserver;
-  globalThis.ResizeObserver = class { observe() {} disconnect() {} };
+  globalThis.ResizeObserver = class {
+    constructor(callback) { this.callback = callback; }
+    observe() { this.callback(); }
+    disconnect() {}
+  };
   t.after(() => {
     if (previous === undefined) delete globalThis.ResizeObserver;
     else globalThis.ResizeObserver = previous;
@@ -365,7 +370,7 @@ function editingMap(t, mapSlug, last = {}, canManage = true) {
 function descendants(node, selector) {
   return node.children.flatMap(child => {
     if (!child.tag) return [];
-    const match = selector.startsWith(".") ? child.className?.split(" ").includes(selector.slice(1)) : child.tag === selector;
+    const match = selector.startsWith(".") ? (child.className || child.class)?.split(" ").includes(selector.slice(1)) : child.tag === selector;
     return [...(match ? [child] : []), ...descendants(child, selector)];
   });
 }
@@ -375,12 +380,43 @@ test("all six lobby schematics use preset coordinates without any image requests
   for (const [slug, count] of Object.entries({ pd3: 5, rotting2: 4, sleepy3: 4, sleepy4: 3, dv2: 4, tomb: 5 })) {
     const tile = thumbnail(slug);
     assert.equal(descendants(tile, "img").length, 0);
-    assert.equal(descendants(tile, ".platform").length, count);
+    assert.equal(descendants(tile, ".marker").length, count);
     assert.equal(descendants(tile, ".zone").length, slug === "rotting2" ? 4 : 0);
-    for (const ledge of descendants(tile, ".platform")) {
+    for (const ledge of descendants(tile, ".marker")) {
       assert.ok(parseFloat(ledge.style.left) > 0 && parseFloat(ledge.style.top) > 0);
     }
   }
+});
+
+test("lobby and live rooms share original vector architecture independent of editable spots", t => {
+  const features = {
+    pd3: { wall: 4, rim: 15, rope: 2, ladder: 1, portal: 2, stone: 1 },
+    rotting2: { wall: 3, rim: 10, rope: 5, ladder: 4, portal: 1 },
+    sleepy3: { wall: 2, rim: 6, rope: 6, ladder: 1, portal: 1 },
+    sleepy4: { wall: 4, rim: 4, rope: 3, ladder: 1, portal: 1 },
+    dv2: { wall: 5, rim: 12, rope: 2, ladder: 1, portal: 1, stone: 5 },
+    tomb: { wall: 4, rim: 17, rope: 3, ladder: 4, portal: 1, stone: 9 },
+  };
+  for (const [slug, expected] of Object.entries(features)) {
+    const { card } = editingMap(t, slug);
+    const [live] = descendants(card, ".architecture");
+    const [thumb] = descendants(thumbnail(slug), ".architecture");
+    if (slug === "pd3") assert.ok(descendants(live, ".rim").some(path => path.d === "M200 640L560 390"));
+    if (slug === "rotting2") {
+      for (const view of [card, thumbnail(slug)]) {
+        const zones = descendants(view, ".zone");
+        assert.equal(zones[0].style.top, "3%");
+        assert.ok(Math.abs(parseFloat(zones.at(-1).style.bottom) - 5.5) < 1e-8);
+      }
+    }
+    assert.equal(live.namespaceURI, "http://www.w3.org/2000/svg");
+    assert.deepEqual(live.children.map(p => p.d), thumb.children.map(p => p.d));
+    assert.ok(live.children.every(p => p.tag === "path" && !/NaN|png/i.test(p.d)));
+    for (const [kind, count] of Object.entries(expected)) {
+      assert.equal(descendants(live, "." + kind).length, count, slug + " " + kind);
+    }
+  }
+  assert.equal(descendants(editingMap(t, "custom").card, ".platform").length, 4);
 });
 
 test("shaft managers can rename directly with Enter, reposition pins and accept player drops", t => {
@@ -845,16 +881,46 @@ test("shaft label blur and Enter save only a changed non-empty name", async t =>
   assert.deepEqual(structuredClone(edits[0].spots), [{ label: "Hill", x: .5, y: .2, note: spot.note }]);
 });
 
-test("players see only nonblank notes, between the platform and its FIFO", t => {
+test("players see only nonblank notes, under the platform label and above its FIFO", t => {
   mockDocument(t);
   const spots = [null, undefined, " ", "", "Rec. Lv 55+"].map((note, index) => ({ index, label: "Top", note }));
   const queue = [{ user, preferredSpots: [4], joinedAt: 123 }];
   const groups = descendants(roomRoster({ state: { spots, queue } }), ".spot-group");
-  for (const group of groups.slice(0, 4)) assert.equal(group.children.length, 1);
-  const [, line, list] = groups.at(-1).children;
+  for (const group of groups.slice(0, 4)) assert.equal(descendants(group, ".spot-note").length, 0);
+  const [card, list] = groups.at(-1).children;
+  const [label] = card.children;
+  assert.equal(label.className, "spot-label");
+  const [kind, line] = label.children;
+  assert.equal(kind.className, "kind");
   assert.equal(line.className, "spot-note");
   assert.deepEqual(line.children, ["Rec. Lv 55+"]);
   assert.equal(list.className, "spot-queue");
+});
+
+test("selecting a platform note never starts a player drag and blur restores dragging", t => {
+  mockDocument(t);
+  const spot = { index: 0, label: "Top", occupant: user, note: "Leave room" };
+  const current = { canManage: true, state: { spots: [spot], queue: [] } };
+  const [card] = descendants(roomRoster(current), ".spot");
+  const [line] = descendants(card, ".spot-note");
+  line.closest = selector => selector === "[draggable='true']" ? card : null;
+  assert.equal(card.draggable, true);
+  for (const target of [line, { tag: "input" }]) {
+    let cancelled = false;
+    card.ondragstart({ target: { closest: selector => selector === "input, .spot-note" && target },
+      preventDefault() { cancelled = true; } });
+    assert.ok(cancelled);
+    assert.equal(current.drag, undefined);
+  }
+  line.children[0].onclick();
+  assert.equal(card.draggable, false);
+  line.children[0].blur();
+  assert.equal(card.draggable, true);
+});
+
+test("mobile note editors use 16px text to avoid focus zoom", () => {
+  const css = readFileSync(new URL("../public/queue.css", import.meta.url), "utf8");
+  assert.match(css, /@media [^{]+\{[\s\S]*?\.spot-note input\s*\{\s*font-size: 16px/);
 });
 
 test("manager notes defer live renders, add on Enter, edit or clear on blur, and cancel on Escape", async t => {
@@ -876,6 +942,8 @@ test("manager notes defer live renders, add on Enter, edit or clear on blur, and
     const [field] = line.children;
     assert.equal(document.activeElement, field);
     assert.equal(field.maxLength, 60);
+    assert.equal(field.autocomplete, "off");
+    for (const attr of ["data-lpignore", "data-1p-ignore", "data-bwignore"]) assert.equal(field[attr], "true");
     assert.equal(field.value, spots[0].note || "");
     return field;
   }

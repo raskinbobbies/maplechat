@@ -2725,7 +2725,11 @@ if (el.soundAlertSelect) {
   });
 }
 
-el.apiKeyInput.value = state.customApiKey;
+function resetApiKeyInput() {
+  el.apiKeyInput.value = "";
+  el.apiKeyInput.placeholder = state.customApiKey ? "Key saved. Paste a new key to replace." : "Paste your Gemini key";
+}
+resetApiKeyInput();
 el.geminiEligibilityChk.checked = safeStorageGet(STORAGE_KEYS.geminiEligibility) === "1";
 
 async function saveAndVerifyKey() {
@@ -2760,6 +2764,7 @@ async function saveAndVerifyKey() {
 
     if (!state.customApiKey) el.quickGuideDetails.open = false;
     state.customApiKey = candidate;
+    resetApiKeyInput();
     safeStorageSet(STORAGE_KEYS.apiKey, candidate);
     safeStorageSet(STORAGE_KEYS.geminiEligibility, "1");
     updateKeyBadge();
@@ -2802,7 +2807,7 @@ el.clearKeyBtn.addEventListener("click", () => {
   el.saveKeyBtn.disabled = false;
   el.saveKeyBtn.textContent = "Save & Verify";
   state.customApiKey = "";
-  el.apiKeyInput.value = "";
+  resetApiKeyInput();
   safeStorageRemove(STORAGE_KEYS.apiKey);
   safeStorageRemove(STORAGE_KEYS.geminiEligibility);
   el.geminiEligibilityChk.checked = false;
