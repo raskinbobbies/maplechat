@@ -2993,6 +2993,7 @@ function buddyCandidates(state, history) {
   candidates.sort((a, b) => a.group === b.group ? buddyNames.compare(a.name, b.name) : a.group === "Guild" ? -1 : 1);
   // History is newest first, so the first unseen stint supplies both IGN and photo.
   for (const { ign, maplePhotoUrl } of history) {
+    if (!validIgn.test(ign)) continue;
     const key = ign.toLowerCase();
     if (seen.has(key)) continue;
     seen.add(key);

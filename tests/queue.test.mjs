@@ -1509,6 +1509,16 @@ test("recent chips drag to seat on an open platform or queue for an occupied one
   }
 });
 
+test("Discord display names that are invalid IGNs stay in Map History but are excluded from Recent", t => {
+  const { api, view, state, socket } = pendingRoom(t);
+  api.mount([]);
+  const spotHistory = [stint("Mr Bean", 30), stint("ねこ", 20), stint("Ivy", 10)];
+  socket({ ...state, revision: 2, spotHistory });
+  const rows = descendants(view, ".history-row");
+  assert.deepEqual(rows.map(row => row.querySelector("strong").children[0]), ["Mr Bean", "ねこ", "Ivy"]);
+  assert.deepEqual(visibleNames(view), ["Ivy"]);
+});
+
 test("malformed history cannot populate recent chips or break the history panel", t => {
   const { api, view, state, socket } = pendingRoom(t);
   api.mount([]);
