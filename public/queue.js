@@ -506,7 +506,9 @@ function verificationPanel(card, character) {
         div("line verify-status", span("flex", span("dot"), "Waiting for whisper…"), clock),
         heard, note, error, div("line", check, swap), credit);
     }
-    challenge = { scanner: result.scanner, code: result.code, expiresAt };
+    // Only start is guaranteed to return the check token. Keep it local to this dialog.
+    const checkToken = result.checkToken ?? challenge?.checkToken;
+    challenge = { scanner: result.scanner, code: result.code, expiresAt, checkToken };
     heard.textContent = result.heard?.message || "";
     note.textContent = result.note || "";
     error.textContent = "";
@@ -522,7 +524,7 @@ function verificationPanel(card, character) {
     active = controller;
     check.disabled = swap.disabled = true;
     try {
-      const body = challenge ? { ...identity, code: challenge.code } : identity;
+      const body = challenge ? { ...identity, code: challenge.code, checkToken: challenge.checkToken } : identity;
       const result = await request("/verify/" + action, body, undefined, controller.signal);
       if (controller.signal.aborted) return;
       if (result.status === "expired") return expire();
@@ -563,7 +565,10 @@ function verificationPanel(card, character) {
   function resume() {
     if (!finished && !pollTimer) run(challenge ? "poll" : "start");
   }
-  signal.addEventListener("abort", pause, { once: true });
+  signal.addEventListener("abort", () => {
+    pause();
+    challenge = null;
+  }, { once: true });
   document.addEventListener("visibilitychange", () => document.hidden ? pause() : resume(), { signal });
   window.addEventListener("pagehide", pause, { signal });
   window.addEventListener("pageshow", resume, { signal });

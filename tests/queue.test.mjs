@@ -1063,6 +1063,41 @@ test("transient poll and swap outages keep the same code and polling until succe
   assert.equal(ui.timers.size, 0);
 });
 
+test("check token stays in memory across polls, rate limits and swaps until swap verifies", async t => {
+  const checkToken = "signed-check-only";
+  const limit = { http: 429, error: "Please slow down" };
+  const ui = await whisperDialog(t, [{ ...whisper, checkToken }, whisper, limit, limit,
+    { status: "verified", verifiedToken: "swap-pass" }]);
+  const body = { ...ui.calls[0].body, code: whisper.code, checkToken };
+  assert.equal("checkToken" in ui.calls[0].body, false);
+  await ui.poll();
+  for (const action of ["swap", "poll"]) {
+    if (action === "swap") await ui.click("Try another Scanner");
+    else await ui.poll();
+    assert.equal(ui.find(".error")[0].textContent, limit.error);
+    assert.equal(ui.find("code")[1].children[0], whisper.code);
+    assert.equal(ui.timers.size, 2);
+  }
+  assert.ok([...ui.storage.values()].every(value => !value.includes(checkToken)));
+  await ui.click("Try another Scanner");
+  for (const call of ui.calls.slice(1)) assert.deepEqual(call.body, body);
+  assert.equal(verifiedTokenFor(leaf, ui.storage.get("ml_verified_tokens")), "swap-pass");
+  assert.match(ui.find(".verify-success")[0].children[0], /✓ Verified/);
+  assert.equal(ui.timers.size, 0);
+  assert.ok([...ui.storage.values()].every(value => !value.includes(checkToken)));
+});
+
+test("swap expiry clears the old check token before a fresh start", async t => {
+  const ui = await whisperDialog(t, [{ ...whisper, checkToken: "old" }, { status: "expired" },
+    { ...whisper, checkToken: "fresh" }, whisper]);
+  await ui.click("Try another Scanner");
+  assert.equal(ui.timers.size, 0);
+  await ui.click("Get new code");
+  assert.deepEqual(ui.calls[2].body, ui.calls[0].body);
+  await ui.poll();
+  assert.equal(ui.calls[3].body.checkToken, "fresh");
+});
+
 test("swap conflict immediately polls for a whisper that already verified", async t => {
   const ui = await whisperDialog(t, [whisper, { http: 409 }, { status: "verified", verifiedToken: "claimed" }]);
   await ui.click("Try another Scanner");
@@ -1100,16 +1135,18 @@ test("a failed swap keeps the current Scanner and code usable", async t => {
 });
 
 test("swap updates the whisper target, manual check expires and retry starts fresh", async t => {
-  const ui = await whisperDialog(t, [whisper, { ...whisper, scanner: "Birch", code: "LOUNGE-000001" },
+  const ui = await whisperDialog(t, [{ ...whisper, checkToken: "original" }, { ...whisper, scanner: "Birch", code: "LOUNGE-000001" },
     { status: "expired" }, whisper]);
   const swap = ui.click("Try another Scanner");
   assert.ok(ui.find("button").find(b => b.children.includes("Try another Scanner")).disabled);
   await swap;
   assert.equal(ui.calls[1].path, "/api/web/verify/swap");
-  assert.deepEqual(ui.calls[1].body, { ...ui.calls[0].body, code: whisper.code });
+  assert.deepEqual(ui.calls[1].body, { ...ui.calls[0].body, code: whisper.code, checkToken: "original" });
   assert.equal(ui.find("code")[0].children[0], "/w Birch");
+  assert.equal(ui.find("code")[1].children[0], "LOUNGE-000001");
   await ui.click("Check now");
   assert.equal(ui.calls[2].body.code, "LOUNGE-000001");
+  assert.equal(ui.calls[2].body.checkToken, "original");
   assert.equal(ui.timers.size, 0);
   await ui.click("Get new code");
   assert.deepEqual(ui.calls[3].body, ui.calls[0].body);
