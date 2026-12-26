@@ -668,20 +668,28 @@ dialog.ml:has(.characters) { width: min(470px, 94%); }
 .ml .character-choice:disabled { opacity: 1; background: transparent; }
 .ml .character-choice:enabled:hover { background: #fff1de; }
 .ml .character-choice, .ml .character-name { min-width: 0; }
-.ml .character-name :is(strong, small) { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.ml .character-guild img { vertical-align: middle; image-rendering: pixelated; margin-right: 3px; }
 .ml .character-name { display: grid; gap: 3px; font-size: 14px; }
-.ml .character-name small { color: var(--muted); font-weight: 550; }
-.ml .character-badge { color: #126b35; margin-left: 6px; white-space: nowrap; }
+.ml .character-head, .ml .character-meta { display: flex; gap: 6px; min-width: 0; white-space: nowrap; }
+.ml .character-head { align-items: baseline; }
+.ml .character-meta { align-items: center; }
+.ml .character-world, .ml .character-meta { font-size: 12px; font-weight: 550; color: var(--muted); }
+.ml .character-head strong, .ml .character-guild { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.ml .character-guild img { vertical-align: middle; image-rendering: pixelated; margin-right: 3px; }
+.ml .character-world, .ml .character-badge { flex: none; }
+.ml .character-badge { color: #126b35; }
 .ml .active-label { margin-left: auto; color: #994011; font-size: 11px; }
 .ml .character-actions { display: flex; }
 .ml .character-actions button { min-height: 34px; font-size: 12px; }
 @media (max-width: 480px) {
   dialog.ml form.characters { padding: 12px; }
   .ml .character-actions { display: grid; }
-  .ml .character-choice { gap: 6px; padding: 4px; flex-wrap: wrap; }
+  .ml .character-choice { gap: 6px; padding: 4px; }
   .ml .character-name { flex: 1; }
-  .ml .character-badge { display: block; margin: 2px 0 0; }
+}
+@media (max-width: 400px) {
+  .ml .character-row { flex-direction: column; align-items: stretch; gap: 0; }
+  .ml .character-choice { flex: none; }
+  .ml .character-actions { display: flex; justify-content: flex-end; gap: 6px; }
 }
 .ml .verify-step { gap: 6px; }
 .ml .verify-step h3 { font-size: 14px; }
