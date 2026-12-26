@@ -473,6 +473,11 @@ button.ml-profile { border-radius: 99px; gap: 6px; background: var(--bg); overfl
   font-size: 12px; font-weight: 650; font-variant-numeric: tabular-nums; line-height: 1.25;
   box-shadow: none; transition: background .15s, border-color .15s, color .15s;
 }
+.ml .ml-next-opening {
+  padding: 2px 6px; border: 1px solid transparent; border-radius: 99px;
+  background: #ede9e0; color: var(--muted); white-space: nowrap;
+  font-size: 12px; font-weight: 650; font-variant-numeric: tabular-nums; line-height: 1.25;
+}
 .ml .eta-soon { background: #ffe3b7; border-color: #efb45c; color: #883d05; }
 .ml .eta-due { background: #f8e6e0; border-color: #ebc7bc; color: #934533; }
 .ml .spot :is(.eta-add,.queue-add,.note-add) {
