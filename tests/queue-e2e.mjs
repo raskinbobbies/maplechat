@@ -1,0 +1,562 @@
+// Full-stack MapleQueue E2E: a real Party Leader and real Queuers in isolated browser contexts,
+// against a local `wrangler dev` of maplequeue (real Worker, Durable Object and WebSockets).
+// Nothing reaches production: state lives in a temp dir and ClassicRank is stubbed on both sides.
+//
+//   npm run test:e2e
+//
+// Optional env: MAPLEQUEUE_DIR, PLAYWRIGHT_MODULE, CHROME_PATH, HEADED=1.
+import assert from "node:assert/strict";
+import { spawn, spawnSync } from "node:child_process";
+import { existsSync, readFileSync, rmSync } from "node:fs";
+import { mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { extname, join, resolve, sep } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
+import { isDeepStrictEqual } from "node:util";
+
+const root = fileURLToPath(new URL("..", import.meta.url));
+const publicDir = join(root, "public");
+const png = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
+
+function findMapleQueue() {
+  const candidates = [process.env.MAPLEQUEUE_DIR, "D:\\maplequeue", resolve(root, "../maplequeue")].filter(Boolean);
+  const dir = candidates.find(path => existsSync(join(path, "wrangler.jsonc")));
+  if (!dir) throw new Error(`maplequeue not found (tried ${candidates.join(", ")}). Set MAPLEQUEUE_DIR.`);
+  if (!existsSync(join(dir, "node_modules/wrangler/bin/wrangler.js"))) throw new Error(`Run "npm ci" in ${dir} first.`);
+  return dir;
+}
+
+function loadChromium() {
+  const require = createRequire(import.meta.url);
+  const candidates = [process.env.PLAYWRIGHT_MODULE, "playwright", "playwright-core",
+    "C:/Users/Admin/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright"];
+  for (const candidate of candidates.filter(Boolean)) {
+    try { return require(candidate).chromium; } catch { /* Try the next location. */ }
+  }
+  throw new Error("Playwright not found. Set PLAYWRIGHT_MODULE to a playwright or playwright-core directory.");
+}
+
+async function launchChrome(chromium) {
+  const executablePath = process.env.CHROME_PATH;
+  try {
+    // Our own signal handlers close the browser, then stop the Worker and delete its state.
+    return await chromium.launch({ headless: !process.env.HEADED, handleSIGINT: false, handleSIGTERM: false,
+      ...(executablePath ? { executablePath } : { channel: "chrome" }) });
+  } catch (error) {
+    throw new Error(`System Chrome could not start. Install Google Chrome or set CHROME_PATH.\n${error.message}`);
+  }
+}
+
+const listen = server => new Promise((done, fail) => {
+  server.once("error", fail);
+  server.listen(0, "127.0.0.1", () => done(server.address().port));
+});
+
+async function freePort() {
+  const server = createServer();
+  const port = await listen(server);
+  await new Promise(done => server.close(done));
+  return port;
+}
+
+// Serves public/ with the production CSP, widened only for the local Worker.
+function staticServer(workerPort) {
+  const types = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
+    ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".webp": "image/webp", ".png": "image/png",
+    ".ico": "image/x-icon" };
+  const csp = readFileSync(join(publicDir, "_headers"), "utf8").match(/Content-Security-Policy: (.+)/)[1]
+    .replace("connect-src 'self'", `connect-src 'self' http://127.0.0.1:${workerPort} ws://127.0.0.1:${workerPort}`);
+  return createServer(async (request, response) => {
+    const path = decodeURIComponent(new URL(request.url, "http://local").pathname);
+    const file = resolve(publicDir, `.${path === "/" ? "/index.html" : path}`);
+    try {
+      if (!file.startsWith(resolve(publicDir) + sep)) throw new Error("outside public/");
+      const body = await readFile(file);
+      response.writeHead(200, { "Content-Type": types[extname(file)] || "application/octet-stream",
+        "Content-Security-Policy": csp });
+      response.end(body);
+    } catch {
+      response.writeHead(404).end("Not found");
+    }
+  });
+}
+
+// The Worker looks characters up server-side, so a tiny wrapper entry stubs its outbound fetch too.
+const workerEntry = source => `
+const realFetch = globalThis.fetch;
+globalThis.fetch = async (input, init) => {
+  const url = new URL(input instanceof Request ? input.url : input);
+  if (url.hostname === "127.0.0.1" || url.hostname === "localhost") return realFetch(input, init);
+  const match = url.hostname === "classicrank.com" && url.pathname.match(/^\\/api\\/v1\\/characters\\/([A-Za-z0-9]+)$/);
+  if (match) return Response.json({ data: { name: match[1], world: url.searchParams.get("world"),
+    level: 70, job: "Cleric", photo: "https://classicrank.com/photos/1.png" } });
+  console.log("[e2e] blocked outbound " + url.origin + url.pathname);
+  return new Response(null, { status: 503 });
+};
+export * from ${JSON.stringify(source)};
+export { default } from ${JSON.stringify(source)};
+`;
+
+let worker, workerLog = "", stateDir, web, browser;
+const blockedOutbound = [];
+
+async function startWorker(dir, port) {
+  stateDir = await mkdtemp(join(tmpdir(), "maplequeue-e2e-"));
+  const entry = join(stateDir, "entry.ts");
+  await writeFile(entry, workerEntry(join(dir, "src/index.ts").replaceAll("\\", "/")));
+  const args = [join(dir, "node_modules/wrangler/bin/wrangler.js"), "dev", entry,
+    "--config", join(dir, "wrangler.jsonc"), "--port", String(port), "--ip", "127.0.0.1",
+    "--inspector-port", String(await freePort()), "--persist-to", join(stateDir, "state"),
+    "--var", "DISCORD_BOT_TOKEN:e2e-test-token", "--var", `DISCORD_PUBLIC_KEY:${"0".repeat(64)}`,
+    "--var", "DISCORD_APPLICATION_ID:123456789012345678"];
+  // Miniflare's scratch dirs go in stateDir too, so removing it leaves nothing in the system temp dir.
+  worker = spawn(process.execPath, args, { cwd: dir, stdio: ["ignore", "pipe", "pipe"],
+    detached: process.platform !== "win32", env: { ...process.env, CI: "true", WRANGLER_SEND_METRICS: "false",
+      TEMP: stateDir, TMP: stateDir, TMPDIR: stateDir } });
+  for (const stream of [worker.stdout, worker.stderr]) {
+    let partial = "";
+    stream.setEncoding("utf8");
+    stream.on("data", chunk => {
+      workerLog = (workerLog + chunk).slice(-20000);
+      const lines = (partial + chunk).split("\n");
+      partial = lines.pop();
+      blockedOutbound.push(...lines.filter(line => line.includes("[e2e] blocked outbound")));
+    });
+  }
+  for (const end = Date.now() + 90000; Date.now() < end; await delay(250)) {
+    if (worker?.exitCode !== null) break;
+    const health = await fetch(`http://127.0.0.1:${port}/health`, { signal: AbortSignal.timeout(2000) }).catch(() => null);
+    if (health?.status === 200) return;
+  }
+  throw new Error(`wrangler dev did not become healthy:\n${workerLog}`);
+}
+
+// Synchronous so it also works from the process "exit" handler.
+function killWorker() {
+  const child = worker;
+  if (!child?.pid) return;
+  worker = null;
+  if (process.platform !== "win32") {
+    try { process.kill(-child.pid, "SIGKILL"); } catch { /* The whole group is already gone. */ }
+  } else if (child.exitCode === null && child.signalCode === null) {
+    spawnSync("taskkill", ["/pid", String(child.pid), "/T", "/F"], { stdio: "ignore" });
+  } else {
+    // taskkill cannot walk a tree from an exited parent, but its orphans still record that parent's PID.
+    spawnSync("powershell", ["-NoProfile", "-NonInteractive", "-Command",
+      `Get-CimInstance Win32_Process -Filter 'ParentProcessId=${child.pid}' | ` +
+      "ForEach-Object { taskkill /pid $_.ProcessId /T /F }"], { stdio: "ignore", timeout: 15000 });
+  }
+}
+
+// Windows releases workerd's file handles a moment after the process tree is killed.
+async function removeState() {
+  for (let attempt = 1; stateDir; attempt++) {
+    try {
+      rmSync(stateDir, { recursive: true, force: true });
+      return;
+    } catch (error) {
+      if (attempt === 60) throw error;
+      await delay(250);
+    }
+  }
+}
+
+async function cleanup() {
+  await browser?.close().catch(() => {});
+  web?.closeAllConnections();
+  web?.close();
+  const running = worker?.exitCode === null && worker.signalCode === null;
+  const exited = running && new Promise(done => worker.once("exit", done));
+  killWorker();
+  if (exited) await Promise.race([exited, delay(10000)]);
+  await removeState();
+}
+
+process.on("exit", killWorker);
+for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => cleanup().finally(() => process.exit(1)));
+
+// Runs in every page before the app: isolated API override plus recordable alerts and Mini HUD.
+function instrument(api) {
+  localStorage.setItem("ml_queue_api_override", api);
+  window.__notes = [];
+  window.__chimes = 0;
+  window.Notification = class {
+    static permission = "default";
+    static async requestPermission() { return (this.permission = "granted"); }
+    constructor(title, options = {}) { window.__notes.push({ title, body: options.body }); }
+    close() {}
+  };
+  const sink = () => ({ connect: next => next });
+  window.AudioContext = class {
+    state = "running";
+    currentTime = 0;
+    destination = sink();
+    async resume() {}
+    createGain() {
+      const ramp = () => {};
+      return { ...sink(), gain: { setValueAtTime: ramp, linearRampToValueAtTime: ramp, exponentialRampToValueAtTime: ramp } };
+    }
+    createOscillator() {
+      const tone = { ...sink(), frequency: { value: 0 }, stop() {},
+        start() { if (tone.frequency.value === 659) window.__chimes++; } };
+      return tone;
+    }
+  };
+  // Headless Chrome has no Picture-in-Picture window, so the real HUD renders into an iframe.
+  Object.defineProperty(window, "documentPictureInPicture", { configurable: true, value: {
+    async requestWindow() {
+      const frame = document.createElement("iframe");
+      frame.id = "e2e-pip";
+      frame.width = "360";
+      frame.height = "420";
+      document.body.append(frame);
+      const win = frame.contentWindow;
+      win.close = () => { win.dispatchEvent(new win.Event("pagehide")); frame.remove(); };
+      return win;
+    },
+  } });
+}
+
+const pageErrors = [];
+const players = [];
+
+async function openPlayer(label, origin, api) {
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  context.setDefaultTimeout(10000);
+  await context.addInitScript(instrument, api);
+  // Offline and deterministic: only the two local servers are reachable.
+  await context.route(url => url.hostname !== "127.0.0.1", route => {
+    const url = new URL(route.request().url());
+    return url.hostname === "classicrank.com"
+      ? route.fulfill({ contentType: "image/png", body: png })
+      : route.abort();
+  });
+  const page = await context.newPage();
+  page.on("pageerror", error => pageErrors.push(`${label}: ${error.message}`));
+  page.on("console", message => {
+    if (/Content Security Policy/i.test(message.text())) pageErrors.push(`${label}: ${message.text()}`);
+  });
+  players.push({ label, page });
+  await page.goto(origin);
+  return page;
+}
+
+async function eventually(message, read, expected = true, timeout = 10000) {
+  let actual;
+  for (const end = Date.now() + timeout; Date.now() < end; await delay(100)) {
+    try { actual = await read(); } catch (error) { actual = error.message; }
+    if (isDeepStrictEqual(actual, expected)) return;
+  }
+  assert.deepStrictEqual(actual, expected, message);
+}
+
+const shows = (locator, message) => eventually(message, () => locator.first().isVisible());
+const gone = (locator, message) => eventually(message, () => locator.count(), 0);
+const button = (scope, name) => scope.getByRole("button", { name, exact: true });
+const dialog = page => page.locator("#queueDialog");
+const confirm = page => dialog(page).locator("button[type=submit]").click();
+const hud = page => page.frameLocator("#e2e-pip").locator(".queue-hud");
+const quick = page => page.locator("#queueView .quick");
+const spot = (page, index) => page.locator(`#queueSpot${index}`);
+const chimes = page => page.evaluate(() => window.__chimes);
+const notes = page => page.evaluate(() => window.__notes);
+const chimedSince = (page, before, message) => eventually(message, async () => (await chimes(page)) > before);
+const notified = (page, body, message) =>
+  eventually(message, async () => (await notes(page)).some(note => note.body === body));
+
+// One string per spot: "Seated" or "?Offered", then "|Waiter" for each player in that spot's queue.
+const roster = page => page.locator(".spot-group").evaluateAll(groups => groups.map(group => {
+  const card = group.querySelector(".spot");
+  const name = card.querySelector(".player strong")?.textContent || "";
+  const waiting = [...group.querySelectorAll(".spot-queue .player strong")].map(node => node.textContent);
+  return [card.classList.contains("pending") ? `?${name}` : name, ...waiting].join("|");
+}));
+
+async function expectRoster(pages, expected, message) {
+  for (const page of pages) await eventually(message, () => roster(page), expected);
+}
+
+async function linkCharacter(page, ign) {
+  await page.locator("#queueProfile").click();
+  await dialog(page).getByPlaceholder("Character name").fill(ign);
+  await button(dialog(page), "Link Character").click();
+  await shows(dialog(page).locator(".character-row", { hasText: ign }), `${ign} was not linked`);
+  await button(dialog(page), "Close").click();
+}
+
+const live = page => shows(page.locator('#queueConnection[aria-label="Live"]'), "WebSocket never went Live");
+
+async function createRoom(page, mapName) {
+  await page.locator(".preset", { hasText: mapName }).click();
+  await button(dialog(page), "Create Queue").click();
+  await shows(page.locator(".room-head h2", { hasText: mapName }), `${mapName} room did not open`);
+  await live(page);
+  return new URL(page.url()).hash.match(/^#queue\/(.+)$/)[1];
+}
+
+async function enterRoom(origin, api, label, ign, code, notify = false) {
+  const page = await openPlayer(label, origin, api);
+  await linkCharacter(page, ign);
+  await page.goto(`${origin}/#queue/${code}`);
+  await live(page);
+  if (notify) {
+    await button(quick(page), "🔔 Notify me").click();
+    await shows(button(quick(page), "🔔 Alerts on"), "Alerts did not turn on");
+  }
+  return page;
+}
+
+async function joinQueue(page, choice) {
+  if (choice) await button(quick(page), choice).click();
+  await quick(page).locator("button.push").click();
+}
+
+async function openHud(page) {
+  await button(page.locator(".room-head"), "Mini HUD").click();
+  await shows(hud(page), "Mini HUD did not open");
+}
+
+let stepNumber = 0;
+async function step(title, run) {
+  const started = Date.now();
+  process.stdout.write(`\n${++stepNumber}. ${title}\n`);
+  await run(check => console.log(`   ✔ ${check}`));
+  console.log(`   (${((Date.now() - started) / 1000).toFixed(1)}s)`);
+}
+
+async function journeys(origin, api) {
+  let leader, q1, q2, q3, code;
+
+  await step("Leader links an IGN and starts a Rotting Shaft II queue", async ok => {
+    leader = await openPlayer("Leader", origin, api);
+    await linkCharacter(leader, "E2ELeader");
+    code = await createRoom(leader, "Rotting Shaft II");
+    await expectRoster([leader], ["E2ELeader", "", "", ""], "creator should hold the first of 4 spots");
+    ok(`room ${code} is Live with 4 spots, Leader seated on Top`);
+    await openHud(leader);
+    await button(quick(leader), "Leave spot").click();
+    await confirm(leader);
+    await expectRoster([leader], ["", "", "", ""], "Leader did not leave Top");
+    await shows(leader.locator(".room-head summary", { hasText: "Manage" }), "Leader lost management");
+    ok("Leader opened the Mini HUD, left Top and kept Leader controls");
+  });
+
+  await step("Queuer1 joins by link, turns on alerts and queues for Top", async ok => {
+    q1 = await enterRoom(origin, api, "Queuer1", "E2EQueuer1", code, true);
+    const before = await chimes(leader);
+    await joinQueue(q1, "1 Top");
+    await expectRoster([q1, leader], ["|E2EQueuer1", "", "", ""], "waiter missing from Top");
+    await shows(spot(q1, 0).locator("..").locator(".rank", { hasText: "#1" }), "Queuer1 is not #1");
+    ok("both browsers show E2EQueuer1 as #1 for Top over the live socket");
+    await shows(hud(leader).locator(".hud-row", { hasText: "Queue (1) · #1 E2EQueuer1 · Top" }), "Leader HUD queue row");
+    await shows(hud(leader).locator(".hud-pulse"), "Leader HUD did not pulse");
+    await chimedSince(leader, before, "Leader did not chime on join");
+    ok("Leader HUD shows the new waiter, pulses and chimes");
+    await openHud(q1);
+    await shows(hud(q1).locator(".hud-pill", { hasText: "#1 in queue" }), "Queuer HUD rank");
+    ok("Queuer1's Mini HUD shows #1 in queue");
+  });
+
+  await step("Leader offers Top; Queuer1 is alerted and claims it", async ok => {
+    const before = await chimes(q1);
+    await button(leader, "Offer Top to E2EQueuer1").click();
+    await expectRoster([q1, leader], ["?E2EQueuer1", "", "", ""], "offer missing");
+    await chimedSince(q1, before, "Queuer1 did not chime");
+    await notified(q1, "Claim your spot within 5 minutes.", "Queuer1 got no offer notification");
+    ok("Queuer1 received the offer with a chime and a notification");
+    await shows(button(quick(q1), "✓ Claim Spot"), "no Claim button");
+    await shows(hud(q1).getByRole("button", { name: /^✓ Claim Top \(\dm \d+s\)$/ }), "no HUD Claim button");
+    await shows(hud(q1).locator(".hud-pill", { hasText: "Your turn!" }), "HUD pill");
+    ok("Claim Spot is offered in the room and in the Waiter Mini HUD");
+    await button(quick(q1), "✓ Claim Spot").click();
+    await expectRoster([q1, leader], ["E2EQueuer1", "", "", ""], "claim did not seat Queuer1");
+    await gone(hud(q1).locator(".hud-claim"), "HUD claim row lingered");
+    ok("both browsers show E2EQueuer1 seated on Top");
+  });
+
+  await step("Seated Queuer1 sets Leaving in~ 15m", async ok => {
+    const before = await chimes(leader);
+    await button(spot(q1, 0), "Set when leaving Top").click();
+    await button(dialog(q1), "15m").click();
+    for (const page of [q1, leader]) {
+      await eventually("countdown missing", () => spot(page, 0).locator("[data-leaving]").textContent(), "leaving in 15m");
+    }
+    ok("both browsers show “leaving in 15m” on Top");
+    await shows(hud(leader).locator(".hud-soon", { hasText: "1 · E2EQueuer1" }), "Leader HUD Leaving Soon");
+    await chimedSince(leader, before, "Leader did not chime for Leaving Soon");
+    await shows(hud(q1).locator(".hud-row", { hasText: "leaving in 15m" }), "Queuer HUD ETA");
+    ok("Leader HUD flags Leaving Soon with a chime; Queuer1's HUD shows its countdown");
+  });
+
+  await step("Queuer2 claims from the HUD, then swap versus waitlist replace", async ok => {
+    q2 = await enterRoom(origin, api, "Queuer2", "E2EQueuer2", code);
+    await joinQueue(q2, "2 Upper");
+    await expectRoster([leader], ["E2EQueuer1", "|E2EQueuer2", "", ""], "Queuer2 not waiting");
+    await openHud(q2);
+    await hud(leader).locator(".hud-fill").getByRole("button", { name: "Offer #1" }).click();
+    await hud(q2).getByRole("button", { name: /^✓ Claim Upper/ }).click();
+    const seated = ["E2EQueuer1", "E2EQueuer2", "", ""];
+    await expectRoster([leader, q1, q2], seated, "HUD offer/claim failed");
+    ok("Leader HUD “Offer #1” and Queuer HUD “✓ Claim” seated E2EQueuer2 on Upper");
+
+    await spot(leader, 0).locator(".player strong").click();
+    await button(dialog(leader), "Upper · E2EQueuer2").click();
+    await expectRoster([leader, q1, q2], ["E2EQueuer2", "E2EQueuer1", "", ""], "swap failed");
+    await eventually("ETA did not follow its player", () => spot(q1, 1).locator("[data-leaving]").textContent(),
+      "leaving in 15m");
+    ok("Swap (click to move): the players traded platforms, neither was removed, the ETA followed");
+    await spot(leader, 1).locator(".player strong").dragTo(spot(leader, 0));
+    await expectRoster([leader, q1, q2], seated, "drag swap failed");
+    ok("Swap (drag and drop) traded them back");
+
+    q3 = await enterRoom(origin, api, "Queuer3", "E2EQueuer3", code, true);
+    await joinQueue(q3, "2 Upper");
+    await expectRoster([leader], ["E2EQueuer1", "E2EQueuer2|E2EQueuer3", "", ""], "Queuer3 not waiting");
+    await leader.locator(".spot-group.color-1 .wait .rank").click();
+    await button(dialog(leader), "Upper · Replace E2EQueuer2 (leaves party)").click();
+    await expectRoster([leader, q1, q2, q3], ["E2EQueuer1", "E2EQueuer3", "", ""], "replace failed");
+    await shows(button(quick(q2), "Queue for Upper"), "replaced player should be free to rejoin their pick");
+    await notified(q3, "You've been moved into the party!", "Queuer3 got no seated notification");
+    ok("Replace: E2EQueuer3 took Upper, E2EQueuer2 left the party (not waitlisted)");
+  });
+
+  await step("Leader tools: preference change, cancel offer, channel, note, add and remove player", async ok => {
+    await joinQueue(q2, "Any");
+    await expectRoster([leader], ["E2EQueuer1|E2EQueuer2", "E2EQueuer3|E2EQueuer2", "|E2EQueuer2", "|E2EQueuer2"],
+      "an Any waiter should appear under every spot");
+    await button(quick(q2), "3 Lower").click();
+    await expectRoster([leader, q2], ["E2EQueuer1", "E2EQueuer3", "|E2EQueuer2", ""], "preference change");
+    ok("Queuer2 joined as Any, then narrowed the preference to Lower");
+    await button(leader, "Offer Lower to E2EQueuer2").click();
+    await expectRoster([q2], ["E2EQueuer1", "E2EQueuer3", "?E2EQueuer2", ""], "offer missing");
+    await button(leader, "Cancel Offer · E2EQueuer2").click();
+    await confirm(leader);
+    await expectRoster([leader, q2], ["E2EQueuer1", "E2EQueuer3", "", ""], "cancel offer");
+    ok("Cancel Offer withdrew the Lower offer on both sides");
+
+    await leader.locator(".room-head summary").click();
+    await button(leader.locator(".room-head"), "Edit Channel").click();
+    await dialog(leader).locator("input[type=number]").fill("7");
+    await confirm(leader);
+    for (const page of [leader, q1]) await shows(page.locator(".room-head .meta", { hasText: "Ch. 7 · Windia" }), "channel");
+    ok("Edit Channel moved the room to Ch. 7 for everyone");
+    await button(spot(leader, 2), "Add note for Lower").click();
+    await spot(leader, 2).locator(".spot-note input").fill("Rec. Lv 55+");
+    await spot(leader, 2).locator(".spot-note input").press("Enter");
+    await shows(button(spot(q1, 2), "Rec. Lv 55+"), "note not visible to Queuer1");
+    ok("Spot note reached the queuer");
+
+    await button(spot(leader, 3), "Add Player").click();
+    await dialog(leader).getByPlaceholder("Character name").fill("E2EGuest");
+    await button(dialog(leader), "Look Up & Add").click();
+    await expectRoster([leader, q1], ["E2EQueuer1", "E2EQueuer3", "", "E2EGuest"], "guest not added");
+    await button(leader, "Remove · E2EGuest").click();
+    await confirm(leader);
+    await expectRoster([leader, q1], ["E2EQueuer1", "E2EQueuer3", "", ""], "guest not removed");
+    ok("Add Player seated a guest and Remove took them out");
+  });
+
+  await step("Leadership request: withdraw, request again, Leader keeps", async ok => {
+    const banner = page => page.locator(".leader-claim");
+    const request = async () => {
+      await button(q1.locator(".room-head"), "👑 Claim Leader").click();
+      await button(dialog(q1), "Request Leadership").click();
+      await shows(banner(leader).filter({ hasText: "E2EQueuer1 requested Leadership" }), "Leader got no challenge");
+      await shows(hud(leader).locator(".hud-keep", { hasText: "E2EQueuer1 wants to lead" }), "no HUD challenge");
+      await shows(hud(leader).getByRole("button", { name: /^✋ Keep Leader \(\d+s\)$/ }), "no HUD Keep Leader");
+    };
+    await request();
+    await button(banner(q1), "Cancel request").click();
+    for (const page of [leader, q1]) await gone(banner(page), "withdrawn request lingered");
+    ok("request reached the Leader's banner and HUD; the requester withdrew it");
+    await request();
+    await button(banner(leader), "✋ Keep Leader").click();
+    for (const page of [leader, q1]) {
+      await gone(banner(page), "challenge did not clear");
+      await shows(page.locator(".room-head .leader", { hasText: "Leader: E2ELeader" }), "Leader changed");
+    }
+    await gone(hud(leader).locator(".hud-keep"), "HUD challenge lingered");
+    await shows(q1.getByRole("button", { name: /^👑 Claim Leader in \d+s$/, disabled: true }), "no cooldown");
+    ok("“✋ Keep Leader” cleared it on both sides, Leader kept, requester on cooldown");
+  });
+
+  await step("Leave, lobby dismiss, and Close Map", async ok => {
+    await button(quick(q1), "Leave").click();
+    await confirm(q1);
+    await expectRoster([leader, q1, q3], ["", "E2EQueuer3", "", ""], "leave failed");
+    ok("Queuer1 left and vanished from every browser");
+
+    await button(leader.locator(".room-head"), "Lobby").click();
+    await leader.locator(`.listing[data-code="${code}"]`).click();
+    await live(leader);
+    await shows(leader.locator(".room-head summary", { hasText: "Manage" }), "Leader session not restored");
+    ok("Leader reopened the room from Your Queues with management intact");
+
+    await button(leader.locator(".room-head"), "Lobby").click();
+    const presets = (await (await fetch(`${api}/api/web/presets`)).json()).presets;
+    const tomb = await createRoom(leader, "Dilapidated Tomb");
+    await eventually("Tomb spots should match the Worker preset",
+      () => leader.locator(".spot .kind").evaluateAll(nodes => nodes.map(node => node.lastChild.textContent)),
+      presets.find(preset => preset.slug === "tomb").spots.map(item => item.label));
+    await button(leader.locator(".room-head"), "Lobby").click();
+    const listing = leader.locator(`.listing[data-code="${tomb}"]`);
+    await shows(listing, "Tomb room not listed");
+    await leader.locator(`[data-dismiss="${tomb}"]`).click();
+    await gone(listing, "dismiss ✕ did not remove the room");
+    await leader.reload();
+    await shows(leader.locator(`.listing[data-code="${code}"]`), "other room should survive a reload");
+    await gone(listing, "dismissed room came back");
+    ok("Dilapidated Tomb room opened; lobby ✕ dismissed it for good, keeping the other room");
+
+    await leader.locator(`.listing[data-code="${code}"]`).click();
+    await live(leader);
+    // Leaving the room closed the Leader's HUD; every browser needs one open for the check below to mean anything.
+    await openHud(leader);
+    await openHud(q3);
+    const everyone = [leader, q1, q2, q3];
+    for (const page of everyone) await eventually("Mini HUD not open", () => page.locator("#e2e-pip").count(), 1);
+    await leader.locator(".room-head summary").click();
+    await button(leader.locator(".room-head"), "Close Map").click();
+    await confirm(leader);
+    for (const page of everyone) {
+      await shows(page.locator(".panel", { hasText: "Rotting Shaft II · Queue closed" }), "room not closed");
+      await gone(page.locator("#e2e-pip"), "Mini HUD stayed open");
+    }
+    ok("Close Map: all four browsers show the closed state and their open HUDs closed");
+  });
+
+  assert.deepStrictEqual(pageErrors, [], "browsers reported script or CSP errors");
+  assert.deepStrictEqual(blockedOutbound, [], "the Worker attempted outbound requests");
+}
+
+const started = Date.now();
+try {
+  const chromium = loadChromium();
+  const mapleQueue = findMapleQueue();
+  const workerPort = await freePort();
+  const api = `http://127.0.0.1:${workerPort}`;
+  web = staticServer(workerPort);
+  const origin = `http://127.0.0.1:${await listen(web)}`;
+  console.log(`MapleQueue: ${mapleQueue} → ${api}\nMapleLounge: ${publicDir} → ${origin}`);
+  await startWorker(mapleQueue, workerPort);
+  browser = await launchChrome(chromium);
+  await journeys(origin, api);
+  console.log(`\nPASS: all ${stepNumber} journeys in ${((Date.now() - started) / 1000).toFixed(1)}s`);
+} catch (error) {
+  process.exitCode = 1;
+  console.error(`\nFAIL: ${error.stack || error}`);
+  if (pageErrors.length) console.error(`Browser errors:\n${pageErrors.join("\n")}`);
+  if (players.length) {
+    const shots = await mkdtemp(join(tmpdir(), "maplelounge-e2e-failure-"));
+    for (const { label, page } of players) {
+      await page.screenshot({ path: join(shots, `${label}.png`), fullPage: true }).catch(() => {});
+    }
+    console.error(`Screenshots: ${shots}\nWorker log tail:\n${workerLog.slice(-3000)}`);
+  }
+} finally {
+  await cleanup();
+}
