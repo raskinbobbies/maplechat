@@ -19,7 +19,7 @@ body[data-tab="queues"] .workspace-grid,
   display: block; flex: none; width: 15px; height: 15px;
   stroke: currentColor; fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round;
 }
-.ml :is(button,input,select,.discord-invite), button.ml {
+.ml :is(button,input,select), .ml .discord-invite, button.ml {
   border: 1px solid var(--border); border-radius: 9px; color: var(--text);
   background: var(--surface); font: inherit; padding: 0 11px; min-height: 36px; min-width: 0;
 }
