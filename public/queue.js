@@ -1755,7 +1755,9 @@ async function action(current, action, fields = {}) {
 
 function run(current, name, fields) {
   return action(current, name, fields).catch(err => {
-    if (room === current) notify(err.message);
+    if (room !== current) return;
+    notify(err.message);
+    if (err.status === 409 && (name === "claim_leader" || name === "cancel_leader_claim")) refreshPermissions(current);
   });
 }
 
@@ -1824,7 +1826,7 @@ function chooseMove(current, user) {
     run(current, "move_to_queue", { targetUserId });
   }));
   const form = modal(`Move ${displayName(user)}`, el("p", "", "Choose a spot to move or swap."), options);
-  if (!guest(user) && targetUserId !== current.state.leaderId) {
+  if (!matchesCurrentLeader(current.state, user)) {
     form.append(button("Pass Leader", () => confirmAction(current, "Pass Leader",
       `Make ${displayName(user)} the new leader?`, "pass_leader", { targetUserId })));
   }
@@ -2451,18 +2453,131 @@ function buddyStrip(current) {
   return strip;
 }
 
+function leaderName(state) {
+  const leader = state.leader ?? state.spots?.map(spotUser).find(user => user && user.id === state.leaderId)
+    ?? state.queue?.find(entry => entry.user.id === state.leaderId)?.user;
+  return leader ? displayName(leader) : state.leaderName;
+}
+
+// Passing to a guest can make their IGN the Leader under a different room ID.
+function matchesCurrentLeader(state, user) {
+  return state.leaderId && (user.id === state.leaderId ||
+    displayName(user).toLowerCase() === leaderName(state)?.toLowerCase());
+}
+
 function passLeadership(current) {
-  const form = modal("Pass Leader");
-  const { spots, queue, leaderId } = current.state;
+  const { state } = current;
+  const { spots, queue, world } = state;
+  const name = ignInput("");
+  name.placeholder = "Type any IGN…";
+  name.setAttribute("aria-label", "Character IGN");
+  const pass = el("button", "orange", "Pass");
+  pass.type = "submit";
+  const error = el("p", "error");
+  error.setAttribute("role", "alert");
+  const form = modal("Pass Leader", div("pass-ign", name, pass), error);
+  form.classList.add("pass-leader");
+  form.noValidate = true;
+  const confirm = (ign, fields) => confirmAction(current, "Pass Leader",
+    `Make ${ign} the new leader?`, "pass_leader", fields);
+  form.onsubmit = event => {
+    event.preventDefault();
+    const targetIgn = name.value.trim();
+    if (!validIgn.test(targetIgn)) error.textContent = "Use 2–13 letters or numbers.";
+    else if (targetIgn.toLowerCase() === leaderName(current.state)?.toLowerCase()) {
+      error.textContent = "This player is already the Leader.";
+    } else confirm(targetIgn, { targetIgn });
+  };
+  function choice(user, status) {
+    const ign = displayName(user);
+    const item = button(span("", ign, el("small", "", status)),
+      () => confirm(ign, user.id ? { targetUserId: user.id } : { targetIgn: ign }), "pass-player");
+    item.prepend(avatar(user, world));
+    return item;
+  }
   const participants = [
     ...spots.map(spot => [spotUser(spot), `${spot.pendingOffer ? "Offer" : "Spot"} ${spot.index + 1} · ${spot.label}`]),
     ...queue.map(({ user }, index) => [user, `Waitlist #${index + 1}`]),
-  ];
-  const eligible = participants.filter(([user]) => user && !guest(user) && user.id !== leaderId);
-  if (!eligible.length) form.append("No other players are available to lead.");
-  for (const [user, status] of eligible) {
-    form.append(button(`${displayName(user)} · ${status}`, () => confirmAction(current, "Pass Leader",
-      `Make ${displayName(user)} the new leader?`, "pass_leader", { targetUserId: user.id })));
+  ].filter(([user]) => user && !matchesCurrentLeader(state, user));
+  form.append(el("section", "", el("h3", "", "In This Room"), participants.length
+    ? div("pass-list", ...participants.map(([user, status]) => choice(user, status)))
+    : el("p", "", "No other players in this room.")));
+  const seen = new Set(participants.map(([user]) => displayName(user).toLowerCase()));
+  const recent = [];
+  for (const user of state.recentPlayers || []) {
+    const key = displayName(user).toLowerCase();
+    if (matchesCurrentLeader(state, user) || seen.has(key)) continue;
+    seen.add(key);
+    recent.push(choice(user, "Recent on this map"));
+    if (recent.length === 8) break;
+  }
+  if (recent.length) form.append(el("section", "", el("h3", "", "Recent Players on This Map"), div("pass-list", ...recent)));
+}
+
+function canRequestLeadership(current) {
+  const { state, canManage } = current;
+  const id = me(current);
+  if (canManage || !id || viewOnly(current) || id === state.leaderId || state.pendingLeaderClaim) return false;
+  if (state.spots.some(spot => spot.occupant)) return state.spots.some(spot => spot.occupant?.id === id);
+  return Boolean(mySpot(current) || myEntry(current));
+}
+
+function requestLeadership(current) {
+  const { state } = current;
+  const form = modal("Claim Leader", el("p", "",
+    `Request Leadership from ${leaderName(state) || "the Leader"}? If they don't respond within 60 seconds, Leadership transfers to you.`));
+  submit(form, "Request Leadership", () => {
+    if (!sameLeader(state, current.state) || !canRequestLeadership(current) ||
+      current.state.leaderClaimCooldownUntil > Date.now()) {
+      throw new Error("The room changed. Check the current Leader and your spot.");
+    }
+    byId("queueDialog").close();
+    return run(current, "claim_leader");
+  });
+}
+
+function updateClaimButton(control, until) {
+  const seconds = Math.ceil((until - Date.now()) / 1000);
+  control.disabled = seconds > 0;
+  control.textContent = control.disabled ? `👑 Claim Leader in ${seconds}s` : "👑 Claim Leader";
+}
+
+function updateClaimBanner(banner, claim) {
+  const seconds = Math.ceil((claim.expiresAt - Date.now()) / 1000);
+  banner.querySelector(".claim-time").textContent = seconds > 0 ? `transfers in ${seconds}s` : "transferring…";
+  const cancel = banner.querySelector("button");
+  if (cancel) cancel.disabled = seconds <= 0;
+}
+
+function claimBanner(current) {
+  const claim = current.state.pendingLeaderClaim;
+  const banner = div("leader-claim", span("", "⏳ ", el("strong", "", displayName(claim.requester)),
+    " requested Leadership — ", span("claim-time")));
+  const cancel = () => run(current, "cancel_leader_claim");
+  if (current.canManage) banner.append(button("✋ Keep Leader", cancel, "green"));
+  else if (me(current) && me(current) === claim.requester.id) banner.append(button("Cancel request", cancel));
+  updateClaimBanner(banner, claim);
+  return banner;
+}
+
+async function updateRoomClocks() {
+  for (const item of document.querySelectorAll("#queueHub [data-expires]")) {
+    item.textContent = countdown(Number(item.dataset.expires));
+  }
+  if (room?.state?.status !== "active") return;
+  const { pendingLeaderClaim: claim, leaderClaimCooldownUntil } = room.state;
+  const control = document.querySelector(".claim-leader:disabled");
+  if (control) updateClaimButton(control, leaderClaimCooldownUntil);
+  if (!claim) return;
+  const banner = document.querySelector(".leader-claim");
+  if (banner) updateClaimBanner(banner, claim);
+  // A missed socket update or a slow server clock must not leave the room stuck transferring.
+  const now = Date.now();
+  if (now >= claim.expiresAt && now >= (room.nextClaimRefresh ?? 0)) {
+    const current = room;
+    current.nextClaimRefresh = Infinity;
+    await refreshPermissions(current);
+    current.nextClaimRefresh = Date.now() + 5000;
   }
 }
 
@@ -2480,18 +2595,20 @@ export function roomHeader(current) {
   const live = span("");
   live.id = "queueConnection";
   const { label, canSync, viewOnly: spectator } = roomSyncStatus(state, current.userId);
-  const leader = state.leader ?? state.spots?.map(spotUser).find(user => user && user.id === state.leaderId)
-    ?? state.queue?.find(entry => entry.user.id === state.leaderId)?.user;
   const copy = button(span("", "Code: ", el("b", "", code)), () => copyLink(code), "small copy", "copy");
   copy.title = "Copy room link";
   const header = div("room-head", button("Lobby", () => navigate(null), "bare", "left"),
     div("title", el("h2", "", state.mapName), span("meta", `Ch. ${state.ch} · ${state.world}`)),
-    span("leader", "👑 Leader: " + (leader ? displayName(leader) : state.leaderName || "Unassigned")),
+    span("leader", "👑 Leader: " + (leaderName(state) || "Unassigned")),
     span(`sync ${canSync ? "web" : ""}`, icon(canSync ? "globe" : "discord"), canManage && spectator ? "Discord · Manager" : label, live), copy,
     canSync ? button("Sync to Discord", () => syncDiscord(code), "small sync-button", "discord") : null);
   header.dataset.key = "header";
   if (!state.leaderId && !spectator && (current.isMod || mySpot(current) || myEntry(current))) {
     header.append(button("👑 Claim Leader", () => run(current, "claim_leader"), "small claim-leader"));
+  } else if (state.leaderId && canRequestLeadership(current)) {
+    const claim = button("👑 Claim Leader", () => requestLeadership(current), "small claim-leader");
+    if (state.leaderClaimCooldownUntil) updateClaimButton(claim, state.leaderClaimCooldownUntil);
+    header.append(claim);
   }
   if (canManage) header.append(menu("Manage",
     button("Edit Channel", () => editChannel(current), "bare"),
@@ -2500,6 +2617,7 @@ export function roomHeader(current) {
       ? button("Step down", () => confirmAction(current, "Step down",
         "Give up your Leader controls for this map?", "step_down_leader"), "bare") : null,
     button("Close Map", () => confirmAction(current, "Close Map", "Close this queue for everyone?", "close"), "bare danger")));
+  if (state.pendingLeaderClaim) header.append(claimBanner(current));
   return header;
 }
 
@@ -2545,6 +2663,11 @@ function renderRoom(current) {
   const { state, canManage, status } = current;
   if (state.status === "active" && (current.press != null ||
     (canManage && document.activeElement?.matches(".spot-note input")))) {
+    // A manager editing a note still needs the full window to respond.
+    if (current.press == null && (state.pendingLeaderClaim || document.querySelector(".leader-claim"))) {
+      document.querySelector(".room-head")?.replaceWith(roomHeader(current));
+      connection(current, status);
+    }
     current.renderPending = true;
     return;
   }
@@ -3052,11 +3175,7 @@ function init() {
     if (!document.hidden && document.body.dataset.tab === "queues") refreshRooms();
   }, 45000);
   setInterval(updateTimers, 15000);
-  setInterval(() => {
-    for (const item of document.querySelectorAll("#queueHub [data-expires]")) {
-      item.textContent = countdown(Number(item.dataset.expires));
-    }
-  }, 1000);
+  setInterval(updateRoomClocks, 1000);
 }
 
 if (typeof document !== "undefined") init();
