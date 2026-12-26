@@ -2368,9 +2368,12 @@ body.pip-mode .ms-reply-list { max-height: none; }
 #unsortedMove:disabled { opacity: 0.65; cursor: default; }
 #unsortedFriends {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 266px), 1fr));
+  grid-template-columns: minmax(0, 1fr);
   gap: 5px 8px;
   margin-top: 8px;
+}
+@container world-clock (width >= 880px) {
+  #unsortedFriends:has(> :nth-child(2)) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
 #unsortedFriends .clock-friend { gap: 4px; padding: 3px 4px; border-radius: 8px; }
@@ -2378,10 +2381,20 @@ body.pip-mode .ms-reply-list { max-height: none; }
   display: flex;
   align-items: center;
   flex: 1;
+  min-width: 0;
   gap: 5px;
   padding: 2px 0 2px 3px;
 }
 #unsortedFriends .clock-friend-name { white-space: normal; overflow-wrap: anywhere; }
+#unsortedFriends .member-group { flex-wrap: wrap; row-gap: 0; }
+/* Keep the emblem and its gap on the same line as the guild name. */
+#unsortedFriends .member-emblem + span { max-width: calc(100% - 20px); }
+#unsortedFriends .clock-action-btn { flex: none; white-space: nowrap; }
+@container world-clock (width < 420px) {
+  #unsortedFriends .clock-friend { flex-wrap: wrap; }
+  #unsortedFriends .clock-friend-link { flex-basis: 100%; }
+  #unsortedFriends .clock-friend-link + button { margin-inline-start: auto; }
+}
 #unsortedFriends .friend-sprite { flex: none; width: 32px; height: 32px; }
 #unsortedFriends .friend-sprite img { height: 32px; }
 #unsortedFriends .friend-sprite b { font-size: 15px; }
@@ -3218,20 +3231,6 @@ body.pip-mode .ms-reply-list { max-height: none; }
 #mapRegionFriends .clock-friend-link { min-width: 0; display: flex; align-items: center; gap: 6px; flex: 1; padding: 2px; }
 #mapRegionFriends .map-avatar { width: 48px; font-size: 18px; }
 #mapRegionMore { margin-top: 10px; }
-#worldClockBar[data-view="map"] #unsortedFriends {
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
-}
-#unsortedFriends .clock-friend[draggable=true]:has(.unsorted-tag) {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto auto auto;
-  row-gap: 0;
-}
-#unsortedFriends [draggable=true] .unsorted-tag {
-  grid-area: 2 / 1;
-  justify-self: start;
-  max-width: 100%;
-}
-#unsortedFriends [draggable=true] button { grid-row: 1 / 3; }
 #unsortedFriends .map-place { color: var(--accent); border-color: currentColor; }
 #unsortedFriends [draggable=true] { cursor: grab; }
 #unsortedFriends [draggable=true] img { -webkit-user-drag: none; }
