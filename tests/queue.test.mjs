@@ -333,6 +333,7 @@ function mockDocument(t) {
   const previous = globalThis.document;
   const node = tag => ({
     closest() { return null; },
+    get childElementCount() { return this.children.filter(child => child.tag).length; },
     querySelector(selector) { return descendants(this, selector)[0] ?? null; },
     tag, children: [], classList: Object.assign(new Set(), {
       contains(name) { return this.has(name); },
@@ -441,7 +442,10 @@ test("shaft managers can rename directly with Enter, reposition pins and accept 
   assert.equal(labels.length, spots.length);
   assert.equal(descendants(card, ".editor").length, 0);
   assert.equal(descendants(card, ".remove-spot").length, 1);
-  assert.ok(descendants(card, "button").some(b => b.children.includes("Add Spot")));
+  const heading = card.querySelector("h3");
+  assert.ok(heading.children.includes("Minimap"));
+  assert.ok(heading.querySelector("button").children.includes("Add Spot"));
+  assert.equal(descendants(card, "button").filter(b => b.children.includes("Add Spot")).length, 1);
   labels.forEach((label, i) => {
     const [name] = descendants(label, "input");
     assert.equal(name.maxLength, 24);
@@ -460,7 +464,7 @@ test("shaft managers can rename directly with Enter, reposition pins and accept 
 test("ordinary players have read-only labels and cannot move pins", t => {
   const { card } = editingMap(t, "rotting2", {}, false);
   assert.equal(descendants(card, "input").length, 0);
-  assert.equal(descendants(card, ".map-tools").length, 0);
+  assert.equal(card.querySelector("h3").querySelector("button"), null);
   for (const pin of descendants(card, ".pin")) assert.equal(pin.onpointerdown, undefined);
 });
 
@@ -758,12 +762,15 @@ test("findAdoptableGuest matches only verified characters in the same world not 
 function liveRoom(current, request, timers = {}) {
   const source = readFileSync(new URL("../public/queue.js", import.meta.url), "utf8");
   const storage = new Map();
+  const session = new Map();
   const shared = { getItem: key => storage.get(key), setItem: (key, value) => storage.set(key, value), removeItem: key => storage.delete(key) };
   const events = new EventTarget();
   const notices = [];
   const env = { current, send: request, setTimeout, clearTimeout, clearInterval, ...timers,
     crypto, AbortController, notices, URL, URLSearchParams, atob, Event,
-    window: Object.assign(events, { localStorage: shared, sessionStorage: { getItem() { return null; } } }) };
+    window: Object.assign(events, { localStorage: shared, sessionStorage: {
+      getItem: key => session.get(key), setItem: (key, value) => session.set(key, value), removeItem: key => session.delete(key),
+    } }) };
   const api = runInNewContext(source.replaceAll("export ", "") + `
     room = current;
     if (send) request = send;
@@ -774,13 +781,283 @@ function liveRoom(current, request, timers = {}) {
     modalController = new AbortController();
     renderRoom = () => { current.renders = (current.renders || 0) + 1; };
     ({ action, applyState, fetchRoom, updateRoomSession, roomHeader, roomRoster, updateTimers, updateRoomClocks, passLeadership, chooseMove, dragPin, makeDraggable, spotControls, spotNote, mapTools, tryRender, trackRoomPointer, verifyCharacter,
-      setProfile, quickBar, confirmRelease, characterLookup, handleQueueLink, linkProfile, newQueue, redeemHandoff, lobby,
+      setProfile, quickBar, confirmRelease, characterLookup, handleQueueLink, linkProfile, newQueue, redeemHandoff, lobby, renderListings,
+      mount(friends = []) { buddies = friends; renderRoom = tryRender; renderRoom(current); },
       mockNavigation(select, open) { selectTool = select; openRoom = open; },
       adopt(character) { profile = character; return maybeAdoptGuest(current); } });
   `, env);
   env.document = globalThis.document;
-  return { ...api, storage, events, notices };
+  return { ...api, storage, session, events, notices };
 }
+
+test("Your Queues dismiss forgets both credentials without opening the room or disturbing other rows", t => {
+  mockDocument(t);
+  const list = document.createElement("div");
+  document.getElementById = id => id === "recentQueues" ? list : null;
+  const api = liveRoom(null);
+  const entries = ["web", "discord"].map(source => ({ source, code: source + "1", status: "active",
+    mapName: "Rotting Shaft II", mapSlug: "rotting2", activeCount: 0, queueCount: 0, spotCount: 4 }));
+  api.storage.set("ml_recent_rooms", JSON.stringify(entries));
+  for (const { code } of entries) {
+    api.storage.set("ml_room_session_" + code, "persistent");
+    api.session.set("ml_queue_token_" + code, "tab");
+  }
+  api.mockNavigation(assert.fail, assert.fail);
+  api.renderListings();
+  assert.equal(list.childElementCount, 2);
+  for (const [i, { code }] of entries.entries()) {
+    const row = list.children[0];
+    const [open, dismiss] = row.children;
+    assert.deepEqual(descendants(row, "button"), [open, dismiss]);
+    assert.equal(open.dataset.code, code);
+    assert.equal(dismiss["aria-label"], "Remove Rotting Shaft II from Your Queues");
+    assert.equal(dismiss.title, "Remove from list");
+    assert.equal(api.storage.get("ml_room_session_" + code), "persistent");
+    assert.equal(api.session.get("ml_queue_token_" + code), "tab");
+    dismiss.onclick();
+    assert.equal(api.storage.has("ml_room_session_" + code), false);
+    assert.equal(api.session.has("ml_queue_token_" + code), false);
+    assert.deepEqual(JSON.parse(api.storage.get("ml_recent_rooms")), entries.slice(i + 1));
+    assert.equal(descendants(list, ".listing").length, 1 - i);
+  }
+  assert.match(list.querySelector("p").children[0], /No active queues/);
+});
+
+test("an empty leaderless Web room explains how to claim without sending a spectator claim", t => {
+  const { current, render } = leadershipRoom(t, { leader: null, leaderId: null, queue: [], spots: [{ index: 0 }] });
+  current.userId = null;
+  assert.equal(render().querySelector(".claim-leader"), null);
+  assert.ok(descendants(render(), ".meta").some(n => n.children.includes("Join the queue first to claim leadership.")));
+  current.userId = user.id;
+  current.state.queue = [{ user }];
+  assert.ok(render().querySelector(".claim-leader"));
+});
+
+function pendingRoom(t) {
+  mockDocument(t);
+  const view = Object.assign(document.createElement("div"), { matches: () => false, querySelectorAll: () => [] });
+  view.focus();
+  const dialog = Object.assign(document.createElement("dialog"), {
+    showModal() { this.open = true; }, close() { this.open = false; },
+  });
+  document.getElementById = id => ({ queueView: view, queueDialog: dialog })[id];
+  const now = Date.now();
+  const state = { ...waiting, source: "web", world: "Windia", ch: 5, revision: 1, leaderId: user.id,
+    spots: [
+      { index: 0, label: "Top", occupant: { id: "pine", ign: "Pine" }, seatedAt: now - 300000, note: "Rec Lvl 60++" },
+      { index: 1, label: "Bot", occupant: { id: "oak", ign: "Oak" }, seatedAt: now - 60000, leavingAt: now + 600000 },
+    ], queue: [{ user, preferredSpots: [0], joinedAt: now - 2000 }] };
+  const current = { code: "party", userId: user.id, canManage: true, selected: [], seenTurns: new Set(), state };
+  const requests = [];
+  const api = liveRoom(current, (_, body) => {
+    const request = Promise.withResolvers();
+    requests.push({ ...request, body });
+    return request.promise;
+  }, { Date: { now: () => now }, ResizeObserver: class { observe() {} disconnect() {} } });
+  api.mount([{ name: "Pine" }, { name: "Ash" }, { name: "Elm", tag: "Guild: Trees" }]);
+  const submit = () => dialog.querySelector("form").onsubmit({ preventDefault() {} });
+  const click = label => descendants(dialog, "button").find(b => b.children.includes(label)).onclick();
+  const cards = () => descendants(view, ".spot");
+  const seats = () => cards().map(card => card.querySelector("strong")?.children[0]);
+  const waiters = () => descendants(view, ".spot-group").map(group => descendants(group, ".wait").map(w => w.querySelector("strong").children[0]));
+  const socket = next => api.applyState(current, next);
+  return { current, api, requests, view, dialog, state, now, submit, click, cards, seats, waiters, socket };
+}
+
+test("available buddies have a counted heading above the chips and only empty note prompts are quiet", t => {
+  const { view, cards } = pendingRoom(t);
+  const [heading, chips] = view.querySelector(".buddy-strip").children;
+  assert.equal(heading.tag, "h3");
+  assert.equal(heading.children[0], "From Buddies / Guild");
+  assert.deepEqual(heading.querySelector(".ml-count").children, [2]);
+  assert.deepEqual(descendants(chips, ".chip").map(b => b.children[1]), ["Ash", "Elm"]);
+  const [filled, empty] = cards().map(card => card.querySelector(".spot-note").querySelector("button"));
+  assert.equal(filled.textContent, "Rec Lvl 60++");
+  assert.equal(filled.classList.contains("note-add"), false);
+  assert.equal(empty.textContent, "+ Add note");
+  assert.equal(empty.classList.contains("note-add"), true);
+});
+
+test("ETA renders before POST, adopts server time and restores the newest socket time on failure", async t => {
+  const { api, current, requests, state, now, cards, click, socket } = pendingRoom(t);
+  const eta = () => cards()[0].querySelector(".eta-btn");
+  eta().onclick();
+  const saving = click("30m");
+  assert.equal(requests[0].body.action, "set_eta");
+  assert.equal(eta().textContent, "leaving in 30m");
+  assert.equal(state.spots[0].leavingAt, undefined);
+  const saved = { ...state, revision: 2, spots: [{ ...state.spots[0], leavingAt: now + 1740000 }, state.spots[1]] };
+  requests[0].resolve({ state: saved, canManage: true });
+  await saving;
+  assert.equal(eta().textContent, "leaving in 29m");
+  eta().onclick();
+  const clearing = click("Clear time");
+  assert.equal(eta().textContent, "+ Leaving in~");
+  const latest = { ...saved, revision: 4, ch: 14 };
+  socket(latest);
+  socket({ ...state, revision: 3 });
+  assert.equal(eta().textContent, "+ Leaving in~");
+  requests[1].reject(new Error("ETA denied"));
+  await clearing;
+  assert.equal(current.state, latest);
+  assert.equal(eta().textContent, "leaving in 29m");
+  assert.deepEqual(api.notices, ["ETA denied"]);
+});
+
+for (const replace of [false, true]) {
+  test(`instant ${replace ? "waiter replacement" : "seat swap"} rolls back, then survives an echo and a late POST`, async t => {
+    const { api, current, requests, state, now, view, click, socket, seats, waiters } = pendingRoom(t);
+    const move = () => {
+      if (replace) {
+        const row = view.querySelector(".wait");
+        row.onclick({ target: row });
+        click("Bot · Replace Oak (leaves party)");
+      } else {
+        current.drag = { user: state.spots[0].occupant };
+        descendants(view, ".spot-group")[1].ondrop({ preventDefault() {} });
+      }
+    };
+    const expected = replace ? ["Pine", "Leaf"] : ["Oak", "Pine"];
+    move();
+    assert.equal(requests[0].body.action, "seat_move");
+    assert.deepEqual(seats(), expected);
+    assert.deepEqual(waiters(), replace ? [[], []] : [["Leaf"], []]);
+    assert.equal(current.state.spots[1].seatedAt, replace ? now : state.spots[0].seatedAt);
+    assert.equal(current.state.spots[0].leavingAt, replace ? undefined : state.spots[1].leavingAt);
+    assert.equal(current.state.spots[0].note, "Rec Lvl 60++");
+    assert.equal(state.spots[1].occupant.ign, "Oak");
+    requests[0].reject(new Error("Move failed"));
+    await settle();
+    assert.equal(current.state, state);
+    assert.deepEqual(seats(), ["Pine", "Oak"]);
+    assert.deepEqual(waiters(), [["Leaf"], []]);
+    assert.deepEqual(api.notices, ["Move failed"]);
+    move();
+    const echo = { ...structuredClone(current.state), revision: 2 };
+    socket(echo);
+    assert.deepEqual(seats(), expected);
+    const latest = { ...echo, revision: 3, ch: 11 };
+    socket(latest);
+    requests[1].resolve({ state: echo });
+    await settle();
+    assert.equal(current.state, latest);
+    assert.deepEqual(seats(), expected);
+    assert.deepEqual(waiters(), replace ? [[], []] : [["Leaf"], []]);
+  });
+}
+
+for (const name of ["Pine", "Leaf"]) {
+  test(`confirmed removal of ${name} updates the roster and minimap immediately and rolls back on rejection`, async t => {
+    const { api, current, requests, state, view, submit, seats, waiters } = pendingRoom(t);
+    const remove = () => {
+      descendants(view, "button").find(b => b["aria-label"] === "Remove · " + name).onclick();
+      return submit();
+    };
+    const saving = remove();
+    assert.equal(requests[0].body.action, "remove");
+    assert.equal(seats().includes(name), false);
+    assert.equal(waiters().flat().includes(name), false);
+    assert.ok(descendants(view, ".pin").every(pin => !pin["aria-label"].includes(name)));
+    requests[0].reject(new Error("Cannot remove"));
+    await saving;
+    assert.equal(current.state, state);
+    assert.deepEqual(seats(), ["Pine", "Oak"]);
+    assert.deepEqual(waiters(), [["Leaf"], []]);
+    assert.deepEqual(api.notices, ["Cannot remove"]);
+    const retry = remove();
+    const reply = { ...structuredClone(current.state), revision: 2 };
+    requests[1].resolve({ state: reply, canManage: true });
+    await retry;
+    assert.equal(current.state, reply);
+    assert.equal([...seats(), ...waiters().flat()].includes(name), false);
+  });
+}
+
+test("rapid preferences filter the roster instantly and a rejected last choice restores the confirmed one", async t => {
+  const { api, current, requests, state, view, socket, waiters } = pendingRoom(t);
+  const prefs = () => descendants(view.querySelector(".quick"), ".pref");
+  prefs()[2].onclick();
+  assert.deepEqual(waiters(), [["Leaf"], ["Leaf"]]);
+  assert.deepEqual(state.queue[0].preferredSpots, [0]);
+  assert.equal(requests[0].body.action, "set_pref");
+  prefs()[0].onclick();
+  prefs()[2].onclick();
+  assert.deepEqual(waiters(), [[], ["Leaf"]]);
+  assert.equal(requests.length, 1);
+  const saved = { ...state, revision: 2, queue: [{ user, preferredSpots: [0, 1] }] };
+  socket(saved);
+  assert.deepEqual(waiters(), [[], ["Leaf"]]);
+  requests[0].resolve({ state: saved, canManage: true });
+  await settle();
+  assert.equal(requests.length, 2);
+  assert.deepEqual([...requests[1].body.preferredSpots], [1]);
+  assert.deepEqual(prefs().map(p => p["aria-pressed"]), [false, false, true]);
+  requests[1].reject(new Error("Cannot change preferences"));
+  await settle();
+  assert.equal(current.state, saved);
+  assert.deepEqual(waiters(), [["Leaf"], ["Leaf"]]);
+  assert.deepEqual(prefs().map(p => p["aria-pressed"]), [false, true, true]);
+  assert.deepEqual(api.notices, ["Cannot change preferences"]);
+});
+
+test("a second socket edit supersedes a confirmed ETA even while the original POST is outstanding", async t => {
+  const { current, requests, state, now, cards, click, socket } = pendingRoom(t);
+  const eta = () => cards()[0].querySelector(".eta-btn");
+  eta().onclick();
+  const saving = click("45m");
+  const echo = { ...state, revision: 2, spots: [{ ...state.spots[0], leavingAt: now + 2700000 }, state.spots[1]] };
+  socket(echo);
+  assert.equal(eta().textContent, "leaving in 45m");
+  const latest = { ...state, revision: 3 };
+  socket(latest);
+  assert.equal(eta().textContent, "+ Leaving in~");
+  requests[0].resolve({ state: echo, canManage: false });
+  await saving;
+  assert.equal(current.state, latest);
+  assert.equal(current.canManage, true);
+  assert.equal(eta().textContent, "+ Leaving in~");
+});
+
+test("a queued replacement never displaces an unexpected player when a preceding swap fails", async t => {
+  const { current, requests, view, click, seats, waiters } = pendingRoom(t);
+  current.drag = { user: current.state.spots[0].occupant };
+  descendants(view, ".spot-group")[1].ondrop({ preventDefault() {} });
+  const row = view.querySelector(".wait");
+  row.onclick({ target: row });
+  click("Bot · Replace Pine (leaves party)");
+  assert.deepEqual(seats(), ["Oak", "Leaf"]);
+  requests[0].reject(new Error("Swap failed"));
+  await settle();
+  assert.equal(requests.length, 1);
+  assert.deepEqual(seats(), ["Pine", "Oak"]);
+  assert.deepEqual(waiters(), [["Leaf"], []]);
+});
+
+test("a waitlist move and channel edit render together, then reconcile independently in click order", async t => {
+  const { current, requests, dialog, view, submit, cards, click, seats, waiters } = pendingRoom(t);
+  const card = cards()[0];
+  card.onclick({ target: card });
+  click("Move to waitlist");
+  assert.equal(requests[0].body.action, "move_to_queue");
+  assert.deepEqual(seats(), [undefined, "Oak"]);
+  assert.deepEqual(waiters(), [["Leaf", "Pine"], ["Pine"]]);
+  descendants(view, "button").find(b => b.children.includes("Edit Channel")).onclick();
+  dialog.querySelector("input").value = "24";
+  submit();
+  const channel = () => view.querySelector(".title").querySelector(".meta").children[0];
+  assert.equal(channel(), "Ch. 24 · Windia");
+  assert.equal(requests.length, 1);
+  requests[0].reject(new Error("Waitlist full"));
+  await settle();
+  assert.deepEqual(seats(), ["Pine", "Oak"]);
+  assert.deepEqual(waiters(), [["Leaf"], []]);
+  assert.equal(requests[1].body.action, "edit_ch");
+  assert.equal(channel(), "Ch. 24 · Windia");
+  requests[1].resolve({ state: { ...current.serverState, revision: 2, ch: 24 }, canManage: true });
+  await settle();
+  assert.equal(current.state, current.serverState);
+  assert.equal(channel(), "Ch. 24 · Windia");
+});
 
 function etaRoom(t, overrides = {}) {
   mockDocument(t);
