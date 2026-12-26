@@ -6574,7 +6574,7 @@ test("World Clock uses live DST offsets, calendar days and fractional hours", ()
 
 test("Gemini eligibility requires explicit confirmation even with a previously saved key", async () => {
   assert.match(HTML, /id="geminiEligibilityChk" type="checkbox" required[\s\S]*?18\+[\s\S]*?EEA, UK, or Switzerland[\s\S]*?personal data[\s\S]*?id="saveKeyBtn"/);
-  const code = APP_JS.slice(APP_JS.indexOf("el.apiKeyInput.value = state.customApiKey;"), APP_JS.indexOf("el.continueWatch.addEventListener"));
+  const code = APP_JS.slice(APP_JS.indexOf("function resetApiKeyInput()"), APP_JS.indexOf("el.continueWatch.addEventListener"));
   const el = { apiKeyInput: {}, saveKeyBtn: {}, geminiEligibilityChk: { focus() {} }, quickGuideDetails: {}, settingsDrawer: {} };
   const calls = [];
   const state = { customApiKey: "old", keyVerifyGen: 0 };
@@ -6585,12 +6585,14 @@ test("Gemini eligibility requires explicit confirmation even with a previously s
     safeStorageSet(key, value) { calls.push([key, value]); saved.set(key, value); }, safeStorageGet(key) { return saved.get(key); } };
   const save = runInNewContext(code + "saveAndVerifyKey", env);
   assert.equal(el.geminiEligibilityChk.checked, false);
-  assert.equal(el.apiKeyInput.value, "old");
+  assert.equal(el.apiKeyInput.value, "");
+  assert.match(el.apiKeyInput.placeholder, /Key saved/);
   el.apiKeyInput.value = "test";
   await save();
   assert.deepEqual(calls, []);
   el.geminiEligibilityChk.checked = true;
   await save();
+  assert.equal(el.apiKeyInput.value, "");
   assert.deepEqual(calls, [["verify", "test"], ["key", "test"], ["ml_gemini_eligibility_ok", "1"]]);
   el.geminiEligibilityChk.checked = false;
   runInNewContext(code, env);

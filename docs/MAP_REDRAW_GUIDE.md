@@ -1,4 +1,4 @@
-﻿# Redrawing grinding maps
+# Redrawing grinding maps
 
 Use one original vector plan for the lobby, recent queues and the active room. Keep it independent of player positions so dragging a pin never moves the terrain.
 
@@ -11,9 +11,9 @@ Never commit, embed or trace pixel-for-pixel any Nexon minimap PNG. Inspect refe
 1. Identify the playable bounds and record width divided by height. Compare the silhouette at thumbnail size. A vertical shaft such as Rotting Shaft II (0.41) must stay narrow alongside a wide canyon (1.27) or crypt (1.17).
 2. In `public/queue.js`, add the slug, display name, aspect and ordered spot defaults to `presets`. Each spot is `[label, x, y]`. Keep the built-in fallback identical to the service response. Existing rooms can have different pin positions and counts.
 3. Add a `blueprints` entry keyed by that slug. Use normalized coordinates from 0 to 1, with (0, 0) at top left. Divide horizontal distances by width and vertical distances by height. The renderer scales to a 1000-unit height. Use the same aspect in both views.
-4. Sketch the enclosing walls as polygons of ordered `[x, y]` pairs. Count every platform tier and match its height, endpoints, width and gaps. Put each platform or floor in `decks` as `[left, right, y]`. Split stepped floors into separate runs. For a diagonal ramp, record the right and left endpoints in that order, as in `pd3` from (0.68, 0.39) to (0.22, 0.64). Leave open space on the travel side.
-5. Record `ropes` and `ladders` as `[x, top, bottom]` with optional fourth ladder width. Check which tiers each climb actually reaches. Keep small stepping stones distinct using `stones` centers. Place `portals` at their base points. Use recessed columns or arches for landmarks. Verify the five-stone valley V and nine-stone tomb diamond at small sizes.
-6. Set the theme in `public/queue.css` using the slug selector and the glow, rock, ridge, face and rim variables. Keep the tread brighter than the wall, climbs legible and zone tints subtle. Preserve the separate pin and zone controls and the custom map fallback. Use local SVG paths and stylesheet rules compatible with `public/_headers`.
+4. Mirror maplequeue/src/schematics.ts MAP_SCHEMATICS in public/queue.js blueprints, removing only TypeScript annotations. Copy each theme and its nine colors verbatim. The renderer exposes each field as a scoped --map- CSS variable. Preserve the ordered walls polygons and portals as [x, y] points.
+5. Match every platforms entry, including tier widths, gaps and exact endpoints (x1, y1) and (x2, y2). The kind field distinguishes deck, floor and stone. For ramps, the slopeToY equivalent is y2, not a separate field. For example, the main pd3 ramp runs from (0.25, 0.64) to (0.70, 0.39). Preserve ropes and ladders as { x, y1, y2 }. Check the valley V and nine-stone tomb diamond at small sizes.
+6. Copy optional zoneBands as [top, bottom]. For rotting2, clamp the sorted pin midpoints to [0.03, 0.945] in both views. Keep pin editing independent of terrain. Use local SVG paths and stylesheet rules compatible with public/_headers.
 
 ## Palette families
 

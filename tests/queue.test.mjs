@@ -323,6 +323,7 @@ test("seating alerts once from the waitlist and ignores claiming, seat moves and
 function mockDocument(t) {
   const previous = globalThis.document;
   const node = tag => ({
+    closest() { return null; },
     tag, children: [], classList: new Set(), dataset: {}, style: { setProperty() {} },
     append(...children) { this.children.push(...children); },
     replaceChildren(...children) { this.children = children; },
@@ -352,7 +353,11 @@ test("the lobby sync hint opens the bot invite in a separate tab", t => {
 function editingMap(t, mapSlug, last = {}, canManage = true) {
   mockDocument(t);
   const previous = globalThis.ResizeObserver;
-  globalThis.ResizeObserver = class { observe() {} disconnect() {} };
+  globalThis.ResizeObserver = class {
+    constructor(callback) { this.callback = callback; }
+    observe() { this.callback(); }
+    disconnect() {}
+  };
   t.after(() => {
     if (previous === undefined) delete globalThis.ResizeObserver;
     else globalThis.ResizeObserver = previous;
@@ -385,17 +390,25 @@ test("all six lobby schematics use preset coordinates without any image requests
 
 test("lobby and live rooms share original vector architecture independent of editable spots", t => {
   const features = {
-    pd3: { wall: 3, ramp: 1, ladder: 1, rope: 2 },
-    rotting2: { wall: 2, deck: 10, ladder: 4, rope: 5 },
-    sleepy3: { deck: 6, ladder: 2, rope: 5 },
-    sleepy4: { arch: 1, deck: 4, ladder: 1, rope: 3 },
-    dv2: { wall: 3, stone: 6, ladder: 1, rope: 3 },
-    tomb: { column: 4, stone: 9, ladder: 4, rope: 3 },
+    pd3: { wall: 4, rim: 15, rope: 2, ladder: 1, portal: 2, stone: 1 },
+    rotting2: { wall: 3, rim: 10, rope: 5, ladder: 4, portal: 1 },
+    sleepy3: { wall: 2, rim: 6, rope: 6, ladder: 1, portal: 1 },
+    sleepy4: { wall: 4, rim: 4, rope: 3, ladder: 1, portal: 1 },
+    dv2: { wall: 5, rim: 12, rope: 2, ladder: 1, portal: 1, stone: 5 },
+    tomb: { wall: 4, rim: 17, rope: 3, ladder: 4, portal: 1, stone: 9 },
   };
   for (const [slug, expected] of Object.entries(features)) {
     const { card } = editingMap(t, slug);
     const [live] = descendants(card, ".architecture");
     const [thumb] = descendants(thumbnail(slug), ".architecture");
+    if (slug === "pd3") assert.ok(descendants(live, ".rim").some(path => path.d === "M200 640L560 390"));
+    if (slug === "rotting2") {
+      for (const view of [card, thumbnail(slug)]) {
+        const zones = descendants(view, ".zone");
+        assert.equal(zones[0].style.top, "3%");
+        assert.ok(Math.abs(parseFloat(zones.at(-1).style.bottom) - 5.5) < 1e-8);
+      }
+    }
     assert.equal(live.namespaceURI, "http://www.w3.org/2000/svg");
     assert.deepEqual(live.children.map(p => p.d), thumb.children.map(p => p.d));
     assert.ok(live.children.every(p => p.tag === "path" && !/NaN|png/i.test(p.d)));
@@ -882,6 +895,27 @@ test("players see only nonblank notes, under the platform label and above its FI
   assert.equal(line.className, "spot-note");
   assert.deepEqual(line.children, ["Rec. Lv 55+"]);
   assert.equal(list.className, "spot-queue");
+});
+
+test("selecting a platform note never starts a player drag and blur restores dragging", t => {
+  mockDocument(t);
+  const spot = { index: 0, label: "Top", occupant: user, note: "Leave room" };
+  const current = { canManage: true, state: { spots: [spot], queue: [] } };
+  const [card] = descendants(roomRoster(current), ".spot");
+  const [line] = descendants(card, ".spot-note");
+  line.closest = selector => selector === "[draggable='true']" ? card : null;
+  assert.equal(card.draggable, true);
+  for (const target of [line, { tag: "input" }]) {
+    let cancelled = false;
+    card.ondragstart({ target: { closest: selector => selector === "input, .spot-note" && target },
+      preventDefault() { cancelled = true; } });
+    assert.ok(cancelled);
+    assert.equal(current.drag, undefined);
+  }
+  line.children[0].onclick();
+  assert.equal(card.draggable, false);
+  line.children[0].blur();
+  assert.equal(card.draggable, true);
 });
 
 test("mobile note editors use 16px text to avoid focus zoom", () => {

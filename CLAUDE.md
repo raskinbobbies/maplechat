@@ -1,4 +1,4 @@
-﻿# MapleLounge
+# MapleLounge
 
 **When adding or redrawing grinding map presets, ALWAYS read and follow `docs/MAP_REDRAW_GUIDE.md`.**
 

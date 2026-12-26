@@ -126,19 +126,10 @@ button.ml-profile { border-radius: 99px; gap: 6px; background: var(--bg); overfl
 .ml .thumb { container-type: size; width: 100%; height: clamp(143px,17vw,192px); transition: box-shadow .16s; }
 .ml .listing .thumb { height: 74px; border-radius: 8px; }
 .ml .hills { position: absolute; inset: 0; width: 100%; height: 100%; stroke: none; z-index: -1; pointer-events: none; }
-.ml :is([data-map=pd3],[data-map=rotting2]) {
-  --glow: #813843; --rock: #241824; --ridge: #502533; --face: #a24547; --rim: #ffaf77;
+.ml :is(.thumb,.cavern):has(.architecture) {
+  background: #17121d;
 }
-.ml [data-map=rotting2] { --rock: #211e30; --face: #804053; }
-.ml :is([data-map=sleepy3],[data-map=sleepy4]) {
-  --glow: #326653; --rock: #102529; --ridge: #203b38; --face: #477368; --rim: #c6e48b;
-}
-.ml [data-map=dv2] {
-  --glow: #9b5e36; --rock: #42252a; --ridge: #6c3930; --face: #ca7440; --rim: #ffda8c;
-}
-.ml [data-map=tomb] {
-  --glow: #65315b; --rock: #201529; --ridge: #3f203d; --face: #98465e; --rim: #ffa0a5;
-}
+.ml :is(.thumb,.cavern):has(.architecture) .hills { display: none; }
 .ml .field { display: grid; gap: 6px; font-weight: 670; min-width: 0; }
 .ml .field :is(input,select) { width: 100%; font-size: 14px; font-weight: 500; background: white; min-height: 40px; }
 
@@ -174,17 +165,14 @@ button.ml-profile { border-radius: 99px; gap: 6px; background: var(--bg); overfl
   inset: 50% 0 auto; margin-inline: auto; transform: translateY(-50%);
   aspect-ratio: var(--aspect); width: min(94cqw, 94cqh * var(--aspect));
 }
+.ml .schematic:has(.architecture) { background: linear-gradient(var(--map-bgTop), var(--map-bgBottom)); }
 .ml svg.architecture { width: 100%; height: 100%; stroke: none; }
-.ml .architecture .wall, .ml .architecture .column { fill: var(--rock); }
-.ml .architecture .facet { fill: var(--face); opacity: .32; }
-.ml .architecture .capital { fill: var(--ridge); stroke: var(--face); stroke-width: 5; }
-.ml .architecture .arch { stroke: var(--rock); stroke-width: 44; }
-.ml .architecture :is(.deck,.stone,.ramp) { fill: var(--face); stroke: var(--rock); stroke-width: 5; }
-.ml .architecture .rim { stroke: var(--rim); stroke-width: 9; }
-.ml .architecture .joint { stroke: var(--rock); stroke-width: 4; opacity: .65; }
-.ml .architecture :is(.ladder,.rung,.rope) { stroke: #ffe2ae; stroke-width: 5; }
-.ml .architecture .rope { stroke: #ffbd6a; stroke-dasharray: 10 5; }
-.ml .architecture .portal { fill: #74e9ef66; stroke: #baffff; stroke-width: 6; }
+.ml .architecture .wall { fill: var(--map-wall); fill-opacity: .82; stroke: var(--map-wallEdge); stroke-width: 4; }
+.ml .architecture :is(.deck,.stone,.floor) { fill: var(--map-deck); }
+.ml .architecture .rim { stroke: var(--map-deckTop); stroke-width: 9; }
+.ml .architecture :is(.ladder,.rung) { stroke: var(--map-ladder); stroke-width: 5; }
+.ml .architecture .rope { stroke: var(--map-rope); stroke-width: 6; }
+.ml .architecture .portal { fill: var(--map-accent); fill-opacity: .35; stroke: var(--map-accent); stroke-width: 6; }
 .ml .thumb .marker {
   position: absolute; width: 6px; height: 6px; border-radius: 50%; transform: translate(-50%,-50%);
   background: var(--zone); border: 1px solid #fff3da; box-shadow: 0 0 5px var(--zone);
@@ -305,15 +293,18 @@ button.ml-profile { border-radius: 99px; gap: 6px; background: var(--bg); overfl
 .ml .kind { font-size: 12px; font-weight: 650; color: var(--muted); }
 .ml .spot-note {
   margin-top: 2px;
-  color: var(--muted); font-size: 12px; line-height: 22px;
+  color: var(--muted); font-size: 12px; line-height: 1.35;
 }
-.ml .spot-note, .ml .spot-note button {
-  display: block; overflow-wrap: anywhere; white-space: normal;
+.ml .spot-note:not(:has(button,input)), .ml .spot-note button {
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+  overflow-wrap: anywhere; white-space: normal;
 }
 .ml .spot-note button, .ml .spot-note input {
   max-width: 100%; min-height: 24px; padding: 0; font: inherit; text-align: left;
 }
-.ml .spot-note input { width: 100%; padding-inline: 6px; border-color: var(--accent); }
+.ml .spot:has(.spot-note input) { flex-wrap: wrap; }
+.ml .spot:has(.spot-note input) .spot-label { flex: 1 1 100%; }
+.ml .spot-note input { cursor: text; width: 100%; padding-inline: 6px; border-color: var(--accent); }
 .ml .num, .ml .pill {
   background: var(--pale,var(--surface-subtle)); color: var(--deep,var(--muted)); border-radius: 7px;
   font-size: 11.5px; font-weight: 760; padding: 3px 7px;
