@@ -341,12 +341,18 @@ function mockDocument(t) {
       toggle(name, on) { if (on) this.add(name); else this.delete(name); },
     }), dataset: {}, style: { setProperty() {} },
     append(...children) { this.children.push(...children); },
+    insertBefore(child, before) {
+      this.children = this.children.filter(item => item !== child);
+      this.children.splice(before ? this.children.indexOf(before) : this.children.length, 0, child);
+      child.remove = () => { this.children = this.children.filter(item => item !== child); };
+    },
     replaceChildren(...children) { this.children = children; },
     focus() { document.activeElement = this; },
     blur() { document.activeElement = null; this.onblur?.(); },
     getContext() { return {}; },
     prepend(...children) { this.children.unshift(...children); },
     setAttribute(name, value) { this[name] = value; },
+    getAttribute(name) { return this[name]; },
     remove() { this.removed = true; },
   });
   globalThis.document = { createElement: node, createElementNS: (namespaceURI, tag) => Object.assign(node(tag), { namespaceURI }),
@@ -791,6 +797,7 @@ function liveRoom(current, request, timers = {}) {
   const api = runInNewContext(source.replaceAll("export ", "") + `
     room = current;
     if (send) request = send;
+    if (typeof sound === "function") chime = sound;
     renderProfile = () => {};
     if (typeof promptWorld === "function") linkProfile = promptWorld;
     const tryRender = renderRoom;
@@ -801,13 +808,202 @@ function liveRoom(current, request, timers = {}) {
       setProfile, quickBar, confirmRelease, characterLookup, handleQueueLink, linkProfile, newQueue, redeemHandoff, lobby, renderListings,
       mount(friends = []) { buddies = friends; renderRoom = tryRender; renderRoom(current); },
       switchRoom(next) { room = next; },
-      refreshPermissions, editSpots,
+      refreshPermissions, editSpots, openRoom,
       mockNavigation(select, open) { selectTool = select; openRoom = open; },
       adopt(character) { profile = character; return maybeAdoptGuest(current); } });
   `, env);
   env.document = globalThis.document;
   return { ...api, storage, session, events, notices };
 }
+
+function hudRoom(t, userId = "lead") {
+  mockDocument(t);
+  const clock = { time: Date.now(), now() { return this.time; } };
+  const top = { index: 0, label: "Upper", occupant: user, seatedAt: clock.time - 300000, leavingAt: clock.time + 901000 };
+  const bot = { index: 1, label: "Lower" };
+  const state = { ...waiting, mapName: "Forest", world: "Windia", ch: 5, leaderId: "lead", revision: 1,
+    spots: [top, bot], queue: [] };
+  const current = { code: "party", selected: [], seenTurns: new Set(), state, userId, canManage: userId === "lead" };
+  const calls = [], alerts = [], sounds = [], windows = [];
+  class Notification {
+    static permission = "granted";
+    constructor(title, options) { alerts.push({ title, ...options }); }
+    close() {}
+  }
+  const api = liveRoom(current, async (_, { actor, ...fields }) => {
+    calls.push(fields);
+    return { state: current.state };
+  }, { Date: clock, Notification, sound: () => sounds.push(clock.time), setTimeout() {} });
+  const main = api.events;
+  main.Notification = Notification;
+  main.focus = () => { main.focused = true; };
+  const header = () => api.roomHeader(current).querySelector(".hud-toggle");
+  assert.equal(header(), null);
+  const sheets = [{ href: "/styles.css" }, { href: "/queue.css" }];
+  document.querySelectorAll = () => sheets;
+  document.getElementById = () => ({ close() {}, replaceChildren() {} });
+  main.documentPictureInPicture = {
+    async requestWindow({ width, height }) {
+      assert.equal(width, 340);
+      assert.ok(height >= 200 && height <= 240);
+      const doc = { createElement: document.createElement, documentElement: document.createElement("html"),
+        head: document.createElement("head"), body: document.createElement("body") };
+      const win = Object.assign(new EventTarget(), {
+        document: doc, close() { this.closed = true; this.dispatchEvent(new Event("pagehide")); },
+        setInterval(fn, ms) { assert.equal(ms, 1000); this.tick = fn; return 1; },
+        clearInterval(id) { assert.equal(id, 1); this.tick = null; },
+      });
+      windows.push(win);
+      return win;
+    },
+  };
+  const toggle = () => header().onclick();
+  const open = async () => {
+    await toggle();
+    const win = windows.at(-1);
+    assert.equal(win.document.body.style.background, "#1a1e26");
+    assert.equal(win.document.documentElement.style.background, "#1a1e26");
+    assert.deepEqual(win.document.head.children.map(link => [link.rel, link.href]), sheets.map(s => ["stylesheet", s.href]));
+    return win;
+  };
+  const body = () => windows.at(-1).document.body;
+  const control = label => descendants(body(), "button").find(b => (b.textContent ?? b.children[0])?.includes(label));
+  const text = () => descendants(body(), "span").map(s => s.textContent).join(" ");
+  const update = patch => api.applyState(current, { ...current.state, revision: current.state.revision + 1, ...patch });
+  return { open, toggle, header, main, current, api, clock, calls, alerts, sounds, top, bot, update, control, text, body, windows };
+}
+
+test("Mini HUD is feature gated, toggles, and cleans up on PiP close, pagehide and lobby navigation", async t => {
+  const { open, toggle, header, main, control, api, current } = hudRoom(t, null);
+  const first = await open();
+  assert.equal(header()["aria-pressed"], "true");
+  control("↗ Open room").onclick();
+  assert.ok(main.focused);
+  await toggle();
+  const second = await open();
+  second.close();
+  const third = await open();
+  main.dispatchEvent(new Event("pagehide"));
+  const fourth = await open();
+  api.mockNavigation(() => {}, api.openRoom);
+  api.openRoom(null);
+  for (const win of [first, second, third, fourth]) {
+    assert.ok(win.closed);
+    assert.equal(win.tick, null);
+  }
+  assert.equal(current.hud, null);
+});
+
+test("Mini HUD discards a late requestWindow result after switching rooms", async t => {
+  const { toggle, api, windows } = hudRoom(t);
+  api.mockNavigation(() => {}, api.openRoom);
+  const opening = toggle();
+  api.openRoom({ code: "other" }, { state: { ...waiting, status: "closed" } });
+  await opening;
+  assert.ok(windows[0].closed);
+  assert.equal(windows[0].tick, undefined);
+});
+
+test("leader HUD keeps live controls mounted, chimes once per ETA and new waiter, and offers only eligible spots", async t => {
+  const { open, top, bot, update, clock, calls, sounds, control, body, text, current, api } = hudRoom(t);
+  const win = await open();
+  const claim = { requester: user, expiresAt: clock.time + 45000 };
+  const first = { user: { id: "oak", ign: "Oak" }, preferredSpots: [0] };
+  update({ queue: [first], pendingLeaderClaim: claim });
+  assert.ok(body().querySelector(".hud-pulse"));
+  assert.match(text(), /Queue \(1\) · #1 Oak · Upper/);
+  assert.equal(control("Offer #1"), undefined);
+  assert.equal(sounds.length, 1);
+  const keep = control("Keep Leader (45s)");
+  const pulse = body().querySelector(".hud-pulse");
+  update({ queue: [] });
+  update({ queue: [first] });
+  assert.equal(body().querySelector(".hud-pulse"), pulse);
+  clock.time += 1000;
+  win.tick();
+  update({ ch: 6 });
+  assert.equal(control("Keep Leader (44s)"), keep);
+  assert.match(text(), /1 · Leaf leaving in 15m/);
+  await keep.onclick();
+  update({ queue: [first, { user: { id: "elm", ign: "Elm" } }] });
+  await control("Offer #1").onclick();
+  assert.deepEqual(calls, [{ action: "cancel_leader_claim" }, { action: "fill", spotIndex: 1 }]);
+  clock.time += 901000;
+  win.tick();
+  assert.match(text(), /leaving soon/);
+  assert.equal(sounds.length, 3);
+  update({ spots: [{ ...top, leavingAt: clock.time + 300000 }, bot] });
+  win.tick();
+  assert.equal(sounds.length, 4);
+  api.applyState(current, current.state, { canManage: false });
+  assert.equal(control("Keep Leader"), undefined);
+  assert.ok(control("↗ Open room"));
+});
+
+test("leader expiry alerts work without PiP, deduplicate replays, dismiss, and skip claimed offers", async t => {
+  const { open, toggle, sounds, alerts, top, bot, update, text, control } = hudRoom(t);
+  const offer = offeredAt => update({ spots: [top, { ...bot, pendingOffer: { user, offeredAt } }] });
+  const clear = () => update({ spots: [top, bot] });
+  offer(1);
+  update({ spots: [top, { ...bot, occupant: { id: "elm" } }] });
+  assert.equal(alerts.length, 0);
+  offer(2);
+  clear();
+  assert.match(alerts[0].body, /Leaf's offer on 2 · Lower expired — spot is open/);
+  await open();
+  assert.match(text(), /expired/);
+  control("×").onclick();
+  assert.doesNotMatch(text(), /expired/);
+  offer(2);
+  clear();
+  assert.equal(sounds.length, 1);
+  offer(3);
+  clear();
+  assert.equal(alerts.length, 2);
+  const mute = control("🔔");
+  await mute.onclick({ currentTarget: mute });
+  offer(4);
+  clear();
+  assert.equal(sounds.length, 2);
+  assert.match(text(), /expired/);
+  await toggle();
+});
+
+test("waiter HUD tracks rank, Any and specific seats, then offers a live five-minute claim", async t => {
+  const { open, clock, update, top, bot, text, control, alerts, sounds, calls } = hudRoom(t, "oak");
+  const oak = { id: "oak", ign: "Oak" };
+  update({ queue: [{ user }, { user: oak }] });
+  const win = await open();
+  assert.match(text(), /#2 in queue.*Upper · Leaf leaving in 16m.*Lower · Open/);
+  update({ queue: [{ user: oak, preferredSpots: [0] }] });
+  clock.time += 1000;
+  win.tick();
+  assert.match(text(), /#1 in queue.*Upper · Leaf leaving in 15m/);
+  assert.doesNotMatch(text(), /Lower/);
+  const pendingOffer = { user: oak, offeredAt: clock.time, expiresAt: clock.time + 300000 };
+  const list = win.document.body.querySelector(".hud-list");
+  list.scrollTop = 50;
+  update({ spots: [{ ...top, occupant: null, pendingOffer }, bot], queue: [] });
+  assert.equal(list.scrollTop, 0);
+  assert.match(text(), /Your turn!/);
+  assert.doesNotMatch(text(), /Lower/);
+  assert.equal(alerts[0].body, "Claim your spot within 5 minutes.");
+  const claim = control("✓ Claim Upper (5m 0s)");
+  clock.time += 1000;
+  win.tick();
+  assert.equal(control("✓ Claim Upper (4m 59s)"), claim);
+  await claim.onclick();
+  assert.equal(sounds.length, 1);
+  assert.deepEqual(calls, [{ action: "claim", spotIndex: 0 }]);
+});
+
+test("seated HUD shows personal time and only the first waiter for this spot", async t => {
+  const { open, update, text } = hudRoom(t, user.id);
+  await open();
+  assert.match(text(), /1 · Upper Seated 5m leaving in 16m.*No one waiting/);
+  update({ queue: [{ user: { id: "oak", ign: "Oak" }, preferredSpots: [1] }, { user: { id: "elm", ign: "Elm" } }] });
+  assert.match(text(), /#1 Elm waiting/);
+});
 
 test("Your Queues dismiss forgets both credentials without opening the room or disturbing other rows", t => {
   mockDocument(t);
