@@ -2183,14 +2183,14 @@ function waiter(current, spot, entry, rank) {
   if (!current.canManage) return row;
   const targets = current.state.spots.filter(target => !target.pendingOffer);
   if (targets.length) {
-    row.title = "Drag to a spot, or click to choose one";
+    row.title = "Drag to a spot, or click to choose one. If the spot is occupied, the replaced player leaves the party.";
     movableRow(current, row, user, () => {
       const form = modal(`Place ${displayName(user)}`);
       for (const target of targets) {
         if (isOpen(target)) {
           form.append(div("line", target.label, waiterActions(current, user, target, true)));
         } else {
-          form.append(button(`${target.label} · Replace ${displayName(target.occupant)} (moves to waitlist #1)`, () => {
+          form.append(button(`${target.label} · Replace ${displayName(target.occupant)} (leaves party)`, () => {
             byId("queueDialog").close();
             run(current, "seat_move", { targetUserId: user.id, spotIndex: target.index });
           }));

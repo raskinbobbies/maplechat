@@ -271,7 +271,7 @@ test("buddy drops seat on open platforms and queue for exactly the occupied or p
   assert.equal(dropAction(null, { index: 1 }, []), null);
 });
 
-test("seated players move or swap and waiters swap into occupied spots or choose offer or seat on open spots", () => {
+test("seated players move or swap and waiters replace occupants or choose offer or seat on open spots", () => {
   const open = { index: 1 };
   const occupied = { index: 1, occupant: { id: "other" } };
   const fields = { targetUserId: user.id, spotIndex: 1 };
@@ -336,6 +336,7 @@ function mockDocument(t) {
     querySelector(selector) { return descendants(this, selector)[0] ?? null; },
     tag, children: [], classList: Object.assign(new Set(), {
       contains(name) { return this.has(name); },
+      remove(...names) { for (const name of names) this.delete(name); },
       toggle(name, on) { if (on) this.add(name); else this.delete(name); },
     }), dataset: {}, style: { setProperty() {} },
     append(...children) { this.children.push(...children); },
@@ -1467,6 +1468,46 @@ test("403 revokes management and redraws controls", async () => {
   await assert.rejects(api.action(current, "edit_ch"), { status: 403, canManage: false });
   assert.equal(current.canManage, false);
   assert.equal(current.renders, 1);
+});
+
+function placementRoom(t) {
+  const room = leadershipRoom(t, {
+    queue: [{ user }],
+    spots: [
+      { index: 0, label: "Top", occupant: { id: "pine", ign: "Pine" } },
+      { index: 1, label: "Bottom", occupant: { id: "oak", ign: "Oak" } },
+    ],
+  });
+  room.current.canManage = true;
+  return { ...room, roster: room.api.roomRoster(room.current) };
+}
+
+test("Place warns that the replaced player leaves the party and seats the waiter", async t => {
+  const { roster, dialog, calls } = placementRoom(t);
+  const row = roster.querySelector(".wait");
+  assert.match(row.title, /replaced player leaves the party/);
+  row.onclick({ target: row });
+  assert.equal(dialog.querySelector("h2").children[0], "Place Leaf");
+  const buttons = descendants(dialog, "button");
+  assert.doesNotMatch(buttons.flatMap(b => b.children).join(" "), /moves to waitlist #1/i);
+  buttons.find(b => b.children.includes("Bottom · Replace Oak (leaves party)")).onclick();
+  await settle();
+  assert.deepEqual(calls, [{ action: "seat_move", targetUserId: user.id, spotIndex: 1 }]);
+});
+
+test("occupied drops replace from the waitlist, swap seated players and queue buddies", async t => {
+  const { roster, current, calls } = placementRoom(t);
+  const target = descendants(roster, ".spot-group")[1];
+  for (const source of [{ user }, { user: current.state.spots[0].occupant }, { buddy: { name: "Elm" } }]) {
+    current.drag = source;
+    target.ondrop({ preventDefault() {} });
+    await settle();
+  }
+  assert.deepEqual(structuredClone(calls), [
+    { action: "seat_move", targetUserId: user.id, spotIndex: 1 },
+    { action: "seat_move", targetUserId: "pine", spotIndex: 1 },
+    { action: "add_guest", guest: { ign: "Elm" }, spotIndex: null, preferredSpots: [1] },
+  ]);
 });
 
 test("a manager can move a seated player to the waitlist by ID", async t => {
