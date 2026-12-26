@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 import {
-  badgeText, codeExpiry, elapsed, etaStatus, findAdoptableGuest, spotQueue, parseBuddies, parseRoomHash, parseRoomLink,
+  badgeText, codeExpiry, elapsed, etaStatus, nextOpeningSpot, findAdoptableGuest, spotQueue, parseBuddies, parseRoomHash, parseRoomLink,
   detectTurnAlert, discordSyncHint, dragAutoScrollDelta, dropAction, mapCard, minimapPin, pinPositions, recentPath, recentRooms, refreshedRooms,
   channelNumber, fetchRoom, roomHeader, thumbnail, updateRoomSession, roomSyncStatus, roomRoster, togglePreference, zoneBands,
   updatedPasses, verificationState, verifiedTokenFor, withVerification,
@@ -2783,6 +2783,61 @@ test("the ETA control follows the player before seated time, including when unse
   assert.doesNotMatch(css, /\.seat-times \.eta\s*\{[^}]*justify-self: center/);
 });
 
+test("next opening breaks ties by platform index and ignores invalid ETAs", () => {
+  const spot = { index: 0, occupant: user, leavingAt: 123 };
+  const state = { status: "active", spots: [{ ...spot, index: 1 }, spot] };
+  assert.deepEqual(nextOpeningSpot(state), { spot, leavingAt: 123 });
+  for (const leavingAt of [null, Infinity, NaN, "123"]) {
+    assert.equal(nextOpeningSpot({ ...state, spots: [{ ...spot, leavingAt }] }), null);
+  }
+  assert.equal(nextOpeningSpot({ ...state, spots: [] }), null);
+});
+
+test("full roster shows the earliest unoffered opening and clears it on redraw", t => {
+  const { current, spots, api, now } = etaRoom(t);
+  const offer = spots[3].pendingOffer;
+  spots.length = 2;
+  spots[1].leavingAt = now + 5 * 60000;
+  const roster = api.roomRoster(current);
+  const pill = roster.querySelector(".ml-next-opening");
+  assert.deepEqual(roster.querySelector(".ml-count").children, ["2/2 filled"]);
+  assert.equal(roster.querySelector("h3").children[2], pill);
+  assert.equal(pill.textContent, "next opening ~5m");
+  const time = new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit" });
+  assert.equal(pill.title, `Around ${time.format(spots[1].leavingAt)} · 2 · Mid`);
+  const redraw = () => api.roomRoster(current, roster).querySelector(".ml-next-opening");
+  spots[1].pendingOffer = offer;
+  assert.equal(redraw().textContent, "next opening ~11m");
+  spots[0].pendingOffer = offer;
+  assert.equal(redraw(), null);
+  spots[0].pendingOffer = null;
+  spots[1].occupant = null;
+  assert.equal(redraw(), null);
+  spots[1].occupant = user;
+  current.state.status = "closed";
+  assert.equal(redraw(), null);
+});
+
+test("next opening ticks through soon and due without a roster redraw", t => {
+  const { current, spots, api, now, clock } = etaRoom(t);
+  spots.length = 2;
+  spots[0].leavingAt = now + 90 * 60000;
+  const pill = api.roomRoster(current).querySelector(".ml-next-opening");
+  assert.equal(pill.textContent, "next opening ~1h 30m");
+  document.querySelectorAll = selector => selector === "#queueHub [data-next-opening]" ? [pill] : [];
+  for (const [minute, label, soon, due] of [
+    [75, "~15m", false, false], [80, "~10m", true, false], [90, "soon", false, true],
+  ]) {
+    clock.time = now + minute * 60000;
+    api.updateTimers();
+    assert.equal(pill.textContent, `next opening ${label}`);
+    assert.equal(pill.classList.has("eta-soon"), soon);
+    assert.equal(pill.classList.has("eta-due"), due);
+  }
+  clock.time++;
+  assert.equal(api.roomRoster(current).querySelector(".ml-next-opening").textContent, "next opening soon");
+});
+
 test("timer ticks update seated titles and leaving urgency without rendering a new roster", t => {
   const { cards, api, now, clock } = etaRoom(t);
   const [card] = cards();
@@ -2792,7 +2847,7 @@ test("timer ticks update seated titles and leaving urgency without rendering a n
   assert.equal(eta.dataset.leaving, now + 660000);
   assert.equal(eta.textContent, "leaving in 11m");
   document.querySelectorAll = selector => ({
-    "#queueHub [data-since]": [time], "#queueHub [data-leaving]": [eta],
+    "#queueHub [data-since]": [time], "#queueHub [data-leaving]": [eta], "#queueHub [data-next-opening]": [],
   })[selector];
   for (const [minute, seated, label, soon, due] of [
     [1, "15m", "leaving in 10m", true, false],

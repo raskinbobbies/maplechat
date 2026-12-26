@@ -46,12 +46,29 @@ export function elapsed(start, now = Date.now()) {
   return minutes < 60 ? `${minutes}m` : `${Math.floor(minutes / 60)}h ${String(minutes % 60).padStart(2, "0")}m`;
 }
 
-export function etaStatus(leavingAt, now = Date.now()) {
+export function nextOpeningSpot(state) {
+  if (state?.status !== "active" || !state.spots?.length) return null;
+  let spot = null;
+  for (const candidate of state.spots) {
+    if (!candidate.occupant) return null;
+    if (candidate.pendingOffer || !Number.isFinite(candidate.leavingAt)) continue;
+    if (!spot || candidate.leavingAt < spot.leavingAt ||
+        (candidate.leavingAt === spot.leavingAt && candidate.index < spot.index)) spot = candidate;
+  }
+  return spot && { spot, leavingAt: spot.leavingAt };
+}
+
+function etaCountdown(leavingAt, now = Date.now()) {
   const minutes = Math.ceil((leavingAt - now) / 60000);
-  if (minutes <= 0) return { label: "leaving soon", urgency: "eta-due" };
+  if (minutes <= 0) return { duration: "", urgency: "eta-due" };
   const hours = Math.floor(minutes / 60);
   const duration = [hours && `${hours}h`, minutes % 60 && `${minutes % 60}m`].filter(Boolean).join(" ");
-  return { label: `leaving in ${duration}`, urgency: minutes <= 10 ? "eta-soon" : "" };
+  return { duration, urgency: minutes <= 10 ? "eta-soon" : "" };
+}
+
+export function etaStatus(leavingAt, now) {
+  const { duration, urgency } = etaCountdown(leavingAt, now);
+  return { label: duration ? `leaving in ${duration}` : "leaving soon", urgency };
 }
 
 function json(value) {
@@ -2293,6 +2310,16 @@ function updateEta(item, now) {
   if (item.dataset.spotLabel != null) {
     item.setAttribute("aria-label", `${label} — change or clear leave time for ${item.dataset.spotLabel}`);
   }
+  updateUrgency(item, urgency);
+}
+
+function updateNextOpening(item, now) {
+  const { duration, urgency } = etaCountdown(Number(item.dataset.nextOpening), now);
+  item.textContent = duration ? `next opening ~${duration}` : "next opening soon";
+  updateUrgency(item, urgency);
+}
+
+function updateUrgency(item, urgency) {
   item.classList.toggle("eta-soon", urgency === "eta-soon");
   item.classList.toggle("eta-due", urgency === "eta-due");
 }
@@ -2304,6 +2331,7 @@ function updateTimers() {
     if (item.title) item.title = `Seated for ${item.textContent}`;
   }
   for (const item of document.querySelectorAll("#queueHub [data-leaving]")) updateEta(item, now);
+  for (const item of document.querySelectorAll("#queueHub [data-next-opening]")) updateNextOpening(item, now);
 }
 
 function countdown(expiresAt, hud = false) {
@@ -3493,10 +3521,21 @@ export function roomRoster(current, roster, history = completedStints(current.st
   const { spots, queue } = current.state;
   const filled = `${spots.filter(s => s.occupant).length}/${spots.length} filled`;
   if (!roster) {
-    roster = el("section", "roster", el("h3", "", "Platform Spots", span("ml-count")), div("spots"));
+    roster = el("section", "roster", el("h3"), div("spots"));
     roster.dataset.key = "roster";
   }
-  roster.querySelector(".ml-count").replaceChildren(queue.length ? `${filled} · ${queue.length} waiting` : filled);
+  const heading = roster.querySelector("h3");
+  heading.replaceChildren("Platform Spots", span("ml-count", queue.length ? `${filled} · ${queue.length} waiting` : filled));
+  const opening = nextOpeningSpot(current.state);
+  if (opening) {
+    const { spot, leavingAt } = opening;
+    const pill = span("ml-next-opening");
+    pill.dataset.nextOpening = String(leavingAt);
+    pill.dataset.spotLabel = hudSpot(spot);
+    pill.title = validTime(leavingAt) ? `Around ${historyTime.format(leavingAt)} · ${pill.dataset.spotLabel}` : pill.dataset.spotLabel;
+    updateNextOpening(pill);
+    heading.append(pill);
+  }
   roster.querySelector(".spots").replaceChildren(...spots.map(spot => spotGroup(current, spot)));
   const strip = roster.querySelector(".buddy-strip");
   if (current.canManage) {
@@ -3552,10 +3591,13 @@ function historyRow(entry, world) {
     span("history-reason", historyReasons[entry.reason] ?? "Ended"));
 }
 
+function validTime(at) {
+  // Intl.DateTimeFormat also rejects finite timestamps outside the Date range.
+  return Number.isFinite(at) && Math.abs(at) <= 8.64e15;
+}
+
 function completedStints(history) {
   if (!Array.isArray(history)) return [];
-  // Intl.DateTimeFormat also rejects finite timestamps outside the Date range.
-  const validTime = at => Number.isFinite(at) && Math.abs(at) <= 8.64e15;
   return history.filter(entry => typeof entry?.ign === "string" && entry.ign.trim()
     && validTime(entry.startedAt) && validTime(entry.endedAt))
     .reverse().sort((a, b) => b.endedAt - a.endedAt);
