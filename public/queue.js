@@ -1645,7 +1645,8 @@ function connect(current) {
 
 const me = current => current.userId;
 const myEntry = current => current.state.queue.find(entry => entry.user.id === me(current));
-const spotUser = spot => spot.occupant || spot.pendingOffer?.user;
+const spotUsers = spot => [spot.occupant, spot.pendingOffer?.user].filter(Boolean);
+const roomUsers = state => [...state.spots.flatMap(spotUsers), ...state.queue.map(q => q.user)];
 const isOpen = spot => !spot.occupant && !spot.pendingOffer;
 const displayName = user => user.ign || user.name;
 const guest = user => user.id.startsWith("guest_");
@@ -1653,7 +1654,7 @@ const guest = user => user.id.startsWith("guest_");
 export function findAdoptableGuest(state, character, myUserId) {
   if (!state || state.status !== "active" || !character?.verified || !character.ign) return null;
   if (character.world !== state.world || !myUserId || guest({ id: myUserId })) return null;
-  const users = [...state.spots.map(spotUser), ...state.queue.map(q => q.user)].filter(Boolean);
+  const users = roomUsers(state);
   if (users.some(u => u.id === myUserId)) return null;
   const target = character.ign.toLowerCase();
   return users.find(u => guest(u) && displayName(u).toLowerCase() === target) || null;
@@ -1778,7 +1779,7 @@ function applyState(current, state, response, identityChanged = false, settled =
   if (state !== previous) {
     const chimed = current.canManage && wasManager && previous && updateLeaderAlerts(current, previous);
     // The service removes the queue entry when it issues an offer.
-    if (!mySpot(current)?.pendingOffer) current.offerPrefs = null;
+    if (!myOffer(current, mySpot(current))) current.offerPrefs = null;
     else current.offerPrefs ??= previous?.queue.find(entry => entry.user.id === me(current))?.preferredSpots;
     updateTurnAlert(current, previous, chimed);
     remember(current);
@@ -1890,25 +1891,28 @@ function previewEdit(state, edit) {
     if (edit.sent && normalizePreferences(entry.preferredSpots, state.spots.length).join() === next.join()) return false;
     entry.preferredSpots = next;
   } else {
-    const from = state.spots.find(s => spotUser(s)?.id === targetUserId);
+    const from = state.spots.find(s => s.occupant?.id === targetUserId);
+    const offered = state.spots.find(s => s.pendingOffer?.user.id === targetUserId);
     const waiting = state.queue.findIndex(q => q.user.id === targetUserId);
-    const user = from ? spotUser(from) : state.queue[waiting]?.user;
+    const user = from?.occupant ?? offered?.pendingOffer.user ?? state.queue[waiting]?.user;
     if (!user) return false;
+    if (edit.cancellingOffer && (!offered || offerKey(offered) !== edit.cancellingOffer)) return false;
     if (name === "seat_move") {
       // An echo may already include this move. Never replay a swap against a different player.
-      if (!dest || dest.occupant?.id === targetUserId || (dest.pendingOffer && dest !== from) ||
-        (from?.occupant ? from.index : null) !== edit.expectedFromSpot ||
+      if (!dest || dest === from || (dest.pendingOffer && dest !== offered) ||
+        (from?.pendingOffer && dest.occupant) || (from?.index ?? null) !== edit.expectedFromSpot ||
         (dest.occupant?.id ?? null) !== edit.expectedOccupantId) return false;
-      if (from?.occupant) {
+      if (from) {
         for (const key of ["occupant", "seatedAt", "leavingAt"]) [from[key], dest[key]] = [dest[key], from[key]];
       } else {
-        if (from) from.pendingOffer = null;
+        if (offered) offered.pendingOffer = null;
         if (waiting >= 0) state.queue.splice(waiting, 1);
         Object.assign(dest, { occupant: user, seatedAt: now, leavingAt: null, pendingOffer: null });
       }
     } else {
-      if (name === "move_to_queue" && !from) return false;
-      if (from) Object.assign(from, { occupant: null, seatedAt: null, leavingAt: null, pendingOffer: null });
+      if (name === "move_to_queue" && !from && !offered) return false;
+      if (from) Object.assign(from, { occupant: null, seatedAt: null, leavingAt: null });
+      if (offered) offered.pendingOffer = null;
       if (waiting >= 0) state.queue.splice(waiting, 1);
       if (name === "move_to_queue") state.queue.push({ user, joinedAt: now });
     }
@@ -2014,9 +2018,12 @@ function submitAction(current, name, fields) {
   return optimisticRun(current, name, fields);
 }
 
-function confirmAction(current, title, description, name, fields) {
+function confirmAction(current, title, description, name, fields, validate) {
   const form = modal(title, el("p", "", description));
-  submit(form, title, () => submitAction(current, name, fields));
+  submit(form, title, () => {
+    if (validate && !validate()) throw new Error(roomChanged);
+    return submitAction(current, name, fields);
+  });
 }
 
 function editChannel(current) {
@@ -2046,8 +2053,9 @@ function addGuest(current, initial = "", spotIndex = null, preferredSpots = []) 
 function chooseMove(current, user, expectedFromSpot) {
   const targetUserId = user.id;
   const options = div("prefs");
+  const reserved = current.state.spots[expectedFromSpot]?.pendingOffer;
   for (const spot of current.state.spots) {
-    if (spot.pendingOffer || spot.occupant?.id === targetUserId) continue;
+    if (spot.pendingOffer || spot.occupant?.id === targetUserId || (reserved && spot.occupant)) continue;
     const label = `${spot.label} · ${spot.occupant ? displayName(spot.occupant) : "Open"}`;
     const expectedOccupantId = spot.occupant?.id ?? null;
     options.append(button(label, () => {
@@ -2153,7 +2161,11 @@ export function dropAction(source, spot, queue) {
 function dropTarget(current, node, spot) {
   if (!current.canManage) return;
   const expectedOccupantId = spot.occupant?.id ?? null;
-  const route = () => dropAction(current.drag, spot, current.state.queue);
+  const route = () => {
+    // A swap would put the displaced occupant on a reserved platform.
+    if (spot.occupant && current.state.spots?.[current.drag?.expectedFromSpot]?.pendingOffer) return null;
+    return dropAction(current.drag, spot, current.state.queue);
+  };
   node.ondragenter = node.ondragover = event => {
     const drop = route();
     if (!drop) return;
@@ -2187,7 +2199,7 @@ function timer(start, waiting = false) {
   time.textContent = elapsed(start);
   if (!waiting) time.title = `Seated for ${time.textContent}`;
   if (start != null) time.dataset.since = start;
-  return waiting ? span("time", "waiting ", time) : time;
+  return time;
 }
 
 function updateEta(item, now) {
@@ -2209,11 +2221,18 @@ function updateTimers() {
   for (const item of document.querySelectorAll("#queueHub [data-leaving]")) updateEta(item, now);
 }
 
-function countdown(expiresAt, compact = false) {
+function countdown(expiresAt, hud = false) {
   const seconds = Math.max(0, Math.ceil((expiresAt - Date.now()) / 1000));
-  const duration = `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
-  if (compact) return duration;
+  const minutes = Math.floor(seconds / 60);
+  if (hud) return `${minutes}m ${seconds % 60}s`;
+  const duration = `${String(minutes).padStart(2, "0")}:${String(seconds % 60).padStart(2, "0")}`;
   return seconds ? `expires in ${duration}` : "Offer expired";
+}
+
+function offerClock(expiresAt) {
+  const clock = span("expires", countdown(expiresAt));
+  clock.dataset.expires = expiresAt;
+  return clock;
 }
 
 function player(current, user) {
@@ -2222,13 +2241,11 @@ function player(current, user) {
     user.id === leaderId ? icon("royal") : null);
 }
 
-function removeButton(current, user, cancel = false) {
-  const label = cancel ? "Cancel Offer" : "Remove";
-  const b = button(icon("cross"), () => confirmAction(current, label,
-    `${cancel ? "Cancel the offer for" : "Remove"} ${displayName(user)} from this room?`,
-    "remove", { targetUserId: user.id }), "bare danger");
-  b.setAttribute("aria-label", `${label} · ${displayName(user)}`);
-  b.title = label;
+function removeButton(current, user) {
+  const b = button(icon("cross"), () => confirmAction(current, "Remove",
+    `Remove ${displayName(user)} from this room?`, "remove", { targetUserId: user.id }), "bare danger");
+  b.setAttribute("aria-label", `Remove · ${displayName(user)}`);
+  b.title = "Remove";
   return b;
 }
 
@@ -2243,7 +2260,8 @@ export function roomSyncStatus(state, signedIn) {
   return { label: signedIn ? "Discord · Connected" : "Discord · Synced", viewOnly: false, canSync: false };
 }
 
-const mySpot = current => current.state.spots.find(s => spotUser(s) && spotUser(s).id === me(current));
+const mySpot = current => current.state.spots.find(s => spotUsers(s).some(user => user.id === me(current)));
+const myOffer = (current, spot) => spot?.pendingOffer?.user.id === me(current) ? spot?.pendingOffer : null;
 const canSelectSpot = current => !mySpot(current) && !otherDevicePlace(current);
 
 // A verified IGN explains a remote place but never grants the session that holds it.
@@ -2252,8 +2270,8 @@ function otherDevicePlace(current) {
   if (!profile?.verified || profile.world !== state.world || mySpot(current) || myEntry(current)) return null;
   const ign = profile.ign.toLowerCase();
   const matches = user => user?.verified === true && user.ign?.toLowerCase() === ign;
-  const spot = state.spots.find(s => matches(spotUser(s)));
-  if (spot) return { spot };
+  const spot = state.spots.find(s => spotUsers(s).some(matches));
+  if (spot) return { spot, seated: matches(spot.occupant) };
   const index = state.queue.findIndex(entry => matches(entry.user));
   return index < 0 ? null : { rank: index + 1 };
 }
@@ -2347,6 +2365,28 @@ function movableRow(current, row, user, choose, expectedFromSpot = null) {
   };
 }
 
+function offerControls(current, spot) {
+  const { index: spotIndex, occupant, pendingOffer: { user } } = spot;
+  // A claim while the confirmation dialog is open must not turn Cancel into Remove.
+  const stillOffered = () => {
+    const latest = current.state.spots[spotIndex];
+    return latest?.pendingOffer && offerKey(latest) === offerKey(spot);
+  };
+  const cancel = button("Cancel", () => confirmAction(current, "Cancel Offer",
+    `Cancel the offer for ${displayName(user)} on ${spot.label}? They'll leave the room.`,
+    "remove", { targetUserId: user.id }, stillOffered), "small danger");
+  cancel.setAttribute("aria-label", `Cancel Offer · ${displayName(user)}`);
+  const seat = button(occupant ? "Seat" : "Seat Now", () => {
+    if (!stillOffered()) return notify(roomChanged);
+    return run(current, "seat_move", { spotIndex, targetUserId: user.id }, occupant?.id ?? null);
+  }, "small");
+  if (occupant) {
+    seat.setAttribute("aria-label", `Seat ${displayName(user)} at ${spot.label}`);
+    seat.title = `Replace ${displayName(occupant)} with ${displayName(user)}`;
+  }
+  return div("tools", seat, occupant ? null : queueButton(current, spot), cancel);
+}
+
 function spotCard(current, spot) {
   const { index: spotIndex, occupant, pendingOffer } = spot;
   const label = div("spot-label", div("kind", span("num", spotIndex + 1), spot.label), spotNote(current, spot));
@@ -2364,14 +2404,9 @@ function spotCard(current, spot) {
     }
   } else if (pendingOffer) {
     const { user, expiresAt } = pendingOffer;
-    const clock = span("expires", countdown(expiresAt));
-    clock.dataset.expires = expiresAt;
     card.classList.add("pending");
-    card.append(div("offered", span("offer-label", "Offered to"), player(current, user), clock));
-    if (current.canManage) {
-      card.append(div("tools", button("Seat Now", () => run(current, "seat_move", { spotIndex, targetUserId: user.id }, null), "small"),
-        queueButton(current, spot), removeButton(current, user, true)));
-    }
+    card.append(div("offered", span("offer-label", "Offered to"), player(current, user), offerClock(expiresAt)));
+    if (current.canManage) card.append(offerControls(current, spot));
   } else {
     card.classList.add("open");
     const open = button("Open Spot", () => selectSpot(spotIndex), "bare open-info");
@@ -2391,8 +2426,9 @@ const spotPill = (index, label) => span(`pill color-${index}`, label);
 
 function waiterActions(current, user, spot, inDialog = false) {
   const tools = div("tools");
-  if (isOpen(spot)) {
+  if (!spot.pendingOffer) {
     for (const [action, label] of [["fill", "Offer"], ["seat_move", "Seat"]]) {
+      if (action === "seat_move" && spot.occupant) continue;
       const control = button(label, () => {
         if (inDialog) byId("queueDialog").close();
         run(current, action, { spotIndex: spot.index, targetUserId: user.id }, null);
@@ -2513,6 +2549,15 @@ function spotNote(current, spot) {
 
 function spotGroup(current, spot) {
   const group = div(`spot-group color-${spot.index}`, spotCard(current, spot));
+  // Keep the handoff outside the draggable seat so it never moves the current player.
+  if (spot.occupant && spot.pendingOffer) {
+    const { user, expiresAt } = spot.pendingOffer;
+    const strip = div("handoff", div("handoff-info", span("", "Next up · ⏳"),
+      el("strong", "", displayName(user)), offerClock(expiresAt)));
+    strip.dataset.key = `handoff-${spot.index}-${user.id}`;
+    if (current.canManage) strip.append(offerControls(current, spot));
+    group.append(strip);
+  }
   dropTarget(current, group, spot);
   const queue = spotQueue(current.state.queue, spot.index);
   if (queue.length) {
@@ -2585,13 +2630,13 @@ function updateTurnAlert(current, previous, alreadyChimed) {
   const event = detectTurnAlert(previous, state, me(current), seenTurns);
   if (activeTurn) {
     const spot = mySpot(current);
-    if (event || spot?.index !== activeTurn.index || Boolean(spot?.pendingOffer) !== activeTurn.offer) clearTurnAlert();
+    if (event || spot?.index !== activeTurn.index || Boolean(myOffer(current, spot)) !== activeTurn.offer) clearTurnAlert();
   }
   if (!event) return;
   seenTurns.add(event.key);
   const { spot } = event;
   const offer = event.type === "offer";
-  const expires = spot.pendingOffer?.expiresAt;
+  const expires = offer && spot.pendingOffer.expiresAt;
   if (alerts === "off" || (offer && expires <= Date.now())) return;
   const title = offer ? `Your turn! ${spot.label}` : `Seated at ${spot.label}`;
   activeTurn = { originalTitle: document.title, index: spot.index, offer };
@@ -2676,12 +2721,16 @@ function clearExpiredOffers(current) {
   current.expiredOffers?.clear();
 }
 
+function expiryApplies(spot, alert) {
+  return spot && !spot.pendingOffer && spot.occupant?.id === alert.occupantId;
+}
+
 function updateLeaderAlerts(current, previous) {
   const { state, hud } = current;
   let sound = hud?.win && observeLeaderHud(current, previous);
   const expired = current.expiredOffers ??= new Map();
   for (const [index, alert] of expired) {
-    if (state.spots.some(spot => spot.index === index && isOpen(spot))) continue;
+    if (expiryApplies(state.spots[index], alert)) continue;
     alert.notification?.close();
     expired.delete(index);
   }
@@ -2692,15 +2741,17 @@ function updateLeaderAlerts(current, previous) {
     const { index, pendingOffer } = prior;
     if (!Number.isFinite(pendingOffer?.expiresAt) || !Number.isFinite(state.updatedAt) ||
       state.updatedAt < pendingOffer.expiresAt) continue;
-    const spot = state.spots.find(s => s.index === index && isOpen(s));
+    const spot = state.spots[index];
     const { user } = pendingOffer;
     const key = offerKey(prior);
-    if (!spot || current.cancellingOffer === key || current.pendingEdits?.some(edit => edit.cancellingOffer === key) ||
+    // An open offer followed by a new seat has already been handled.
+    if (!spot || spot.pendingOffer || (!prior.occupant && spot.occupant) ||
+      current.cancellingOffer === key || current.pendingEdits?.some(edit => edit.cancellingOffer === key) ||
       state.spots.some(s => s.occupant?.id === user.id) ||
       state.queue.some(entry => entry.user.id === user.id) || !firstAlert(current, key)) continue;
     sound = true;
-    const message = `${displayName(user)}'s offer on ${index + 1} · ${spot.label} expired — spot is open`;
-    const alert = { message };
+    const message = `${displayName(user)}'s offer on ${hudSpot(spot)} expired` + (isOpen(spot) ? " — spot is open" : "");
+    const alert = { message, occupantId: spot.occupant?.id };
     expired.set(index, alert);
     if (alerts === "off" || window.Notification?.permission !== "granted") continue;
     try {
@@ -2794,10 +2845,16 @@ async function toggleHud(current) {
 const leavingSoon = spot => spot.occupant && spot.leavingAt != null && spot.leavingAt - Date.now() <= 15 * 60000;
 const hudSpot = spot => `${spot.index + 1} · ${spot.label}`;
 
-function offerNext(current, index, expectedId) {
-  return runAction(current, "fill", { spotIndex: index }, () => current.canManage &&
-    current.state.spots.some(spot => spot.index === index && isOpen(spot)) &&
-    spotQueue(current.state.queue, index)[0]?.user.id === expectedId);
+function offerNext(current, spot, expectedId) {
+  const { index } = spot;
+  // Occupied spots require a named waiter. On open spots the server resolves #1.
+  const fields = { spotIndex: index };
+  if (spot.occupant) fields.targetUserId = expectedId;
+  return runAction(current, "fill", fields, () => {
+    const latest = current.state.spots[index];
+    return current.canManage && latest && !latest.pendingOffer && latest.occupant?.id === spot.occupant?.id &&
+      (!latest.occupant || leavingSoon(latest)) && spotQueue(current.state.queue, index)[0]?.user.id === expectedId;
+  });
 }
 
 function keepLeader(current, expected) {
@@ -2810,8 +2867,8 @@ function keepLeader(current, expected) {
 
 function claimOffer(current, spot) {
   return runAction(current, "claim", { spotIndex: spot.index }, () => {
-    const offer = current.state.spots.find(s => s.index === spot.index)?.pendingOffer;
-    return offer && offer.user.id === me(current) && offer.offeredAt === spot.pendingOffer.offeredAt;
+    const offer = myOffer(current, current.state.spots[spot.index]);
+    return offer && offer.offeredAt === spot.pendingOffer.offeredAt;
   });
 }
 
@@ -2833,18 +2890,17 @@ function renderLeaderHud(current, line) {
   }
   function offerFirst(spot) {
     const first = spotQueue(queue, spot.index)[0];
-    // Let the server resolve #1 against the latest eligible queue at action time.
     if (first) line(`fill:${spot.index}:${first.user.id}`, "hud-fill", `${hudSpot(spot)} · ${displayName(first.user)}`,
-      "", "Offer #1", () => offerNext(current, spot.index, first.user.id));
+      "", "Offer #1", () => offerNext(current, spot, first.user.id));
   }
   const open = spots.filter(isOpen);
-  for (const spot of open) {
+  for (const spot of spots) {
     const alert = expiredOffers?.get(spot.index);
-    if (!alert) continue;
+    if (!alert || !expiryApplies(spot, alert)) continue;
     const dismiss = line(`expired:${spot.index}`, "hud-expired", `⏰ ${alert.message}`, "", "×",
       () => dismissExpiry(current, spot.index, alert));
     dismiss.setAttribute("aria-label", "Dismiss expired offer");
-    offerFirst(spot);
+    if (isOpen(spot)) offerFirst(spot);
   }
   const next = queue[0];
   const prefs = next?.preferredSpots?.map(i => spots[i]?.label).filter(Boolean).join(", ") || "Any";
@@ -2852,7 +2908,9 @@ function renderLeaderHud(current, line) {
     (next ? ` · #1 ${displayName(next.user)} · ${prefs}` : ""));
   for (const spot of open) if (!expiredOffers?.has(spot.index)) offerFirst(spot);
   for (const spot of spots.filter(leavingSoon)) {
-    line(`soon:${spot.index}`, "hud-soon", `${spot.index + 1} · ${displayName(spot.occupant)}`, etaStatus(spot.leavingAt).label);
+    const first = spot.pendingOffer ? null : spotQueue(queue, spot.index)[0];
+    line(`soon:${spot.index}:${first?.user.id ?? ""}`, "hud-soon", `${spot.index + 1} · ${displayName(spot.occupant)}`,
+      etaStatus(spot.leavingAt).label, "Offer #1", first && (() => offerNext(current, spot, first.user.id)));
   }
 }
 
@@ -2862,7 +2920,7 @@ function renderHud(current) {
   const { spots, queue } = state;
   const mine = mySpot(current);
   const waiting = myEntry(current);
-  const offer = mine?.pendingOffer;
+  const offer = myOffer(current, mine);
   const rows = new Map();
   let urgent = false;
   // Keep the actual controls mounted across ticks and unrelated socket updates.
@@ -2914,7 +2972,8 @@ function renderHud(current) {
     const next = spotQueue(queue, mine.index)[0];
     line("seat", "", hudSpot(mine), `Seated ${elapsed(mine.seatedAt)}`);
     if (mine.leavingAt != null) line("eta", leavingSoon(mine) ? "hud-soon" : "", etaStatus(mine.leavingAt).label);
-    line("next", "", next ? `#1 ${displayName(next.user)} waiting` : "No one waiting");
+    line("next", "", mine.pendingOffer ? `Next up · ${displayName(mine.pendingOffer.user)}`
+      : next ? `#1 ${displayName(next.user)} waiting` : "No one waiting");
   } else {
     const soonest = spots.filter(s => s.occupant && s.leavingAt != null).sort((a, b) => a.leavingAt - b.leavingAt)[0];
     line("open", "", `${spots.filter(isOpen).length} open · ${queue.length} waiting`, "", "↗ Open room", () => window.focus());
@@ -2938,26 +2997,30 @@ function quickBar(current) {
   const spot = mySpot(current);
   if (current.canManage || (!remote && !spot)) bar.append(button("", toggleAlerts, "small turn-alerts"));
   if (remote) {
-    const { spot, rank } = remote;
-    if (spot) bar.append(spot.occupant ? "Seated on" : "Offered", spotPill(spot.index, spot.label));
+    const { spot, rank, seated } = remote;
+    if (spot) bar.append(seated ? "Seated on" : "Offered", spotPill(spot.index, spot.label));
     else bar.append(`Waiting #${rank}`);
-    const label = spot?.occupant ? "Leave spot" : "Leave";
+    const label = seated ? "Leave spot" : "Leave";
     const hint = `Give up ${profile.ign}’s place on the other device?`;
     bar.append(span("meta", "(another device)"),
       button(label, () => confirmAction(current, label, hint, "leave"), "push"));
     return bar;
   }
   const waiting = myEntry(current);
-  const keepLeader = current.canManage && spot?.occupant && me(current) === state.leaderId;
+  const keepLeader = current.canManage && spot?.occupant && spot.occupant.id === me(current) && me(current) === state.leaderId;
   const labelLeave = keepLeader ? "Leave spot" : "Leave";
   const hint = keepLeader ? "Leave this spot and keep your Leader controls? Use Manage → Step down to give up leadership." : "Give up your place in this room?";
   const leave = button(labelLeave, () => confirmAction(current, labelLeave, hint, "leave"), "push");
   if (keepLeader) leave.title = hint;
   if (spot) {
     bar.append(spotPill(spot.index, spot.label), leave);
-    if (spot.pendingOffer) {
+    const offer = myOffer(current, spot);
+    if (offer) {
       bar.classList.add("claim");
-      bar.append(button("✓ Claim Spot", () => claimOffer(current, spot), "orange"));
+      const claim = button("✓ Claim Spot", () => claimOffer(current, spot), "orange");
+      claim.setAttribute("aria-label", "✓ Claim Spot");
+      claim.append(offerClock(offer.expiresAt));
+      bar.append(claim);
     }
     return bar;
   }
@@ -2987,8 +3050,7 @@ function quickBar(current) {
 const buddyNames = new Intl.Collator("en", { sensitivity: "base" });
 
 function buddyCandidates(state, history) {
-  const seen = new Set([...state.spots.map(spotUser), ...state.queue.map(q => q.user)]
-    .filter(Boolean).map(user => displayName(user).toLowerCase()));
+  const seen = new Set(roomUsers(state).map(user => displayName(user).toLowerCase()));
   const candidates = [];
   for (const buddy of buddies) {
     const key = buddy.name.toLowerCase();
@@ -3063,7 +3125,7 @@ function updateBuddyStrip(current, strip, history) {
 }
 
 function leaderName(state) {
-  const leader = state.leader ?? state.spots?.map(spotUser).find(user => user && user.id === state.leaderId)
+  const leader = state.leader ?? state.spots?.flatMap(spotUsers).find(user => user.id === state.leaderId)
     ?? state.queue?.find(entry => entry.user.id === state.leaderId)?.user;
   return leader ? displayName(leader) : state.leaderName;
 }
@@ -3110,7 +3172,10 @@ function passLeadership(current) {
     return item;
   }
   const participants = [
-    ...spots.map(spot => [spotUser(spot), `${spot.pendingOffer ? "Offer" : "Spot"} ${spot.index + 1} · ${spot.label}`]),
+    ...spots.flatMap(spot => [
+      [spot.occupant, `Spot ${hudSpot(spot)}`],
+      [spot.pendingOffer?.user, `Offer ${hudSpot(spot)}`],
+    ]),
     ...queue.map(({ user }, index) => [user, `Waitlist #${index + 1}`]),
   ].filter(([user]) => user && !matchesCurrentLeader(state, user));
   form.append(el("section", "", el("h3", "", "In This Room"), participants.length
@@ -3243,11 +3308,12 @@ export function roomHeader(current) {
     button("Close Map", () => confirmAction(current, "Close Map", "Close this queue for everyone?", "close"), "bare danger")));
   if (state.pendingLeaderClaim) header.append(claimBanner(current));
   if (canManage) for (const [index, alert] of current.expiredOffers ?? []) {
-    if (!state.spots.some(spot => spot.index === index && isOpen(spot))) continue;
-    const first = spotQueue(state.queue, index)[0];
+    const spot = state.spots[index];
+    if (!expiryApplies(spot, alert)) continue;
+    const first = (isOpen(spot) || leavingSoon(spot)) && spotQueue(state.queue, index)[0];
     const banner = div("expired-offer", span("", `⏰ ${alert.message}`));
     if (first) banner.append(button(`Offer #1 · ${displayName(first.user)}`,
-      () => offerNext(current, index, first.user.id), "green"));
+      () => offerNext(current, spot, first.user.id), "green"));
     banner.append(button("Dismiss", () => dismissExpiry(current, index, alert), "bare"));
     header.append(banner);
   }
@@ -3645,12 +3711,17 @@ function dragPin(current, pin, map, spot, update, marker = pin) {
 export function minimapPin(current, spot) {
   const { state } = current;
   const { index } = spot;
-  const user = spotUser(spot);
+  const user = spot.occupant ?? spot.pendingOffer?.user;
   const pin = button(span("num", index + 1), () => {
     if (!user && canSelectSpot(current)) selectSpot(index);
     else byId(`queueSpot${index}`).focus();
   }, `pin color-${index}`);
-  pin.setAttribute("aria-label", `${index + 1} · ${spot.label} · ${user ? displayName(user) : "Open"}`);
+  let label = `${hudSpot(spot)} · ${user ? displayName(user) : "Open"}`;
+  if (spot.occupant && spot.pendingOffer) {
+    label += ` · Next up: ${displayName(spot.pendingOffer.user)}`;
+    pin.title = label;
+  }
+  pin.setAttribute("aria-label", label);
   if (user) {
     pin.classList.add("filled-pin");
     pin.append(avatar(user, state.world));
