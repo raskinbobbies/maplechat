@@ -204,8 +204,12 @@ function notify(message) {
   const box = byId("queueNotice");
   box.textContent = message;
   box.hidden = false;
+  if (room?.hud?.notice) room.hud.notice.textContent = message;
   clearTimeout(noticeTimer);
-  noticeTimer = setTimeout(() => { box.hidden = true; }, 4200);
+  noticeTimer = setTimeout(() => {
+    box.hidden = true;
+    if (room?.hud?.notice) room.hud.notice.textContent = "";
+  }, 4200);
 }
 
 let modalController;
@@ -1547,6 +1551,8 @@ function openRoom(route, initial, operation = "open") {
   stopDragAutoScroll();
   mapObserver?.disconnect();
   if (room) {
+    closeHud(room);
+    clearExpiredOffers(room);
     clearTimeout(room.pinTimer);
     disconnect(room);
   }
@@ -1669,6 +1675,8 @@ function profileChanged(current) {
 
 function revokeManagement(current) {
   current.canManage = false;
+  if (current.hud) current.hud.join = null;
+  clearExpiredOffers(current);
   clearTimeout(current.pinTimer);
   current.pinTimer = current.movingPin = null;
   current.spotChanges = [];
@@ -1708,6 +1716,7 @@ async function refreshPermissions(current, retry = true) {
     if (room === current && current.permissionRequest === requestId && (err.canManage === false || terminalRoomError(err))) {
       current.permissionRequest = null;
       if (terminalRoomError(err)) invalidateEdits(current);
+      if (err.status === 404 || err.status === 410) closeHud(current);
       revokeManagement(current);
       renderEdits(current);
     }
@@ -1736,6 +1745,7 @@ function applyState(current, state, response, identityChanged = false, settled =
     state = previous;
   }
   current.serverState = current.state = state;
+  const wasManager = current.canManage;
   const leaderChanged = previous && !sameLeader(previous, state);
   if (response || identityChanged || !previous || leaderChanged) {
     current.permissionRequest = null;
@@ -1751,14 +1761,20 @@ function applyState(current, state, response, identityChanged = false, settled =
   }
   current.selected = current.selected.filter(i => i < state.spots.length);
   if (state.status !== "active") {
+    closeHud(current);
     disconnect(current);
     mapObserver?.disconnect();
     byId("queueDialog").close();
   } else if (state.discordLinked && byId("queueDialog").querySelector(".sync-command")) {
     byId("queueDialog").close();
   }
+  if (current.canManage && !wasManager) observeLeaderHud(current);
   if (state !== previous) {
-    updateTurnAlert(current, previous);
+    const chimed = current.canManage && wasManager && previous && updateLeaderAlerts(current, previous);
+    // The service removes the queue entry when it issues an offer.
+    if (!mySpot(current)?.pendingOffer) current.offerPrefs = null;
+    else current.offerPrefs ??= previous?.queue.find(entry => entry.user.id === me(current))?.preferredSpots;
+    updateTurnAlert(current, previous, chimed);
     remember(current);
   }
   // A permission-only refresh must not race an explicit join after verification.
@@ -1770,15 +1786,19 @@ const activeCharacterKey = () => profile ? characterKey(profile) : null;
 const sameCredentials = previous => (previous ? characterKey(previous) : null) === activeCharacterKey() &&
   previous?.verifiedToken === profile?.verifiedToken;
 
-async function action(current, action, fields = {}, optimistic = false) {
+async function action(current, action, fields = {}, optimistic = false, validate) {
   const batch = optimistic && current.pendingEdits;
   if (!optimistic) {
     const owner = activeCharacterKey();
     // An offer, leadership transfer or layout change may depend on a pending move or removal.
     while (room === current && current.pendingEdits?.length) {
-      if (!await current.editDrain || owner !== activeCharacterKey()) return;
+      if (!await current.editDrain || owner !== activeCharacterKey()) {
+        if (validate && room === current) notify(roomChanged);
+        return;
+      }
     }
     if (room !== current || current.state.status !== "active") return;
+    if (validate && !validate()) return notify(roomChanged);
   }
   if (action === "join") {
     if (current.joining) return;
@@ -1798,7 +1818,10 @@ async function action(current, action, fields = {}, optimistic = false) {
     if (room === current && (gone || (sameCredentials(actingProfile) && err.canManage === false))) {
       current.permissionRequest = null;
       revokeManagement(current);
-      if (gone) forgetRoomSession(current.code);
+      if (gone) {
+        closeHud(current);
+        forgetRoomSession(current.code);
+      }
       if (!optimistic) {
         if (terminalRoomError(err)) invalidateEdits(current);
         renderEdits(current);
@@ -1901,7 +1924,10 @@ function renderEdits(current) {
       edit.valid = allowed && edit.owner === activeCharacterKey() && edit.userId === me(current) && previewEdit(current.state, edit);
     }
   }
-  if (room === current) renderRoom(current);
+  if (room === current) {
+    renderHud(current);
+    renderRoom(current);
+  }
 }
 
 function optimisticRun(current, name, fields, expectedOccupantId, expectedFromSpot) {
@@ -1909,6 +1935,10 @@ function optimisticRun(current, name, fields, expectedOccupantId, expectedFromSp
   current.serverState ??= current.state;
   const pending = current.pendingEdits ??= [];
   const edit = { name, fields, now: Date.now(), userId: me(current), owner: activeCharacterKey() };
+  if (name === "remove" || name === "move_to_queue") {
+    const spot = current.state.spots.find(s => s.pendingOffer?.user.id === fields.targetUserId);
+    if (spot) edit.cancellingOffer = offerKey(spot);
+  }
   if (name === "seat_move") {
     const dest = current.state.spots[fields.spotIndex];
     // A seated player swaps with the occupant. A waiter or offer holder replaces them.
@@ -1939,6 +1969,8 @@ async function drainEdits(current, pending) {
     try {
       next.sent = true;
       if (next.name === "set_eta") next.previousEta = current.serverState.spots[next.fields.spotIndex].leavingAt;
+      // action() shifts this edit before applying the POST response.
+      current.cancellingOffer = next.cancellingOffer;
       await action(current, next.name, next.fields, true);
     } catch (err) {
       if (current.pendingEdits !== pending) return false;
@@ -1948,6 +1980,8 @@ async function drainEdits(current, pending) {
       if (room === current) notify(err.message);
       failed = true;
       if (terminal) return false;
+    } finally {
+      current.cancellingOffer = null;
     }
   }
   return current.pendingEdits === pending && current.state.status === "active";
@@ -1957,7 +1991,11 @@ function run(current, name, fields, expectedOccupantId, expectedFromSpot = null)
   if (instantActions.has(name)) {
     return optimisticRun(current, name, fields, expectedOccupantId, expectedFromSpot);
   }
-  return action(current, name, fields).catch(err => {
+  return runAction(current, name, fields);
+}
+
+function runAction(current, name, fields, validate) {
+  return action(current, name, fields, false, validate).catch(err => {
     if (room !== current) return;
     notify(err.message);
     if (err.status === 409 && (name === "claim_leader" || name === "cancel_leader_claim")) refreshPermissions(current);
@@ -2165,9 +2203,11 @@ function updateTimers() {
   for (const item of document.querySelectorAll("#queueHub [data-leaving]")) updateEta(item, now);
 }
 
-function countdown(expiresAt) {
+function countdown(expiresAt, compact = false) {
   const seconds = Math.max(0, Math.ceil((expiresAt - Date.now()) / 1000));
-  return seconds ? `expires in ${Math.floor(seconds / 60)}m ${seconds % 60}s` : "Offer expired";
+  const duration = `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
+  if (compact) return duration;
+  return seconds ? `expires in ${duration}` : "Offer expired";
 }
 
 function player(current, user) {
@@ -2533,7 +2573,7 @@ function clearTurnAlert() {
   activeTurn = null;
 }
 
-function updateTurnAlert(current, previous) {
+function updateTurnAlert(current, previous, alreadyChimed) {
   const { state, seenTurns } = current;
   if (state.status !== "active") return clearTurnAlert();
   const event = detectTurnAlert(previous, state, me(current), seenTurns);
@@ -2551,11 +2591,11 @@ function updateTurnAlert(current, previous) {
   activeTurn = { originalTitle: document.title, index: spot.index, offer };
   document.title = `🔔 ${title} — MapleLounge`;
   if (expires) activeTurn.timer = setTimeout(clearTurnAlert, expires - Date.now());
-  chime();
+  if (!alreadyChimed) chime();
   if (window.Notification?.permission !== "granted") return;
   try {
     const notification = new Notification(`${title} — ${state.mapName}`, {
-      body: offer ? "Claim your spot within 3 minutes." : "You've been moved into the party!",
+      body: offer ? "Claim your spot within 5 minutes." : "You've been moved into the party!",
       tag: `ml-turn-${state.roomId}`, requireInteraction: true,
     });
     activeTurn.notification = notification;
@@ -2567,6 +2607,7 @@ function updateTurnAlert(current, previous) {
 }
 
 function updateAlertButton() {
+  if (room?.hud) updateHudMute(room.hud);
   const toggle = document.querySelector("#queueView .turn-alerts");
   if (!toggle) return;
   const permission = window.Notification?.permission;
@@ -2584,6 +2625,7 @@ function updateAlertButton() {
 async function toggleAlerts(event) {
   alerts = event.currentTarget.getAttribute("aria-pressed") === "true" ? "off" : "on";
   save(alertsKey, alerts);
+  updateAlertButton();
   if (alerts === "off") clearTurnAlert();
   else {
     unlockBell();
@@ -2594,11 +2636,301 @@ async function toggleAlerts(event) {
   updateAlertButton();
 }
 
+function firstAlert(current, key) {
+  current.seenAlerts ??= new Set();
+  if (current.seenAlerts.has(key)) return false;
+  current.seenAlerts.add(key);
+  return true;
+}
+
+function observeLeaderHud(current, previous) {
+  const state = current.serverState ?? current.state;
+  let sound = false;
+  for (const spot of state.spots.filter(leavingSoon)) {
+    if (firstAlert(current, `soon:${spot.occupant.id}:${spot.leavingAt}`)) sound = true;
+  }
+  for (const { user, joinedAt } of state.queue) {
+    if (!firstAlert(current, `join:${user.id}:${joinedAt ?? 0}`) || !previous) continue;
+    const adopted = joinedAt != null && previous.queue.some(entry => entry.joinedAt === joinedAt &&
+      guest(entry.user) && displayName(entry.user)?.toLowerCase() === displayName(user)?.toLowerCase());
+    if (!adopted) {
+      current.hud.join = state.revision;
+      sound = true;
+    }
+  }
+  return sound;
+}
+
+function offerKey({ index, pendingOffer: { user, offeredAt, expiresAt } }) {
+  return `expired:${index}:${user.id}:${offeredAt ?? expiresAt}`;
+}
+
+function clearExpiredOffers(current) {
+  for (const alert of current.expiredOffers?.values() ?? []) alert.notification?.close();
+  current.expiredOffers?.clear();
+}
+
+function updateLeaderAlerts(current, previous) {
+  const { state, hud } = current;
+  let sound = hud?.win && observeLeaderHud(current, previous);
+  const expired = current.expiredOffers ??= new Map();
+  for (const [index, alert] of expired) {
+    if (state.spots.some(spot => spot.index === index && isOpen(spot))) continue;
+    alert.notification?.close();
+    expired.delete(index);
+  }
+  // A missed revision could have canceled the offer before its deadline.
+  const consecutive = typeof previous.revision === "number" && typeof state.revision === "number" &&
+    state.revision === previous.revision + 1;
+  for (const prior of consecutive ? previous.spots : []) {
+    const { index, pendingOffer } = prior;
+    if (!Number.isFinite(pendingOffer?.expiresAt) || !Number.isFinite(state.updatedAt) ||
+      state.updatedAt < pendingOffer.expiresAt) continue;
+    const spot = state.spots.find(s => s.index === index && isOpen(s));
+    const { user } = pendingOffer;
+    const key = offerKey(prior);
+    if (!spot || current.cancellingOffer === key || current.pendingEdits?.some(edit => edit.cancellingOffer === key) ||
+      state.spots.some(s => s.occupant?.id === user.id) ||
+      state.queue.some(entry => entry.user.id === user.id) || !firstAlert(current, key)) continue;
+    sound = true;
+    const message = `${displayName(user)}'s offer on ${index + 1} · ${spot.label} expired — spot is open`;
+    const alert = { message };
+    expired.set(index, alert);
+    if (alerts === "off" || window.Notification?.permission !== "granted") continue;
+    try {
+      alert.notification = new window.Notification(`Offer expired — ${state.mapName}`, {
+        body: message, tag: `ml-expired-${state.roomId}-${index}`,
+      });
+      alert.notification.onclick = () => window.focus();
+    } catch { /* Keep the in-room alert if desktop notifications are unavailable. */ }
+  }
+  if (sound && alerts !== "off") chime();
+  return sound;
+}
+
+function closeHud(current) {
+  const hud = current.hud;
+  if (!hud) return;
+  current.hud = null;
+  hud.controller.abort();
+  if (hud.win) {
+    hud.win.clearInterval(hud.timer);
+    if (!hud.win.closed) hud.win.close();
+  }
+  document.querySelector(".hud-toggle")?.setAttribute("aria-pressed", "false");
+}
+
+function updateHudMute(hud) {
+  if (!hud.mute) return;
+  const on = alerts !== "off";
+  hud.mute.textContent = on ? "🔔" : "🔕";
+  hud.mute.setAttribute("aria-pressed", String(on));
+  hud.mute.setAttribute("aria-label", hud.mute.title = on ? "Mute queue alerts" : "Enable queue alerts");
+}
+
+async function toggleHud(current) {
+  if (current.hud) return current.hud.win ? closeHud(current) : undefined;
+  if (room !== current || current.state.status !== "active") return;
+  unlockBell();
+  const hud = current.hud = { controller: new AbortController(), rows: new Map() };
+  const { signal } = hud.controller;
+  const close = () => closeHud(current);
+  window.addEventListener("pagehide", close, { signal });
+  try {
+    const win = await window.documentPictureInPicture.requestWindow({ width: 340, height: 230 });
+    if (signal.aborted) return win.close();
+    hud.win = win;
+    const doc = win.document;
+    doc.documentElement.style.background = doc.body.style.background = "#1a1e26";
+    doc.title = "MapleLounge · Queue";
+    for (const sheet of document.querySelectorAll('link[rel="stylesheet"]')) {
+      const link = doc.createElement("link");
+      link.rel = "stylesheet";
+      link.href = sheet.href;
+      doc.head.append(link);
+    }
+    win.addEventListener("pagehide", close, { signal });
+    hud.el = (tag, classes = "", ...children) => {
+      const node = doc.createElement(tag);
+      node.className = classes;
+      node.append(...children);
+      return node;
+    };
+    hud.title = hud.el("strong");
+    hud.pill = hud.el("span", "hud-pill");
+    hud.mute = hud.el("button");
+    hud.mute.onclick = toggleAlerts;
+    updateHudMute(hud);
+    const focus = hud.el("button", "", "↗");
+    focus.onclick = () => window.focus();
+    focus.setAttribute("aria-label", focus.title = "Open room");
+    hud.notice = hud.el("div", "hud-notice");
+    hud.notice.setAttribute("role", "status");
+    const notice = byId("queueNotice");
+    if (notice && !notice.hidden) hud.notice.textContent = notice.textContent;
+    hud.list = hud.el("div", "hud-list");
+    const head = hud.el("div", "hud-head", hud.title, hud.pill, hud.mute, focus);
+    doc.body.append(hud.el("div", "queue-hud", head, hud.notice, hud.list));
+    document.querySelector(".hud-toggle")?.setAttribute("aria-pressed", "true");
+    if (current.canManage) observeLeaderHud(current);
+    renderHud(current);
+    hud.timer = win.setInterval(() => {
+      if (current.canManage && observeLeaderHud(current) && alerts !== "off") chime();
+      renderHud(current);
+    }, 1000);
+  } catch {
+    if (signal.aborted) return;
+    close();
+    notify("Couldn’t open the Mini HUD. Try again from the room tab.");
+  }
+}
+
+const leavingSoon = spot => spot.occupant && spot.leavingAt != null && spot.leavingAt - Date.now() <= 15 * 60000;
+const hudSpot = spot => `${spot.index + 1} · ${spot.label}`;
+
+function offerNext(current, index, expectedId) {
+  return runAction(current, "fill", { spotIndex: index }, () => current.canManage &&
+    current.state.spots.some(spot => spot.index === index && isOpen(spot)) &&
+    spotQueue(current.state.queue, index)[0]?.user.id === expectedId);
+}
+
+function keepLeader(current, expected) {
+  return runAction(current, "cancel_leader_claim", {}, () => {
+    const claim = current.state.pendingLeaderClaim;
+    return current.canManage && claim && claim.requester.id === expected.requester.id &&
+      claim.requestedAt === expected.requestedAt && claim.expiresAt === expected.expiresAt;
+  });
+}
+
+function claimOffer(current, spot) {
+  return runAction(current, "claim", { spotIndex: spot.index }, () => {
+    const offer = current.state.spots.find(s => s.index === spot.index)?.pendingOffer;
+    return offer && offer.user.id === me(current) && offer.offeredAt === spot.pendingOffer.offeredAt;
+  });
+}
+
+function dismissExpiry(current, index, alert) {
+  if (room !== current || current.expiredOffers?.get(index) !== alert) return;
+  alert.notification?.close();
+  current.expiredOffers.delete(index);
+  renderHud(current);
+  renderRoom(current);
+}
+
+function renderLeaderHud(current, line) {
+  const { hud, state, expiredOffers } = current;
+  const { spots, queue, pendingLeaderClaim } = state;
+  if (pendingLeaderClaim) {
+    const seconds = Math.max(0, Math.ceil((pendingLeaderClaim.expiresAt - Date.now()) / 1000));
+    line(`keep:${pendingLeaderClaim.expiresAt}`, "hud-keep", `${displayName(pendingLeaderClaim.requester)} wants to lead`,
+      "", `✋ Keep Leader (${seconds}s)`, () => keepLeader(current, pendingLeaderClaim));
+  }
+  function offerFirst(spot) {
+    const first = spotQueue(queue, spot.index)[0];
+    // Let the server resolve #1 against the latest eligible queue at action time.
+    if (first) line(`fill:${spot.index}:${first.user.id}`, "hud-fill", `${hudSpot(spot)} · ${displayName(first.user)}`,
+      "", "Offer #1", () => offerNext(current, spot.index, first.user.id));
+  }
+  const open = spots.filter(isOpen);
+  for (const spot of open) {
+    const alert = expiredOffers?.get(spot.index);
+    if (!alert) continue;
+    const dismiss = line(`expired:${spot.index}`, "hud-expired", `⏰ ${alert.message}`, "", "×",
+      () => dismissExpiry(current, spot.index, alert));
+    dismiss.setAttribute("aria-label", "Dismiss expired offer");
+    offerFirst(spot);
+  }
+  const next = queue[0];
+  const prefs = next?.preferredSpots?.map(i => spots[i]?.label).filter(Boolean).join(", ") || "Any";
+  line(`queue:${hud.join}`, hud.join ? "hud-pulse" : "", `Queue (${queue.length})` +
+    (next ? ` · #1 ${displayName(next.user)} · ${prefs}` : ""));
+  for (const spot of open) if (!expiredOffers?.has(spot.index)) offerFirst(spot);
+  for (const spot of spots.filter(leavingSoon)) {
+    line(`soon:${spot.index}`, "hud-soon", `${spot.index + 1} · ${displayName(spot.occupant)}`, etaStatus(spot.leavingAt).label);
+  }
+}
+
+function renderHud(current) {
+  const { hud, state, canManage } = current;
+  if (!hud?.win) return;
+  const { spots, queue } = state;
+  const mine = mySpot(current);
+  const waiting = myEntry(current);
+  const offer = mine?.pendingOffer;
+  const rows = new Map();
+  let urgent = false;
+  // Keep the actual controls mounted across ticks and unrelated socket updates.
+  function line(key, kind, text, detail = "", label, click) {
+    let row = hud.rows.get(key);
+    if (!row) {
+      if (kind === "hud-keep" || kind === "hud-claim" || kind === "hud-expired") urgent = true;
+      const name = hud.el("span", "hud-name"), note = hud.el("span", "hud-note");
+      const control = click && hud.el("button");
+      row = { node: hud.el("div", "", name, note), name, note, control };
+      if (control) {
+        row.node.append(control);
+        control.onclick = async event => {
+          if (control.disabled) return;
+          control.disabled = true;
+          try { await row.onClick?.(event); }
+          finally { control.disabled = false; }
+        };
+      }
+    }
+    row.onClick = click;
+    row.node.className = `hud-row ${kind}`;
+    if (row.name.textContent !== text) row.name.textContent = text;
+    if (row.note.textContent !== detail) row.note.textContent = detail;
+    if (row.control && row.control.textContent !== label) row.control.textContent = label;
+    rows.set(key, row);
+    return row.control;
+  }
+
+  hud.title.textContent = hud.title.title = `Ch. ${state.ch} · ${state.mapName}`;
+  hud.pill.textContent = offer ? "🔔 Your turn!" : !canManage && waiting
+    ? `#${queue.indexOf(waiting) + 1} in queue` : `${spots.filter(s => s.occupant).length}/${spots.length}`;
+  if (offer) {
+    const remaining = countdown(offer.expiresAt, true);
+    line(`claim:${mine.index}:${offer.offeredAt}`, "hud-claim", "", "", `✓ Claim ${mine.label} (${remaining})`,
+      () => claimOffer(current, mine));
+  }
+  if (canManage) {
+    renderLeaderHud(current, line);
+  } else if (waiting || offer) {
+    const prefs = waiting?.preferredSpots ?? current.offerPrefs;
+    for (const spot of spots) {
+      if (prefs?.length && !prefs.includes(spot.index)) continue;
+      const who = spot.occupant ? displayName(spot.occupant) : spot.pendingOffer ? "Offered" : "Open";
+      line(`watch:${spot.index}`, leavingSoon(spot) ? "hud-soon" : "", `${hudSpot(spot)} · ${who}`,
+        spot.occupant && spot.leavingAt != null ? etaStatus(spot.leavingAt).label : "");
+    }
+  } else if (mine) {
+    const next = spotQueue(queue, mine.index)[0];
+    line("seat", "", hudSpot(mine), `Seated ${elapsed(mine.seatedAt)}`);
+    if (mine.leavingAt != null) line("eta", leavingSoon(mine) ? "hud-soon" : "", etaStatus(mine.leavingAt).label);
+    line("next", "", next ? `#1 ${displayName(next.user)} waiting` : "No one waiting");
+  } else {
+    const soonest = spots.filter(s => s.occupant && s.leavingAt != null).sort((a, b) => a.leavingAt - b.leavingAt)[0];
+    line("open", "", `${spots.filter(isOpen).length} open · ${queue.length} waiting`, "", "↗ Open room", () => window.focus());
+    if (soonest) line("soonest", leavingSoon(soonest) ? "hud-soon" : "", hudSpot(soonest), etaStatus(soonest.leavingAt).label);
+  }
+  for (const [key, row] of hud.rows) if (!rows.has(key)) row.node.remove();
+  let i = 0;
+  for (const { node } of rows.values()) {
+    const before = hud.list.children[i++];
+    if (before !== node) hud.list.insertBefore(node, before ?? null);
+  }
+  hud.rows = rows;
+  if (urgent) hud.list.scrollTop = 0;
+}
+
 function quickBar(current) {
   const { state } = current;
   const bar = div("quick", el("h3", "", "Your Spot"));
   bar.dataset.key = "quick";
   const remote = otherDevicePlace(current);
+  const spot = mySpot(current);
+  if (current.canManage || (!remote && !spot)) bar.append(button("", toggleAlerts, "small turn-alerts"));
   if (remote) {
     const { spot, rank } = remote;
     if (spot) bar.append(spot.occupant ? "Seated on" : "Offered", spotPill(spot.index, spot.label));
@@ -2610,8 +2942,6 @@ function quickBar(current) {
     return bar;
   }
   const waiting = myEntry(current);
-  const spot = mySpot(current);
-  if (!spot) bar.append(button("", toggleAlerts, "small turn-alerts"));
   const keepLeader = current.canManage && spot?.occupant && me(current) === state.leaderId;
   const labelLeave = keepLeader ? "Leave spot" : "Leave";
   const hint = keepLeader ? "Leave this spot and keep your Leader controls? Use Manage → Step down to give up leadership." : "Give up your place in this room?";
@@ -2621,7 +2951,7 @@ function quickBar(current) {
     bar.append(spotPill(spot.index, spot.label), leave);
     if (spot.pendingOffer) {
       bar.classList.add("claim");
-      bar.append(button("✓ Claim Spot", () => run(current, "claim", { spotIndex: spot.index }), "orange"));
+      bar.append(button("✓ Claim Spot", () => claimOffer(current, spot), "orange"));
     }
     return bar;
   }
@@ -2778,7 +3108,7 @@ function claimBanner(current) {
   const banner = div("leader-claim", span("", "⏳ ", el("strong", "", displayName(claim.requester)),
     " requested Leadership — ", span("claim-time")));
   const cancel = () => run(current, "cancel_leader_claim");
-  if (current.canManage) banner.append(button("✋ Keep Leader", cancel, "green"));
+  if (current.canManage) banner.append(button("✋ Keep Leader", () => keepLeader(current, claim), "green"));
   else if (me(current) && me(current) === claim.requester.id) banner.append(button("Cancel request", cancel));
   updateClaimBanner(banner, claim);
   return banner;
@@ -2827,6 +3157,11 @@ export function roomHeader(current) {
     span(`sync ${canSync ? "web" : ""}`, icon(canSync ? "globe" : "discord"), label, live), copy,
     canSync ? button("Sync to Discord", () => syncDiscord(code), "small sync-button", "discord") : null);
   header.dataset.key = "header";
+  if (typeof window !== "undefined" && "documentPictureInPicture" in window) {
+    const toggle = button("Mini HUD", () => toggleHud(current), "small hud-toggle");
+    toggle.setAttribute("aria-pressed", String(Boolean(current.hud)));
+    header.append(toggle);
+  }
   if (!state.leaderId && me(current) && (current.isMod || mySpot(current) || myEntry(current))) {
     header.append(button("👑 Claim Leader", () => run(current, "claim_leader"), "small claim-leader"));
   } else if (state.status === "active" && !state.leaderId &&
@@ -2848,6 +3183,15 @@ export function roomHeader(current) {
         "Give up your Leader controls for this map?", "step_down_leader"), "bare") : null,
     button("Close Map", () => confirmAction(current, "Close Map", "Close this queue for everyone?", "close"), "bare danger")));
   if (state.pendingLeaderClaim) header.append(claimBanner(current));
+  if (canManage) for (const [index, alert] of current.expiredOffers ?? []) {
+    if (!state.spots.some(spot => spot.index === index && isOpen(spot))) continue;
+    const first = spotQueue(state.queue, index)[0];
+    const banner = div("expired-offer", span("", `⏰ ${alert.message}`));
+    if (first) banner.append(button(`Offer #1 · ${displayName(first.user)}`,
+      () => offerNext(current, index, first.user.id), "green"));
+    banner.append(button("Dismiss", () => dismissExpiry(current, index, alert), "bare"));
+    header.append(banner);
+  }
   return header;
 }
 
@@ -2894,7 +3238,8 @@ function renderRoom(current) {
   if (state.status === "active" && (current.press != null ||
     (canManage && document.activeElement?.matches(".spot-note input")))) {
     // A manager editing a note still needs the full window to respond.
-    if (current.press == null && (state.pendingLeaderClaim || document.querySelector(".leader-claim"))) {
+    if (current.press == null && (state.pendingLeaderClaim || current.expiredOffers?.size ||
+      document.querySelector(".leader-claim") || document.querySelector(".expired-offer"))) {
       document.querySelector(".room-head")?.replaceWith(roomHeader(current));
       connection(current, status);
     }
@@ -3331,13 +3676,16 @@ function init() {
   trackRoomPointer(byId("queueView"));
   pruneWebSessions();
   window.addEventListener("focus", clearTurnAlert);
-  window.addEventListener("pagehide", clearTurnAlert);
+  window.addEventListener("pagehide", () => {
+    clearTurnAlert();
+    if (room) clearExpiredOffers(room);
+  });
   document.addEventListener("visibilitychange", () => {
     if (!document.hidden) clearTurnAlert();
   });
   document.addEventListener("click", event => {
     // Returning waiters may have reloaded since clicking Join Queue.
-    if (room?.state?.status === "active" && bell?.state !== "running" && myEntry(room)) unlockBell();
+    if (room?.state?.status === "active" && bell?.state !== "running" && (room.canManage || myEntry(room))) unlockBell();
     for (const menu of document.querySelectorAll(".room-head details[open]")) {
       if (!menu.contains(event.target)) menu.open = false;
     }
