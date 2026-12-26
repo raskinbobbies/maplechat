@@ -331,8 +331,10 @@ test("seating alerts once from the waitlist and ignores claiming, seat moves and
 
 function mockDocument(t) {
   const previous = globalThis.document;
+  const parents = new WeakMap();
   const node = tag => ({
     closest() { return null; },
+    matches() { return false; },
     get childElementCount() { return this.children.filter(child => child.tag).length; },
     querySelector(selector) { return descendants(this, selector)[0] ?? null; },
     tag, children: [], classList: Object.assign(new Set(), {
@@ -340,13 +342,21 @@ function mockDocument(t) {
       remove(...names) { for (const name of names) this.delete(name); },
       toggle(name, on) { if (on) this.add(name); else this.delete(name); },
     }), dataset: {}, style: { setProperty() {} },
-    append(...children) { this.children.push(...children); },
+    append(...children) {
+      for (const child of children) if (child?.tag) parents.set(child, this);
+      this.children.push(...children);
+    },
+    replaceWith(child) {
+      const parent = parents.get(this);
+      parent.children[parent.children.indexOf(this)] = child;
+      parents.set(child, parent);
+    },
     insertBefore(child, before) {
       this.children = this.children.filter(item => item !== child);
       this.children.splice(before ? this.children.indexOf(before) : this.children.length, 0, child);
       child.remove = () => { this.children = this.children.filter(item => item !== child); };
     },
-    replaceChildren(...children) { this.children = children; },
+    replaceChildren(...children) { this.children = []; this.append(...children); },
     focus() { document.activeElement = this; },
     blur() { document.activeElement = null; this.onblur?.(); },
     getContext() { return {}; },
@@ -640,7 +650,8 @@ test("the roster places all matching rows under each platform and counts flexibl
   for (const canManage of [true, false]) {
     const roster = roomRoster({ state: { spots, queue, source: "web" }, canManage });
     const [heading] = descendants(roster, "h3");
-    assert.equal(descendants(roster, "h3").length, 1);
+    assert.equal(descendants(roster, "h3").length, canManage ? 2 : 1);
+    if (canManage) assert.equal(roster.querySelector(".buddy-strip").hidden, true);
     assert.equal(heading.children[0], "Platform Spots");
     assert.deepEqual(heading.children[1].children, ["1/3 filled · 6 waiting"]);
     assert.equal(descendants(roster, ".waitlist").length, 0);
@@ -1245,6 +1256,9 @@ test("an empty leaderless Web room explains how to claim without sending a spect
 
 function pendingRoom(t, source = "web") {
   mockDocument(t);
+  const create = document.createElement;
+  document.createElement = tag => tag === "select" ? Object.assign(create(tag), { add() {} }) : create(tag);
+  document.querySelectorAll = () => [];
   const view = Object.assign(document.createElement("div"), { matches: () => false, querySelectorAll: () => [] });
   view.focus();
   const dialog = Object.assign(document.createElement("dialog"), {
@@ -1259,11 +1273,11 @@ function pendingRoom(t, source = "web") {
     ], queue: [{ user, preferredSpots: [0], joinedAt: now - 2000 }] };
   const current = { code: "party", token: "original", userId: user.id, canManage: true, selected: [], seenTurns: new Set(), state };
   const requests = [];
-  const api = liveRoom(current, (_, body, token, signal, verified) => {
+  const api = liveRoom(current, (path, body, token, signal, verified) => {
     const request = Promise.withResolvers();
-    requests.push({ ...request, body, token, verified });
+    requests.push({ ...request, path, body, token, verified });
     return request.promise;
-  }, { Date: class extends Date { static now() { return now; } }, ResizeObserver: class { observe() {} disconnect() {} } });
+  }, { Option: class {}, Date: class extends Date { static now() { return now; } }, ResizeObserver: class { observe() {} disconnect() {} } });
   api.mount([{ name: "Pine" }, { name: "Ash" }, { name: "Elm", tag: "Guild: Trees" }]);
   const submit = () => dialog.querySelector("form").onsubmit({ preventDefault() {} });
   const click = label => descendants(dialog, "button").find(b => b.children.includes(label)).onclick();
@@ -1350,16 +1364,164 @@ test("unrelated room updates keep history rows and scroll position, then closing
 
 test("available buddies have a counted heading above the chips and only empty note prompts are quiet", t => {
   const { view, cards } = pendingRoom(t);
-  const [heading, chips] = view.querySelector(".buddy-strip").children;
+  const [tools, chips] = view.querySelector(".buddy-strip").children;
+  const heading = tools.querySelector("h3");
   assert.equal(heading.tag, "h3");
   assert.equal(heading.children[0], "From Buddies / Guild");
   assert.deepEqual(heading.querySelector(".ml-count").children, [2]);
-  assert.deepEqual(descendants(chips, ".chip").map(b => b.children[1]), ["Ash", "Elm"]);
+  assert.deepEqual(descendants(chips, ".chip").map(b => b.children[1]), ["Elm", "Ash"]);
   const [filled, empty] = cards().map(card => card.querySelector(".spot-note").querySelector("button"));
   assert.equal(filled.textContent, "Rec Lvl 60++");
   assert.equal(filled.classList.contains("note-add"), false);
   assert.equal(empty.textContent, "+ Add note");
   assert.equal(empty.classList.contains("note-add"), true);
+});
+
+const stint = (ign, endedAt, photo) => ({
+  ign, spotIndex: 0, spotLabel: "Top", startedAt: 0, endedAt,
+  maplePhotoUrl: photo && `https://classicrank.com/photos/${photo}.png`,
+});
+const visibleNames = view => descendants(view, ".chip").filter(chip => !chip.hidden).map(chip => chip.children[1]);
+
+test("quick-add sorts guild and buddies by IGN, then unique recent players by latest stint", t => {
+  const { api, view, state, socket, now } = pendingRoom(t);
+  api.mount([{ name: "Fir" }, { name: "Willow", tag: "Guild: Arrows" }, { name: "ash", tag: "Raid" },
+    { name: "elm", tag: "GUILD:Trees" }, { name: "PINE" }, { name: "FERN" }, { name: "leaf" }]);
+  const offer = { index: 2, label: "Mid", pendingOffer: { user: { id: "fern", ign: "Fern" }, expiresAt: now + 5000 } };
+  const spotHistory = [stint("birch", 10, 1), stint("Ivy", 40), stint("ELM", 80), stint("Ash", 90),
+    stint("Birch", 50, 2), stint("Alder", 30), stint("oak", 100), stint("LEAF", 110), stint("fern", 120)];
+  socket({ ...state, revision: 2, spots: [...state.spots, offer], spotHistory });
+  assert.deepEqual(visibleNames(view), ["elm", "Willow", "ash", "Fir", "Birch", "Ivy", "Alder"]);
+  const chips = descendants(view, ".chip");
+  assert.equal(chips[0].querySelector("small").children[0], "Trees");
+  assert.equal(chips[4].querySelector("small").children[0], "Recent");
+  assert.equal(chips[4].querySelector("img").src, "https://classicrank.com/photos/2.png");
+  assert.equal(chips[5].querySelector("img").src, "https://classicrank.com/api/avatar/windia/Ivy");
+});
+
+test("quick-add filters IGN, tag and guild live without replacing the focused search on socket updates or ticks", async t => {
+  const { api, view, state, socket } = pendingRoom(t);
+  api.mount([{ name: "Elm", tag: "Guild: Trees" }, { name: "Ash", tag: "Raid" }]);
+  const strip = view.querySelector(".buddy-strip");
+  const input = strip.querySelector("input");
+  input.focus();
+  for (const [query, expected] of [["asH", ["Ash"]], ["RAi", ["Ash"]], ["none", []], [" tREe ", ["Elm"]]]) {
+    input.value = query;
+    input.oninput();
+    assert.deepEqual(visibleNames(view), expected);
+    assert.equal(strip.hidden, false);
+    assert.equal(strip.querySelector("p").hidden, Boolean(expected.length));
+  }
+  input.selectionStart = 1;
+  input.selectionEnd = 4;
+  socket({ ...state, revision: 2, ch: 8, spotHistory: [stint("TreeTop", 30)] });
+  await api.updateRoomClocks();
+  assert.deepEqual(visibleNames(view), ["Elm", "TreeTop"]);
+  assert.equal(view.querySelector(".buddy-strip").querySelector("input"), input);
+  assert.equal(document.activeElement, input);
+  assert.deepEqual([input.value, input.selectionStart, input.selectionEnd], [" tREe ", 1, 4]);
+  socket({ ...state, revision: 3, spots: state.spots.map((spot, i) => ({ ...spot, occupant: { id: String(i), ign: i ? "Elm" : "Ash" } })) });
+  assert.equal(strip.hidden, false);
+  assert.equal(strip.querySelector("p").hidden, false);
+  assert.equal(document.activeElement, input);
+  input.blur();
+  assert.equal(strip.hidden, true);
+});
+
+test("each quick-add group toggles independently, including all off, and resets in a new room", t => {
+  const { api, view, current, state, socket } = pendingRoom(t);
+  const spotHistory = [stint("Birch", 50), stint("ASH", 20)];
+  socket({ ...state, revision: 2, spotHistory });
+  const strip = view.querySelector(".buddy-strip");
+  const toggles = descendants(strip, ".buddy-filter");
+  assert.deepEqual(toggles.map(b => b.children[0]), ["Guild", "Buddies", "Recent"]);
+  const names = ["Elm", "Ash", "Birch"];
+  for (const [i, toggle] of toggles.entries()) {
+    assert.equal(toggle["aria-pressed"], "true");
+    toggle.onclick();
+    assert.equal(toggle["aria-pressed"], "false");
+    assert.deepEqual(visibleNames(view), names.slice(i + 1));
+  }
+  socket({ ...state, revision: 3, spotHistory, ch: 9 });
+  assert.equal(view.querySelector(".buddy-strip"), strip);
+  assert.equal(strip.hidden, false);
+  assert.equal(strip.querySelector("p").children[0], "No matching players.");
+  assert.equal(strip.querySelector("p").hidden, false);
+  assert.deepEqual(strip.querySelector(".ml-count").children, [0]);
+  for (const [i, toggle] of toggles.entries()) {
+    toggle.onclick();
+    assert.equal(toggle["aria-pressed"], "true");
+    assert.deepEqual(visibleNames(view), names.slice(0, i + 1));
+  }
+  toggles[0].onclick();
+  strip.querySelector("input").value = "Ash";
+  strip.querySelector("input").oninput();
+  const next = { ...current, code: "other", state: { ...state, roomId: "other" } };
+  api.switchRoom(next);
+  view.replaceChildren("Opening room…");
+  api.tryRender(next);
+  assert.equal(view.querySelector(".buddy-strip").querySelector("input").value, "");
+  assert.deepEqual(visibleNames(view), ["Elm", "Ash"]);
+});
+
+test("recent-only quick-add opens Add Player with the IGN and submits the selected spot", async t => {
+  const { api, view, dialog, state, socket, requests, submit } = pendingRoom(t);
+  api.mount([]);
+  const open = { ...state, revision: 2, spots: [state.spots[0], { index: 1, label: "Bot" }], spotHistory: [stint("Ivy", 20)] };
+  socket(open);
+  assert.equal(view.querySelector(".buddy-strip").hidden, false);
+  const chip = view.querySelector(".chip");
+  chip.onclick();
+  assert.equal(dialog.open, true);
+  assert.equal(dialog.querySelector("input").value, "Ivy");
+  dialog.querySelector("select").value = "1";
+  dialog.querySelector("form").isConnected = true;
+  const saving = submit();
+  assert.equal(requests[0].path, "/classicrank?ign=Ivy&world=Windia");
+  requests[0].resolve({ character: { ign: "Ivy", photoUrl: "https://classicrank.com/photos/3.png" } });
+  await settle();
+  assert.equal(requests[1].body.action, "add_guest");
+  assert.equal(requests[1].body.guest.ign, "Ivy");
+  assert.equal(requests[1].body.spotIndex, 1);
+  requests[1].resolve({ state: open });
+  await saving;
+});
+
+test("recent chips drag to seat on an open platform or queue for an occupied one", async t => {
+  const { api, view, state, socket, requests } = pendingRoom(t);
+  api.mount([]);
+  const open = { ...state, revision: 2, spots: [state.spots[0], { index: 1, label: "Bot" }], spotHistory: [stint("Ivy", 20)] };
+  socket(open);
+  for (const index of [0, 1]) {
+    const chip = view.querySelector(".chip");
+    const dataTransfer = { setData(type, name) { assert.equal(name, "Ivy"); } };
+    chip.ondragstart({ dataTransfer });
+    assert.equal(dataTransfer.effectAllowed, "copy");
+    descendants(view, ".spot-group")[index].ondrop({ preventDefault() {} });
+    chip.ondragend();
+    const { body, resolve } = requests[index];
+    assert.equal(body.action, "add_guest");
+    assert.equal(body.guest.ign, "Ivy");
+    assert.equal(body.spotIndex, index ? 1 : null);
+    assert.deepEqual(structuredClone(body.preferredSpots), index ? undefined : [0]);
+    resolve({ state: open });
+    await settle();
+  }
+});
+
+test("malformed history cannot populate recent chips or break the history panel", t => {
+  const { api, view, state, socket } = pendingRoom(t);
+  api.mount([]);
+  let revision = 1;
+  for (const spotHistory of [null, {}, "oops", [null, 1, {}, { ign: "Ash", startedAt: 1 }, stint("Bad", NaN),
+    stint("Bad", Infinity), stint("Bad", 1e30), stint("Bad", "123"), stint(null, 1), { ...stint("Bad", 1), startedAt: -Infinity }]]) {
+    socket({ ...state, revision: ++revision, spotHistory });
+    assert.equal(view.querySelector(".history-row"), null);
+    assert.equal(view.querySelector(".buddy-strip").hidden, true);
+  }
+  socket({ ...state, revision: ++revision, spotHistory: [null, stint("Ivy", 20), {}] });
+  assert.deepEqual(visibleNames(view), ["Ivy"]);
+  assert.equal(descendants(view, ".history-row").length, 1);
 });
 
 test("ETA renders before POST, adopts server time and restores the newest socket time on failure", async t => {
@@ -1668,11 +1830,11 @@ test("a note queued behind a channel edit saves the latest pin coordinates", asy
   channel(11);
   api.editSpots(current, spots => { spots[0].note = "Updated"; });
   assert.equal(requests.length, 1);
-  // An active map editor stays mounted while the header and roster redraw.
-  for (const name of [".room-head", ".quick", ".roster"]) view.querySelector(name).replaceWith = () => {};
+  const editor = view.querySelector(".map-card");
   const saved = { ...state, revision: 2, ch: 11, spots: [{ ...state.spots[0], x: .61, y: .42 }, state.spots[1]] };
   requests[0].resolve({ state: saved, canManage: true });
   await settle();
+  assert.equal(view.querySelector(".map-card"), editor);
   assert.equal(requests[1].body.action, "edit_spots");
   assert.deepEqual({ ...requests[1].body.spots[0] }, { label: "Top", x: .61, y: .42, note: "Updated" });
   requests[1].resolve({ state: saved, canManage: true });

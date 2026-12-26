@@ -2978,29 +2978,81 @@ function quickBar(current) {
   return bar;
 }
 
-function buddyStrip(current) {
-  const { state } = current;
-  const present = new Set([...state.spots.map(spotUser), ...state.queue.map(q => q.user)]
+const buddyNames = new Intl.Collator("en", { sensitivity: "base" });
+
+function buddyCandidates(state, history) {
+  const seen = new Set([...state.spots.map(spotUser), ...state.queue.map(q => q.user)]
     .filter(Boolean).map(user => displayName(user).toLowerCase()));
-  const chips = div("friends");
+  const candidates = [];
   for (const buddy of buddies) {
-    if (present.has(buddy.name.toLowerCase())) continue;
+    const key = buddy.name.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    candidates.push({ ...buddy, group: /^Guild:\s*(.+)$/i.test(buddy.tag) ? "Guild" : "Buddies" });
+  }
+  candidates.sort((a, b) => a.group === b.group ? buddyNames.compare(a.name, b.name) : a.group === "Guild" ? -1 : 1);
+  // History is newest first, so the first unseen stint supplies both IGN and photo.
+  for (const { ign, maplePhotoUrl } of history) {
+    const key = ign.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    candidates.push({ name: ign, maplePhotoUrl, tag: "Recent", group: "Recent" });
+  }
+  return candidates;
+}
+
+function buddyStrip() {
+  const search = input("", { type: "search", required: false, placeholder: "IGN or tag" });
+  search.setAttribute("aria-label", "Search by IGN, tag or guild name");
+  const count = span("ml-count");
+  const chips = div("friends");
+  const empty = el("p", "meta", "No matching players.");
+  empty.setAttribute("role", "status");
+  const enabled = new Set(["Guild", "Buddies", "Recent"]);
+  const filters = [...enabled].map(group => {
+    const toggle = button(group, () => {
+      if (enabled.has(group)) enabled.delete(group);
+      else enabled.add(group);
+      toggle.setAttribute("aria-pressed", String(enabled.has(group)));
+      filter();
+    }, "buddy-filter");
+    toggle.setAttribute("aria-pressed", "true");
+    return toggle;
+  });
+  const strip = el("section", "buddy-strip",
+    div("line buddy-tools", el("h3", "", "From Buddies / Guild", count), search, div("flex", ...filters)),
+    chips, empty);
+  function filter() {
+    const query = search.value.trim().toLowerCase();
+    let visible = 0;
+    for (const chip of chips.children) {
+      chip.hidden = !enabled.has(chip.dataset.group) || !chip.dataset.search.includes(query);
+      if (!chip.hidden) visible++;
+    }
+    count.replaceChildren(visible);
+    empty.hidden = !!visible;
+    // An incoming seat change can remove the last candidate mid-keystroke.
+    strip.hidden = !chips.childElementCount && document.activeElement !== search;
+  }
+  search.oninput = search.onblur = filter;
+  return strip;
+}
+
+function updateBuddyStrip(current, strip, history) {
+  const chips = buddyCandidates(current.state, history).map(buddy => {
     const chip = button(buddy.name, () => {
       if (!chip.classList.contains("dragging")) addGuest(current, buddy.name);
     }, "chip");
     makeDraggable(current, chip, { buddy });
-    chip.prepend(avatar(buddy, state.world));
+    chip.dataset.group = buddy.group;
+    chip.dataset.search = (buddy.name + " " + (buddy.tag || "")).toLowerCase();
+    chip.prepend(avatar(buddy, current.state.world));
     if (buddy.tag) chip.append(el("small", "", buddy.tag.replace(/^Guild:\s*/i, "")));
     chip.append(icon("plus"));
-    chips.append(chip);
-  }
-  const strip = el("section", "buddy-strip");
-  if (chips.childElementCount) {
-    strip.append(el("h3", "", "From Buddies / Guild", span("ml-count", chips.childElementCount)));
-  }
-  strip.append(chips);
-  strip.hidden = !chips.childElementCount;
-  return strip;
+    return chip;
+  });
+  strip.querySelector(".friends").replaceChildren(...chips);
+  strip.querySelector("input").oninput();
 }
 
 function leaderName(state) {
@@ -3199,13 +3251,21 @@ function addPlayerButton(current, spotIndex) {
   return button("Add Player", () => addGuest(current, "", spotIndex), "bare push", "plus");
 }
 
-export function roomRoster(current) {
+export function roomRoster(current, roster, history = completedStints(current.state.spotHistory)) {
   const { spots, queue } = current.state;
   const filled = `${spots.filter(s => s.occupant).length}/${spots.length} filled`;
-  const heading = el("h3", "", "Platform Spots", span("ml-count", queue.length ? `${filled} · ${queue.length} waiting` : filled));
-  const roster = el("section", "roster", heading, div("spots", ...spots.map(spot => spotGroup(current, spot))),
-    current.canManage ? buddyStrip(current) : null);
-  roster.dataset.key = "roster";
+  if (!roster) {
+    roster = el("section", "roster", el("h3", "", "Platform Spots", span("ml-count")), div("spots"));
+    roster.dataset.key = "roster";
+  }
+  roster.querySelector(".ml-count").replaceChildren(queue.length ? `${filled} · ${queue.length} waiting` : filled);
+  roster.querySelector(".spots").replaceChildren(...spots.map(spot => spotGroup(current, spot)));
+  const strip = roster.querySelector(".buddy-strip");
+  if (current.canManage) {
+    const panel = strip || buddyStrip();
+    updateBuddyStrip(current, panel, history);
+    if (!strip) roster.append(panel);
+  } else strip?.remove();
   return roster;
 }
 
@@ -3254,20 +3314,29 @@ function historyRow(entry, world) {
     span("history-reason", historyReasons[entry.reason] ?? "Ended"));
 }
 
+function completedStints(history) {
+  if (!Array.isArray(history)) return [];
+  // Intl.DateTimeFormat also rejects finite timestamps outside the Date range.
+  const validTime = at => Number.isFinite(at) && Math.abs(at) <= 8.64e15;
+  return history.filter(entry => typeof entry?.ign === "string" && entry.ign.trim()
+    && validTime(entry.startedAt) && validTime(entry.endedAt))
+    .reverse().sort((a, b) => b.endedAt - a.endedAt);
+}
+
 function mapHistory(current) {
-  const { world, spotHistory = [] } = current.state;
+  const { world, spotHistory } = current.state;
   // Socket snapshots include fresh copies of unchanged stints. Keep their avatars and rows.
   const key = JSON.stringify([world, read(spriteKey), spotHistory]);
-  if (current.historyPanel?.key === key) return current.historyPanel.node;
-  const entries = [...spotHistory].reverse().sort((a, b) => b.endedAt - a.endedAt);
+  if (current.historyPanel?.key === key) return current.historyPanel;
+  const entries = completedStints(spotHistory);
   const node = el("section", "panel map-history",
     div("meta", el("h3", "", "Map History", span("ml-count", entries.length)),
       span("", "Completed spot stints on this map")),
     entries.length
       ? el("ol", "history-list", ...entries.map(entry => historyRow(entry, world)))
       : el("p", "", "No completed spots yet — players appear here once they leave or switch spots."));
-  current.historyPanel = { key, node };
-  return node;
+  current.historyPanel = { key, node, entries };
+  return current.historyPanel;
 }
 
 function renderRoom(current) {
@@ -3291,15 +3360,15 @@ function renderRoom(current) {
   const historyScroll = view.querySelector(".history-list")?.scrollTop;
   const history = mapHistory(current);
   if (state.status !== "active") {
-    view.replaceChildren(div("panel loading", `${state.mapName} · Queue closed`, button("Back to lobby", () => navigate(null))), history);
+    view.replaceChildren(div("panel loading", `${state.mapName} · Queue closed`, button("Back to lobby", () => navigate(null))), history.node);
   } else {
     renderActiveRoom(current, view, history);
   }
-  const list = history.querySelector(".history-list");
+  const list = history.node.querySelector(".history-list");
   if (historyScroll && list) list.scrollTop = historyScroll;
 }
 
-function renderActiveRoom(current, view, history) {
+function renderActiveRoom(current, view, { node: history, entries }) {
   const { canManage, status } = current;
   // Identify controls by their platform, player and action across live queue changes.
   const focused = document.activeElement;
@@ -3309,14 +3378,15 @@ function renderActiveRoom(current, view, history) {
   const opened = [...view.querySelectorAll("details[open]")].map(node => node.dataset.key);
   const buddyScroll = view.querySelector(".friends")?.scrollTop || 0;
   const chipScroll = view.querySelector(".quick .prefs")?.scrollLeft || 0;
-  const roster = roomRoster(current);
-  // Keep the editor mounted through live updates, including during pointer capture.
-  if (canManage && (current.movingPin || current.pinTimer || current.savingSpots || focused.matches(".map-card input"))
-    && view.querySelector(".map-card")) {
-    current.mapStale = true;
+  // Refresh siblings in place so the search field stays mounted, even during IME input.
+  const existing = view.querySelector(".roster");
+  const roster = roomRoster(current, existing, entries);
+  if (existing) {
+    current.mapStale = Boolean(canManage && (current.movingPin || current.pinTimer ||
+      current.savingSpots || focused.matches(".map-card input")));
     view.querySelector(".room-head").replaceWith(roomHeader(current));
     view.querySelector(".quick").replaceWith(quickBar(current));
-    view.querySelector(".roster").replaceWith(roster);
+    if (!current.mapStale) view.querySelector(".map-card").replaceWith(mapCard(current));
     const previous = view.querySelector(".map-history");
     if (previous !== history) previous.replaceWith(history);
   } else {

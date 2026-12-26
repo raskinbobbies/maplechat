@@ -518,6 +518,17 @@ button.ml-profile { border-radius: 99px; gap: 6px; background: var(--bg); overfl
 }
 .ml .quick .pref[aria-pressed="true"] { background: #413229; color: white; border-color: #413229; box-shadow: none; }
 .ml .buddy-strip { margin-top: 10px; padding-top: 12px; border-top: 1px solid var(--border-strong); }
+.ml .buddy-tools h3 { margin: 0; }
+.ml .buddy-tools input { flex: 1 1 140px; min-height: 32px; padding-inline: 9px; }
+.ml .buddy-tools .flex { gap: 4px; flex-wrap: wrap; }
+.ml .buddy-filter { min-height: 30px; padding: 0 9px; border-radius: 30px; font-size: 12px; color: var(--muted); box-shadow: none; }
+.ml .buddy-filter[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent); border-color: #df936d; }
+@container (max-width: 575px) {
+  .ml .buddy-tools h3 { flex-basis: 100%; }
+}
+@media (max-width: 640px) {
+  .ml .buddy-tools input { font-size: 16px; }
+}
 .ml .friends {
   flex-wrap: wrap; gap: 6px; max-height: 116px; padding-block: 4px; overflow: auto;
   scrollbar-width: thin; scrollbar-color: var(--border-strong) transparent;
@@ -529,6 +540,7 @@ button.ml-profile { border-radius: 99px; gap: 6px; background: var(--bg); overfl
 .ml .chip:focus-visible { outline-offset: -2px; }
 .ml .chip .avatar { width: 22px; height: 22px; }
 .ml .chip small { color: #78509e; font-size: 10px; background: #f1e7fa; border-radius: 4px; padding: 2px 4px; overflow: hidden; text-overflow: ellipsis; }
+.ml .chip[data-group="Recent"] small { color: var(--muted); background: var(--surface-subtle); }
 .ml .chip svg { width: 11px; height: 11px; color: var(--muted); }
 
 dialog.ml { width: min(390px,92%); }
