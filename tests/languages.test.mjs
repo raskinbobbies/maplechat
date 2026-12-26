@@ -4152,7 +4152,7 @@ function friendsMapFixture(friends, { view, sprites = true, atlas, artwork = [],
     "state.clockView = loadClockView(); initFriendsMap(); initFriendDialog(); initClockSearch();",
     directory ? "state.directory = initDirectory();" : "",
     "renderWorldClocks({ refreshFriends: true });",
-    "({ keys: STORAGE_KEYS, mapRegions, mapLayout, mapPinSize, partySlots, seenFirst,",
+    "({ keys: STORAGE_KEYS, mapRegions, mapLayout, mapPinSize, partySlots, seenFirst, arrangeParty, measureSpriteMetrics,",
     "   refreshSeenFriends, submitFriend, syncClockStorage, renderWorldClocks, createGuildCache,",
     "   initMapExport, loadMapExportAtlas, setAtlasLoader(load) { loadMapExportAtlas = load; } })",
   ].join("\n"), {
@@ -4709,6 +4709,77 @@ test("Live preset deletion, edit and storage sync fall back to All and restore k
   assert.equal(document.activeElement, el.clockCustomizeBtn);
 });
 
+function spritePixels(kind) {
+  const data = new Uint8ClampedArray(96 * 96 * 4);
+  function fill(x, y, w, h, alpha = 255) {
+    for (let i = y; i < y + h; i++) {
+      for (let j = x; j < x + w; j++) data[(i * 96 + j) * 4 + 3] = alpha;
+    }
+  }
+  fill(30, 32, 36, 32);
+  fill(36, 64, 24, 30);
+  if (kind === "snowman") fill(29, 1, 38, 36);
+  if (kind === "left") fill(0, 14, 30, 51);
+  if (kind === "right") fill(66, 14, 30, 51);
+  if (kind === "faint") fill(0, 0, 24, 72, 12);
+  return { data };
+}
+
+function mockSpritePixels(document) {
+  let reads = 0;
+  const create = document.createElement;
+  document.createElement = tag => {
+    const node = create(tag);
+    if (tag === "canvas") node.getContext = () => ({
+      drawImage(image) { this.image = image; },
+      getImageData() {
+        reads++;
+        if (this.image.kind === "tainted") throw new Error("SecurityError");
+        return spritePixels(this.image.kind);
+      },
+    });
+    return node;
+  };
+  return () => reads;
+}
+
+test("Sprite metrics distinguish high capes and wing direction, ignoring faint pixels and unreadable images", () => {
+  const { measureSpriteMetrics: measure, document } = friendsMapFixture([]);
+  assert.deepEqual({ ...measure({}) }, { bulk: 0, lean: 0 });
+  mockSpritePixels(document);
+  const compact = measure({});
+  assert.equal(compact.lean, 0);
+  assert.deepEqual(measure({ kind: "faint" }), compact);
+  assert.deepEqual({ ...measure({ kind: "tainted" }) }, { bulk: 0, lean: 0 });
+  const tall = measure({ kind: "snowman" });
+  assert.ok(tall.bulk > compact.bulk * 2 && tall.lean === 0);
+  const left = measure({ kind: "left" }), right = measure({ kind: "right" });
+  assert.ok(left.bulk > compact.bulk * 2 && left.bulk === right.bulk);
+  assert.ok(left.lean >= -1 && left.lean < 0 && right.lean === -left.lean);
+});
+
+test("Group photos keep the seen selection and put wings on opposite edges behind compact friends", () => {
+  const { state, arrangeParty, partySlots, measureSpriteMetrics, document } = friendsMapFixture([]);
+  mockSpritePixels(document);
+  const friends = Array.from({ length: 19 }, (_, i) => ({ name: "Leaf" + String(i).padStart(2, "0") }));
+  state.seenSenders = new Set(["leaf00", "leaf18"]);
+  for (const [i, friend] of friends.entries()) {
+    const metrics = measureSpriteMetrics({ kind: ["snowman", "right", "left"][i] });
+    state.spriteCache.set("windia:" + friend.name.toLowerCase(), { metrics });
+  }
+  const photo = arrangeParty(friends, 17);
+  assert.deepEqual(photo, arrangeParty(friends, 17));
+  assert.equal(photo[0], friends[18]);
+  assert.equal(photo[1], friends[3]);
+  assert.deepEqual(new Set(photo), new Set([...friends.slice(0, 16), friends[18]]));
+  const back = partySlots(17, 1, false).slots.filter(s => s.dy < -1.6).sort((a, b) => a.dx - b.dx);
+  assert.equal(photo[back[0].rank], friends[2]);
+  assert.equal(photo[back.at(-1).rank], friends[1]);
+  assert.ok(back.some(s => photo[s.rank] === friends[0]));
+  assert.equal(friends[0].name, "Leaf00");
+  assert.equal(state.spriteCache.size, 19);
+});
+
 test("Map prioritizes seen friends, shows the full crowd and makes no avatar requests when disabled", () => {
   const friends = ["Zed", "Frost", "Alba", "Birch", "Cedar", "Dee", "Elm", "Gem", "Halo"].map(name => ({ name, zoneId: "br" }));
   const { region, state, refreshSeenFriends, requests, el } = friendsMapFixture(friends, { sprites: false });
@@ -4854,6 +4925,90 @@ async function mapExportFixture(friends, sprites = false, loadAtlas = async () =
   await new Promise(resolve => setImmediate(resolve));
   return { ...clock, ...controls, labels, images, draws, boxes, strokes, navigator, writes, downloads, revoked };
 }
+
+test("One frame arranges loaded sprites into identical live and PNG slots without remeasuring", async () => {
+  for (const count of [5, 17]) {
+    const friends = Array.from({ length: count }, (_, i) => ({ name: "Leaf" + i, zoneId: "sea-east" }));
+    const ui = await mapExportFixture(friends, true);
+    const reads = mockSpritePixels(ui.document);
+    for (const { image } of ui.state.spriteCache.values()) {
+      image.decode = () => new Promise(resolve => { image.finishDecode = resolve; });
+    }
+    ui.state.clockIds = [];
+    ui.renderWorldClocks({ refreshFriends: true });
+    const region = ui.region("sea-east");
+    const { party } = region;
+    const before = party.children[0];
+    ui.draws.length = 0;
+    for (const [key, { image }] of ui.state.spriteCache) {
+      const kind = { "windia:leaf0": "snowman", "windia:leaf1": "left", "windia:leaf2": "right" }[key];
+      Object.assign(image, { complete: true, naturalWidth: 96, naturalHeight: 96, kind });
+      image.onload();
+      image.load();
+      image.finishDecode();
+    }
+    await Promise.resolve();
+    assert.equal(ui.frames.length, 1);
+    assert.equal(party.children[0], before);
+    ui.frame();
+    assert.equal(ui.frames.length, 0);
+    assert.equal(party.children.length, count);
+    assert.notEqual(party.children[0].dataset.name, "Leaf0");
+    assert.equal(party.children.find(node => node.dataset.name === "Leaf0"), before);
+    const [layout] = ui.mapLayout([region], false);
+    const scale = 1360 / 720;
+    const draws = ui.draws.filter(draw => draw.image.complete);
+    assert.equal(draws.length, count);
+    for (const { dx, dy, z, rank } of layout.party.slots) {
+      const avatar = party.children[rank], draw = draws[z];
+      assert.equal(draw.image, ui.state.spriteCache.get("windia:" + avatar.dataset.name.toLowerCase()).image);
+      const cx = Math.round(Math.round(layout.x * scale) + (layout.shift + dx) * scale);
+      assert.equal(draw.x, Math.round(cx - draw.width / 2));
+      assert.equal(draw.y + draw.height, Math.round(Math.round(layout.y * scale) - 37 + dy * scale));
+      if (count === 17) {
+        assert.equal(avatar.children[1].className, "map-face");
+        assert.equal(dx, Number(avatar.dataset.col) * (.56 * layout.size));
+        assert.equal(dy, Number(avatar.dataset.row) * (layout.party.crowdRise * layout.size));
+      }
+    }
+    ui.tick();
+    ui.refreshSeenFriends();
+    assert.equal(reads(), count);
+    assert.equal(ui.requests.length, count);
+  }
+});
+
+test("Late capes keep the keyboard target and unchanged arrangements preserve the active hover", () => {
+  const friends = Array.from({ length: 9 }, (_, i) => ({ name: "Leaf" + i, zoneId: "br" }));
+  const ui = friendsMapFixture(friends, { globals: { Image: class {
+    set src(url) {}
+    async decode() {}
+  } } });
+  mockSpritePixels(ui.document);
+  const region = ui.region("br");
+  const { party, button } = region;
+  const load = (name, kind) => {
+    const { image } = ui.state.spriteCache.get("windia:" + name);
+    Object.assign(image, { complete: true, naturalWidth: 96, naturalHeight: 96, kind });
+    image.onload();
+    ui.frame();
+  };
+  button.focus();
+  load("leaf0", "snowman");
+  const target = party.children[region.highlight];
+  assert.equal(target.dataset.name, "Leaf0");
+  assert.ok(region.highlight > 0 && target.classList.contains("highlight"));
+  assert.equal(ui.state.friendHover.link, target);
+  button.keydown({ key: "ArrowRight", preventDefault() {} });
+  assert.equal(ui.state.friendHover.link, party.children[region.highlight]);
+  button.blur();
+  const front = party.children[0];
+  front.mouseenter({ type: "mouseenter" });
+  const hover = ui.state.friendHover;
+  load("leaf8", "compact");
+  assert.equal(ui.state.friendHover, hover);
+  assert.equal(party.children[0], front);
+});
 
 test("Zooming and panning the live map leaves the full PNG composition unchanged", async () => {
   const ui = await mapExportFixture([{ name: "Ivy", zoneId: "br" }, { name: "Pip", zoneId: "nz" }]);
@@ -5574,7 +5729,7 @@ test("Huddles have exact bounds, staggered faces and front-center priority for s
           for (const [i, y] of rows.entries()) {
             const row = slots.filter(slot => slot.dy === y);
             assert.ok(Math.abs(row.at(-1).dx) <= .28 * size + 1e-9);
-            if (i) assert.ok(Math.abs(y - rows[i - 1] - .47 * size) < 1e-9);
+            if (i) assert.ok(Math.abs(y - rows[i - 1] - .56 * size) < 1e-9);
           }
         }
         assert.equal(!!badge, !!extra);
@@ -5592,7 +5747,7 @@ test("Huddles have exact bounds, staggered faces and front-center priority for s
             assert.ok(a.dy <= b.dy);
             const distance = Math.abs(a.dx - b.dx);
             if (count <= 7) assert.notEqual(distance, 0);
-            else if (b.dy - a.dy < size * .5) {
+            else if (b.dy - a.dy <= size * .56 + 1e-9) {
               const steps = distance / (.56 * size);
               assert.ok(Math.abs(steps % 1 - .5) < 1e-9 || a.dy === b.dy && Math.abs(steps - Math.round(steps)) < 1e-9);
             }
@@ -5652,7 +5807,7 @@ test("SG/MY shows every friend in a mixed guild on the live map and 1440x950 exp
   const counts = { "us-west": 1, "us-east": 1, "us-any": 6, ca: 1, "eu-central": 1, il: 2,
     "sea-west": 1, "sea-east": 17, "cn-tw": 1, jp: 1, au: 1, nz: 1 };
   const zones = clockFixture().WORLD_CLOCK_ZONES.filter(zone => zone.id in counts);
-  for (const n of [17, 25, 30]) {
+  for (const n of [17, 18, 19, 20, 25, 30]) {
     counts["sea-east"] = n;
     const friends = zones.flatMap(({ id }) => Array.from({ length: counts[id] },
       (_, i) => ({ name: id + i, zoneId: id, tag: i % 2 ? "Guild" : "" })));
@@ -5668,6 +5823,12 @@ test("SG/MY shows every friend in a mixed guild on the live map and 1440x950 exp
     assertClearMap(layout, true);
     const crowd = layout.find(item => item.zone.id === "sea-east");
     assert.equal(crowd.party.badge, undefined);
+    assert.ok(crowd.party.crowdRise >= .47 && crowd.party.crowdRise <= .56);
+    if (n === 17) {
+      assert.ok(crowd.size >= 38, "extra headroom must not shrink the group");
+      assert.ok(crowd.party.crowdRise > .47);
+    }
+    if (n === 20) assert.equal(crowd.party.crowdRise, .56);
     if (n === 30) assert.ok(crowd.shift < 0, "slide away from the SG/MY pin before dropping friends");
     ui.el.clockTagFilter.children[1].click();
     ui.el.clockTagFilter.children[0].click();
