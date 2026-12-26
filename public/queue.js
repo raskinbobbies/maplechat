@@ -307,7 +307,11 @@ function savedCharacters(list, active) {
   for (const item of [...(Array.isArray(list) ? list : []), active]) {
     if (typeof item?.ign !== "string" || !validIgn.test(item.ign) || !worlds.includes(item.world)) continue;
     const { ign, world, photoUrl, job, level } = item;
-    unique.set(characterKey(item), { ign, world, photoUrl, job, level });
+    const saved = { ign, world, photoUrl, job, level };
+    if (typeof item.guild?.name === "string" && item.guild.name.trim()) {
+      saved.guild = { name: item.guild.name, emblem: item.guild.emblem };
+    }
+    unique.set(characterKey(item), saved);
   }
   return [...unique.values()];
 }
@@ -775,6 +779,24 @@ function verifyCharacter(character) {
   }).catch(() => {});
 }
 
+function characterGuild(guild) {
+  if (!guild?.name) return null;
+  const label = span("character-guild", " · ");
+  label.title = guild.name;
+  if (typeof guild.emblem === "string" && guild.emblem.startsWith("https://classicrank.com/assets/guildmarks/")) {
+    const image = el("img", "member-emblem");
+    image.width = image.height = 16;
+    image.alt = "";
+    image.loading = "lazy";
+    image.decoding = "async";
+    image.onerror = () => image.remove();
+    image.src = guild.emblem;
+    label.append(image);
+  }
+  label.append(guild.name);
+  return label;
+}
+
 function characterDialog(adding = false) {
   const form = modal("Your Characters");
   form.classList.add("characters");
@@ -784,8 +806,9 @@ function characterDialog(adding = false) {
   for (const item of characters) {
     const character = withVerification(item, verifiedTokenFor(item));
     const active = profile && characterKey(profile) === characterKey(item);
-    const name = span("character-name", el("strong", "", item.ign), el("small", "", item.world,
+    const name = span("character-name", el("strong", "", item.ign), el("small", "", item.world, characterGuild(item.guild),
       character.verified ? span("character-badge", "✓ Verified") : null));
+    name.title = [item.ign, item.world, item.guild?.name].filter(Boolean).join(" · ");
     const choose = button(name, () => {
       setProfile(character);
       if (character.verified) refreshPass(character).catch(() => {});
@@ -831,7 +854,8 @@ function characterLookup(form, name, server) {
   form.append(warning);
   let timer, revision = 0;
   async function resolve() {
-    const { character, isVerifiedBySomeone } = await lookup(name.value, server.value);
+    const { character, guild, isVerifiedBySomeone } = await lookup(name.value, server.value);
+    if (guild !== undefined) character.guild = guild;
     const token = verifiedTokenFor(character);
     if (isVerifiedBySomeone && !token) throw new Error(lockedWarning);
     const state = token ? await checkPass(character, token) : "unverified";

@@ -2413,6 +2413,16 @@ body.pip-mode .ms-reply-list { max-height: none; }
 .buddy-heading { margin-right: auto; color: var(--muted); }
 #buddyTitle { margin: 0; font-size: 18px; color: var(--text); letter-spacing: -.025em; }
 .buddy-import-panel .modal-close { font-size: 20px; flex-shrink: 0; }
+#guildLookup, #guildPreview:not([hidden]), #guildLink {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+}
+#guildLookup { padding: 12px 16px; background: var(--bg); font-size: 13px; }
+#guildLookup > label { font-weight: 700; }
+#guildName { flex: 1 1 125px; min-width: 0; max-width: 240px; }
+#guildStatus:empty { display: none; }
+#guildPreview { width: 100%; color: var(--muted); }
+#guildLink { color: var(--text); font-weight: 700; overflow-wrap: anywhere; }
+#guildImport { margin-left: auto; }
 .buddy-scanner-body {
   display: grid; grid-template-columns: minmax(0, 1fr) minmax(280px, 1fr); align-items: center;
   gap: 12px 24px; padding: 16px;
@@ -2790,11 +2800,13 @@ body.pip-mode .ms-reply-list { max-height: none; }
 }
 .member-stack { display: flex; flex-direction: column; align-items: flex-start; min-width: 0; gap: 2px; }
 .member-stack > * { max-width: 100%; }
-.member-stack .member-group {
+.member-stack .member-group:not([hidden]) {
   display: inline-flex; align-items: center; gap: 4px; padding: 1px 6px;
   font-size: 11px; line-height: 16px; text-align: left;
 }
-.member-group img { width: 16px; height: 16px; flex: none; }
+.member-emblem { width: 16px; height: 16px; flex: none; image-rendering: pixelated; }
+.member-identity a, #mapRegionFriends .clock-friend-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.member-group .buddy-label { color: #3f6189; }
 .member-group span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .footer-link.buddies-credit {
   display: block; width: fit-content; margin: 10px auto 0; order: 2;
@@ -3202,8 +3214,7 @@ body.pip-mode .ms-reply-list { max-height: none; }
   font-size: 13px;
 }
 #mapRegionFriends .clock-friend { gap: 5px; padding: 6px; border-radius: 8px; background: var(--surface); }
-#mapRegionFriends .clock-friend-link { display: flex; align-items: center; gap: 6px; flex: 1; padding: 2px; }
-#mapRegionFriends .clock-friend-name { white-space: normal; overflow-wrap: anywhere; }
+#mapRegionFriends .clock-friend-link { min-width: 0; display: flex; align-items: center; gap: 6px; flex: 1; padding: 2px; }
 #mapRegionFriends .map-avatar { width: 48px; font-size: 18px; }
 #mapRegionMore { margin-top: 10px; }
 #worldClockBar[data-view="map"] #unsortedFriends {

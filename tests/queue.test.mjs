@@ -116,13 +116,33 @@ function characterStore(legacy) {
   };
   return runInNewContext(source.replaceAll("export ", "") + `
     renderProfile = () => {};
-    ({ setProfile, removeCharacter, savePass,
+    ({ setProfile, removeCharacter, savePass, characterGuild, setDocument(value) { document = value; },
       active: () => read(profileKey),
       saved: () => read(charactersKey),
       badges: () => characters.map(item => badgeText(withVerification(item, verifiedTokenFor(item)))).join("|"),
     });
-  `, { localStorage, window: { localStorage } });
+  `, { document: undefined, localStorage, window: { localStorage } });
 }
+
+test("Your Characters keeps guild details across switches and only renders ClassicRank guildmarks", t => {
+  mockDocument(t);
+  const store = characterStore(null);
+  store.setDocument(document);
+  const guild = { name: "Delulu", emblem: "https://classicrank.com/assets/guildmarks/7.png" };
+  store.setProfile({ ign: "Leaf", world: "Windia", guild });
+  assert.deepEqual(JSON.parse(store.active()).guild, guild);
+  store.setProfile({ ign: "Pine", world: "Zenith" });
+  const saved = JSON.parse(store.saved())[0];
+  assert.deepEqual(saved.guild, guild);
+  const label = store.characterGuild(saved.guild);
+  const image = label.children[1];
+  assert.deepEqual([image.src, image.width, image.height, image.alt], [guild.emblem, 16, 16, ""]);
+  assert.equal(label.children.at(-1), guild.name);
+  image.onerror();
+  assert.ok(image.removed);
+  assert.equal(store.characterGuild({ ...guild, emblem: "https://classicrank.com/photos/7.png" }).children.length, 2);
+  assert.equal(store.characterGuild(null), null);
+});
 
 test("legacy profile migrates without copying credentials and badges follow each world", () => {
   const main = { ign: "Maple", world: "Windia", job: "Cleric", level: 44, photoUrl: "sprite" };

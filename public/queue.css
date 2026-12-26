@@ -398,6 +398,9 @@ dialog.ml:has(.characters) { width: min(470px, 94%); }
 }
 .ml .character-choice:disabled { opacity: 1; background: transparent; }
 .ml .character-choice:enabled:hover { background: #fff1de; }
+.ml .character-choice, .ml .character-name { min-width: 0; }
+.ml .character-name :is(strong, small) { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ml .character-guild img { vertical-align: middle; image-rendering: pixelated; margin-right: 3px; }
 .ml .character-name { display: grid; gap: 3px; font-size: 14px; }
 .ml .character-name small { color: var(--muted); font-weight: 550; }
 .ml .character-badge { color: #126b35; margin-left: 6px; white-space: nowrap; }
