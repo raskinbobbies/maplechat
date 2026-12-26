@@ -9,33 +9,33 @@ export const GUIDE_TABS = [
 export const TOUR_STEPS = [
   {
     tool: "queues", target: "#queueProfile", title: "Link & Verify your IGN",
-    copy: "For a ✓ Verified badge, type /w followed by the ClassicRank Scanner’s name, press Enter, then send your LOUNGE-XXXXXX code separately.",
+    copy: "For a ✓ Verified badge, click Verify. In MapleStory, type /w followed by the ClassicRank Scanner’s name. Press Enter, then send your LOUNGE-XXXXXX code separately.",
     tip: "Discord’s /map ign can auto-verify characters already verified on ClassicRank.",
   },
   {
     tool: "queues", target: "#queueHub", title: "Private Party Queues",
-    copy: "Pick a Classic World map to open a private, link-only queue. Joining friends? Paste their room code or link and choose Join.",
-    tip: "Only share the room link with your party.",
+    copy: "Pick a Classic World map to start a private queue. To join friends, paste their 6-letter room code or link and click Join.",
+    tip: "Anyone with the link or code can open the room. Share it only with your party.",
   },
   {
-    tool: "queues", target: "#queueView", title: "Spots, Turn Alerts & Discord Sync",
-    copy: "Click open minimap pins to pick spots. Enable 🔔 Notify me for a desktop alert and chime when it’s your turn. Choose Sync to Discord to mirror the queue live.",
-    tip: "Paste /map attach <code> in Discord. Run /map verify and click Sync ✓ to Website to link your IGN. Open in Web also links it and still opens the room after the 5-minute sync pass expires.",
+    tool: "queues", target: "#queueView", title: "Turn Alerts & Discord Sync",
+    copy: "Pick spots on the minimap. Turn on 🔔 Notify me for a desktop alert and chime. For live updates, click Sync to Discord and paste /map attach <code> in Discord.",
+    tip: "Link your IGN with /map verify → Sync ✓ to Website or Open in Web. Open in Web still opens the room after the 5-minute sync pass expires.",
   },
   {
-    tool: "buddies", target: "#friendsAtlas", title: "Interactive Buddies & Guild World Map",
-    copy: "Zoom 1×–3× and pan across 30 regions to see which buddies and guildmates are awake. Filter by group or export a 1440×950 PNG poster.",
-    tip: "Zoom in first, then drag to pan.",
+    tool: "buddies", target: "#friendsAtlas", title: "Buddies & Guild World Map",
+    copy: "Compare local times across 30 regions to see which buddies and guildmates are awake. Filter by group below the map or click Export PNG for a 1440×950 poster.",
+    tip: "Zoom in (1×–3×), then drag to pan.",
   },
   {
     tool: "buddies", target: "#clockImportBtn", title: "Import Buddies & Guildmates",
-    copy: "Look up a guild on ClassicRank, or share your MapleStory window to scan your Buddy or Guild list. Open List to search the Directory, bulk-edit regions and groups, or Undo changes.",
-    tip: "Open the list in-game before scanning.",
+    copy: "Find a guild by name and world on ClassicRank, or share your MapleStory window to scan your Buddy or Guild list. Open List to search the Directory, edit regions and groups in bulk, or Undo changes.",
+    tip: "For a scan, open your list in MapleStory first.",
   },
   {
-    tool: "chat", target: "#captureBtn", title: "Live Chat & Instant Replies",
-    copy: "Reuse your shared MapleStory window to translate chat in Manual or Auto mode. Pop out a floating overlay above the game and reply in Pinyin, Hangul or Vietnamese.",
-    tip: "Preview uses 0 API calls.",
+    tool: "chat", target: "#captureBtn", title: "Chat Translator & Replies",
+    copy: "Click Watch Window or reuse your shared MapleStory window. In Manual mode, click Scan Chat. Auto translates new lines as they arrive. Use Pop Out for a floating overlay and reply in Pinyin, Hangul, or Vietnamese.",
+    tip: "Previewing in Manual mode uses 0 API calls.",
   },
 ];
 

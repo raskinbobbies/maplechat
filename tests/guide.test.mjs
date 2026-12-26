@@ -248,6 +248,40 @@ test("the Discord tutorial opens the bot invite in a separate tab", () => {
   assert.match(attributes, /\brel="noopener noreferrer"/);
 });
 
+test("Discord setup covers authorization, channel overrides and posting the launcher in order", () => {
+  const setup = html.split('id="guide-discord"')[1].split("</section>")[0];
+  assert.match(setup, /<h3>Add the Bot to Your Server<\/h3>/);
+  const steps = [...setup.matchAll(/<li>(.*?)<\/li>/g)].map(([, step]) => step);
+  assert.equal(steps.length, 3);
+  assert.match(steps[0], /Manage Server.*Add Bot to Discord.*server.*checked permissions.*Authorize/);
+  assert.match(steps[1], /overrides.*queue channel/);
+  for (const permission of ["View Channel", "Send Messages", "Create Public Threads", "Send Messages in Threads",
+    "Read Message History", "Attach Files"]) {
+    assert.ok(steps[1].includes(`<b>${permission}</b>`), permission);
+  }
+  assert.match(steps[2], /Manage Channels.*Manage Messages.*\/map panel.*dedicated queue channel.*Party Launcher.*\/map open/);
+  assert.match(setup, /guide-art-discord[\s\S]*Authorize Bot[\s\S]*\/map panel.*Party Launcher[\s\S]*Discord Queue Card[\s\S]*Open in Web.*Discord · Synced/);
+});
+
+test("queue previews show the same handoff and explain how to claim a spot or leadership", () => {
+  const queues = html.split('id="guide-queues"')[1].split('id="guide-discord"')[0];
+  const [previews, instructions] = queues.split('<div class="guide-columns">');
+  assert.equal((previews.match(/class="guide-art /g) || []).length, 2);
+  assert.match(previews, /guide-minimap[\s\S]*Mochi · 14m · ~5m.*Yuki[\s\S]*\+ Open[\s\S]*✓ Claim Spot \(5m\)/);
+  assert.match(previews, /guide-handoff[\s\S]*Top · Mochi · 14m.*Leaving ~5m[\s\S]*#1 Yuki.*Offer Yuki/);
+  assert.match(instructions, /✓ Claim Spot.*5 minutes/);
+  assert.match(instructions, /Mini HUD.*Leaving in~/);
+  assert.match(instructions, /pre-offer.*Replacing a seated player removes them from the party/);
+  assert.match(instructions, /Manage → Pass Leader.*IGN.*8 recent players/);
+  assert.match(instructions, /AFK.*seated player.*Claim Leader.*60-second check/);
+  assert.match(instructions, /data-guide="discord".*Add Discord Bot &amp; Sync guide/);
+});
+
+test("guide illustrations use no inline styles, scripts or event handlers", () => {
+  const guide = html.match(/<dialog id="guideModal"[\s\S]*?<\/dialog>/)[0];
+  assert.doesNotMatch(guide, /<style\b|<script\b|\s(?:style|on[a-z]+)\s*=/i);
+});
+
 test("the six steps point at existing controls across all three tools", () => {
   assert.deepEqual(TOUR_STEPS.map(step => step.tool), ["queues", "queues", "queues", "buddies", "buddies", "chat"]);
   assert.deepEqual(TOUR_STEPS.map(step => step.target),

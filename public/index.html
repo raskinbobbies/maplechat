@@ -1062,23 +1062,29 @@
                   <path d="M30 51h98v5H30zm85 45h110v5H115z" fill="#db9b54"/>
                   <path d="M30 51h98m-13 45h110" stroke="#abc86f" stroke-width="4"/>
                 </svg>
-                <span>Mochi</span><span>＋ Open</span>
+                <span>Mochi · 14m</span><span>+ Open</span>
               </span>
-              <span><strong>Map Queues</strong>Pick a spot, get a turn alert and keep Discord in sync.</span>
+              <span><strong>Map Queues</strong>Claim spots, track leave times, and sync live with Discord.</span>
             </button>
             <button type="button" data-guide="buddies">
-              <span class="guide-art guide-world" aria-hidden="true"><span>London · 9 AM</span><span>Seoul · 6 PM</span></span>
-              <span><strong>Buddies &amp; Guild</strong>See who’s awake and import your buddies and guildmates.</span>
+              <span class="guide-art guide-world" aria-hidden="true">
+                <span><svg><use href="#ml-leaf"/></svg>London · 9 AM</span>
+                <span><svg><use href="#ml-royal"/></svg>Seoul · 6 PM</span>
+              </span>
+              <span><strong>Buddies &amp; Guild</strong>Check who’s awake across 30 regions and import ClassicRank guilds or buddy lists.</span>
             </button>
             <button type="button" data-guide="buddies">
-              <span class="guide-art guide-chat" aria-hidden="true"><b>Haru · KO</b><span lang="ko">파티 자리 있나요?</span>Is there a party spot?</span>
-              <span><strong>Chat Translator</strong>Read live chat and reply in your party’s language.</span>
+              <span class="guide-art guide-chat" aria-hidden="true">
+                <span class="line"><b>Haru · KO</b><span>Manual</span></span>
+                <span lang="ko">파티 자리 있나요?</span>Is there a party spot?
+              </span>
+              <span><strong>Chat Translator</strong>Translate live in-game chat and reply in Pinyin, Hangul, or Vietnamese.</span>
             </button>
           </div>
           <div class="guide-note">
             <svg aria-hidden="true"><use href="#ml-monitor"/></svg>
-            <div><h3>Share MapleStory once, use everywhere</h3>
-              <p>Choose your game window once. Chat Translator and the Buddy/Guild Importer can both use it until you stop sharing.</p>
+            <div><h3>Share your game window once</h3>
+              <p>Pick MapleStory once. Both Chat Translator and the Buddy/Guild scanner reuse it until you stop sharing.</p>
             </div>
           </div>
           <div class="line">
@@ -1088,51 +1094,89 @@
         </section>
 
         <section id="guide-queues" class="stack" role="tabpanel" tabindex="0" hidden>
+          <div class="guide-visuals" aria-hidden="true">
+            <div class="guide-art guide-minimap">
+              <svg viewBox="0 0 340 140" preserveAspectRatio="none">
+                <use href="#ml-hills" width="100%" height="100%"/>
+                <path d="M173 72v48m15-48v48m-15-40h15m-15 10h15m-15 10h15m-15 10h15" stroke="#d09a69" stroke-width="3"/>
+                <path d="M18 66h185v7H18zm131 50h172v7H149z" fill="#b07244"/>
+                <path d="M18 66h185m-54 50h172" stroke="#bfd67c" stroke-width="4"/>
+              </svg>
+              <span class="guide-seated">Mochi · 14m · ~5m<span>Next · Yuki</span></span>
+              <span class="guide-open">+ Open</span>
+              <span class="guide-claim">✓ Claim Spot (5m)</span>
+            </div>
+            <div class="guide-art guide-handoff">
+              <div class="guide-spot">
+                <div class="line"><span>Top · Mochi · 14m</span><span>Leaving ~5m</span></div>
+                <div class="line"><span>#1 Yuki</span><span>Offer Yuki</span></div>
+              </div>
+            </div>
+          </div>
           <div class="guide-columns">
             <section class="panel">
               <h3><svg aria-hidden="true"><use href="#ml-people"/></svg>Players</h3>
               <ol>
-                <li>Click minimap pins to pick your preferred spots.</li>
-                <li>Queue for your picks or choose <b>Join Queue</b> for any spot. Your position appears under each matching platform.</li>
-                <li>Turn on <b>🔔 Notify me</b> and allow browser notifications. Listen for the chime or watch the tab title.</li>
-                <li>Click <b>✓ Claim Spot</b> within <b>5 minutes</b> of the offer.</li>
+                <li>Click minimap pins and queue for your picks, or choose <b>Join Queue</b> for any open spot. Your position appears under each matching platform.</li>
+                <li>Turn on <b>🔔 Notify me</b> and allow browser alerts. When you get an offer, you’ll hear a chime and see the tab title change. Click <b>✓ Claim Spot</b> within <b>5 minutes</b>.</li>
+                <li>Pop out the <b>Mini HUD</b> to watch your turn while you grind. Once seated, use <b>+ Leaving in~</b> to tell the next player when you’ll finish.</li>
               </ol>
+              <p>If the leader goes AFK, a seated player can click <b>Claim Leader</b>. If nobody’s seated, anyone in the queue can ask. You take over if the leader doesn’t respond to the 60-second check.</p>
             </section>
             <section class="panel">
               <h3><svg aria-hidden="true"><use href="#ml-royal"/></svg>Party Leaders</h3>
               <ol>
-                <li>Drag and drop players to seat them or move them between spots.</li>
-                <li>On an open platform, choose <b>Offer</b> to call a waiting player or <b>Seat</b> to seat them immediately.</li>
-                <li>Drag a buddy or guildmate onto an open platform to seat them, or onto a taken or reserved platform to queue them there. Use <b>Add Player</b> to enter an in-game name.</li>
-                <li>Drag pins or use arrow keys to move them. Edit shaft labels directly or choose <b>Rename spots</b>. Changes save automatically. Use <b>Manage</b> to <b>Pass Leadership</b>.</li>
+                <li>Drag players between spots to seat or swap them. Search <b>From Buddies / Guild</b> (guildmates first) or enter an IGN with <b>Add Player</b>. Drop a friend on an open spot to seat them, or on a taken or reserved spot to queue them there.</li>
+                <li>Use <b>Offer</b> for an open spot or pre-offer one before the current player leaves. <b>Seat</b> fills an open spot right away. Replacing a seated player removes them from the party.</li>
+                <li>Drag pins or nudge them with the arrow keys. Edit labels in place or use <b>Rename spots</b>. Changes save automatically.</li>
               </ol>
+              <p>To pass leadership, open <b>Manage → Pass Leader</b>. Enter an IGN, pick someone in the room, or choose from up to 8 recent players.</p>
             </section>
           </div>
           <div class="guide-note">
             <svg aria-hidden="true"><use href="#ml-link"/></svg>
-            <div><h3>Private Link-Only Queues</h3><p>Only people with the room link or code can open your queue. Share it with your party.</p></div>
+            <div><h3>Private Link-Only Queues</h3><p>Only people with the room link or 6-letter code can open your queue. Completed spot history stays logged below the room.</p></div>
           </div>
-          <button type="button" class="guide-sync" data-guide="discord"><svg aria-hidden="true"><use href="#ml-discord"/></svg>View full Discord Sync tutorial →</button>
+          <button type="button" class="guide-sync" data-guide="discord"><svg aria-hidden="true"><use href="#ml-discord"/></svg>Add Discord Bot &amp; Sync guide →</button>
         </section>
 
         <section id="guide-discord" class="stack" role="tabpanel" tabindex="0" hidden>
-          <a class="discord-invite guide-sync" href="/api/web/discord-invite" target="_blank" rel="noopener noreferrer"><svg aria-hidden="true"><use href="#ml-discord"/></svg>Add Bot to Discord</a>
+          <section class="panel guide-setup">
+            <div class="line">
+              <h3>Add the Bot to Your Server</h3>
+              <a class="discord-invite guide-sync" href="/api/web/discord-invite" target="_blank" rel="noopener noreferrer"><svg aria-hidden="true"><use href="#ml-discord"/></svg>Add Bot to Discord</a>
+            </div>
+            <ol>
+              <li>You need <b>Manage Server</b> in Discord. Click <b>Add Bot to Discord</b>, pick your server, keep the checked permissions, and click <b>Authorize</b>.</li>
+              <li>Check the permission overrides in your queue channel. MapleQueue needs <b>View Channel</b>, <b>Send Messages</b>, <b>Create Public Threads</b>, <b>Send Messages in Threads</b>, <b>Read Message History</b>, and <b>Attach Files</b>.</li>
+              <li>Have a moderator with <b>Manage Channels</b> or <b>Manage Messages</b> run <code>/map panel</code> once in a dedicated queue channel to post the <b>Party Launcher</b>. For a single queue, run <code>/map open</code> in any channel.</li>
+            </ol>
+            <div class="guide-art guide-art-discord" aria-hidden="true">
+              <span class="guide-authorize"><svg><use href="#ml-discord"/></svg>Authorize Bot</span>
+              <svg class="guide-arrow"><use href="#ml-right"/></svg>
+              <div class="guide-launcher"><code>/map panel</code>Party Launcher</div>
+              <svg class="guide-arrow"><use href="#ml-right"/></svg>
+              <div class="guide-board">
+                <span class="flex"><span class="dot"></span>Discord Queue Card</span>
+                <div class="flex"><span>Open in Web</span><span>Discord · Synced</span></div>
+              </div>
+            </div>
+          </section>
           <div class="guide-columns">
             <section class="panel">
               <h3><svg class="discord" aria-hidden="true"><use href="#ml-discord"/></svg>Start in Discord, open on web</h3>
               <ol>
-                <li>Run <code>/map panel</code> once in a dedicated queue channel to post the <b>Party Launcher</b>. For a single queue, run <code>/map open</code> in any channel.</li>
-                <li>Click <b>Link Maple IGN</b> or run <code>/map ign</code> once.</li>
-                <li>Pick a map to open a live queue thread with a tactical card.</li>
-                <li>Click <b>Open in Web</b> on any Discord queue card for one-click access. Keep personal sign-in links private. Edits sync live both ways.</li>
+                <li>Click <b>Link Maple IGN</b> on the Party Launcher or run <code>/map ign</code> once. Characters already verified on ClassicRank can auto-verify.</li>
+                <li>Pick a map on the launcher to open a live queue thread. The minimap shows who’s seated and who’s waiting.</li>
+                <li>Click <b>Open in Web</b> on any Discord queue card to enter the room. Edits sync live both ways. Keep personal sign-in links private.</li>
               </ol>
             </section>
             <section class="panel">
               <h3><svg aria-hidden="true"><use href="#ml-globe"/></svg>Start on web, attach to Discord</h3>
               <ol>
-                <li>Create a room on maplelounge.app. Click <b>Sync to Discord</b> beside the room code (Copy Link).</li>
-                <li>Copy <code>/map attach &lt;code&gt;</code> from your room and paste it in Discord. Or click <b>Sync Web Room</b> on the Party Launcher and paste the code or link.</li>
-                <li>The bot posts a live card. Using the Party Launcher also creates a dedicated thread. Look for <b>Discord · Synced</b> in your room. Web visitors can still join and interact.</li>
+                <li>Create a room on maplelounge.app. Click <b>Sync to Discord</b> next to the room code (<b>Copy Link</b>).</li>
+                <li>Copy <code>/map attach &lt;code&gt;</code> from your room and paste it in Discord. Or click <b>Sync Web Room</b> on the Party Launcher and paste the 6-letter code or link.</li>
+                <li>The bot posts a live card. If you used the launcher, it also opens a thread. Look for <b>Discord · Synced</b> in your room. People on the web can still join and edit the queue.</li>
               </ol>
             </section>
           </div>
@@ -1147,22 +1191,30 @@
           <section class="panel">
             <h3><svg aria-hidden="true"><use href="#ml-globe"/></svg>Buddies &amp; Guild World Map</h3>
             <div class="guide-detail">
-              <span class="guide-art guide-world" aria-hidden="true"><span>London · 9 AM</span><span>Seoul · 6 PM</span></span>
+              <span class="guide-art guide-world" aria-hidden="true">
+                <span><svg><use href="#ml-leaf"/></svg>London · 9 AM</span>
+                <span><svg><use href="#ml-royal"/></svg>Seoul · 6 PM</span>
+              </span>
               <ol>
-                <li>Zoom <b>1×–3×</b> and pan across 30 regions to compare local times for both buddies and guildmates. Filter by group tag or export a <b>1440×950 PNG</b> poster.</li>
-                <li>Choose <b>Import Buddies / Guild</b>. Look up a guild by name and world on <b>ClassicRank</b> (no API key or screen share). Or share your MapleStory window and scroll through your Buddy or Guild list for up to 15 live scans.</li>
-                <li>Open <b>List</b> to search the Directory. Select multiple names to set regions or groups in bulk. You have <b>8 seconds</b> to Undo a change.</li>
+                <li>Zoom <b>1×–3×</b> and pan across the map at the top to compare local times in 30 regions. Tall capes and wings automatically move to the back row or edges. Choose <b>Export PNG</b> for a <b>1440×950</b> poster.</li>
+                <li>Below the map, search by IGN, guild, or city and filter by group. <b>Unsorted</b> shows unplaced friends with their ClassicRank guild emblems. Drag a friend onto the map or click <b>Place</b>.</li>
+                <li>Click <b>Import Buddies / Guild</b> to find a guild by name and world on <b>ClassicRank</b> (no API key or screen share). Or share your MapleStory window and scroll through your Buddy or Guild list for up to 15 live scans.</li>
               </ol>
             </div>
+            <p>Open <b>List</b> to search the Directory and change regions or groups in bulk. You have <b>8 seconds</b> to click <b>Undo</b>.</p>
           </section>
           <section class="panel">
             <h3><svg aria-hidden="true"><use href="#ml-chat"/></svg>Chat Translator</h3>
             <div class="guide-detail">
-              <span class="guide-art guide-chat" aria-hidden="true"><b>Haru · KO</b><span lang="ko">파티 자리 있나요?</span>Is there a party spot?</span>
+              <span class="guide-art guide-chat" aria-hidden="true">
+                <span class="line"><b>Haru · KO</b><span>Manual</span></span>
+                <span lang="ko">파티 자리 있나요?</span>Is there a party spot?
+                <span class="guide-reply">Reply in Hangul <svg><use href="#ml-right"/></svg></span>
+              </span>
               <ol>
-                <li>Run the game in <b>Windowed</b> or <b>Borderless</b> mode. Choose <b>Watch Window</b> and select MapleStory.</li>
-                <li><b>Manual</b> uses 0 API calls until you click <b>Scan Chat</b>. <b>Auto</b> scans new chat as it appears.</li>
-                <li>Use <b>Pop-Out</b> for a floating picture-in-picture overlay. For an instant reply, pick a language, type and press Enter. Copy the Pinyin, Hangul or Vietnamese reply into the game.</li>
+                <li>Run MapleStory in <b>Windowed</b> or <b>Borderless</b> mode. Click <b>Watch Window</b> and pick the game window.</li>
+                <li><b>Manual</b> makes 0 API calls until you click <b>Scan Chat</b> or the preview. <b>Auto</b> translates new chat lines as they arrive.</li>
+                <li>Click <b>Pop Out</b> to float the overlay above the game. To reply, pick a language, type in the reply bar, and press Enter. Copy the Pinyin, Hangul, or Vietnamese text into MapleStory.</li>
               </ol>
             </div>
           </section>
@@ -1172,24 +1224,32 @@
           <section class="panel">
             <h3><svg aria-hidden="true"><use href="#ml-key"/></svg>Gemini API key</h3>
             <div class="guide-detail">
-              <div class="guide-art guide-key" aria-hidden="true"><svg><use href="#ml-key"/></svg><code>AIza••••••••</code><b>✓ Save &amp; Verify</b></div>
+              <div class="guide-art guide-key" aria-hidden="true">
+                <svg><use href="#ml-key"/></svg>
+                <code>AIza••••••••</code>
+                <b>✓ Save &amp; Verify</b>
+              </div>
               <ol>
                 <li>Sign in to <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">aistudio.google.com</a> with Google.</li>
-                <li>Choose <b>Create API key</b>, select a project and copy the key.</li>
-                <li>Open <b>Settings → API Key &amp; Guide</b>, paste your key, confirm eligibility and choose <b>Save &amp; Verify</b>.</li>
+                <li>Click <b>Create API key</b>, pick a project, and copy the key.</li>
+                <li>In MapleLounge, open <b>Settings → API Key &amp; Guide</b>. Paste your key, confirm eligibility, and click <b>Save &amp; Verify</b>.</li>
               </ol>
             </div>
-            <p>Limits vary by Google account and model. Model fallbacks can make more than one request. Your browser sends your key directly to Google. MapleLounge servers never receive it.</p>
+            <p>Your browser sends your key directly to Google. MapleLounge servers never receive it. Limits depend on your Google account and model. Model fallbacks can make more than one request.</p>
             <button type="button" id="guideApiKeyBtn" class="orange">Open API Key Settings</button>
           </section>
           <section class="panel">
             <h3><svg aria-hidden="true"><use href="#ml-link"/></svg>ClassicRank Whisper Verification</h3>
             <div class="guide-detail">
-              <div class="guide-art guide-key" aria-hidden="true"><span>LOUNGE-89147E</span><svg><use href="#ml-people"/></svg><b>✓ Verified</b></div>
+              <div class="guide-art guide-key guide-whisper" aria-hidden="true">
+                <code>/w ScannerName ↵</code>
+                <code>LOUNGE-89147E ↵</code>
+                <b>✓ Verified</b>
+              </div>
               <ol>
-                <li>Choose <b>Verify</b> in Your Characters. In MapleStory, type <code>/w ScannerName</code> using the displayed Scanner name and press Enter.</li>
-                <li>Send your <code>LOUNGE-XXXXXX</code> code as a second message from the character you’re verifying. Sending both on one line causes “Incorrect ID”.</li>
-                <li>Your ✓ Verified badge appears automatically. No screen sharing or Gemini key needed. Discord’s <code>/map ign</code> can auto-verify characters already verified on ClassicRank.</li>
+                <li>In Your Characters, click <b>Verify</b>. In MapleStory, type <code>/w ScannerName</code> with the Scanner name shown and press Enter.</li>
+                <li>From the character you’re verifying, send your <code>LOUNGE-XXXXXX</code> code as a second message. Putting both on one line causes “Incorrect ID”.</li>
+                <li>Your <b>✓ Verified</b> badge appears automatically. No screen sharing or Gemini key needed. Discord’s <code>/map ign</code> can auto-verify characters already verified on ClassicRank.</li>
               </ol>
             </div>
           </section>
