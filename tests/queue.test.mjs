@@ -5401,7 +5401,8 @@ test("dragging a seated player into another spot's queue drop zone queues them w
   assert.deepEqual([...actions[0].preferredSpots], [1]);
 });
 
-test("dragging a buddy or seated player onto a spot queue drop zone or list queues them, and CSS reveals drop strips", () => {
+test("dragging a buddy or seated player onto a spot queue drop zone or list queues them, and CSS reveals drop strips", t => {
+  mockDocument(t);
   const html = readFileSync(new URL("../public/index.html", import.meta.url), "utf8");
   assert.match(html, /<section id="queueHub" class="ml"[\s\S]*?<div id="queueView"><\/div>[\s\S]*?<\/section>/);
   const css = readFileSync(new URL("../public/queue.css", import.meta.url), "utf8");

@@ -2001,9 +2001,11 @@ function previewEdit(state, edit) {
   } else if (name === "set_pref") {
     const entry = state.queue.find(q => q.user.id === userId);
     if (!entry) {
-      if (Array.isArray(preferredSpots) || fields.trainMinutes === undefined) return false;
+      if (fields.trainMinutes === undefined) return false;
       const offerSpot = state.spots.find(s => s.pendingOffer?.user.id === userId);
       if (!offerSpot?.pendingOffer) return false;
+      // Drop obsolete spot preferences if an offer arrived before a coalesced edit was sent.
+      if (!edit.sent && Array.isArray(preferredSpots)) edit.fields = { trainMinutes: fields.trainMinutes };
       const nextTrain = fields.trainMinutes && fields.trainMinutes > 0 ? fields.trainMinutes : null;
       const changed = (offerSpot.pendingOffer.trainMinutes ?? null) !== nextTrain;
       if (changed) {
