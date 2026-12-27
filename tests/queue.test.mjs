@@ -5126,8 +5126,8 @@ test("layout scales smoothly for wide screens while keeping mobile full-width", 
   assert.match(queueCss, /@media \(max-width: 719px\)[\s\S]*?body\[data-tab\] \.app-shell\s*\{[^}]*max-width:\s*100%/);
 });
 
-test("optional training duration selector works pre-join, post-join, per-spot, and renders on waitlist rows", async t => {
-  const { view, current, state, requests, socket } = pendingRoom(t);
+test("joining queue opens an optional training time pop-up, sets trainMinutes, and renders on waitlist rows", async t => {
+  const { view, dialog, current, state, requests, socket } = pendingRoom(t);
   current.userId = "guest_viewer";
   current.canManage = false;
   const active = {
@@ -5144,38 +5144,48 @@ test("optional training duration selector works pre-join, post-join, per-spot, a
     queue: [],
   };
   socket(active);
-  const sel = descendants(view, ".train-select")[0];
-  assert.ok(sel);
-  // Pre-join selection is sent when clicking per-spot Join queue
-  sel.value = "120";
-  sel.onchange();
-  assert.equal(current.trainMinutes, 120);
+  // No inline train-select dropdown clutters the join bar before joining
+  assert.equal(descendants(view, ".train-select").length, 0);
   const spotBtn = descendants(view, ".spot-join-btn")[0];
   assert.ok(spotBtn);
-  spotBtn.onclick();
+  const joining = spotBtn.onclick();
   await settle();
   assert.equal(requests[0].body.action, "join");
   assert.deepEqual([...requests[0].body.preferredSpots], [0]);
-  assert.equal(requests[0].body.trainMinutes, 120);
   requests[0].resolve({
     state: {
       ...active,
       revision: 3,
+      queue: [{ user: { id: "guest_viewer", ign: "Leaf" }, joinedAt: 2000, preferredSpots: [0] }],
+    },
+    userId: "guest_viewer",
+  });
+  await joining;
+  await settle();
+  // Pop-up opens automatically after joining
+  assert.equal(dialog.open, true);
+  assert.equal(descendants(dialog, "h2")[0].children[0], "How long do you want to train?");
+  const twoHr = descendants(dialog, "button").find(b => b.children.includes("~2h"));
+  assert.ok(twoHr);
+  twoHr.onclick();
+  await settle();
+  assert.equal(dialog.open, false);
+  assert.equal(requests[1].body.action, "set_pref");
+  assert.equal(requests[1].body.trainMinutes, 120);
+  requests[1].resolve({
+    state: {
+      ...active,
+      revision: 4,
       queue: [{ user: { id: "guest_viewer", ign: "Leaf" }, joinedAt: 2000, preferredSpots: [0], trainMinutes: 120 }],
     },
     userId: "guest_viewer",
   });
   await settle();
-  // Waitlist row shows ~2h pill
-  const pills = descendants(view, ".train-pill").map(p => p.children[0]);
-  assert.deepEqual(pills, ["~2h"]);
-  // Changing duration while queued sends set_pref without losing rank
-  const selAfter = descendants(view, ".train-select")[0];
-  selAfter.value = "180";
-  selAfter.onchange();
-  await settle();
-  assert.equal(requests[1].body.action, "set_pref");
-  assert.equal(requests[1].body.trainMinutes, 180);
+  // Waitlist row shows ~2h pill and In Queue bar shows editable ⏰ ~2h button
+  assert.deepEqual(descendants(view, ".train-pill").map(p => p.children[0]), ["~2h"]);
+  const editBtn = descendants(view, ".train-btn")[0];
+  assert.ok(editBtn);
+  assert.equal(editBtn.children[0], "⏰ ~2h");
 });
 
 test("dragging a waiter onto themselves dismisses the drag, and dragging onto another waiter reorders the queue", async t => {

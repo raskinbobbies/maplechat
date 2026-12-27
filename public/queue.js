@@ -2936,27 +2936,60 @@ function formatTrainDuration(minutes) {
   return mins === 0 ? `~${hours}h` : `~${hours}h ${mins}m`;
 }
 
-function trainDurationSelect(current, waiting) {
-  const active = waiting ? (waiting.trainMinutes ?? null) : (current.trainMinutes ?? null);
-  const control = el("select", "train-select");
-  const options = [["", "Train time (optional)"]];
-  for (const mins of trainDurationPresets) options.push([String(mins), formatTrainDuration(mins)]);
-  if (active && !trainDurationPresets.includes(active)) options.push([String(active), formatTrainDuration(active)]);
-  for (const [val, label] of options) {
-    const opt = el("option", "", label);
-    opt.value = val;
-    if (val === (active ? String(active) : "")) opt.selected = true;
-    control.append(opt);
+function chooseTrainDuration(current, afterJoin = false) {
+  const entry = myEntry(current);
+  if (room !== current || current.state.status !== "active" || !entry) return;
+  const dialog = byId("queueDialog");
+  if (!dialog || (afterJoin && dialog.open)) return;
+  function set(minutes) {
+    dialog.close();
+    if (room !== current || current.state.status !== "active" || !myEntry(current)) return;
+    return run(current, "set_pref", { trainMinutes: minutes });
   }
-  control.value = active ? String(active) : "";
-  control.setAttribute("aria-label", "How long do you want to train (optional)");
-  control.title = "Optional: how long you plan to train";
-  control.onchange = () => {
-    const minutes = control.value ? Number(control.value) : null;
-    if (waiting) return run(current, "set_pref", { trainMinutes: minutes });
-    current.trainMinutes = minutes;
+  const presets = trainDurationPresets.map(minutes =>
+    button(formatTrainDuration(minutes), () => set(minutes)));
+  const custom = input("", { type: "text", inputMode: "text", placeholder: "e.g. 1h 30m, 2.5h, or 45m" });
+  custom.setAttribute("aria-label", "Custom training time (e.g. 1h 30m, 2.5h, or 45m)");
+  const errorNote = el("p", "error");
+  errorNote.setAttribute("role", "status");
+  const go = el("button", "orange", "Set");
+  go.type = "submit";
+  const form = modal(
+    "How long do you want to train?",
+    el("p", "meta", "Optional — auto-fills your leaving timer once seated."),
+    div("eta-presets train-presets", ...presets),
+    div("eta-custom", custom, go),
+    errorNote,
+  );
+  form.onsubmit = event => {
+    event.preventDefault();
+    const minutes = parseEtaInput(custom.value);
+    if (minutes != null) return set(minutes);
+    errorNote.textContent = "Enter 1m–12h (e.g. 1h 30m, 2.5h, or 45m).";
   };
-  return control;
+  if (entry.trainMinutes) {
+    form.append(button("Clear time", () => set(null), "bare danger"));
+  } else {
+    form.append(button("Skip / Not sure", () => dialog.close(), "bare"));
+  }
+}
+
+async function joinAndPromptTrain(current, joinPromise) {
+  const ok = await joinPromise;
+  if (ok === false) return ok;
+  const entry = myEntry(current);
+  if (room === current && current.state.status === "active" && entry && !entry.trainMinutes) {
+    chooseTrainDuration(current, true);
+  }
+  return ok;
+}
+
+function trainDurationButton(current, waiting) {
+  if (!waiting) return null;
+  const label = waiting.trainMinutes ? `⏰ ${formatTrainDuration(waiting.trainMinutes)}` : "⏰ Train time";
+  const btn = button(label, () => chooseTrainDuration(current, false), "small train-btn");
+  btn.title = waiting.trainMinutes ? "Change or clear your planned training time" : "Set how long you plan to train (optional)";
+  return btn;
 }
 
 function waiter(current, spot, entry, rank) {
@@ -3100,9 +3133,7 @@ function joinSpotRow(current, spot) {
             const next = [...new Set([...nowWaiting.preferredSpots, spot.index])].sort((a, b) => a - b);
             return run(current, "set_pref", { preferredSpots: next.length >= total ? [] : next });
           }
-          const fields = { preferredSpots: [spot.index] };
-          if (current.trainMinutes) fields.trainMinutes = current.trainMinutes;
-          return run(current, "join", fields);
+          return joinAndPromptTrain(current, run(current, "join", { preferredSpots: [spot.index] }));
         };
         if (profile ? profile.world === state.world : current.userId) return send();
         linkProfile(state.world, send);
@@ -3802,13 +3833,11 @@ function seatedQueue(current, bar, spot, waiting) {
     : button("Pick a spot", () => {
       if (current.otherPrefs === null || mySpot(current)?.index !== spot.index) return notify(roomChanged);
       unlockBell();
-      const fields = { preferredSpots: current.otherPrefs };
-      if (current.trainMinutes) fields.trainMinutes = current.trainMinutes;
-      return runAction(current, "join", fields,
-        () => mySpot(current)?.index === spot.index && !myEntry(current) && !myOffer(current));
+      return joinAndPromptTrain(current, runAction(current, "join", { preferredSpots: current.otherPrefs },
+        () => mySpot(current)?.index === spot.index && !myEntry(current) && !myOffer(current)));
     }, "orange");
   syncOtherJoin(initial);
-  bar.append(div("line other-spots", chips, trainDurationSelect(current, waiting), control));
+  bar.append(div("line other-spots", chips, trainDurationButton(current, waiting), control));
 }
 
 function quickBar(current) {
@@ -3868,9 +3897,7 @@ function quickBar(current) {
     const send = () => {
       // Linking a character can reveal an existing place before the join resumes.
       if (!otherDevicePlace(current) && current.selected !== null) {
-        const fields = { preferredSpots: current.selected };
-        if (current.trainMinutes) fields.trainMinutes = current.trainMinutes;
-        return run(current, "join", fields);
+        return joinAndPromptTrain(current, run(current, "join", { preferredSpots: current.selected }));
       }
     };
     if (profile ? profile.world === state.world : current.userId) send();
@@ -3898,7 +3925,8 @@ function quickBar(current) {
     current.selected = next;
     label(next);
   }, null, !waiting);
-  bar.append(prefs, trainDurationSelect(current, waiting), alertsBtn, waiting ? leave : join);
+  const trainBtn = trainDurationButton(current, waiting);
+  bar.append(prefs, ...(trainBtn ? [trainBtn] : []), ...(alertsBtn ? [alertsBtn] : []), waiting ? leave : join);
   return bar;
 }
 

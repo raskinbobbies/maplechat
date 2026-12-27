@@ -700,11 +700,11 @@ button.ml-profile { border-radius: 99px; gap: 6px; background: var(--bg); overfl
 }
 .ml .quick { margin: 16px 0 18px; padding: 11px 12px; background: #fff1e4; border: 1px solid #f2d6bc; border-radius: 12px; }
 .ml .quick h3 { font-size: 13px; margin: 0 6px 0 0; }
-.ml .quick .train-select {
-  min-height: 30px; padding: 0 24px 0 10px; border-radius: 30px; font-size: 12px; font-weight: 600;
-  background-color: #fff; border: 1px solid #e7c9aa; color: var(--text); cursor: pointer;
+.ml .quick .train-btn {
+  min-height: 30px; padding: 0 10px; border-radius: 30px; font-size: 12px; font-weight: 650;
+  background: #fff; border: 1px solid #e7c9aa; color: #765022; box-shadow: none;
 }
-.ml .quick .train-select:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.ml .quick .train-btn:hover { background: #fcf3e3; border-color: var(--accent); color: var(--accent-hover); }
 .ml .quick .orange { min-width: 122px; }
 .ml .quick .queue-another { background: transparent; box-shadow: none; }
 .ml .quick .queue-another[aria-expanded="true"] { background: #fff; border-color: #eaa440; }
@@ -770,6 +770,7 @@ dialog.ml:has(.pass-leader) { width: min(480px,94%); }
   .ml .leader-claim button { flex-basis: 100%; }
 }
 .ml .eta-presets { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+.ml .train-presets { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .ml .eta-presets button { padding: 0; min-height: 38px; background: #fcf3e3; border-color: #ead9bf; }
 .ml .eta-presets button:hover { background: #ffe3b7; border-color: #efb45c; }
 .ml .eta-custom { display: flex; gap: 8px; }
