@@ -1648,11 +1648,10 @@ test("Your Queues dismiss forgets both credentials without opening the room or d
   assert.match(list.querySelector("p").children[0], /No active queues/);
 });
 
-test("an empty leaderless Web room explains how to claim without sending a spectator claim", t => {
+test("an empty leaderless Web room lets anyone claim leadership without joining the queue first", t => {
   const { current, render } = leadershipRoom(t, { leader: null, leaderId: null, queue: [], spots: [{ index: 0 }] });
   current.userId = null;
-  assert.equal(render().querySelector(".claim-leader"), null);
-  assert.ok(descendants(render(), ".meta").some(n => n.children.includes("Join the queue first to claim leadership.")));
+  assert.ok(render().querySelector(".claim-leader"));
   current.userId = user.id;
   current.state.queue = [{ user }];
   assert.ok(render().querySelector(".claim-leader"));
@@ -3139,7 +3138,7 @@ test("a Discord room code lets a Web player join, save preferences, receive a tu
     { state: any, userId: player.id }, { state: left, userId: player.id }, { state: left, userId: player.id },
   ]);
   assert.equal(current.token, null);
-  assert.equal(api.roomHeader(current).querySelector(".claim-leader"), null);
+  assert.ok(api.roomHeader(current).querySelector(".claim-leader"));
   assert.equal(api.roomRoster(current).querySelector(".open-info").disabled, false);
   const quick = bar();
   const join = quick.children.at(-1);
@@ -3408,8 +3407,7 @@ test("signed participants can claim vacant leadership after stepping down", asyn
   const claim = () => descendants(api.roomHeader(current), "button").find(b => b.children.includes("👑 Claim Leader"));
   assert.ok(claim());
   current.state.spots = [];
-  assert.equal(claim(), undefined);
-  current.state.queue = [{ user }];
+  assert.ok(claim());
   await claim().onclick();
   assert.deepEqual(calls, ["step_down_leader", "claim_leader"]);
   assert.equal(current.canManage, true);
@@ -3445,7 +3443,7 @@ function leadershipRoom(t, overrides = {}, send) {
   return { api, calls, current, state, claim, clock, dialog, submit, render };
 }
 
-test("an active Leader can only be challenged from a seat, or by any participant when nobody is seated", t => {
+test("an active Leader can be challenged by any non-leader, seated, queued, or not yet queued", t => {
   const { current, state, render, claim } = leadershipRoom(t);
   const visible = () => Boolean(render().querySelector(".claim-leader"));
   assert.ok(visible());
@@ -3457,7 +3455,7 @@ test("an active Leader can only be challenged from a seat, or by any participant
   state.spots = [];
   assert.ok(!visible());
   current.userId = user.id;
-  assert.ok(!visible());
+  assert.ok(visible());
   state.queue = [{ user }];
   state.spots = [{ occupant: state.leader }];
   assert.ok(visible());
@@ -3473,8 +3471,9 @@ test("an active Leader can only be challenged from a seat, or by any participant
   assert.ok(!visible());
   state.pendingLeaderClaim = null;
   current.userId = null;
+  assert.ok(visible());
   state.source = "discord";
-  assert.ok(!visible());
+  assert.ok(visible());
 });
 
 test("claim cooldown ticks down, confirmation names the Leader, and a 409 refreshes the room", async t => {
