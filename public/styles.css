@@ -3261,15 +3261,15 @@ body.pip-mode .ms-reply-list { max-height: none; }
   #worldClockBar[data-view="map"]:has(> #clockUnsorted:not([hidden]), > #mapRegionRoster:not([hidden])) {
     display: grid;
     grid-template-columns: minmax(0, 1fr) clamp(320px, 28vw, 420px);
-    grid-template-rows: auto auto auto auto auto auto auto auto minmax(0, 1fr) auto;
+    grid-template-rows: auto auto auto auto auto auto auto auto minmax(220px, 1fr) auto;
     column-gap: 16px;
     align-items: start;
   }
   #worldClockBar[data-view="map"]:has(> #mapRegionRoster:not([hidden])):not(:has(> #clockUnsorted:not([hidden]))) {
-    grid-template-rows: auto auto auto auto auto auto auto minmax(0, 1fr) auto auto;
+    grid-template-rows: auto auto auto auto auto auto auto minmax(220px, 1fr) auto auto;
   }
   #worldClockBar[data-view="map"]:has(> #mapRegionRoster:not([hidden])):has(> #clockUnsorted:not([hidden])) {
-    grid-template-rows: auto auto auto auto auto auto auto minmax(0, 1fr) minmax(0, 1fr) auto;
+    grid-template-rows: auto auto auto auto auto auto auto minmax(200px, 1fr) minmax(200px, 1fr) auto;
   }
   #worldClockBar[data-view="map"]:has(> #clockUnsorted:not([hidden]), > #mapRegionRoster:not([hidden])) > .world-clock-head {
     grid-column: 1 / -1;
@@ -3345,6 +3345,9 @@ body.pip-mode .ms-reply-list { max-height: none; }
     flex: none;
     align-self: flex-start;
     margin-top: 8px;
+  }
+  #worldClockBar[data-view="map"]:has(> #clockUnsorted:not([hidden]), > #mapRegionRoster:not([hidden])) #mapRegionFilter {
+    flex: 0 0 auto;
   }
   #worldClockBar[data-view="map"]:has(> #clockUnsorted:not([hidden]), > #mapRegionRoster:not([hidden])) .unsorted-head {
     flex: none;
