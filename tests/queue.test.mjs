@@ -9,20 +9,36 @@ import {
   updatedPasses, verificationState, verifiedTokenFor, withVerification,
 } from "../public/queue.js";
 
+// The vm harnesses run queue.js as a classic script, so its ./queue-*.js modules are loaded
+// for real and their imported bindings injected as sandbox globals.
+const queueModuleStatement = /^(?:import|export)\b([^;"']*?)\bfrom\s*["']\.\/(queue-[\w-]+\.js)["'];?/gm;
+const queueSource = readFileSync(new URL("../public/queue.js", import.meta.url), "utf8");
+const queueImports = {};
+for (const [statement, clause, file] of queueSource.matchAll(queueModuleStatement)) {
+  if (statement.startsWith("export")) continue;
+  const module = await import(new URL(`../public/${file}`, import.meta.url));
+  const namespace = /\*\s*as\s+(\w+)/.exec(clause);
+  if (namespace) queueImports[namespace[1]] = module;
+  else for (const specifier of clause.replace(/[{}]/g, "").split(",")) {
+    const [name, local = name] = specifier.trim().split(/\s+as\s+/);
+    if (name) queueImports[local] = module[name];
+  }
+}
+const queueScript = queueSource.replace(queueModuleStatement, "").replaceAll("export ", "");
+
 function characterStore(legacy) {
-  const source = readFileSync(new URL("../public/queue.js", import.meta.url), "utf8");
   const data = new Map([["ml_character", JSON.stringify(legacy)]]);
   const localStorage = {
     getItem: key => data.get(key), setItem: (key, value) => data.set(key, value), removeItem: key => data.delete(key),
   };
-  return runInNewContext(source.replaceAll("export ", "") + `
+  return runInNewContext(queueScript + `
     renderProfile = () => {};
     ({ setProfile, removeCharacter, savePass, characterGuild, characterName, setDocument(value) { document = value; },
       active: () => read(profileKey),
       saved: () => read(charactersKey),
       badges: () => characters.map(item => badgeText(withVerification(item, verifiedTokenFor(item)))).join("|"),
     });
-  `, { document: undefined, localStorage, window: { localStorage } });
+  `, { ...queueImports, document: undefined, localStorage, window: { localStorage } });
 }
 
 test("Your Characters keeps guild details across switches and only renders ClassicRank guildmarks", t => {
@@ -1022,18 +1038,17 @@ test("findAdoptableGuest matches only verified characters in the same world not 
 
 // Run the module with a live room but no document bootstrap or external service.
 function liveRoom(current, request, timers = {}) {
-  const source = readFileSync(new URL("../public/queue.js", import.meta.url), "utf8");
   const storage = new Map();
   const session = new Map();
   const shared = { getItem: key => storage.get(key), setItem: (key, value) => storage.set(key, value), removeItem: key => storage.delete(key) };
   const events = new EventTarget();
   const notices = [];
-  const env = { current, send: request, setTimeout, clearTimeout, clearInterval, ...timers,
+  const env = { ...queueImports, current, send: request, setTimeout, clearTimeout, clearInterval, ...timers,
     crypto, AbortController, notices, URL, URLSearchParams, atob, Event,
     window: Object.assign(events, { localStorage: shared, sessionStorage: {
       getItem: key => session.get(key), setItem: (key, value) => session.set(key, value), removeItem: key => session.delete(key),
     } }) };
-  const api = runInNewContext(source.replaceAll("export ", "") + `
+  const api = runInNewContext(queueScript + `
     room = current;
     if (send) request = send;
     if (typeof sound === "function") chime = sound;
