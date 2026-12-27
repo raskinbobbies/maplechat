@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import {
   clearDropHighlights, createDndHandlers, dragAutoScrollDelta, queueReorderPlan, queueSpotDropPlan, setDragging, syncQueueDropZones,
 } from "../public/queue-dnd.js";
+import { createHudController, detectTurnAlert, expiryApplies, hudSpot, leavingSoon, newSeat, sameOffer } from "../public/queue-hud.js";
 import { createOptimisticEngine } from "../public/queue-optimistic.js";
 
 const lead = { id: "lead", ign: "Oak" };
@@ -342,4 +343,210 @@ test("createOptimisticEngine previews an edit at once and sends it through the i
   await failed;
   assert.equal(current.state.ch, 7);
   assert.deepEqual(notices, ["offline"]);
+});
+
+test("detectTurnAlert distinguishes new offers and seats from socket replays", () => {
+  const previous = { ...roomState(), roomId: "forest" };
+  const next = structuredClone(previous);
+  const [, mid] = next.spots;
+  mid.pendingOffer = { user: bob, offeredAt: 23, expiresAt: 50 };
+  const offer = detectTurnAlert(previous, next, bob.id);
+  assert.deepEqual(offer, { type: "offer", spot: mid, key: "forest:offer:1:23" });
+  assert.equal(detectTurnAlert(next, next, bob.id), null);
+  assert.equal(detectTurnAlert(previous, next, bob.id, new Set([offer.key])), null);
+  assert.ok(sameOffer(structuredClone(mid), mid));
+  assert.equal(sameOffer({ ...mid, pendingOffer: { ...mid.pendingOffer, offeredAt: 24 } }, mid), false);
+
+  Object.assign(mid, { pendingOffer: null, occupant: bob, seatedAt: 32 });
+  assert.equal(newSeat(previous, next, bob.id), mid);
+  assert.deepEqual(detectTurnAlert(previous, next, bob.id), { type: "seat", spot: mid, key: "forest:seat:1:32" });
+  assert.equal(detectTurnAlert(next, next, bob.id), null);
+  assert.equal(detectTurnAlert(previous, { ...next, roomId: "other" }, bob.id), null);
+});
+
+test("HUD spot labels are one-based and leaving soon starts at fifteen minutes", () => {
+  const [top, mid] = roomState().spots;
+  assert.equal(hudSpot(mid), "2 · Mid");
+  const now = 1000;
+  assert.equal(leavingSoon(top, now), false);
+  top.leavingAt = now + 15 * 60000;
+  assert.equal(leavingSoon(top, now - 1), false);
+  assert.equal(leavingSoon(top, now), true);
+  assert.ok(!leavingSoon({ ...mid, leavingAt: now }, now));
+});
+
+function hudRoom(t) {
+  fakePage(t);
+  function element(tag) {
+    return Object.assign(fakeNode(tag), {
+      style: {},
+      setAttribute(name, value) { this[name] = value; },
+      insertBefore(node, before) {
+        node.remove();
+        this.children.splice(before ? this.children.indexOf(before) : this.children.length, 0, node);
+        node.parent = this;
+      },
+      remove() {
+        if (this.parent) this.parent.children.splice(this.parent.children.indexOf(this), 1);
+        this.parent = null;
+      },
+    });
+  }
+  const toggle = element("button");
+  document.querySelector = selector => selector === ".hud-toggle" ? toggle : null;
+  const win = Object.assign(new EventTarget(), {
+    document: { createElement: element, documentElement: element("html"), body: element("body") },
+    setInterval(tick) { this.tick = tick; return 42; },
+    clearInterval(id) { this.cleared = id; this.tick = null; },
+    close() { this.closed = true; },
+  });
+  window.documentPictureInPicture = { requestWindow: async () => win };
+  const notifications = [], actions = [], storage = new Map();
+  window.Notification = class {
+    static permission = "granted";
+    constructor(title, options) { Object.assign(this, { title }, options); notifications.push(this); }
+    close() { this.closed = true; }
+  };
+  const state = { ...roomState(), roomId: "forest", mapName: "Forest", ch: 5, revision: 1 };
+  const current = { state, canManage: true, userId: lead.id, seenTurns: new Set() };
+  const controller = createHudController({
+    getRoom: () => current,
+    read: key => storage.get(key) ?? null,
+    save: (key, value) => storage.set(key, value),
+    byId: () => null, avatarSrc: () => null, displayName: user => user.ign, me: c => c.userId,
+    mySpot: c => c.state.spots.find(s => s.occupant?.id === c.userId),
+    myOffer: c => c.state.spots.find(s => s.pendingOffer?.user.id === c.userId),
+    myEntry: c => c.state.queue.find(e => e.user.id === c.userId),
+    isOwnLeaderClaim: (c, claim) => claim.requester.id === c.userId,
+    elapsed: () => "1m", countdown: () => "30s", formatShortTimer: () => "3m",
+    run: (...args) => actions.push(args),
+    runAction: (c, action, fields, validate) => actions.push([c, action, fields, validate()]),
+    notify: assert.fail,
+  });
+  return { controller, current, actions, notifications, win, toggle, storage };
+}
+
+test("a returning waiter can unlock the bell and muting in another tab clears their turn alert", t => {
+  const { controller, current, notifications, storage } = hudRoom(t);
+  let contexts = 0;
+  window.AudioContext = class {
+    constructor() { contexts++; }
+  };
+  current.canManage = false;
+  current.userId = "viewer";
+  controller.unlockBellIfActive();
+  assert.equal(contexts, 0);
+  current.userId = ann.id;
+  controller.unlockBellIfActive();
+  assert.equal(contexts, 1);
+  document.title = "Queue";
+  const previous = structuredClone(current.state);
+  current.state.queue.shift();
+  Object.assign(current.state.spots[1], { occupant: ann, seatedAt: 5 });
+  controller.updateTurnAlert(current, previous);
+  assert.match(document.title, /Seated at Mid/);
+  assert.equal(notifications[0].tag, "ml-turn-forest");
+  storage.set("ml_queue_alerts", "off");
+  controller.syncAlertsFromStorage();
+  assert.equal(document.title, "Queue");
+  assert.ok(notifications[0].closed);
+});
+
+test("renderHud reuses the open picker across ticks and refreshes its offer targets", async t => {
+  const { controller, current, actions, win } = hudRoom(t);
+  await controller.toggleHud(current);
+  const { hud } = current;
+  await hud.rows.get("wait:bob:pick").control.onclick();
+  const picker = () => hud.rows.get("wait-pick:bob").node;
+  const original = picker();
+  const mid = original.children[1];
+  win.tick();
+  assert.equal(picker(), original);
+  assert.equal(picker().children[1], mid);
+  current.state.spots[1].label = "Middle";
+  controller.renderHud(current);
+  assert.notEqual(picker(), original);
+  assert.ok(!hud.list.children.includes(original));
+  await picker().children[1].onclick();
+  assert.deepEqual(actions, [[current, "fill", { spotIndex: 1, targetUserId: bob.id }, true]]);
+});
+
+test("renderHud replaces the claim-wait row when ownership changes at the same expiry", async t => {
+  const { controller, current, actions } = hudRoom(t);
+  current.canManage = false;
+  current.userId = "viewer";
+  const expiresAt = Date.now() + 180000;
+  current.state.pendingLeaderClaim = { requester: ann, expiresAt };
+  await controller.toggleHud(current);
+  const key = "claim-wait:" + expiresAt;
+  const { hud } = current;
+  const other = hud.rows.get(key + ":0");
+  assert.ok(!other.control);
+  current.userId = ann.id;
+  controller.renderHud(current);
+  assert.ok(!hud.list.children.includes(other.node));
+  const own = hud.rows.get(key + ":1");
+  assert.equal(own.control.textContent, "Cancel");
+  await own.control.onclick();
+  assert.deepEqual(actions, [[current, "cancel_leader_claim"]]);
+  current.userId = "viewer";
+  controller.renderHud(current);
+  assert.ok(!hud.rows.get(key + ":0").control);
+  assert.ok(!hud.list.children.includes(own.node));
+});
+
+test("updateLeaderAlerts reports consecutive offer expiry once and closes it when filled", t => {
+  const { controller, current, notifications } = hudRoom(t);
+  const previous = structuredClone(current.state);
+  const bot = current.state.spots[2];
+  bot.pendingOffer = null;
+  Object.assign(current.state, { updatedAt: 2, revision: 3 });
+  controller.updateLeaderAlerts(current, previous);
+  assert.equal(notifications.length, 0);
+  current.state.revision = 2;
+  assert.equal(controller.updateLeaderAlerts(current, previous), true);
+  controller.updateLeaderAlerts(current, previous);
+  assert.equal(notifications.length, 1);
+  assert.equal(notifications[0].body, "Cat's offer on 3 · Bot expired — spot is open");
+  const alert = current.expiredOffers.get(2);
+  assert.ok(expiryApplies(bot, alert));
+  const open = structuredClone(current.state);
+  bot.occupant = ann;
+  assert.equal(expiryApplies(bot, alert), false);
+  controller.updateLeaderAlerts(current, open);
+  assert.equal(current.expiredOffers.size, 0);
+  assert.ok(notifications[0].closed);
+});
+
+test("updateLeaderAlerts deduplicates leadership requests and closes the resolved notification", t => {
+  const { controller, current, notifications } = hudRoom(t);
+  const previous = structuredClone(current.state);
+  current.state.pendingLeaderClaim = { requester: ann, requestedAt: 1, expiresAt: 180001 };
+  assert.equal(controller.updateLeaderAlerts(current, previous), true);
+  controller.updateLeaderAlerts(current, previous);
+  assert.equal(notifications.length, 1);
+  assert.equal(notifications[0].tag, "ml-leader-claim-forest");
+  assert.match(notifications[0].body, /Ann requested Party Leadership/);
+  current.state.pendingLeaderClaim = null;
+  controller.updateLeaderAlerts(current, previous);
+  assert.ok(notifications[0].closed);
+  assert.equal(current.leaderClaimNotification, null);
+});
+
+test("storage sync updates the HUD mute button and closeHud releases the PiP window and listeners", async t => {
+  const { controller, current, toggle, win, storage } = hudRoom(t);
+  await controller.toggleHud(current);
+  const { hud } = current;
+  assert.equal(toggle["aria-pressed"], "true");
+  storage.set("ml_queue_alerts", "off");
+  controller.syncAlertsFromStorage("other");
+  assert.equal(hud.mute["aria-pressed"], "true");
+  controller.syncAlertsFromStorage("ml_queue_alerts");
+  assert.equal(hud.mute["aria-pressed"], "false");
+  controller.closeHud(current);
+  assert.equal(current.hud, null);
+  assert.ok(hud.controller.signal.aborted);
+  assert.equal(win.cleared, 42);
+  assert.ok(win.closed);
+  assert.equal(toggle["aria-pressed"], "false");
 });

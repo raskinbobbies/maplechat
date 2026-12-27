@@ -8,7 +8,7 @@
     "dev": "wrangler pages dev public",
     "deploy": "wrangler pages deploy public --project-name maplechat --branch main",
     "deploy:preview": "wrangler pages deploy public --project-name maplechat --branch preview",
-    "check": "node --check public/gemini.js && node --check public/app.js && node --check public/queue.js && node --check public/queue-schematics.js && node --check public/queue-optimistic.js && node --check public/queue-dnd.js && node --check public/guide.js && node --check tests/languages.test.mjs && node --check tests/queue.test.mjs && node --check tests/queue-modules.test.mjs && node --check tests/guide.test.mjs && node --check tests/queue-e2e.mjs",
+    "check": "node --check public/gemini.js && node --check public/app.js && node --check public/queue.js && node --check public/queue-schematics.js && node --check public/queue-optimistic.js && node --check public/queue-dnd.js && node --check public/queue-hud.js && node --check public/guide.js && node --check tests/languages.test.mjs && node --check tests/queue.test.mjs && node --check tests/queue-modules.test.mjs && node --check tests/guide.test.mjs && node --check tests/queue-e2e.mjs",
     "test:e2e": "node tests/queue-e2e.mjs",
     "test": "node --test tests/languages.test.mjs tests/queue.test.mjs tests/queue-modules.test.mjs tests/guide.test.mjs"
   },

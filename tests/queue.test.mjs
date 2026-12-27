@@ -1083,7 +1083,6 @@ function liveRoom(current, request, timers = {}) {
   const api = runInNewContext(queueScript + `
     room = current;
     if (send) request = send;
-    if (typeof sound === "function") chime = sound;
     renderProfile = () => {};
     if (typeof promptWorld === "function") linkProfile = promptWorld;
     const tryRender = renderRoom;
@@ -1091,7 +1090,7 @@ function liveRoom(current, request, timers = {}) {
     notify = message => { notices.push(message); if (room?.hud) showNotice(message); };
     modalController = new AbortController();
     renderRoom = target => { target.renders = (target.renders || 0) + 1; };
-    ({ action, applyState, fetchRoom, updateRoomSession, roomHeader, roomRoster, updateTimers, updateRoomClocks, passLeadership, chooseMove, dragPin, makeDraggable, spotControls, spotNote, mapTools, tryRender, trackRoomPointer, verifyCharacter,
+    ({ action, applyState, fetchRoom, updateRoomSession, roomHeader, roomRoster, updateTimers, updateRoomClocks, passLeadership, chooseMove, dragPin, makeDraggable, spotControls, spotNote, mapTools, tryRender, trackRoomPointer, verifyCharacter, unlockBell,
       setProfile, quickBar, confirmRelease, characterLookup, handleQueueLink, linkProfile, newQueue, redeemHandoff, lobby, renderListings,
       mount(friends = []) { buddies = friends; renderRoom = tryRender; renderRoom(current); },
       switchRoom(next) { room = next; },
@@ -1121,8 +1120,20 @@ function hudRoom(t, userId = "lead") {
     calls.push(fields);
     if (current.respond) return current.respond(fields);
     return { state: current.state };
-  }, { Date: clock, Notification, sound: () => sounds.push(clock.time), setTimeout() {} });
+  }, { Date: clock, Notification, setTimeout() {} });
   const main = api.events;
+  // Count the first tone of each chime through the browser API, even without PiP.
+  main.AudioContext = class {
+    state = "running";
+    currentTime = 0;
+    createOscillator() {
+      return { frequency: {}, connect: node => node, start(time) { if (time === 0) sounds.push(clock.time); }, stop() {} };
+    }
+    createGain() {
+      return { gain: { setValueAtTime() {}, linearRampToValueAtTime() {}, exponentialRampToValueAtTime() {} }, connect() {} };
+    }
+  };
+  api.unlockBell();
   main.Notification = Notification;
   main.focus = () => { main.focused = true; };
   const header = () => api.roomHeader(current).querySelector(".hud-toggle");
