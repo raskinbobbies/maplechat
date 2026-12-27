@@ -583,7 +583,7 @@ button.ml-profile { border-radius: 99px; gap: 6px; background: var(--bg); overfl
 .ml .chip.dragging { opacity: .6; border-style: dashed; }
 .ml .spot-queue { list-style: none; margin: 0 0 6px 12px; padding: 0 0 0 14px; border-left: 2px solid var(--zone); }
 .ml .spot-join-row {
-  display: flex; align-items: center; margin: 2px 0 4px 12px; padding-left: 14px;
+  display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin: 2px 0 4px 12px; padding-left: 14px;
   border-left: 2px solid color-mix(in srgb, var(--zone) 40%, transparent);
 }
 .ml .spot-join-btn {
@@ -593,6 +593,14 @@ button.ml-profile { border-radius: 99px; gap: 6px; background: var(--bg); overfl
   box-shadow: none;
 }
 .ml .spot-join-btn:hover { background: var(--pale); border-color: var(--zone); color: var(--deep); }
+.ml .spot-join-row .queue-add {
+  min-height: 26px; padding: 2px 9px; font-size: 11.5px; font-weight: 600;
+  color: var(--muted); background: transparent; border: 1px solid var(--border); border-radius: 99px;
+  box-shadow: none;
+}
+.ml .spot-join-row .queue-add:is(:hover,:focus-visible) {
+  color: var(--accent-hover); background: var(--accent-soft); border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+}
 .ml .wait { padding-block: 2px; min-height: 33px; color: var(--muted); }
 .ml .rank { min-width: 25px; font-size: 12px; font-weight: 680; text-align: center; font-variant-numeric: tabular-nums; }
 .ml .wait:first-child .rank { color: var(--deep); background: var(--pale); border-radius: 6px; padding-block: 2px; font-weight: 800; }
@@ -674,7 +682,7 @@ button.ml-profile { border-radius: 99px; gap: 6px; background: var(--bg); overfl
 .ml .tools .small { min-height: 28px; padding-inline: 8px; white-space: nowrap; }
 @container (width > 470px) {
   .ml .roster :is(.spot,.wait) { column-gap: 8px; }
-  .ml :is(.spot,.wait) .tools { min-width: 132px; justify-content: flex-end; }
+  .ml .wait .tools { min-width: 132px; justify-content: flex-end; }
 }
 @container (max-width: 470px) {
   .ml .roster h3 { font-size: 14px; gap: 4px; }
@@ -692,11 +700,11 @@ button.ml-profile { border-radius: 99px; gap: 6px; background: var(--bg); overfl
 }
 .ml .quick { margin: 16px 0 18px; padding: 11px 12px; background: #fff1e4; border: 1px solid #f2d6bc; border-radius: 12px; }
 .ml .quick h3 { font-size: 13px; margin: 0 6px 0 0; }
-.ml .quick .train-select {
-  min-height: 30px; padding: 0 24px 0 10px; border-radius: 30px; font-size: 12px; font-weight: 600;
-  background-color: #fff; border: 1px solid #e7c9aa; color: var(--text); cursor: pointer;
+.ml .quick .train-btn {
+  min-height: 30px; padding: 0 10px; border-radius: 30px; font-size: 12px; font-weight: 650;
+  background: #fff; border: 1px solid #e7c9aa; color: #765022; box-shadow: none;
 }
-.ml .quick .train-select:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.ml .quick .train-btn:hover { background: #fcf3e3; border-color: var(--accent); color: var(--accent-hover); }
 .ml .quick .orange { min-width: 122px; }
 .ml .quick .queue-another { background: transparent; box-shadow: none; }
 .ml .quick .queue-another[aria-expanded="true"] { background: #fff; border-color: #eaa440; }
@@ -762,6 +770,7 @@ dialog.ml:has(.pass-leader) { width: min(480px,94%); }
   .ml .leader-claim button { flex-basis: 100%; }
 }
 .ml .eta-presets { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+.ml .train-presets { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .ml .eta-presets button { padding: 0; min-height: 38px; background: #fcf3e3; border-color: #ead9bf; }
 .ml .eta-presets button:hover { background: #ffe3b7; border-color: #efb45c; }
 .ml .eta-custom { display: flex; gap: 8px; }

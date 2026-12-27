@@ -815,11 +815,11 @@ test("the roster places all matching rows under each platform and counts flexibl
     const keys = new Set();
     for (const [index, expected] of [[0, [0, 1, 2]], [1, [1, 2, 3, 4, 5]], [2, [2]]]) {
       const [card] = groups[index].children;
-      const list = groups[index].children.at(-1);
+      const list = descendants(groups[index], ".spot-queue")[0];
       assert.equal(card.id, "queueSpot" + index);
       assert.equal(list.className, "spot-queue");
       assert.equal(Boolean(groups[index].ondrop), canManage);
-      const controls = descendants(card, "button");
+      const controls = descendants(groups[index], "button");
       if (index === 1) assert.equal(controls.some(b => b.children.includes("Add Player")), canManage);
       else assert.equal(controls.some(b => b["aria-label"] === "Queue player for " + spots[index].label), canManage);
       assert.deepEqual(descendants(list, "strong").map(n => n.children[0]), expected.map(i => "Buddy" + i));
@@ -5126,8 +5126,8 @@ test("layout scales smoothly for wide screens while keeping mobile full-width", 
   assert.match(queueCss, /@media \(max-width: 719px\)[\s\S]*?body\[data-tab\] \.app-shell\s*\{[^}]*max-width:\s*100%/);
 });
 
-test("optional training duration selector works pre-join, post-join, per-spot, and renders on waitlist rows", async t => {
-  const { view, current, state, requests, socket } = pendingRoom(t);
+test("joining queue opens an optional training time pop-up, sets trainMinutes, and renders on waitlist rows", async t => {
+  const { view, dialog, current, state, requests, socket } = pendingRoom(t);
   current.userId = "guest_viewer";
   current.canManage = false;
   const active = {
@@ -5144,38 +5144,48 @@ test("optional training duration selector works pre-join, post-join, per-spot, a
     queue: [],
   };
   socket(active);
-  const sel = descendants(view, ".train-select")[0];
-  assert.ok(sel);
-  // Pre-join selection is sent when clicking per-spot Join queue
-  sel.value = "120";
-  sel.onchange();
-  assert.equal(current.trainMinutes, 120);
+  // No inline train-select dropdown clutters the join bar before joining
+  assert.equal(descendants(view, ".train-select").length, 0);
   const spotBtn = descendants(view, ".spot-join-btn")[0];
   assert.ok(spotBtn);
-  spotBtn.onclick();
+  const joining = spotBtn.onclick();
   await settle();
   assert.equal(requests[0].body.action, "join");
   assert.deepEqual([...requests[0].body.preferredSpots], [0]);
-  assert.equal(requests[0].body.trainMinutes, 120);
   requests[0].resolve({
     state: {
       ...active,
       revision: 3,
+      queue: [{ user: { id: "guest_viewer", ign: "Leaf" }, joinedAt: 2000, preferredSpots: [0] }],
+    },
+    userId: "guest_viewer",
+  });
+  await joining;
+  await settle();
+  // Pop-up opens automatically after joining
+  assert.equal(dialog.open, true);
+  assert.equal(descendants(dialog, "h2")[0].children[0], "How long do you want to train?");
+  const twoHr = descendants(dialog, "button").find(b => b.children.includes("~2h"));
+  assert.ok(twoHr);
+  twoHr.onclick();
+  await settle();
+  assert.equal(dialog.open, false);
+  assert.equal(requests[1].body.action, "set_pref");
+  assert.equal(requests[1].body.trainMinutes, 120);
+  requests[1].resolve({
+    state: {
+      ...active,
+      revision: 4,
       queue: [{ user: { id: "guest_viewer", ign: "Leaf" }, joinedAt: 2000, preferredSpots: [0], trainMinutes: 120 }],
     },
     userId: "guest_viewer",
   });
   await settle();
-  // Waitlist row shows ~2h pill
-  const pills = descendants(view, ".train-pill").map(p => p.children[0]);
-  assert.deepEqual(pills, ["~2h"]);
-  // Changing duration while queued sends set_pref without losing rank
-  const selAfter = descendants(view, ".train-select")[0];
-  selAfter.value = "180";
-  selAfter.onchange();
-  await settle();
-  assert.equal(requests[1].body.action, "set_pref");
-  assert.equal(requests[1].body.trainMinutes, 180);
+  // Waitlist row shows ~2h pill and In Queue bar shows editable ⏰ ~2h button
+  assert.deepEqual(descendants(view, ".train-pill").map(p => p.children[0]), ["~2h"]);
+  const editBtn = descendants(view, ".train-btn")[0];
+  assert.ok(editBtn);
+  assert.equal(editBtn.children[0], "⏰ ~2h");
 });
 
 test("dragging a waiter onto themselves dismisses the drag, and dragging onto another waiter reorders the queue", async t => {
@@ -5304,5 +5314,76 @@ test("dragging a waiter into another spot's queue drop zone moves them to that s
   assert.equal(actions.length, 1);
   assert.equal(actions[0].action, "move_to_queue");
   assert.equal(actions[0].targetUserId, "p_w1");
+  assert.deepEqual([...actions[0].preferredSpots], [1]);
+});
+
+test("+ Queue renders next to + Join queue in .spot-join-row instead of widening seated .spot .tools", t => {
+  const { view, current, state, socket } = pendingRoom(t);
+  current.userId = "p_lead";
+  current.canManage = true;
+  socket({
+    ...state,
+    status: "active",
+    source: "web",
+    world: "Windia",
+    revision: 2,
+    leaderId: "p_lead",
+    spots: [
+      { index: 0, label: "Top", occupant: { id: "p_other", ign: "Oak" }, seatedAt: 1000, pendingOffer: null },
+    ],
+    queue: [],
+  });
+  const card = descendants(view, ".spot")[0];
+  const joinRow = descendants(view, ".spot-join-row")[0];
+  assert.equal(descendants(card, ".queue-add").length, 0);
+  assert.equal(descendants(joinRow, ".spot-join-btn").length, 1);
+  assert.equal(descendants(joinRow, ".queue-add").length, 1);
+  const queueCss = readFileSync(new URL("../public/queue.css", import.meta.url), "utf8");
+  assert.doesNotMatch(queueCss, /:is\(\.spot,\.wait\) \.tools\s*\{[^}]*min-width:\s*132px/);
+});
+
+test("dragging a seated player into another spot's queue drop zone queues them while keeping their seat", t => {
+  const actions = [];
+  const lead = { id: "p_lead", ign: "Lead" };
+  const state = {
+    roomId: "r1",
+    status: "active",
+    world: "Windia",
+    ch: 15,
+    mapName: "Rotting Shaft II",
+    leaderId: "p_lead",
+    leader: lead,
+    spots: [
+      { index: 0, label: "Top", occupant: lead, seatedAt: 1000, pendingOffer: null },
+      { index: 1, label: "Bot", occupant: { id: "p_other", ign: "Bob" }, seatedAt: 1000, pendingOffer: null },
+    ],
+    queue: [],
+  };
+  const current = { code: "test", userId: "p_lead", canManage: true, state };
+  const api = liveRoom(current, async (_path, body) => {
+    actions.push(body);
+    return { ok: true, state: current.state };
+  });
+  const roster = api.roomRoster(current);
+  const zones = descendants(roster, ".spot-queue-drop");
+
+  // Dropping a seated player onto their own spot's queue drop zone dismisses cleanly
+  current.drag = { user: lead, expectedFromSpot: 0 };
+  let prevented = false;
+  zones[0].ondragover({ stopPropagation() {}, preventDefault() { prevented = true; } });
+  assert.equal(prevented, false);
+  zones[0].ondrop({ stopPropagation() {}, preventDefault() {} });
+  assert.equal(actions.length, 0);
+
+  // Dropping onto another spot's queue drop zone sends move_to_queue with keepSeat: true
+  current.drag = { user: lead, expectedFromSpot: 0 };
+  zones[1].ondragover({ stopPropagation() {}, preventDefault() { prevented = true; } });
+  assert.equal(prevented, true);
+  assert.equal(zones[1].dataset.dropHint, "Queue for 2 · Bot (keep seat)");
+  zones[1].ondrop({ stopPropagation() {}, preventDefault() {} });
+  assert.equal(actions.length, 1);
+  assert.equal(actions[0].action, "move_to_queue");
+  assert.equal(actions[0].targetUserId, "p_lead");
+  assert.equal(actions[0].keepSeat, true);
   assert.deepEqual([...actions[0].preferredSpots], [1]);
 });

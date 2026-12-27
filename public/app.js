@@ -4542,9 +4542,9 @@ function mapLayout(regions, dense, narrow = false) {
     const top = y - height + party.top;
     const bottom = y - (narrow ? 37 : 18);
     if (top < 4) return;
-    // Slide a crowd towards free space while keeping its center over its pill.
+    // Slide any multi-avatar group towards free space while keeping its center over its pill.
     const expanding = crowdRise > MAP_CROWD_MIN_RISE;
-    const canSlide = !expanding && friends.length >= MAP_CROWD_START && count > 1;
+    const canSlide = !expanding && count > 1;
     const limit = canSlide ? Math.floor(Math.min(item.width / 2, party.right / 2)) : 0;
     for (let i = 0; i <= 2 * limit; i++) {
       const shift = expanding ? item.shift : i % 2 ? -(i + 1) / 2 : i / 2;

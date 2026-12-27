@@ -6018,6 +6018,19 @@ test("All 30 dense regions shrink and shed headliners without covering pins, bad
   }
 });
 
+test("US West nudges into open space so 5 friends all display without a +1 overflow beside Canada", () => {
+  const { mapRegions, mapLayout } = friendsMapFixture([]);
+  const ids = ["us-west", "us-mountain", "ca", "us-east", "br", "eu-central", "il", "sea-east", "sea-west", "cn-tw", "jp", "au", "nz"];
+  const counts = { "us-west": 5, "us-mountain": 1, ca: 4, "us-east": 2, br: 0, "eu-central": 0, il: 3, "sea-east": 16, "sea-west": 1, "cn-tw": 2, jp: 1, au: 2, nz: 0 };
+  const regions = ids.map(id => ({ zone: mapRegions.get(id).zone, friends: Array(counts[id]) }));
+  const layout = mapLayout(regions, true);
+  assertClearMap(layout, true);
+  const usWest = layout.find(item => item.zone.id === "us-west");
+  assert.equal(usWest.count, 5);
+  assert.equal(usWest.party.badge, undefined);
+  assert.ok(usWest.shift < 0, "US West should nudge left away from Canada");
+});
+
 test("Map zoom buttons and shortcuts step between fit and 300%, reset, and leave browser shortcuts alone", () => {
   const { el, document } = friendsMapFixture([]);
   const map = el.clockFriendsMap;

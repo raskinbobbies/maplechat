@@ -2069,7 +2069,8 @@ function previewEdit(state, edit) {
     } else {
       if (name === "move_to_queue") {
         if (!from && !offered && waiting < 0) return false;
-        if (from) Object.assign(from, { occupant: null, seatedAt: null, leavingAt: null });
+        const keepSeat = Boolean(fields.keepSeat && from);
+        if (from && !keepSeat) Object.assign(from, { occupant: null, seatedAt: null, leavingAt: null });
         if (offered) offered.pendingOffer = null;
         if (waiting < 0) {
           const prefs = Array.isArray(preferredSpots) ? normalizePreferences(preferredSpots, state.spots.length) : [];
@@ -2077,7 +2078,7 @@ function previewEdit(state, edit) {
         } else if (Array.isArray(preferredSpots)) {
           const prefs = normalizePreferences(preferredSpots, state.spots.length);
           const entry = state.queue[waiting];
-          if (edit.sent && !from && !offered && !entry.anyOtherSpot &&
+          if (edit.sent && (!from || keepSeat) && !offered && !entry.anyOtherSpot &&
             normalizePreferences(entry.preferredSpots, state.spots.length).join() === prefs.join()) return false;
           if (prefs.length) entry.preferredSpots = prefs;
           else delete entry.preferredSpots;
@@ -2328,8 +2329,24 @@ function clearDropHighlights() {
 }
 
 export function queueSpotDropPlan(drag, spot, state) {
-  if (!drag?.fromQueue || drag.expectedFromSpot != null || !drag.user || !spot || !state) return null;
+  if (!drag?.user || !spot || !state) return null;
+  const fromSeat = drag.expectedFromSpot != null && !drag.fromQueue;
+  if (!drag.fromQueue && !fromSeat) return null;
   if (spot.occupant?.id === drag.user.id) return { dismiss: true };
+  if (fromSeat) {
+    if (state.spots?.some(s => s.pendingOffer?.user.id === drag.user.id)) return { dismiss: true };
+    const existing = state.queue?.find(q => q.user.id === drag.user.id);
+    if (existing?.preferredSpots?.length === 1 && existing.preferredSpots[0] === spot.index) {
+      return { dismiss: true };
+    }
+    return {
+      dismiss: false,
+      targetUserId: drag.user.id,
+      preferredSpots: [spot.index],
+      keepSeat: true,
+    };
+  }
+  if (drag.expectedFromSpot != null) return null;
   const entry = state.queue?.find(q => q.user.id === drag.user.id);
   if (!entry) return null;
   if (entry.preferredSpots?.length === 1 && entry.preferredSpots[0] === spot.index) {
@@ -2394,7 +2411,9 @@ function waiterDropTarget(current, row, spot, entry) {
     event.preventDefault();
     clearDropHighlights();
     row.classList.add("over-spot-queue");
-    row.dataset.dropHint = `Move to ${spot.index + 1} · ${spot.label} queue`;
+    row.dataset.dropHint = movePlan.keepSeat
+      ? `Queue for ${spot.index + 1} · ${spot.label} (keep seat)`
+      : `Move to ${spot.index + 1} · ${spot.label} queue`;
   };
   row.ondragenter = onOver;
   row.ondragover = onOver;
@@ -2437,6 +2456,7 @@ function waiterDropTarget(current, row, spot, entry) {
     run(current, "move_to_queue", {
       targetUserId: movePlan.targetUserId,
       preferredSpots: movePlan.preferredSpots,
+      ...(movePlan.keepSeat ? { keepSeat: true } : {}),
     });
   };
 }
@@ -2455,7 +2475,9 @@ function spotQueueDropZone(current, spot) {
     event.preventDefault();
     clearDropHighlights();
     zone.classList.add("over-spot-queue");
-    zone.dataset.dropHint = `Move to ${spot.index + 1} · ${spot.label} queue`;
+    zone.dataset.dropHint = plan.keepSeat
+      ? `Queue for ${spot.index + 1} · ${spot.label} (keep seat)`
+      : `Move to ${spot.index + 1} · ${spot.label} queue`;
   };
   zone.ondragenter = onOver;
   zone.ondragover = onOver;
@@ -2480,6 +2502,7 @@ function spotQueueDropZone(current, spot) {
     run(current, "move_to_queue", {
       targetUserId: plan.targetUserId,
       preferredSpots: plan.preferredSpots,
+      ...(plan.keepSeat ? { keepSeat: true } : {}),
     });
   };
   return zone;
@@ -2514,7 +2537,7 @@ function makeDraggable(current, node, source) {
     event.dataTransfer.effectAllowed = source.buddy ? "copy" : "move";
     event.dataTransfer.setData("text/plain", displayName(source.buddy || source.user));
     node.classList.add("dragging");
-    setDragging(true, Boolean(source.fromQueue && source.expectedFromSpot == null));
+    setDragging(true, Boolean(!source.buddy && (source.fromQueue ? source.expectedFromSpot == null : source.expectedFromSpot != null)));
     startDragAutoScroll(current);
   };
   node.ondragend = () => {
@@ -2863,7 +2886,7 @@ function offerControls(current, spot) {
     seat.setAttribute("aria-label", `Seat ${displayName(user)} at ${spot.label}`);
     seat.title = `Replace ${displayName(occupant)} with ${displayName(user)}`;
   }
-  return div("tools", seat, occupant ? null : queueButton(current, spot), cancel);
+  return div("tools", seat, cancel);
 }
 
 function spotCard(current, spot) {
@@ -2879,7 +2902,7 @@ function spotCard(current, spot) {
     if (current.canManage) {
       movableRow(current, card, occupant, () => chooseMove(current, occupant, spotIndex), spotIndex);
       card.title = "Drag to move or swap, or click to choose a spot";
-      card.append(div("tools", queueButton(current, spot), removeButton(current, occupant)));
+      card.append(div("tools", removeButton(current, occupant)));
     }
   } else if (pendingOffer) {
     const { user, expiresAt } = pendingOffer;
@@ -2936,27 +2959,60 @@ function formatTrainDuration(minutes) {
   return mins === 0 ? `~${hours}h` : `~${hours}h ${mins}m`;
 }
 
-function trainDurationSelect(current, waiting) {
-  const active = waiting ? (waiting.trainMinutes ?? null) : (current.trainMinutes ?? null);
-  const control = el("select", "train-select");
-  const options = [["", "Train time (optional)"]];
-  for (const mins of trainDurationPresets) options.push([String(mins), formatTrainDuration(mins)]);
-  if (active && !trainDurationPresets.includes(active)) options.push([String(active), formatTrainDuration(active)]);
-  for (const [val, label] of options) {
-    const opt = el("option", "", label);
-    opt.value = val;
-    if (val === (active ? String(active) : "")) opt.selected = true;
-    control.append(opt);
+function chooseTrainDuration(current, afterJoin = false) {
+  const entry = myEntry(current);
+  if (room !== current || current.state.status !== "active" || !entry) return;
+  const dialog = byId("queueDialog");
+  if (!dialog || (afterJoin && dialog.open)) return;
+  function set(minutes) {
+    dialog.close();
+    if (room !== current || current.state.status !== "active" || !myEntry(current)) return;
+    return run(current, "set_pref", { trainMinutes: minutes });
   }
-  control.value = active ? String(active) : "";
-  control.setAttribute("aria-label", "How long do you want to train (optional)");
-  control.title = "Optional: how long you plan to train";
-  control.onchange = () => {
-    const minutes = control.value ? Number(control.value) : null;
-    if (waiting) return run(current, "set_pref", { trainMinutes: minutes });
-    current.trainMinutes = minutes;
+  const presets = trainDurationPresets.map(minutes =>
+    button(formatTrainDuration(minutes), () => set(minutes)));
+  const custom = input("", { type: "text", inputMode: "text", placeholder: "e.g. 1h 30m, 2.5h, or 45m" });
+  custom.setAttribute("aria-label", "Custom training time (e.g. 1h 30m, 2.5h, or 45m)");
+  const errorNote = el("p", "error");
+  errorNote.setAttribute("role", "status");
+  const go = el("button", "orange", "Set");
+  go.type = "submit";
+  const form = modal(
+    "How long do you want to train?",
+    el("p", "meta", "Optional — auto-fills your leaving timer once seated."),
+    div("eta-presets train-presets", ...presets),
+    div("eta-custom", custom, go),
+    errorNote,
+  );
+  form.onsubmit = event => {
+    event.preventDefault();
+    const minutes = parseEtaInput(custom.value);
+    if (minutes != null) return set(minutes);
+    errorNote.textContent = "Enter 1m–12h (e.g. 1h 30m, 2.5h, or 45m).";
   };
-  return control;
+  if (entry.trainMinutes) {
+    form.append(button("Clear time", () => set(null), "bare danger"));
+  } else {
+    form.append(button("Skip / Not sure", () => dialog.close(), "bare"));
+  }
+}
+
+async function joinAndPromptTrain(current, joinPromise) {
+  const ok = await joinPromise;
+  if (ok === false) return ok;
+  const entry = myEntry(current);
+  if (room === current && current.state.status === "active" && entry && !entry.trainMinutes) {
+    chooseTrainDuration(current, true);
+  }
+  return ok;
+}
+
+function trainDurationButton(current, waiting) {
+  if (!waiting) return null;
+  const label = waiting.trainMinutes ? `⏰ ${formatTrainDuration(waiting.trainMinutes)}` : "⏰ Train time";
+  const btn = button(label, () => chooseTrainDuration(current, false), "small train-btn");
+  btn.title = waiting.trainMinutes ? "Change or clear your planned training time" : "Set how long you plan to train (optional)";
+  return btn;
 }
 
 function waiter(current, spot, entry, rank) {
@@ -3078,35 +3134,42 @@ function spotNote(current, spot) {
 
 function joinSpotRow(current, spot) {
   const { state } = current;
-  if (state.status !== "active" || otherDevicePlace(current) || myOffer(current)) return null;
-  const seated = mySpot(current);
-  if (seated?.index === spot.index) return null;
-  const waiting = myEntry(current);
-  if (waiting && (!waiting.preferredSpots?.length || waiting.preferredSpots.includes(spot.index))) return null;
-  const label = waiting ? "+ Also queue here" : "+ Join queue";
-  const btn = button(label, () => {
-    unlockBell();
-    const send = () => {
-      if (room !== current || current.state.status !== "active" || otherDevicePlace(current) || myOffer(current)) return;
-      const nowSeated = mySpot(current);
-      if (nowSeated?.index === spot.index) return;
-      const nowWaiting = myEntry(current);
-      if (nowWaiting) {
-        if (!nowWaiting.preferredSpots?.length || nowWaiting.preferredSpots.includes(spot.index)) return;
-        const total = nowSeated ? current.state.spots.length - 1 : current.state.spots.length;
-        const next = [...new Set([...nowWaiting.preferredSpots, spot.index])].sort((a, b) => a - b);
-        return run(current, "set_pref", { preferredSpots: next.length >= total ? [] : next });
-      }
-      const fields = { preferredSpots: [spot.index] };
-      if (current.trainMinutes) fields.trainMinutes = current.trainMinutes;
-      return run(current, "join", fields);
-    };
-    if (profile ? profile.world === state.world : current.userId) return send();
-    linkProfile(state.world, send);
-  }, "bare spot-join-btn");
-  btn.setAttribute("aria-label", waiting ? `Also queue for ${spot.label}` : `Join queue for ${spot.label}`);
-  btn.title = waiting ? `Add ${spot.label} to your queued spots` : `Queue for ${spot.label}`;
-  return div("spot-join-row", btn);
+  if (state.status === "closed") return null;
+  const items = [];
+  if (state.status === "active" && !otherDevicePlace(current) && !myOffer(current)) {
+    const seated = mySpot(current);
+    const waiting = myEntry(current);
+    const eligible = seated?.index !== spot.index &&
+      !(waiting && (!waiting.preferredSpots?.length || waiting.preferredSpots.includes(spot.index)));
+    if (eligible) {
+      const label = waiting ? "+ Also queue here" : "+ Join queue";
+      const btn = button(label, () => {
+        unlockBell();
+        const send = () => {
+          if (room !== current || current.state.status !== "active" || otherDevicePlace(current) || myOffer(current)) return;
+          const nowSeated = mySpot(current);
+          if (nowSeated?.index === spot.index) return;
+          const nowWaiting = myEntry(current);
+          if (nowWaiting) {
+            if (!nowWaiting.preferredSpots?.length || nowWaiting.preferredSpots.includes(spot.index)) return;
+            const total = nowSeated ? current.state.spots.length - 1 : current.state.spots.length;
+            const next = [...new Set([...nowWaiting.preferredSpots, spot.index])].sort((a, b) => a - b);
+            return run(current, "set_pref", { preferredSpots: next.length >= total ? [] : next });
+          }
+          return joinAndPromptTrain(current, run(current, "join", { preferredSpots: [spot.index] }));
+        };
+        if (profile ? profile.world === state.world : current.userId) return send();
+        linkProfile(state.world, send);
+      }, "bare spot-join-btn");
+      btn.setAttribute("aria-label", waiting ? `Also queue for ${spot.label}` : `Join queue for ${spot.label}`);
+      btn.title = waiting ? `Add ${spot.label} to your queued spots` : `Queue for ${spot.label}`;
+      items.push(btn);
+    }
+  }
+  if (current.canManage && (spot.occupant || spot.pendingOffer)) {
+    items.push(queueButton(current, spot));
+  }
+  return items.length ? div("spot-join-row", ...items) : null;
 }
 
 function spotGroup(current, spot) {
@@ -3793,13 +3856,11 @@ function seatedQueue(current, bar, spot, waiting) {
     : button("Pick a spot", () => {
       if (current.otherPrefs === null || mySpot(current)?.index !== spot.index) return notify(roomChanged);
       unlockBell();
-      const fields = { preferredSpots: current.otherPrefs };
-      if (current.trainMinutes) fields.trainMinutes = current.trainMinutes;
-      return runAction(current, "join", fields,
-        () => mySpot(current)?.index === spot.index && !myEntry(current) && !myOffer(current));
+      return joinAndPromptTrain(current, runAction(current, "join", { preferredSpots: current.otherPrefs },
+        () => mySpot(current)?.index === spot.index && !myEntry(current) && !myOffer(current)));
     }, "orange");
   syncOtherJoin(initial);
-  bar.append(div("line other-spots", chips, trainDurationSelect(current, waiting), control));
+  bar.append(div("line other-spots", chips, trainDurationButton(current, waiting), control));
 }
 
 function quickBar(current) {
@@ -3859,9 +3920,7 @@ function quickBar(current) {
     const send = () => {
       // Linking a character can reveal an existing place before the join resumes.
       if (!otherDevicePlace(current) && current.selected !== null) {
-        const fields = { preferredSpots: current.selected };
-        if (current.trainMinutes) fields.trainMinutes = current.trainMinutes;
-        return run(current, "join", fields);
+        return joinAndPromptTrain(current, run(current, "join", { preferredSpots: current.selected }));
       }
     };
     if (profile ? profile.world === state.world : current.userId) send();
@@ -3889,7 +3948,8 @@ function quickBar(current) {
     current.selected = next;
     label(next);
   }, null, !waiting);
-  bar.append(prefs, trainDurationSelect(current, waiting), alertsBtn, waiting ? leave : join);
+  const trainBtn = trainDurationButton(current, waiting);
+  bar.append(prefs, ...(trainBtn ? [trainBtn] : []), ...(alertsBtn ? [alertsBtn] : []), waiting ? leave : join);
   return bar;
 }
 
