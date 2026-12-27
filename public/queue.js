@@ -413,6 +413,7 @@ function getWebClientId() {
 function actor(world, character = profile) {
   return {
     id: getWebClientId(), name: character?.ign, ign: character?.ign, maplePhotoUrl: character?.photoUrl,
+    ...(Number.isInteger(character?.level) && character.level > 0 ? { level: character.level } : {}),
     verifiedToken: character?.world === world ? character?.verifiedToken : undefined,
   };
 }
@@ -2267,14 +2268,18 @@ function addGuest(current, initial = "", spotIndex = null, preferredSpots = []) 
   submit(form, "Look Up & Add", async () => {
     const ign = name.value.trim();
     if (!validIgn.test(ign)) throw new Error("IGN must be 2–13 letters or numbers.");
-    let character = { ign, photoUrl: null };
+    let character = { ign, photoUrl: null, level: null };
     try {
       const res = await lookup(ign, world);
       if (res?.character?.ign) character = res.character;
     } catch { /* Allow adding in-game players even if ClassicRank hasn't indexed them yet. */ }
     if (!form.isConnected || !byId("queueDialog").open) return;
     const sent = await action(current, "add_guest", {
-      guest: { ign: character.ign, maplePhotoUrl: character.photoUrl },
+      guest: {
+        ign: character.ign,
+        maplePhotoUrl: character.photoUrl,
+        ...(Number.isInteger(character.level) && character.level > 0 ? { level: character.level } : {}),
+      },
       ...(destination.value === "queue" ? { spotIndex: null, preferredSpots } : { spotIndex: Number(destination.value) }),
     });
     if (sent === false) throw new Error(roomChanged);
@@ -2801,10 +2806,14 @@ function offerClock(expiresAt) {
   return clock;
 }
 
+function levelBadge(user) {
+  return Number.isInteger(user?.level) && user.level > 0 ? span("lvl", `Lv.${user.level}`) : null;
+}
+
 function player(current, user) {
   const { world, leaderId } = current.state;
   return div("player", avatar(user, world), el("strong", "", displayName(user)), verifiedBadge(user),
-    user.id === leaderId ? icon("royal") : null);
+    levelBadge(user), user.id === leaderId ? icon("royal") : null);
 }
 
 function removeButton(current, user, scope, seated = false) {
@@ -3300,7 +3309,7 @@ function spotGroup(current, spot) {
   if (spot.occupant && spot.pendingOffer) {
     const { user, expiresAt } = spot.pendingOffer;
     const strip = div("handoff", div("handoff-info", span("", "Next up · ⏳"),
-      el("strong", "", displayName(user)), offerClock(expiresAt)));
+      el("strong", "", displayName(user)), levelBadge(user), offerClock(expiresAt)));
     strip.dataset.key = `handoff-${spot.index}-${user.id}`;
     if (current.canManage) strip.append(offerControls(current, spot));
     group.append(strip);

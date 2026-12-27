@@ -84,6 +84,10 @@ button.ml-profile { border-radius: 99px; gap: 6px; background: var(--bg); overfl
   margin-left: -3px; border-radius: 50%; font: 800 11px/1 "Segoe UI", sans-serif;
   background: #dff4e6; color: #126b35; box-shadow: inset 0 0 0 1px #13763924;
 }
+.ml .lvl {
+  font-size: 11px; font-weight: 650; color: var(--muted);
+  font-variant-numeric: tabular-nums; white-space: nowrap; flex: none;
+}
 
 .ml .discord { fill: #5865d8; stroke: none; }
 .ml .loading { padding: 23px 10px; justify-content: center; text-align: center; }

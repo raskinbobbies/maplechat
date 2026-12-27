@@ -5630,3 +5630,27 @@ test("council audit regressions: set_pref coalescing, reorder_queue echo, seated
   // Close room at end of test so pendingOffer expiry timers are cleared cleanly
   socket({ ...current.serverState, revision: 10, status: "closed" });
 });
+
+test("character level renders beside seated players, waiters, and handoffs on the Web queue board", t => {
+  mockDocument(t);
+  const lead = { id: "p_lead", ign: "Quantummy", level: 61, verified: true };
+  const w1 = { id: "p_w1", ign: "Tal1", level: 54 };
+  const offerUser = { id: "p_w2", ign: "Shyboii", level: 64 };
+  const state = {
+    roomId: "r1",
+    status: "active",
+    world: "Windia",
+    ch: 15,
+    mapName: "Rotting Shaft II",
+    leaderId: "p_lead",
+    leader: lead,
+    spots: [
+      { index: 0, label: "Top", occupant: lead, seatedAt: 1000, pendingOffer: { user: offerUser, offeredAt: 2000, expiresAt: Date.now() + 60000 } },
+    ],
+    queue: [{ user: w1, joinedAt: 2000, preferredSpots: [0] }],
+  };
+  const current = { code: "test", userId: "p_lead", canManage: true, state };
+  const roster = roomRoster(current);
+  const lvls = descendants(roster, ".lvl").map(el => el.children.join(""));
+  assert.deepEqual(lvls, ["Lv.61", "Lv.64", "Lv.54"]);
+});
