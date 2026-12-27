@@ -2067,13 +2067,28 @@ function previewEdit(state, edit) {
         Object.assign(dest, { occupant: user, seatedAt: now, leavingAt: planned ? now + planned * 60000 : null, pendingOffer: null });
       }
     } else {
-      if (name === "move_to_queue" && !from && !offered) return false;
-      if ((scope === "seat" && !from) || (scope === "offer" && !offered) || (scope === "queue" && waiting < 0)) return false;
-      if (from && (scope === "all" || scope === "seat")) Object.assign(from, { occupant: null, seatedAt: null, leavingAt: null });
-      if (offered && (scope === "all" || scope === "offer")) offered.pendingOffer = null;
       if (name === "move_to_queue") {
-        if (waiting < 0) state.queue.push({ user, joinedAt: now });
-      } else if (waiting >= 0 && (scope === "all" || scope === "queue")) state.queue.splice(waiting, 1);
+        if (!from && !offered && waiting < 0) return false;
+        if (from) Object.assign(from, { occupant: null, seatedAt: null, leavingAt: null });
+        if (offered) offered.pendingOffer = null;
+        if (waiting < 0) {
+          const prefs = Array.isArray(preferredSpots) ? normalizePreferences(preferredSpots, state.spots.length) : [];
+          state.queue.push({ user, joinedAt: now, ...(prefs.length ? { preferredSpots: prefs } : {}) });
+        } else if (Array.isArray(preferredSpots)) {
+          const prefs = normalizePreferences(preferredSpots, state.spots.length);
+          const entry = state.queue[waiting];
+          if (edit.sent && !from && !offered && !entry.anyOtherSpot &&
+            normalizePreferences(entry.preferredSpots, state.spots.length).join() === prefs.join()) return false;
+          if (prefs.length) entry.preferredSpots = prefs;
+          else delete entry.preferredSpots;
+          delete entry.anyOtherSpot;
+        }
+      } else {
+        if ((scope === "seat" && !from) || (scope === "offer" && !offered) || (scope === "queue" && waiting < 0)) return false;
+        if (from && (scope === "all" || scope === "seat")) Object.assign(from, { occupant: null, seatedAt: null, leavingAt: null });
+        if (offered && (scope === "all" || scope === "offer")) offered.pendingOffer = null;
+        if (waiting >= 0 && (scope === "all" || scope === "queue")) state.queue.splice(waiting, 1);
+      }
     }
   }
   return true;
@@ -2297,15 +2312,34 @@ function startDragAutoScroll(current) {
 }
 
 const queryAll = selector => (typeof document.querySelectorAll === "function" ? [...document.querySelectorAll(selector)] : []);
-const setDragging = on => {
-  if (typeof document.getElementById === "function") byId("queueView")?.classList.toggle("is-dragging", on);
+const setDragging = (on, waiter = false) => {
+  if (typeof document.getElementById === "function") {
+    const view = byId("queueView");
+    view?.classList.toggle("is-dragging", on);
+    view?.classList.toggle("is-dragging-waiter", Boolean(on && waiter));
+  }
 };
 
 function clearDropHighlights() {
-  for (const item of queryAll("#queueHub :is(.over,.over-queue,.reorder-before,.reorder-after)")) {
-    item.classList.remove("over", "over-queue", "reorder-before", "reorder-after");
+  for (const item of queryAll("#queueHub :is(.over,.over-queue,.reorder-before,.reorder-after,.over-spot-queue)")) {
+    item.classList.remove("over", "over-queue", "reorder-before", "reorder-after", "over-spot-queue");
     delete item.dataset.dropHint;
   }
+}
+
+export function queueSpotDropPlan(drag, spot, state) {
+  if (!drag?.fromQueue || drag.expectedFromSpot != null || !drag.user || !spot || !state) return null;
+  if (spot.occupant?.id === drag.user.id) return { dismiss: true };
+  const entry = state.queue?.find(q => q.user.id === drag.user.id);
+  if (!entry) return null;
+  if (entry.preferredSpots?.length === 1 && entry.preferredSpots[0] === spot.index) {
+    return { dismiss: true };
+  }
+  return {
+    dismiss: false,
+    targetUserId: drag.user.id,
+    preferredSpots: [spot.index],
+  };
 }
 
 export function queueReorderPlan(drag, targetEntry, spot, queue, pointerBefore = null) {
@@ -2338,6 +2372,80 @@ function waiterDropTarget(current, row, spot, entry) {
   };
   const onOver = event => {
     const plan = planFor(event);
+    if (plan) {
+      event.stopPropagation?.();
+      if (plan.dismiss) {
+        clearDropHighlights();
+        return;
+      }
+      event.preventDefault();
+      clearDropHighlights();
+      row.classList.add(plan.position === "before" ? "reorder-before" : "reorder-after");
+      row.dataset.dropHint = `${plan.position === "before" ? "Move above" : "Move below"} ${displayName(entry.user)}`;
+      return;
+    }
+    const movePlan = queueSpotDropPlan(current.drag, spot, current.state);
+    if (!movePlan) return;
+    event.stopPropagation?.();
+    if (movePlan.dismiss) {
+      clearDropHighlights();
+      return;
+    }
+    event.preventDefault();
+    clearDropHighlights();
+    row.classList.add("over-spot-queue");
+    row.dataset.dropHint = `Move to ${spot.index + 1} · ${spot.label} queue`;
+  };
+  row.ondragenter = onOver;
+  row.ondragover = onOver;
+  row.ondragleave = event => {
+    if (!row.contains?.(event.relatedTarget)) {
+      row.classList.remove("reorder-before", "reorder-after", "over-spot-queue");
+      delete row.dataset.dropHint;
+    }
+  };
+  row.ondrop = event => {
+    const plan = planFor(event);
+    if (plan) {
+      event.preventDefault();
+      event.stopPropagation?.();
+      setDragging(false);
+      clearDropHighlights();
+      const drag = current.drag;
+      current.drag = null;
+      stopDragAutoScroll();
+      flushRoomRender(current);
+      if (plan.dismiss || !drag) return;
+      run(current, "reorder_queue", {
+        targetUserId: plan.targetUserId,
+        anchorUserId: plan.anchorUserId,
+        position: plan.position,
+      });
+      return;
+    }
+    const movePlan = queueSpotDropPlan(current.drag, spot, current.state);
+    if (!movePlan) return;
+    event.preventDefault();
+    event.stopPropagation?.();
+    setDragging(false);
+    clearDropHighlights();
+    const drag = current.drag;
+    current.drag = null;
+    stopDragAutoScroll();
+    flushRoomRender(current);
+    if (movePlan.dismiss || !drag) return;
+    run(current, "move_to_queue", {
+      targetUserId: movePlan.targetUserId,
+      preferredSpots: movePlan.preferredSpots,
+    });
+  };
+}
+
+function spotQueueDropZone(current, spot) {
+  const zone = div("spot-queue-drop", `↓ Drop here to queue for ${spot.label}`);
+  zone.dataset.queueSpot = String(spot.index);
+  const onOver = event => {
+    const plan = queueSpotDropPlan(current.drag, spot, current.state);
     if (!plan) return;
     event.stopPropagation?.();
     if (plan.dismiss) {
@@ -2346,19 +2454,19 @@ function waiterDropTarget(current, row, spot, entry) {
     }
     event.preventDefault();
     clearDropHighlights();
-    row.classList.add(plan.position === "before" ? "reorder-before" : "reorder-after");
-    row.dataset.dropHint = `${plan.position === "before" ? "Move above" : "Move below"} ${displayName(entry.user)}`;
+    zone.classList.add("over-spot-queue");
+    zone.dataset.dropHint = `Move to ${spot.index + 1} · ${spot.label} queue`;
   };
-  row.ondragenter = onOver;
-  row.ondragover = onOver;
-  row.ondragleave = event => {
-    if (!row.contains?.(event.relatedTarget)) {
-      row.classList.remove("reorder-before", "reorder-after");
-      delete row.dataset.dropHint;
+  zone.ondragenter = onOver;
+  zone.ondragover = onOver;
+  zone.ondragleave = event => {
+    if (!zone.contains?.(event.relatedTarget)) {
+      zone.classList.remove("over-spot-queue");
+      delete zone.dataset.dropHint;
     }
   };
-  row.ondrop = event => {
-    const plan = planFor(event);
+  zone.ondrop = event => {
+    const plan = queueSpotDropPlan(current.drag, spot, current.state);
     if (!plan) return;
     event.preventDefault();
     event.stopPropagation?.();
@@ -2369,12 +2477,12 @@ function waiterDropTarget(current, row, spot, entry) {
     stopDragAutoScroll();
     flushRoomRender(current);
     if (plan.dismiss || !drag) return;
-    run(current, "reorder_queue", {
+    run(current, "move_to_queue", {
       targetUserId: plan.targetUserId,
-      anchorUserId: plan.anchorUserId,
-      position: plan.position,
+      preferredSpots: plan.preferredSpots,
     });
   };
+  return zone;
 }
 
 function dropHint(spot, drop, drag) {
@@ -2406,7 +2514,7 @@ function makeDraggable(current, node, source) {
     event.dataTransfer.effectAllowed = source.buddy ? "copy" : "move";
     event.dataTransfer.setData("text/plain", displayName(source.buddy || source.user));
     node.classList.add("dragging");
-    setDragging(true);
+    setDragging(true, Boolean(source.fromQueue && source.expectedFromSpot == null));
     startDragAutoScroll(current);
   };
   node.ondragend = () => {
@@ -2648,6 +2756,28 @@ function canEditEta(current, spot) {
     (current.canManage || (id && spot.occupant.id === id));
 }
 
+export function parseEtaInput(raw) {
+  const text = String(raw ?? "").trim().toLowerCase();
+  if (!text) return null;
+  if (/^\d+$/.test(text)) {
+    const mins = Number(text);
+    return mins >= 1 && mins <= 720 ? mins : null;
+  }
+  const colon = text.match(/^(\d{1,2})\s*:\s*(\d{1,2})$/);
+  if (colon) {
+    const h = Number(colon[1]), m = Number(colon[2]);
+    if (m >= 60) return null;
+    const total = h * 60 + m;
+    return total >= 1 && total <= 720 ? total : null;
+  }
+  const hm = text.match(/^(?:(\d+(?:\.\d+)?)\s*(?:h|hr|hrs|hour|hours))?\s*(?:(\d+)\s*(?:m|min|mins|minute|minutes)?)?$/);
+  if (!hm || (!hm[1] && !hm[2])) return null;
+  if (!hm[1] && !/(?:m|min|mins|minute|minutes)$/.test(text)) return null;
+  if (hm[1] && hm[2] && hm[1].includes(".")) return null;
+  const total = Math.round((hm[1] ? Number(hm[1]) * 60 : 0) + (hm[2] ? Number(hm[2]) : 0));
+  return total >= 1 && total <= 720 ? total : null;
+}
+
 function chooseEta(current, spot) {
   const occupantId = spot.occupant.id;
   function set(minutes) {
@@ -2658,18 +2788,21 @@ function chooseEta(current, spot) {
     }
     return run(current, "set_eta", { spotIndex: spot.index, minutes, expectedOccupantId: occupantId });
   }
-  const presets = [15, 30, 45, 60, 120].map(minutes =>
+  const presets = [15, 30, 45, 60, 90, 120, 180, 240].map(minutes =>
     button(minutes < 60 ? `${minutes}m` : `${minutes / 60}h`, () => set(minutes)));
-  const custom = input("", { type: "number", min: 1, max: 720, step: 1, inputMode: "numeric", placeholder: "Custom min (1–720)" });
-  custom.setAttribute("aria-label", "Custom minutes (1–720)");
+  const custom = input("", { type: "text", inputMode: "text", placeholder: "e.g. 1h 30m, 2.5h, or 45m" });
+  custom.setAttribute("aria-label", "Custom time (e.g. 1h 30m, 2.5h, or 45m)");
+  const errorNote = el("p", "error");
+  errorNote.setAttribute("role", "status");
   const go = el("button", "orange", "Set");
   go.type = "submit";
   const form = modal(`Leaving in~ · ${spot.label}`, player(current, spot.occupant),
-    div("eta-presets", ...presets), div("eta-custom", custom, go));
+    div("eta-presets", ...presets), div("eta-custom", custom, go), errorNote);
   form.onsubmit = event => {
     event.preventDefault();
-    const minutes = Number(custom.value);
-    if (Number.isInteger(minutes) && minutes >= 1 && minutes <= 720) return set(minutes);
+    const minutes = parseEtaInput(custom.value);
+    if (minutes != null) return set(minutes);
+    errorNote.textContent = "Enter 1m–12h (e.g. 1h 30m, 2.5h, or 45m).";
   };
   if (spot.leavingAt != null) form.append(button("Clear time", () => set(null), "bare danger"));
 }
@@ -2993,15 +3126,29 @@ function spotGroup(current, spot) {
     const list = el("ol", "spot-queue", ...queue.map((entry, i) => waiter(current, spot, entry, i + 1)));
     list.setAttribute("aria-label", `${spot.label} queue`);
     if (current.canManage) {
-      const cancelGap = event => {
-        if (current.drag?.fromQueue && current.drag.queueSpotIndex === spot.index && event.target === list) {
+      const onListOver = event => {
+        if (event.target !== list || !current.drag?.fromQueue) return;
+        if (current.drag.queueSpotIndex === spot.index) {
           event.stopPropagation?.();
           clearDropHighlights();
+          return;
         }
+        const plan = queueSpotDropPlan(current.drag, spot, current.state);
+        if (!plan) return;
+        event.stopPropagation?.();
+        if (plan.dismiss) {
+          clearDropHighlights();
+          return;
+        }
+        event.preventDefault();
+        clearDropHighlights();
+        list.classList.add("over-spot-queue");
+        list.dataset.dropHint = `Move to ${spot.index + 1} · ${spot.label} queue`;
       };
-      list.ondragover = cancelGap;
+      list.ondragover = onListOver;
       list.ondrop = event => {
-        if (current.drag?.fromQueue && current.drag.queueSpotIndex === spot.index && event.target === list) {
+        if (event.target !== list || !current.drag?.fromQueue) return;
+        if (current.drag.queueSpotIndex === spot.index) {
           event.preventDefault();
           event.stopPropagation?.();
           setDragging(false);
@@ -3009,10 +3156,29 @@ function spotGroup(current, spot) {
           current.drag = null;
           stopDragAutoScroll();
           flushRoomRender(current);
+          return;
         }
+        const plan = queueSpotDropPlan(current.drag, spot, current.state);
+        if (!plan) return;
+        event.preventDefault();
+        event.stopPropagation?.();
+        setDragging(false);
+        clearDropHighlights();
+        const drag = current.drag;
+        current.drag = null;
+        stopDragAutoScroll();
+        flushRoomRender(current);
+        if (plan.dismiss || !drag) return;
+        run(current, "move_to_queue", {
+          targetUserId: plan.targetUserId,
+          preferredSpots: plan.preferredSpots,
+        });
       };
     }
     group.append(list);
+  }
+  if (current.canManage && current.state.status === "active") {
+    group.append(spotQueueDropZone(current, spot));
   }
   const joinRow = joinSpotRow(current, spot);
   if (joinRow) group.append(joinRow);
