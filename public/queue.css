@@ -583,7 +583,7 @@ button.ml-profile { border-radius: 99px; gap: 6px; background: var(--bg); overfl
 .ml .chip.dragging { opacity: .6; border-style: dashed; }
 .ml .spot-queue { list-style: none; margin: 0 0 6px 12px; padding: 0 0 0 14px; border-left: 2px solid var(--zone); }
 .ml .spot-join-row {
-  display: flex; align-items: center; margin: 2px 0 4px 12px; padding-left: 14px;
+  display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin: 2px 0 4px 12px; padding-left: 14px;
   border-left: 2px solid color-mix(in srgb, var(--zone) 40%, transparent);
 }
 .ml .spot-join-btn {
@@ -593,6 +593,14 @@ button.ml-profile { border-radius: 99px; gap: 6px; background: var(--bg); overfl
   box-shadow: none;
 }
 .ml .spot-join-btn:hover { background: var(--pale); border-color: var(--zone); color: var(--deep); }
+.ml .spot-join-row .queue-add {
+  min-height: 26px; padding: 2px 9px; font-size: 11.5px; font-weight: 600;
+  color: var(--muted); background: transparent; border: 1px solid var(--border); border-radius: 99px;
+  box-shadow: none;
+}
+.ml .spot-join-row .queue-add:is(:hover,:focus-visible) {
+  color: var(--accent-hover); background: var(--accent-soft); border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+}
 .ml .wait { padding-block: 2px; min-height: 33px; color: var(--muted); }
 .ml .rank { min-width: 25px; font-size: 12px; font-weight: 680; text-align: center; font-variant-numeric: tabular-nums; }
 .ml .wait:first-child .rank { color: var(--deep); background: var(--pale); border-radius: 6px; padding-block: 2px; font-weight: 800; }
@@ -674,7 +682,7 @@ button.ml-profile { border-radius: 99px; gap: 6px; background: var(--bg); overfl
 .ml .tools .small { min-height: 28px; padding-inline: 8px; white-space: nowrap; }
 @container (width > 470px) {
   .ml .roster :is(.spot,.wait) { column-gap: 8px; }
-  .ml :is(.spot,.wait) .tools { min-width: 132px; justify-content: flex-end; }
+  .ml .wait .tools { min-width: 132px; justify-content: flex-end; }
 }
 @container (max-width: 470px) {
   .ml .roster h3 { font-size: 14px; gap: 4px; }

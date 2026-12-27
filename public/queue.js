@@ -2863,7 +2863,7 @@ function offerControls(current, spot) {
     seat.setAttribute("aria-label", `Seat ${displayName(user)} at ${spot.label}`);
     seat.title = `Replace ${displayName(occupant)} with ${displayName(user)}`;
   }
-  return div("tools", seat, occupant ? null : queueButton(current, spot), cancel);
+  return div("tools", seat, cancel);
 }
 
 function spotCard(current, spot) {
@@ -2879,7 +2879,7 @@ function spotCard(current, spot) {
     if (current.canManage) {
       movableRow(current, card, occupant, () => chooseMove(current, occupant, spotIndex), spotIndex);
       card.title = "Drag to move or swap, or click to choose a spot";
-      card.append(div("tools", queueButton(current, spot), removeButton(current, occupant)));
+      card.append(div("tools", removeButton(current, occupant)));
     }
   } else if (pendingOffer) {
     const { user, expiresAt } = pendingOffer;
@@ -3078,35 +3078,44 @@ function spotNote(current, spot) {
 
 function joinSpotRow(current, spot) {
   const { state } = current;
-  if (state.status !== "active" || otherDevicePlace(current) || myOffer(current)) return null;
-  const seated = mySpot(current);
-  if (seated?.index === spot.index) return null;
-  const waiting = myEntry(current);
-  if (waiting && (!waiting.preferredSpots?.length || waiting.preferredSpots.includes(spot.index))) return null;
-  const label = waiting ? "+ Also queue here" : "+ Join queue";
-  const btn = button(label, () => {
-    unlockBell();
-    const send = () => {
-      if (room !== current || current.state.status !== "active" || otherDevicePlace(current) || myOffer(current)) return;
-      const nowSeated = mySpot(current);
-      if (nowSeated?.index === spot.index) return;
-      const nowWaiting = myEntry(current);
-      if (nowWaiting) {
-        if (!nowWaiting.preferredSpots?.length || nowWaiting.preferredSpots.includes(spot.index)) return;
-        const total = nowSeated ? current.state.spots.length - 1 : current.state.spots.length;
-        const next = [...new Set([...nowWaiting.preferredSpots, spot.index])].sort((a, b) => a - b);
-        return run(current, "set_pref", { preferredSpots: next.length >= total ? [] : next });
-      }
-      const fields = { preferredSpots: [spot.index] };
-      if (current.trainMinutes) fields.trainMinutes = current.trainMinutes;
-      return run(current, "join", fields);
-    };
-    if (profile ? profile.world === state.world : current.userId) return send();
-    linkProfile(state.world, send);
-  }, "bare spot-join-btn");
-  btn.setAttribute("aria-label", waiting ? `Also queue for ${spot.label}` : `Join queue for ${spot.label}`);
-  btn.title = waiting ? `Add ${spot.label} to your queued spots` : `Queue for ${spot.label}`;
-  return div("spot-join-row", btn);
+  if (state.status === "closed") return null;
+  const items = [];
+  if (state.status === "active" && !otherDevicePlace(current) && !myOffer(current)) {
+    const seated = mySpot(current);
+    const waiting = myEntry(current);
+    const eligible = seated?.index !== spot.index &&
+      !(waiting && (!waiting.preferredSpots?.length || waiting.preferredSpots.includes(spot.index)));
+    if (eligible) {
+      const label = waiting ? "+ Also queue here" : "+ Join queue";
+      const btn = button(label, () => {
+        unlockBell();
+        const send = () => {
+          if (room !== current || current.state.status !== "active" || otherDevicePlace(current) || myOffer(current)) return;
+          const nowSeated = mySpot(current);
+          if (nowSeated?.index === spot.index) return;
+          const nowWaiting = myEntry(current);
+          if (nowWaiting) {
+            if (!nowWaiting.preferredSpots?.length || nowWaiting.preferredSpots.includes(spot.index)) return;
+            const total = nowSeated ? current.state.spots.length - 1 : current.state.spots.length;
+            const next = [...new Set([...nowWaiting.preferredSpots, spot.index])].sort((a, b) => a - b);
+            return run(current, "set_pref", { preferredSpots: next.length >= total ? [] : next });
+          }
+          const fields = { preferredSpots: [spot.index] };
+          if (current.trainMinutes) fields.trainMinutes = current.trainMinutes;
+          return run(current, "join", fields);
+        };
+        if (profile ? profile.world === state.world : current.userId) return send();
+        linkProfile(state.world, send);
+      }, "bare spot-join-btn");
+      btn.setAttribute("aria-label", waiting ? `Also queue for ${spot.label}` : `Join queue for ${spot.label}`);
+      btn.title = waiting ? `Add ${spot.label} to your queued spots` : `Queue for ${spot.label}`;
+      items.push(btn);
+    }
+  }
+  if (current.canManage && (spot.occupant || spot.pendingOffer)) {
+    items.push(queueButton(current, spot));
+  }
+  return items.length ? div("spot-join-row", ...items) : null;
 }
 
 function spotGroup(current, spot) {

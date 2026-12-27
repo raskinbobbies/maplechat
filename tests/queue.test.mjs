@@ -815,11 +815,11 @@ test("the roster places all matching rows under each platform and counts flexibl
     const keys = new Set();
     for (const [index, expected] of [[0, [0, 1, 2]], [1, [1, 2, 3, 4, 5]], [2, [2]]]) {
       const [card] = groups[index].children;
-      const list = groups[index].children.at(-1);
+      const list = descendants(groups[index], ".spot-queue")[0];
       assert.equal(card.id, "queueSpot" + index);
       assert.equal(list.className, "spot-queue");
       assert.equal(Boolean(groups[index].ondrop), canManage);
-      const controls = descendants(card, "button");
+      const controls = descendants(groups[index], "button");
       if (index === 1) assert.equal(controls.some(b => b.children.includes("Add Player")), canManage);
       else assert.equal(controls.some(b => b["aria-label"] === "Queue player for " + spots[index].label), canManage);
       assert.deepEqual(descendants(list, "strong").map(n => n.children[0]), expected.map(i => "Buddy" + i));
@@ -5305,4 +5305,29 @@ test("dragging a waiter into another spot's queue drop zone moves them to that s
   assert.equal(actions[0].action, "move_to_queue");
   assert.equal(actions[0].targetUserId, "p_w1");
   assert.deepEqual([...actions[0].preferredSpots], [1]);
+});
+
+test("+ Queue renders next to + Join queue in .spot-join-row instead of widening seated .spot .tools", t => {
+  const { view, current, state, socket } = pendingRoom(t);
+  current.userId = "p_lead";
+  current.canManage = true;
+  socket({
+    ...state,
+    status: "active",
+    source: "web",
+    world: "Windia",
+    revision: 2,
+    leaderId: "p_lead",
+    spots: [
+      { index: 0, label: "Top", occupant: { id: "p_other", ign: "Oak" }, seatedAt: 1000, pendingOffer: null },
+    ],
+    queue: [],
+  });
+  const card = descendants(view, ".spot")[0];
+  const joinRow = descendants(view, ".spot-join-row")[0];
+  assert.equal(descendants(card, ".queue-add").length, 0);
+  assert.equal(descendants(joinRow, ".spot-join-btn").length, 1);
+  assert.equal(descendants(joinRow, ".queue-add").length, 1);
+  const queueCss = readFileSync(new URL("../public/queue.css", import.meta.url), "utf8");
+  assert.doesNotMatch(queueCss, /:is\(\.spot,\.wait\) \.tools\s*\{[^}]*min-width:\s*132px/);
 });
