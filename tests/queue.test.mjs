@@ -5338,6 +5338,19 @@ test("+ Queue renders next to + Join queue in .spot-join-row instead of widening
   assert.equal(descendants(card, ".queue-add").length, 0);
   assert.equal(descendants(joinRow, ".spot-join-btn").length, 1);
   assert.equal(descendants(joinRow, ".queue-add").length, 1);
+  // Open spots also show + Queue next to + Join queue so leaders can add waiters even when open
+  socket({
+    ...state,
+    revision: 3,
+    leaderId: "p_lead",
+    spots: [
+      { index: 0, label: "Top", occupant: null, seatedAt: null, pendingOffer: null },
+    ],
+    queue: [{ user: { id: "p_w1", ign: "Shyboii" }, joinedAt: 2000, preferredSpots: [0] }],
+  });
+  const openJoinRow = descendants(view, ".spot-join-row")[0];
+  assert.equal(descendants(openJoinRow, ".spot-join-btn").length, 1);
+  assert.equal(descendants(openJoinRow, ".queue-add").length, 1);
   const queueCss = readFileSync(new URL("../public/queue.css", import.meta.url), "utf8");
   assert.doesNotMatch(queueCss, /:is\(\.spot,\.wait\) \.tools\s*\{[^}]*min-width:\s*132px/);
 });

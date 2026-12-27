@@ -3211,7 +3211,7 @@ function joinSpotRow(current, spot) {
       items.push(btn);
     }
   }
-  if (current.canManage && (spot.occupant || spot.pendingOffer)) {
+  if (current.canManage) {
     items.push(queueButton(current, spot));
   }
   return items.length ? div("spot-join-row", ...items) : null;
