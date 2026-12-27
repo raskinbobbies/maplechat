@@ -186,6 +186,8 @@ function select(options, value) {
   return control;
 }
 
+// Profile migration can call notify() before the lobby initializes.
+let room = null;
 let noticeTimer;
 function notify(message) {
   const box = byId("queueNotice");
@@ -318,7 +320,6 @@ const custom = { slug: "custom", name: "Custom Map" };
 let recentError = "";
 let refreshId = 0;
 let presetsRequested = false;
-let room = null;
 let buddies = [];
 
 function renderBuddies() {

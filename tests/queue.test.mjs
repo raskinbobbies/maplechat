@@ -124,6 +124,24 @@ test("Your Characters places the verified tick between IGN and world and reserve
   assert.equal(store.characterName({ ign: "Leaf" }).children[0].children.length, 1);
 });
 
+test("queue startup warns and keeps the legacy profile when migration writes fail", () => {
+  const legacy = withVerification({ ign: "Leaf", world: "Windia" }, "legacy");
+  const localStorage = {
+    getItem: key => key === "ml_character" ? JSON.stringify(legacy) : null,
+    setItem() { throw new Error("Quota exceeded"); },
+  };
+  const notice = { hidden: true };
+  let active;
+  // Stub only page setup so module initialization still runs the real migration and notice code.
+  runInNewContext(queueScript + `\nfunction init() { ready(profiles.active); }`, {
+    window: { localStorage }, document: { getElementById: id => id === "queueNotice" ? notice : null },
+    setTimeout() {}, clearTimeout() {}, ready(profile) { active = profile; },
+  });
+  assert.equal(active.verifiedToken, "legacy");
+  assert.equal(notice.hidden, false);
+  assert.match(notice.textContent, /Browser storage is unavailable/);
+});
+
 test("legacy profile migrates without copying credentials and badges follow each world", () => {
   const main = { ign: "Maple", world: "Windia", job: "Cleric", level: 44, photoUrl: "sprite" };
   const alt = { ign: "Maple", world: "Zenith" };
