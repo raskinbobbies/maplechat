@@ -2069,7 +2069,8 @@ function previewEdit(state, edit) {
     } else {
       if (name === "move_to_queue") {
         if (!from && !offered && waiting < 0) return false;
-        if (from) Object.assign(from, { occupant: null, seatedAt: null, leavingAt: null });
+        const keepSeat = Boolean(fields.keepSeat && from);
+        if (from && !keepSeat) Object.assign(from, { occupant: null, seatedAt: null, leavingAt: null });
         if (offered) offered.pendingOffer = null;
         if (waiting < 0) {
           const prefs = Array.isArray(preferredSpots) ? normalizePreferences(preferredSpots, state.spots.length) : [];
@@ -2077,7 +2078,7 @@ function previewEdit(state, edit) {
         } else if (Array.isArray(preferredSpots)) {
           const prefs = normalizePreferences(preferredSpots, state.spots.length);
           const entry = state.queue[waiting];
-          if (edit.sent && !from && !offered && !entry.anyOtherSpot &&
+          if (edit.sent && (!from || keepSeat) && !offered && !entry.anyOtherSpot &&
             normalizePreferences(entry.preferredSpots, state.spots.length).join() === prefs.join()) return false;
           if (prefs.length) entry.preferredSpots = prefs;
           else delete entry.preferredSpots;
@@ -2328,8 +2329,24 @@ function clearDropHighlights() {
 }
 
 export function queueSpotDropPlan(drag, spot, state) {
-  if (!drag?.fromQueue || drag.expectedFromSpot != null || !drag.user || !spot || !state) return null;
+  if (!drag?.user || !spot || !state) return null;
+  const fromSeat = drag.expectedFromSpot != null && !drag.fromQueue;
+  if (!drag.fromQueue && !fromSeat) return null;
   if (spot.occupant?.id === drag.user.id) return { dismiss: true };
+  if (fromSeat) {
+    if (state.spots?.some(s => s.pendingOffer?.user.id === drag.user.id)) return { dismiss: true };
+    const existing = state.queue?.find(q => q.user.id === drag.user.id);
+    if (existing?.preferredSpots?.length === 1 && existing.preferredSpots[0] === spot.index) {
+      return { dismiss: true };
+    }
+    return {
+      dismiss: false,
+      targetUserId: drag.user.id,
+      preferredSpots: [spot.index],
+      keepSeat: true,
+    };
+  }
+  if (drag.expectedFromSpot != null) return null;
   const entry = state.queue?.find(q => q.user.id === drag.user.id);
   if (!entry) return null;
   if (entry.preferredSpots?.length === 1 && entry.preferredSpots[0] === spot.index) {
@@ -2394,7 +2411,9 @@ function waiterDropTarget(current, row, spot, entry) {
     event.preventDefault();
     clearDropHighlights();
     row.classList.add("over-spot-queue");
-    row.dataset.dropHint = `Move to ${spot.index + 1} · ${spot.label} queue`;
+    row.dataset.dropHint = movePlan.keepSeat
+      ? `Queue for ${spot.index + 1} · ${spot.label} (keep seat)`
+      : `Move to ${spot.index + 1} · ${spot.label} queue`;
   };
   row.ondragenter = onOver;
   row.ondragover = onOver;
@@ -2437,6 +2456,7 @@ function waiterDropTarget(current, row, spot, entry) {
     run(current, "move_to_queue", {
       targetUserId: movePlan.targetUserId,
       preferredSpots: movePlan.preferredSpots,
+      ...(movePlan.keepSeat ? { keepSeat: true } : {}),
     });
   };
 }
@@ -2455,7 +2475,9 @@ function spotQueueDropZone(current, spot) {
     event.preventDefault();
     clearDropHighlights();
     zone.classList.add("over-spot-queue");
-    zone.dataset.dropHint = `Move to ${spot.index + 1} · ${spot.label} queue`;
+    zone.dataset.dropHint = plan.keepSeat
+      ? `Queue for ${spot.index + 1} · ${spot.label} (keep seat)`
+      : `Move to ${spot.index + 1} · ${spot.label} queue`;
   };
   zone.ondragenter = onOver;
   zone.ondragover = onOver;
@@ -2480,6 +2502,7 @@ function spotQueueDropZone(current, spot) {
     run(current, "move_to_queue", {
       targetUserId: plan.targetUserId,
       preferredSpots: plan.preferredSpots,
+      ...(plan.keepSeat ? { keepSeat: true } : {}),
     });
   };
   return zone;
@@ -2514,7 +2537,7 @@ function makeDraggable(current, node, source) {
     event.dataTransfer.effectAllowed = source.buddy ? "copy" : "move";
     event.dataTransfer.setData("text/plain", displayName(source.buddy || source.user));
     node.classList.add("dragging");
-    setDragging(true, Boolean(source.fromQueue && source.expectedFromSpot == null));
+    setDragging(true, Boolean(!source.buddy && (source.fromQueue ? source.expectedFromSpot == null : source.expectedFromSpot != null)));
     startDragAutoScroll(current);
   };
   node.ondragend = () => {
