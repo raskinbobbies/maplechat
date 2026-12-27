@@ -5239,3 +5239,70 @@ test("World Map sidebar aligns vertical height with the map using flexible grid 
   assert.match(styles, /:is\(#clockUnsorted, #mapRegionRoster\):not\(\[hidden\]\)\s*\{[^}]*align-self:\s*stretch;[^}]*display:\s*flex/);
   assert.match(styles, /:is\(#unsortedFriends, #mapRegionFriends\)\s*\{[^}]*flex:\s*1 1 0;[^}]*max-height:\s*none/);
 });
+
+test("parseEtaInput accepts natural hours, minutes, and clock notation while rejecting invalid values", async () => {
+  const { parseEtaInput } = await import(new URL("../public/queue.js", import.meta.url));
+  assert.equal(parseEtaInput("45"), 45);
+  assert.equal(parseEtaInput("45m"), 45);
+  assert.equal(parseEtaInput("90 mins"), 90);
+  assert.equal(parseEtaInput("1.5h"), 90);
+  assert.equal(parseEtaInput("2.5 hr"), 150);
+  assert.equal(parseEtaInput("1h 30m"), 90);
+  assert.equal(parseEtaInput("2h 15"), 135);
+  assert.equal(parseEtaInput("1:30"), 90);
+  assert.equal(parseEtaInput("12h"), 720);
+  assert.equal(parseEtaInput(""), null);
+  assert.equal(parseEtaInput("0"), null);
+  assert.equal(parseEtaInput("3.5"), null);
+  assert.equal(parseEtaInput("12:01"), null);
+  assert.equal(parseEtaInput("13h"), null);
+});
+
+test("dragging a waiter into another spot's queue drop zone moves them to that spot's queue", async t => {
+  const actions = [];
+  const w1 = { id: "p_w1", ign: "Alice" };
+  const state = {
+    roomId: "r1",
+    status: "active",
+    world: "Windia",
+    ch: 15,
+    mapName: "Rotting Shaft II",
+    leaderId: "p_lead",
+    leader: { id: "p_lead", ign: "Lead" },
+    spots: [
+      { index: 0, label: "Top", occupant: { id: "p_lead", ign: "Lead" }, seatedAt: 1000, pendingOffer: null },
+      { index: 1, label: "Bot", occupant: { id: "p_other", ign: "Bob" }, seatedAt: 1000, pendingOffer: null },
+    ],
+    queue: [
+      { user: w1, joinedAt: 1000, preferredSpots: [0] },
+    ],
+  };
+  const current = { code: "test", userId: "p_lead", canManage: true, state };
+  const api = liveRoom(current, async (_path, body) => {
+    actions.push(body);
+    return { ok: true, state: current.state };
+  });
+  const roster = api.roomRoster(current);
+  const zones = descendants(roster, ".spot-queue-drop");
+  assert.equal(zones.length, 2);
+
+  // Dragging w1 onto their own exclusive spot's queue drop zone dismisses cleanly
+  current.drag = { user: w1, expectedFromSpot: null, fromQueue: true, queueSpotIndex: 0 };
+  let prevented = false;
+  zones[0].ondragover({ stopPropagation() {}, preventDefault() { prevented = true; } });
+  assert.equal(prevented, false);
+  zones[0].ondrop({ stopPropagation() {}, preventDefault() {} });
+  assert.equal(actions.length, 0);
+
+  // Dragging w1 onto Spot 2's queue drop zone highlights and calls move_to_queue for [1]
+  current.drag = { user: w1, expectedFromSpot: null, fromQueue: true, queueSpotIndex: 0 };
+  zones[1].ondragover({ stopPropagation() {}, preventDefault() { prevented = true; } });
+  assert.equal(prevented, true);
+  assert.equal(zones[1].classList.contains("over-spot-queue"), true);
+  assert.equal(zones[1].dataset.dropHint, "Move to 2 · Bot queue");
+  zones[1].ondrop({ stopPropagation() {}, preventDefault() {} });
+  assert.equal(actions.length, 1);
+  assert.equal(actions[0].action, "move_to_queue");
+  assert.equal(actions[0].targetUserId, "p_w1");
+  assert.deepEqual([...actions[0].preferredSpots], [1]);
+});
