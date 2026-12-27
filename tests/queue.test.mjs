@@ -5099,6 +5099,15 @@ test("dragging over a spot highlights it with an exact action hint and clears on
   groups[1].ondragleave({ relatedTarget: null });
   assert.equal(groups[1].classList.contains("over"), false);
   assert.equal(groups[1].dataset.dropHint, undefined);
+  // Moving across nested children inside the same spot (relatedTarget: null in Chromium) keeps the highlight active
+  groups[1].ondragenter({ preventDefault() {} });
+  groups[1].ondragenter({ preventDefault() {} });
+  groups[1].ondragleave({ relatedTarget: null });
+  assert.equal(groups[1].classList.contains("over"), true);
+  assert.equal(groups[1].dataset.dropHint, "Swap with Oak");
+  groups[1].ondragleave({ relatedTarget: null });
+  assert.equal(groups[1].classList.contains("over"), false);
+  assert.equal(groups[1].dataset.dropHint, undefined);
   // Buddy over open spot -> Seat hint (.over)
   current.state.spots[0].occupant = null;
   const openGroups = descendants(api.roomRoster(current), ".spot-group");

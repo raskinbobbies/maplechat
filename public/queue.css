@@ -542,15 +542,16 @@ button.ml-profile { border-radius: 99px; gap: 6px; background: var(--bg); overfl
 .ml .handoff .tools { margin-left: auto; }
 .ml .quick.claim .expires { color: inherit; font-weight: 500; }
 .ml .spot:focus, .ml .wait:focus-visible { outline: 2px solid var(--deep); }
-.ml.is-dragging .spot-group, #queueView.is-dragging .spot-group {
+:where(#queueView.is-dragging) .spot-group {
   border-radius: 10px; padding-inline: 6px; margin-inline: -6px;
   outline: 1.5px dashed color-mix(in srgb, var(--zone) 45%, var(--border-strong));
   outline-offset: -1px;
   transition: background .12s, outline-color .12s, box-shadow .12s;
 }
 .ml .spot-group:is(.over,.over-queue) {
-  position: relative; border-radius: 10px; padding-inline: 6px; margin-inline: -6px;
+  position: relative; z-index: 2; border-radius: 10px; padding-inline: 6px; margin-inline: -6px;
 }
+.ml .spot-group:is(.over,.over-queue) .spot { background: transparent; }
 .ml .spot-group.over {
   background: #dff5e8; outline: 2.5px solid #168057;
   box-shadow: inset 4px 0 0 #168057, 0 0 0 4px #16805724;

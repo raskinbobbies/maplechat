@@ -2340,6 +2340,7 @@ export function dropAction(source, spot, queue) {
 function dropTarget(current, node, spot) {
   if (!current.canManage) return;
   node.dataset.spotIndex = String(spot.index);
+  let enterCount = 0;
   const expectedOccupantId = spot.occupant?.id ?? null;
   const route = () => {
     // A swap would put the displaced occupant on a reserved platform.
@@ -2350,10 +2351,14 @@ function dropTarget(current, node, spot) {
     const matched = queryAll(`#queueHub [data-spot-index="${spot.index}"]`);
     return matched.includes(node) ? matched : [node, ...matched];
   };
-  node.ondragenter = node.ondragover = event => {
-    const drop = route();
-    if (!drop) return;
-    event.preventDefault();
+  const clearOwn = () => {
+    enterCount = 0;
+    for (const item of pairedTargets()) {
+      item.classList.remove("over", "over-queue");
+      delete item.dataset.dropHint;
+    }
+  };
+  const applyHighlight = drop => {
     const isWarn = drop.fields.spotIndex === null || (drop.action === "seat_move" && Boolean(spot.occupant) && current.drag?.expectedFromSpot == null);
     const kind = isWarn ? "over-queue" : "over";
     const hint = dropHint(spot, drop, current.drag);
@@ -2370,22 +2375,30 @@ function dropTarget(current, node, spot) {
       item.dataset.dropHint = hint;
     }
   };
+  node.ondragenter = event => {
+    const drop = route();
+    if (!drop) return;
+    event.preventDefault();
+    enterCount++;
+    applyHighlight(drop);
+  };
+  node.ondragover = event => {
+    const drop = route();
+    if (!drop) return;
+    event.preventDefault();
+    applyHighlight(drop);
+  };
   node.ondragleave = event => {
-    if (!node.contains?.(event.relatedTarget)) {
-      for (const item of pairedTargets()) {
-        item.classList.remove("over", "over-queue");
-        delete item.dataset.dropHint;
-      }
+    if (enterCount > 0) enterCount--;
+    if (enterCount <= 0 || (event.relatedTarget && !node.contains?.(event.relatedTarget))) {
+      clearOwn();
     }
   };
   node.ondrop = event => {
     event.preventDefault();
     setDragging(false);
     clearDropHighlights();
-    for (const item of pairedTargets()) {
-      item.classList.remove("over", "over-queue");
-      delete item.dataset.dropHint;
-    }
+    clearOwn();
     const drop = route();
     const drag = current.drag;
     current.drag = null;
