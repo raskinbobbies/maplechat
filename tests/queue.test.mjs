@@ -5125,3 +5125,117 @@ test("layout scales smoothly for wide screens while keeping mobile full-width", 
   assert.match(queueCss, /@media \(min-width: 1680px\)[\s\S]*?\.ml \.minimap/);
   assert.match(queueCss, /@media \(max-width: 719px\)[\s\S]*?body\[data-tab\] \.app-shell\s*\{[^}]*max-width:\s*100%/);
 });
+
+test("optional training duration selector works pre-join, post-join, per-spot, and renders on waitlist rows", async t => {
+  const { view, current, state, requests, socket } = pendingRoom(t);
+  current.userId = "guest_viewer";
+  current.canManage = false;
+  const active = {
+    ...state,
+    status: "active",
+    source: "web",
+    world: "Windia",
+    revision: 2,
+    leaderId: "lead",
+    spots: [
+      { index: 0, label: "Top", occupant: { id: "lead", ign: "Oak" }, seatedAt: 1000, pendingOffer: null },
+      { index: 1, label: "Bot", occupant: null, seatedAt: null, pendingOffer: null },
+    ],
+    queue: [],
+  };
+  socket(active);
+  const sel = descendants(view, ".train-select")[0];
+  assert.ok(sel);
+  // Pre-join selection is sent when clicking per-spot Join queue
+  sel.value = "120";
+  sel.onchange();
+  assert.equal(current.trainMinutes, 120);
+  const spotBtn = descendants(view, ".spot-join-btn")[0];
+  assert.ok(spotBtn);
+  spotBtn.onclick();
+  await settle();
+  assert.equal(requests[0].body.action, "join");
+  assert.deepEqual([...requests[0].body.preferredSpots], [0]);
+  assert.equal(requests[0].body.trainMinutes, 120);
+  requests[0].resolve({
+    state: {
+      ...active,
+      revision: 3,
+      queue: [{ user: { id: "guest_viewer", ign: "Leaf" }, joinedAt: 2000, preferredSpots: [0], trainMinutes: 120 }],
+    },
+    userId: "guest_viewer",
+  });
+  await settle();
+  // Waitlist row shows ~2h pill
+  const pills = descendants(view, ".train-pill").map(p => p.children[0]);
+  assert.deepEqual(pills, ["~2h"]);
+  // Changing duration while queued sends set_pref without losing rank
+  const selAfter = descendants(view, ".train-select")[0];
+  selAfter.value = "180";
+  selAfter.onchange();
+  await settle();
+  assert.equal(requests[1].body.action, "set_pref");
+  assert.equal(requests[1].body.trainMinutes, 180);
+});
+
+test("dragging a waiter onto themselves dismisses the drag, and dragging onto another waiter reorders the queue", async t => {
+  const actions = [];
+  const w1 = { id: "p_w1", ign: "Alice" };
+  const w2 = { id: "p_w2", ign: "Bob" };
+  const state = {
+    roomId: "r1",
+    status: "active",
+    world: "Windia",
+    ch: 15,
+    mapName: "Rotting Shaft II",
+    leaderId: "p_lead",
+    leader: { id: "p_lead", ign: "Lead" },
+    spots: [
+      { index: 0, label: "Top", occupant: { id: "p_lead", ign: "Lead" }, seatedAt: 1000, pendingOffer: null },
+      { index: 1, label: "Bot", occupant: null, seatedAt: null, pendingOffer: null },
+    ],
+    queue: [
+      { user: w1, joinedAt: 1000, preferredSpots: [0] },
+      { user: w2, joinedAt: 2000, preferredSpots: [0] },
+    ],
+  };
+  const current = { code: "test", userId: "p_lead", canManage: true, state };
+  const api = liveRoom(current, async (_path, body) => {
+    actions.push(body);
+    return { ok: true, state: current.state };
+  });
+  const roster = api.roomRoster(current);
+  const waits = descendants(roster, ".wait");
+  assert.equal(waits.length, 2);
+
+  // Dragging w1 onto themselves stops propagation and dismisses cleanly with no action
+  current.drag = { user: w1, expectedFromSpot: null, fromQueue: true, queueSpotIndex: 0 };
+  let stopped = false;
+  let prevented = false;
+  waits[0].ondragover({ stopPropagation() { stopped = true; }, preventDefault() { prevented = true; } });
+  assert.equal(stopped, true);
+  assert.equal(prevented, false);
+  waits[0].ondrop({ stopPropagation() { stopped = true; }, preventDefault() { prevented = true; } });
+  assert.equal(actions.length, 0);
+  assert.equal(current.drag, null);
+
+  // Dragging w1 onto w2 (immediate neighbor) highlights reorder-after and calls reorder_queue
+  current.drag = { user: w1, expectedFromSpot: null, fromQueue: true, queueSpotIndex: 0 };
+  waits[1].ondragover({ stopPropagation() {}, preventDefault() {}, clientY: 10 });
+  assert.equal(waits[1].classList.contains("reorder-after"), true);
+  assert.equal(waits[1].dataset.dropHint, "Move below Bob");
+  waits[1].ondrop({ stopPropagation() {}, preventDefault() {}, clientY: 10 });
+  assert.equal(actions.length, 1);
+  assert.equal(actions[0].action, "reorder_queue");
+  assert.deepEqual(
+    { targetUserId: actions[0].targetUserId, anchorUserId: actions[0].anchorUserId, position: actions[0].position },
+    { targetUserId: "p_w1", anchorUserId: "p_w2", position: "after" }
+  );
+});
+
+test("World Map sidebar aligns vertical height with the map using flexible grid tracks", () => {
+  const styles = readFileSync(new URL("../public/styles.css", import.meta.url), "utf8");
+  assert.match(styles, /grid-template-rows:\s*auto auto auto auto auto auto auto auto minmax\(0, 1fr\) auto/);
+  assert.match(styles, /:is\(#clockUnsorted, #mapRegionRoster\):not\(\[hidden\]\)\s*\{[^}]*align-self:\s*stretch;[^}]*display:\s*flex/);
+  assert.match(styles, /:is\(#unsortedFriends, #mapRegionFriends\)\s*\{[^}]*flex:\s*1 1 0;[^}]*max-height:\s*none/);
+});

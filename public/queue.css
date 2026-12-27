@@ -339,63 +339,63 @@ button.ml-profile { border-radius: 99px; gap: 6px; background: var(--bg); overfl
 .queue-hud {
   --accent: #ffb581;
   display: flex; flex-direction: column; height: 100dvh; color-scheme: dark;
-  color: #fff6ec; font: 600 13px/1.35 "DM Sans", "Segoe UI", sans-serif;
+  color: #fff6ec; font: 600 12px/1.2 "DM Sans", "Segoe UI", sans-serif;
   font-variant-numeric: tabular-nums; overflow-wrap: anywhere;
 }
-.hud-head, .hud-row { display: flex; align-items: center; gap: 6px; }
-.hud-head { padding: 7px 9px; background: #232832; border-bottom: 1px solid #393f4a; }
-.hud-head strong { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.hud-pill { padding: 3px 8px; border-radius: 20px; font-size: 12px; color: #ffd4a8; background: #4c372e; }
+.hud-head, .hud-row { display: flex; align-items: center; gap: 5px; }
+.hud-head { padding: 4px 7px; background: #232832; border-bottom: 1px solid #393f4a; }
+.hud-head strong { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 12px; }
+.hud-pill { padding: 2px 6px; border-radius: 20px; font-size: 11px; color: #ffd4a8; background: #4c372e; }
 .hud-pill, .hud-note, .queue-hud button { flex-shrink: 0; white-space: nowrap; }
-.hud-notice { padding: 6px 10px; background: #542c29; color: #ffdfcd; max-height: 35vh; overflow: auto; }
+.hud-notice { padding: 4px 8px; background: #542c29; color: #ffdfcd; max-height: 35vh; overflow: auto; font-size: 11.5px; }
 .hud-notice:empty { display: none; }
 .queue-hud button {
-  border: 1px solid #515968; border-radius: 8px; background: #343b48; color: inherit;
-  font: inherit; font-weight: 750; min-height: 28px; padding: 3px 9px; cursor: pointer;
+  border: 1px solid #515968; border-radius: 6px; background: #343b48; color: inherit;
+  font: inherit; font-size: 11.5px; font-weight: 750; min-height: 22px; padding: 1px 7px; cursor: pointer;
 }
 .queue-hud button:hover { filter: brightness(1.18); }
 .queue-hud button:disabled { opacity: .65; cursor: wait; }
 .queue-hud button:active { transform: translateY(1px); }
-.hud-head button, .hud-expired button { width: 29px; padding: 0; font-size: 15px; }
-.hud-list { overflow-y: auto; scrollbar-width: thin; padding: 8px; }
+.hud-head button, .hud-expired button { width: 23px; padding: 0; font-size: 13px; }
+.hud-list { overflow-y: auto; scrollbar-width: thin; padding: 4px 5px; }
 .hud-row {
-  padding: 7px 9px; border: 1px solid #363d49; background: #252b36; border-radius: 9px;
+  padding: 3px 6px; border: 1px solid #363d49; background: #252b36; border-radius: 6px;
 }
-.hud-row + .hud-row { margin-top: 5px; }
+.hud-row + .hud-row { margin-top: 3px; }
 .hud-avatar {
-  width: 24px; height: 24px; flex: none; border-radius: 50%; overflow: hidden; position: relative;
+  width: 18px; height: 18px; flex: none; border-radius: 50%; overflow: hidden; position: relative;
   display: grid; place-items: center; background: #3c3445; color: #ffd4a8;
-  font-size: 11px; font-weight: 800; box-shadow: inset 0 0 0 1px #ffffff22;
+  font-size: 9.5px; font-weight: 800; box-shadow: inset 0 0 0 1px #ffffff22;
 }
 .hud-avatar img {
   position: absolute; width: 138%; height: 138%; object-fit: contain;
   image-rendering: pixelated; pointer-events: none;
 }
-.hud-name { flex: 1; min-width: 0; }
-.hud-note { font-size: 12px; color: #c1c9d7; }
+.hud-name { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hud-note { font-size: 11px; color: #c1c9d7; }
 .hud-row :empty { display: none; }
 .hud-soon { background: #382f26; border-color: #6a5034; }
 .hud-soon, .hud-soon .hud-note { color: #ffd18a; }
 .hud-active { background: #1f2733; border-color: #36455a; }
 .hud-open { background: #172b28; border-color: #2c6356; color: #b7f5db; }
 .hud-pending { background: #2f2a20; border-color: #6b5830; color: #ffe0a3; }
-.hud-queue-head { background: #20242e; border-color: #3a4152; color: #ffd4a8; }
-.hud-waiter { background: #222733; border-color: #353c4d; padding-block: 5px; }
+.hud-queue-head { background: #20242e; border-color: #3a4152; color: #ffd4a8; padding-block: 2px; font-size: 11px; }
+.hud-waiter { background: #222733; border-color: #353c4d; padding-block: 2px; }
 .hud-waiter button { color: #a3f4d1; border-color: #347a65; background: #193f36; }
-.hud-offer-pick { flex-wrap: wrap; gap: 5px; background: #1b202b; border-color: #3e475c; padding: 6px 8px; }
-.hud-pick-btn { font-size: 12px; min-height: 26px; padding: 2px 8px; color: #a3f4d1; border-color: #347a65; background: #193f36; }
+.hud-offer-pick { flex-wrap: wrap; gap: 4px; background: #1b202b; border-color: #3e475c; padding: 4px 6px; }
+.hud-pick-btn { font-size: 11px; min-height: 21px; padding: 1px 6px; color: #a3f4d1; border-color: #347a65; background: #193f36; }
 .hud-expired, .hud-keep { color: #ffccc6; background: #442b30; border-color: #99504a; }
-.hud-fill, .hud-keep { padding-block: 4px; }
+.hud-fill, .hud-keep { padding-block: 2px; }
 .hud-fill button, .hud-soon button { color: #a3f4d1; border-color: #347a65; background: #193f36; }
 .hud-claim { padding: 0; border: 0; }
 .hud-claim button:first-of-type, .hud-keep button { color: #321a0b; background: #ffac69; border-color: #ffd1a8; }
-.hud-claim button:first-of-type { flex: 1; min-width: 0; min-height: 42px; font-size: 15px; white-space: normal; overflow-wrap: anywhere; }
-.hud-claim .hud-decline { padding-inline: 7px; min-height: 34px; font-size: 12px; }
-@media (max-height: 218px) {
-  .hud-head { padding-block: 5px; }
-  .hud-list { padding-block: 5px; }
-  .hud-row { padding-block: 4px; }
-  .hud-row + .hud-row { margin-top: 4px; }
+.hud-claim button:first-of-type { flex: 1; min-width: 0; min-height: 34px; font-size: 13.5px; white-space: normal; overflow-wrap: anywhere; }
+.hud-claim .hud-decline { padding-inline: 7px; min-height: 28px; font-size: 11.5px; }
+@media (max-height: 190px) {
+  .hud-head { padding-block: 3px; }
+  .hud-list { padding-block: 3px; }
+  .hud-row { padding-block: 2px; }
+  .hud-row + .hud-row { margin-top: 2px; }
 }
 @media (prefers-reduced-motion: no-preference) {
   .hud-claim button:first-of-type, .hud-pulse { animation: hud-pulse .8s ease-out 3; }
@@ -601,6 +601,20 @@ button.ml-profile { border-radius: 99px; gap: 6px; background: var(--bg); overfl
 .ml .wait strong { font-weight: 600; }
 .ml .wait .avatar { width: 23px; height: 23px; }
 .ml .wait .pill { color: var(--muted); background: var(--surface-subtle); font-size: 10.5px; padding: 2px 6px; white-space: nowrap; }
+.ml .wait .train-pill { background: #fcf3e3; color: #765022; border: 1px solid #ead9bf; }
+.ml .wait:is(.reorder-before,.reorder-after) {
+  position: relative; background: #e6f7ed; border-radius: 7px; padding-inline: 5px; margin-inline: -5px;
+}
+.ml .wait.reorder-before { box-shadow: inset 0 3px 0 #168057; }
+.ml .wait.reorder-after { box-shadow: inset 0 -3px 0 #168057; }
+.ml .wait:is(.reorder-before,.reorder-after)[data-drop-hint]::after {
+  content: attr(data-drop-hint);
+  position: absolute; right: 6px; z-index: 6; pointer-events: none;
+  padding: 1px 8px; border-radius: 99px; font-size: 10.5px; font-weight: 760; line-height: 1.35;
+  color: #fff; background: #168057; box-shadow: 0 2px 6px #00000028; white-space: nowrap;
+}
+.ml .wait.reorder-before[data-drop-hint]::after { top: -10px; }
+.ml .wait.reorder-after[data-drop-hint]::after { bottom: -10px; }
 .ml .wait .time { font-size: 11.5px; }
 .ml .tools { gap: 4px; flex: none; }
 .ml .tools .bare { min-width: 28px; }
@@ -657,6 +671,11 @@ button.ml-profile { border-radius: 99px; gap: 6px; background: var(--bg); overfl
 }
 .ml .quick { margin: 16px 0 18px; padding: 11px 12px; background: #fff1e4; border: 1px solid #f2d6bc; border-radius: 12px; }
 .ml .quick h3 { font-size: 13px; margin: 0 6px 0 0; }
+.ml .quick .train-select {
+  min-height: 30px; padding: 0 24px 0 10px; border-radius: 30px; font-size: 12px; font-weight: 600;
+  background-color: #fff; border: 1px solid #e7c9aa; color: var(--text); cursor: pointer;
+}
+.ml .quick .train-select:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .ml .quick .orange { min-width: 122px; }
 .ml .quick .queue-another { background: transparent; box-shadow: none; }
 .ml .quick .queue-another[aria-expanded="true"] { background: #fff; border-color: #eaa440; }
