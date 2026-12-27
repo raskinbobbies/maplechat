@@ -1,5 +1,14 @@
 import { extractBuddyListFromImage, verifyGeminiKey, translateChatImage, translateReplyText } from "./gemini.js";
 import { isGuildEmblemUrl } from "./queue.js";
+import {
+  MAP_LABELS, MAP_HUDDLES, MAP_CROWD_START, MAP_HEADLINERS, MAP_CROWD_AVATAR_MIN, MAP_PHONE_AVATAR_MAX,
+  MAP_NARROW_WIDTH, MAP_PILL_HEIGHT, MAP_PILL_WIDTH, MAP_RANGE_WIDTH,
+  partySlots, mapLayout, mapPinSize, seenFirst, arrangeParty,
+} from "./world-map-layout.js";
+import {
+  MAX_CLOCK_FRIENDS, cleanFriendName, cleanFriendText, padSocialBox, socialNameStrip, freezeSocialFrame,
+  encodeSocialCrop, checkIgnSuspect, chooseSocialSpelling, reconcileSocialPage, planGuildImport,
+} from "./buddy-reconcile.js";
 
 // Calibrated for MapleStory Classic 16:9 & 4:3 UI Size = Ideal Ratio.
 const PRESETS = {
@@ -113,7 +122,6 @@ const DEFAULT_CLOCK_IDS = ["us-west", "ca", "us-east", "br", "eu-central", "cn-t
 const MAX_CLOCK_ZONES = 10;
 const CLOCK_ZONE_VISIBLE_FRIENDS = 6;
 const UNSORTED_VISIBLE_FRIENDS = 12;
-const MAX_CLOCK_FRIENDS = 500;
 
 const MAX_REPLY_HISTORY = 8;
 const MAX_PINNED_REPLIES = 6;
@@ -427,17 +435,6 @@ function loadClockIds() {
 
 function saveClockIds() {
   safeStorageSet(STORAGE_KEYS.clocks, JSON.stringify(state.clockIds));
-}
-
-function cleanFriendText(text) {
-  if (typeof text !== "string") return "";
-  // Strip controls and any unpaired surrogate left by the input length limit.
-  return text.replace(/[\p{Cc}\p{Cs}]/gu, "").trim().slice(0, 32).replace(/\p{Cs}/gu, "").trim();
-}
-
-function cleanFriendName(name) {
-  const clean = cleanFriendText(name);
-  return clean === "." || clean === ".." ? "" : clean;
 }
 
 function normalizeClockFriends(items) {
@@ -4434,165 +4431,6 @@ function renderWorldClocks({ refreshFriends = false } = {}) {
   } else updateFriendHover();
 }
 
-// [label, x, y, optional roomy x, y] at the bottom center of each pill.
-const MAP_LABELS = {
-  "us-hawaii": ["Hawaii", 42, 167], "us-alaska": ["Alaska", 38, 76],
-  "us-west": ["US West", 103, 110, 76, 119], "us-mountain": ["US Mtn", 85, 238],
-  "us-central": ["US Ctrl", 273, 77], mx: ["Mexico", 177, 290],
-  "us-east": ["US East", 258, 229, 301, 240], "us-any": ["US (Any)", 88, 314, 98, 274],
-  ca: ["Canada", 188, 81, 259, 119], "ca-atlantic": ["Atlantic", 304, 158],
-  "co-pe": ["CO/PE", 200, 366], br: ["Brazil", 296, 368, 278, 398],
-  utc: ["UTC", 113, 390, 142, 394],
-  uk: ["UK", 339, 81], "eu-central": ["EU", 405, 102, 412, 116],
-  "eu-east": ["E. EU", 470, 78], il: ["Israel", 361, 277],
-  tr: ["Turkey", 369, 210], ru: ["Russia", 537, 76], sa: ["Gulf", 433, 270],
-  ir: ["Iran", 499, 148], "sea-west": ["TH/VN", 624, 286],
-  id: ["ID", 544, 373], "sea-east": ["SG/MY", 514, 297, 402, 363],
-  "cn-tw": ["China/HK", 563, 148, 534, 148], ph: ["PH", 686, 228],
-  kr: ["Korea", 605, 81], jp: ["Japan", 673, 123, 656, 119],
-  au: ["AU", 607, 397, 646, 284], nz: ["NZ", 670, 397, 526, 396],
-};
-const MAP_HEADLINERS = 30;
-const MAP_CROWD_AVATAR_MIN = 22;
-const MAP_PHONE_CROWD_MIN = 30;
-const MAP_AVATAR_MIN = 28;
-const MAP_AVATAR_MAX = 42;
-const MAP_PHONE_AVATAR_MIN = 40;
-const MAP_PHONE_AVATAR_MAX = 54;
-const MAP_NARROW_WIDTH = 610;
-const MAP_PILL_HEIGHT = 26;
-const MAP_PILL_WIDTH = 56;
-const MAP_RANGE_WIDTH = 100;
-
-// Feet relative to the bottom center, in paint order. Stagger the two arcs
-// so faces peek between the shoulders in front. DOM ranks run in reverse,
-// starting from the innermost front slot.
-const MAP_HUDDLES = [
-  [],
-  [[0, 0]],
-  [[.5, 0], [-.5, 0]],
-  [[0, -.54], [.5, 0], [-.5, 0]],
-  [[-.75, -.54], [.25, -.54], [.75, 0], [-.25, 0]],
-  [[-.5, -.66], [.5, -.66], [1, -.08], [-1, -.08], [0, 0]],
-  [[-.25, -.66], [-1.25, -.58], [.75, -.58], [1.25, -.08], [-.75, -.08], [.25, 0]],
-  [[0, -.66], [-1, -.58], [1, -.58], [1.5, -.08], [-1.5, -.08], [.5, 0], [-.5, 0]],
-];
-
-// Row lengths from back to front. Lay each row on alternating whole and
-// half steps, even where two adjacent rows have the same length.
-const MAP_CROWD_START = MAP_HUDDLES.length;
-const MAP_CROWD_ROWS = [
-  [2, 3, 3], [3, 3, 3], [3, 4, 3], [3, 4, 4], [3, 5, 4], [4, 5, 4],
-  [3, 4, 4, 3], [3, 5, 4, 3], [3, 5, 5, 3], [4, 5, 5, 3], [4, 5, 5, 4],
-  [4, 6, 5, 4], [4, 6, 6, 4], [5, 6, 6, 4], [5, 6, 6, 5],
-  [4, 5, 6, 5, 3], [4, 5, 6, 5, 4], [4, 6, 6, 5, 4], [4, 6, 6, 6, 4],
-  [4, 6, 7, 6, 4], [5, 6, 7, 6, 4], [5, 6, 7, 6, 5], [5, 6, 7, 6, 6],
-];
-for (const rows of MAP_CROWD_ROWS) {
-  const points = rows.flatMap((length, row) => {
-    const stagger = (row % 2) / 2;
-    const start = -Math.floor(length / 2 - stagger) - stagger;
-    return Array.from({ length }, (_, i) => [start + i, row + 1 - rows.length]);
-  });
-  const xs = points.map(([x]) => x);
-  const center = (Math.min(...xs) + Math.max(...xs)) / 2;
-  for (const point of points) point[0] -= center;
-  points.sort(([x, y], [u, v]) => y - v || Math.abs(u) - Math.abs(x));
-  MAP_HUDDLES.push(points);
-}
-
-const MAP_CROWD_RISE = .56;
-const MAP_CROWD_MIN_RISE = .47;
-
-function partySlots(count, size, narrow, extra = 0, crowdRise = MAP_CROWD_RISE) {
-  const crowd = count >= MAP_CROWD_START;
-  const step = size * (crowd ? .56 : narrow ? .64 : .72);
-  const rise = size * (crowd ? crowdRise : narrow && count >= 5 ? .9 : 1);
-  const slots = MAP_HUDDLES[count].map(([x, y], z) => ({
-    dx: x * step, dy: y * rise, z, rank: count - 1 - z,
-  }));
-  const right = Math.max(0, ...slots.map(slot => slot.dx)) + size / 2;
-  let top = Math.min(0, ...slots.map(slot => slot.dy)) - size;
-  let badge;
-  if (extra) {
-    top -= size * (crowd ? (narrow ? .26 : .14) : count < 3 ? .2 : .1);
-    const width = size * Math.min(1, (narrow ? .84 : .64) + .18 * (String(extra).length - 1));
-    badge = { left: right - width, top, width, height: size * .36 };
-  }
-  return { slots, badge, left: -right, right, top, bottom: 0, crowdRise };
-}
-
-function mapLayout(regions, dense, narrow = false) {
-  const minSize = narrow ? MAP_PHONE_AVATAR_MIN : MAP_AVATAR_MIN;
-  const maxSize = narrow ? MAP_PHONE_AVATAR_MAX : MAP_AVATAR_MAX;
-  const items = regions.map(({ zone, friends }) => {
-    const [label, dx, dy, sx, sy] = MAP_LABELS[zone.id];
-    const x = dense ? dx : sx, y = dense ? dy : sy;
-    const width = zone.tz === "US_RANGE" ? (dense ? MAP_RANGE_WIDTH : 178) : (dense ? MAP_PILL_WIDTH : 112);
-    const count = friends.length ? 1 : 0;
-    // Allow for the stacked range and phone pills, including the gap above them.
-    const height = dense ? MAP_PILL_HEIGHT : narrow ? 45 : zone.tz === "US_RANGE" ? 33 : 25;
-    return { zone, friends, label, x, y, width, height, count, size: count ? minSize : 0 };
-  });
-  const crowdMin = narrow ? MAP_PHONE_CROWD_MIN : MAP_CROWD_AVATAR_MIN;
-  function fit(item, count, size, crowdRise = MAP_CROWD_MIN_RISE) {
-    const { x, y, friends, height } = item;
-    const party = partySlots(count, size, narrow, friends.length - count, crowdRise);
-    // Bound both the stacked live pill and the shorter untimed PNG pill.
-    const top = y - height + party.top;
-    const bottom = y - (narrow ? 37 : 18);
-    if (top < 4) return;
-    // Slide any multi-avatar group towards free space while keeping its center over its pill.
-    const expanding = crowdRise > MAP_CROWD_MIN_RISE;
-    const canSlide = !expanding && count > 1;
-    const limit = canSlide ? Math.floor(Math.min(item.width / 2, party.right / 2)) : 0;
-    for (let i = 0; i <= 2 * limit; i++) {
-      const shift = expanding ? item.shift : i % 2 ? -(i + 1) / 2 : i / 2;
-      const left = x + shift + party.left, right = x + shift + party.right;
-      if (left < (item.zone.id === "utc" ? 68 : 4) || right > 716) continue;
-      const collision = count && items.some(other => {
-        if (other.zone.pin) {
-          const [px, py] = other.zone.pin;
-          // The dense PNG lifts the feet another 3px above the pill.
-          const pinTop = dense ? top - 2 : top;
-          if (px > left - 6 && px < right + 6 && py > pinTop - 6 && py < bottom + 6) return true;
-        }
-        if (other === item) return false;
-        if (left < other.x + other.width / 2 + 5 && right > other.x - other.width / 2 - 5 &&
-            top < other.y + 5 && bottom > other.y - other.height - 5) return true;
-        return other.count && left < other.right + 5 && right > other.left - 5 &&
-          top < other.bottom + 5 && bottom > other.top - 5;
-      });
-      if (collision) continue;
-      Object.assign(item, { count, size, party, shift, left, right, top, bottom });
-      return true;
-    }
-  }
-  // Reserve one avatar at each occupied pill. Try the largest groups first
-  // at their respective floors, then grow all successful fits together.
-  for (const item of items) fit(item, item.count, item.size);
-  for (let count = MAP_HEADLINERS; count > 1; count--) {
-    for (const item of items) {
-      if (item.count === 1 && item.friends.length >= count) {
-        fit(item, count, count >= MAP_CROWD_START ? crowdMin : minSize);
-      }
-    }
-  }
-  for (let size = crowdMin + 2; size <= maxSize; size += 2) {
-    for (const item of items) {
-      if (item.size === size - 2) fit(item, item.count, size);
-    }
-  }
-  // Only spend spare height on row spacing once every group has secured
-  // its headcount and avatar size. Failed fits leave the last layout intact.
-  for (const item of items) {
-    if (item.count < MAP_CROWD_START) continue;
-    for (let percent = Math.round(MAP_CROWD_RISE * 100); percent > MAP_CROWD_MIN_RISE * 100; percent--) {
-      if (fit(item, item.count, item.size, percent / 100)) break;
-    }
-  }
-  return items;
-}
 const MAP_ROSTER_LIMIT = 18;
 const mapRegions = new Map();
 
@@ -4669,45 +4507,9 @@ function isSeenFriend(friend) {
   return state.seenSenders.has(friend.name.toLowerCase());
 }
 
-function seenFirst(friends) {
-  return [...friends.filter(isSeenFriend), ...friends.filter(friend => !isSeenFriend(friend))];
-}
-
-// Both renderers index by rank, even though the PNG paints back to front.
-function arrangeParty(friends, count) {
-  const first = seenFirst(friends).slice(0, count);
-  if (!state.classicRankSprites || first.length < 2) return first;
-  const ranked = first.map(friend => {
-    const sprite = state.spriteCache.get(`${state.classicRankWorld}:${friend.name.toLowerCase()}`);
-    return { friend, seen: isSeenFriend(friend), bulk: 0, lean: 0, ...sprite?.metrics };
-  }).sort((a, b) => a.bulk - b.bulk || b.seen - a.seen || a.friend.name.localeCompare(b.friend.name));
-
-  const arranged = ranked.map(m => m.friend);
-  if (!ranked.some(m => m.lean)) return arranged;
-  // The small huddles curve by .08 within each visual row. Keep the
-  // center and both edges together when assigning wings.
-  const rows = [];
-  for (const [z, [x, y]] of MAP_HUDDLES[first.length].entries()) {
-    if (!rows.length || y - rows.at(-1).y > .12) rows.push({ y, slots: [] });
-    rows.at(-1).slots.push({ rank: first.length - 1 - z, x });
-  }
-  for (const { slots: row } of rows) {
-    // Claim the outermost slots for wings first. Fill the rest in the
-    // original center-out order so equal, compact friends keep priority.
-    const members = row.map(slot => ranked[slot.rank]).reverse();
-    const wings = members.filter(m => m.lean).sort((a, b) => Math.abs(b.lean) - Math.abs(a.lean));
-    if (!wings.length) continue;
-    row.sort((a, b) => a.x - b.x);
-    for (const { friend, lean } of wings) {
-      const slot = lean < 0 ? row.shift() : row.pop();
-      arranged[slot.rank] = friend;
-    }
-    row.sort((a, b) => a.rank - b.rank);
-    for (const { friend, lean } of members) {
-      if (!lean) arranged[row.shift().rank] = friend;
-    }
-  }
-  return arranged;
+function arrangeMapParty(friends, count) {
+  const metrics = friend => state.spriteCache.get(`${state.classicRankWorld}:${friend.name.toLowerCase()}`)?.metrics;
+  return arrangeParty(friends, count, isSeenFriend, state.classicRankSprites ? metrics : null);
 }
 
 // Live and preview can be waiting for the same batch of images.
@@ -4762,7 +4564,7 @@ function refreshMapHeadliners() {
     const { friends, party, button } = region;
     // Compare membership separately from slot order. An unrelated chat
     // refresh can arrive while a pointer is holding a pending shuffle.
-    const first = arrangeParty(friends, region.count);
+    const first = arrangeMapParty(friends, region.count);
     const key = JSON.stringify([state.classicRankWorld, state.classicRankSprites, friends.length,
       first.map(friend => [friend.name, isSeenFriend(friend)]).sort(([a], [b]) => a.localeCompare(b))]);
     const rearranging = region.partyKey === key;
@@ -4903,7 +4705,7 @@ function renderMapRoster() {
   if (filter.hidden) filter.value = "";
   const query = filter.value.trim().toLowerCase();
   const nameQuery = state.clockPlaceId === zone.id ? "" : state.clockFriendQuery;
-  const matches = seenFirst(friends).filter(friend => matchesFriendQuery(friend, nameQuery, state.searchRegion)
+  const matches = seenFirst(friends, isSeenFriend).filter(friend => matchesFriendQuery(friend, nameQuery, state.searchRegion)
     && friend.name.toLowerCase().includes(query));
   for (const friend of state.mapExpanded ? matches : matches.slice(0, MAP_ROSTER_LIMIT)) {
     el.mapRegionFriends.append(createFriendPill(friend, el.mapRegionAdd, true));
@@ -5009,17 +4811,6 @@ function enableFriendPlacement(pill, link, friend) {
   pill.addEventListener("dragend", () => cancelMapPlacement(false));
 }
 
-// Preserve the larger Customize hit targets wherever neighboring pins allow.
-function mapPinSize(zone) {
-  const [x, y] = zone.pickerPin ?? zone.pin;
-  const spacing = WORLD_CLOCK_ZONES.filter(other => other.pin && other !== zone)
-    .map(other => {
-      const [px, py] = other.pickerPin ?? other.pin;
-      return Math.max(Math.abs(x - px), Math.abs(y - py));
-    });
-  return Math.min(33, 2 * (720 - x), ...spacing);
-}
-
 function initMapRegion(zone, atlas, sheet) {
   const { id } = zone;
   const [label, left, top, wideLeft, wideTop] = MAP_LABELS[id];
@@ -5043,7 +4834,7 @@ function initMapRegion(zone, atlas, sheet) {
   if (zone.pin) {
     const [x, y] = zone.pickerPin ?? zone.pin;
     const [, , tx, ty] = zone.pin;
-    const target = mapPinSize(zone) / 7.2;
+    const target = mapPinSize(zone, WORLD_CLOCK_ZONES) / 7.2;
     sheet.insertRule(`.map-pin[data-zone-id="${id}"] {
       left: ${x / 7.2}%; top: ${y / 4.05}%; width: ${target}cqw; height: ${target}cqw;
       --dx: ${(tx - x) / 7.2}cqw; --dy: ${(ty - y) / 7.2}cqw;
@@ -5541,7 +5332,7 @@ function renderMapExportCanvas(canvas, atlas, { title, times, friends, showEmpty
     const diameter = size * scale;
     const crowd = count >= MAP_CROWD_START;
     const anchor = y - h - 3;
-    const arranged = arrangeParty(friends, count);
+    const arranged = arrangeMapParty(friends, count);
     for (const { dx, dy, rank } of party.slots) {
       const friend = arranged[rank];
       const cx = Math.round(x + (shift + dx) * scale);
@@ -6099,196 +5890,12 @@ function decideAutoScrollStep({ scanned, previous, lastMotion, lastScan }, frame
   return now - lastMotion >= 250 ? "scan" : "settling";
 }
 
-function padSocialBox(box, pad = { left: 0.05, right: 0.05, top: 0.06, bottom: 0.10 }) {
-  if (!box) return null;
-  if (typeof pad === "number") pad = { left: pad, right: pad, top: pad, bottom: pad };
-  const x = Math.max(0, box.x - pad.left), y = Math.max(0, box.y - pad.top);
-  const right = Math.min(1, box.x + box.w + pad.right), bottom = Math.min(1, box.y + box.h + pad.bottom);
-  return { x, y, w: right - x, h: bottom - y };
-}
-
-function socialNameStrip(box) {
-  // Limit horizontal downsampling differences between frozen canvases and live video.
-  return { x: box.x + box.w * 0.04, y: box.y + box.h * 0.14, w: box.w * 0.44, h: box.h * 0.78 };
-}
-
-function freezeSocialFrame(source, box) {
-  const w = source.videoWidth || source.width, h = source.videoHeight || source.height;
-  const crop = padSocialBox(box);
-  const x = crop ? Math.round(crop.x * w) : 0, y = crop ? Math.round(crop.y * h) : 0;
-  const shot = document.createElement("canvas");
-  shot.width = crop ? Math.round((crop.x + crop.w) * w) - x : w;
-  shot.height = crop ? Math.round((crop.y + crop.h) * h) - y : h;
-  const ctx = shot.getContext("2d");
-  ctx.imageSmoothingEnabled = false;
-  ctx.drawImage(source, x, y, shot.width, shot.height, 0, 0, shot.width, shot.height);
-  return { shot, cropped: !!box, boxSnapshot: box, x, y, w, h };
-}
-
-function encodeSocialCrop(source, box, frozen = false) {
-  if (!box) return encodeScreenshot(source);
-  const crop = frozen ? source : freezeSocialFrame(source, box).shot;
-  let canvas = crop;
-  if (crop.width < 480) {
-    canvas = document.createElement("canvas");
-    canvas.width = crop.width * 2;
-    canvas.height = crop.height * 2;
-    const ctx = canvas.getContext("2d");
-    ctx.imageSmoothingEnabled = false;
-    ctx.drawImage(crop, 0, 0, canvas.width, canvas.height);
-  }
-  try {
-    const png = canvas.toDataURL("image/png");
-    if (png.length <= 2_500_000) return png;
-    let image = encodeCrispImage(canvas);
-    while (image.length >= 3_500_000) {
-      if (canvas.width <= 1 || canvas.height <= 1) throw new Error("Social crop too large");
-      const smaller = document.createElement("canvas");
-      smaller.width = Math.floor(canvas.width * 0.75);
-      smaller.height = Math.floor(canvas.height * 0.75);
-      smaller.getContext("2d").drawImage(canvas, 0, 0, smaller.width, smaller.height);
-      if (canvas !== crop) canvas.width = 0;
-      canvas = smaller;
-      image = encodeCrispImage(canvas);
-    }
-    return image;
-  } finally {
-    if (canvas !== crop) canvas.width = 0;
-    if (!frozen) crop.width = 0;
-  }
-}
-
-function normalizeOcrName(name) {
-  return name.replace(/[l1]/g, "i").replace(/0/g, "o").replace(/5/g, "s")
-    .replace(/c/g, "e").replace(/rn/g, "m").replace(/vv/g, "w");
-}
-
-function isConfusableOcrVariant(a, b) {
-  a = a.toLowerCase();
-  b = b.toLowerCase();
-  if (a === b || Math.min(a.length, b.length) < 4) return false;
-  // Distinct numbered siblings can have identical jobs and levels.
-  const suffixA = a.match(/\d+$/)?.[0], suffixB = b.match(/\d+$/)?.[0];
-  if (suffixA && suffixB && suffixA !== suffixB) return false;
-  a = normalizeOcrName(a);
-  b = normalizeOcrName(b);
-  if (a === b) return true;
-  if (Math.abs(a.length - b.length) !== 1) return false;
-  const [longer, shorter] = a.length > b.length ? [a, b] : [b, a];
-  let i = 0;
-  while (longer[i] === shorter[i]) i++;
-  if (i === longer.length - 1 && (longer === a ? suffixA : suffixB)) return false;
-  return longer[i] === "i" && longer[i - 1] === "i" && longer.slice(i + 1) === shorter.slice(i);
-}
-
-const MAPLE_JOBS = new Set(("beginner warrior fighter page spearman crusader knight dragonknight hero paladin darkknight "
-  + "magician wizard cleric mage priest bishop archmage bowman hunter crossbowman ranger sniper bowmaster marksman "
-  + "thief assassin bandit hermit chiefbandit nightlord shadower pirate brawler gunslinger marauder outlaw buccaneer corsair").split(" "));
-
-function checkIgnSuspect(name, { group, job, edge }) {
-  if (!/^[A-Za-z0-9]{3,13}$/.test(name)) return "Check spelling";
-  const key = name.toLowerCase();
-  if (MAPLE_JOBS.has(key) || key === group?.toLowerCase() || key === job?.toLowerCase()) return "Looks like job/group?";
-  return edge ? "Near scroll edge" : "";
-}
-
-function chooseSocialSpelling(entry, reserved, avatarLoaded, dismissed, page, key) {
-  if (entry.edited) return;
-  for (const [name, votes] of entry.votes) {
-    const candidate = name.toLowerCase();
-    if (dismissed.has(candidate) || (page?.has(candidate) && candidate !== key)) continue;
-    const owner = reserved.get(candidate);
-    if (owner && owner !== entry) continue;
-    const best = entry.votes.get(entry.name);
-    if (votes > best || (votes === best && avatarLoaded(name) && !avatarLoaded(entry.name))) entry.name = name;
-  }
-  reserved.set(entry.name.toLowerCase(), entry);
-  entry.suspect = entry.similarTo ? `Similar to ${entry.similarTo}`
-    : checkIgnSuspect(entry.name, { ...entry, edge: entry.edgeOnly });
-}
-
-function compatibleJob(a, b) {
-  return !a.job || !b.job || a.job.toLowerCase() === b.job.toLowerCase();
-}
-
-function reconcileSocialPage(entries, pageBuddies, {
-  pageIndex, dismissed, tombstones = [], roster = "", avatarLoaded = () => false,
-}) {
-  const page = new Map(pageBuddies.map(buddy => [buddy.name.toLowerCase(), buddy]));
-  const prior = [...entries];
-  // Exact names take priority over old OCR aliases and fuzzy matches, in either page order.
-  const reserved = new Map(prior.map(entry => [entry.name.toLowerCase(), entry]));
-  const matched = new Set();
-  for (const entry of prior) {
-    if (page.has(entry.name.toLowerCase())) matched.add(entry);
-    if (!entry.edited || matched.has(entry)) continue;
-    for (const name of entry.votes.keys()) {
-      const alias = name.toLowerCase();
-      if (!page.has(alias) || reserved.has(alias) || dismissed.has(alias)) continue;
-      reserved.set(alias, entry);
-      matched.add(entry);
-      break;
-    }
-  }
-  for (const [key, buddy] of page) {
-    if (dismissed.has(key)) continue;
-    let entry = reserved.get(key);
-    if (!entry) {
-      if (tombstones.some(t => compatibleJob(t, buddy) && (!t.level || !buddy.level || t.level === buddy.level)
-        && !t.aliases.some(alias => page.has(alias.toLowerCase()))
-        && t.aliases.some(alias => isConfusableOcrVariant(alias, key)))) continue;
-      const candidates = prior.filter(e => e.rosters.has(roster) && !matched.has(e)
-        && !e.pages.has(pageIndex) && isConfusableOcrVariant(e.name, key));
-      const confirmed = candidates.filter(e => e.level > 0 && e.level === buddy.level && compatibleJob(e, buddy));
-      if (confirmed.length === 1) entry = confirmed[0];
-      else {
-        entry = { name: buddy.name, votes: new Map(), pages: new Set(), rosters: new Set(), edgeOnly: true,
-          similarTo: candidates[0]?.name || "" };
-        entries.add(entry);
-      }
-    }
-    reserved.set(key, entry);
-    entry.rosters.add(roster);
-    entry.pages.add(pageIndex);
-    entry.job ||= buddy.job || "";
-    entry.level ||= buddy.level || 0;
-    entry.group ||= buddy.group || "";
-    entry.edgeOnly &&= !!buddy.edge && entry.pages.size === 1;
-    entry.votes.set(buddy.name, (entry.votes.get(buddy.name) || 0) + 1);
-    chooseSocialSpelling(entry, reserved, avatarLoaded, dismissed, page, key);
-  }
-  return entries;
-}
-
 let confirmationTimer;
 function showFriendConfirmation(message) {
   const confirmation = document.getElementById("buddyConfirmation");
   confirmation.textContent = message;
   clearTimeout(confirmationTimer);
   confirmationTimer = setTimeout(() => { confirmation.textContent = ""; }, 8000);
-}
-
-function planGuildImport(guild, activeOnly, friends) {
-  const merged = new Map(friends.map(friend => [friend.name.toLowerCase(), friend]));
-  const changed = new Map();
-  let added = 0, skipped = 0;
-  for (const member of guild.roster) {
-    if (!member || (activeOnly && member.probablyLeft)) continue;
-    const name = cleanFriendName(member.ign);
-    const key = name.toLowerCase();
-    if (!name || changed.has(key)) continue;
-    const saved = merged.get(key);
-    if (!saved && merged.size >= MAX_CLOCK_FRIENDS) {
-      skipped++;
-      continue;
-    }
-    const tag = !saved?.tag || saved.tag.startsWith("Guild:") ? cleanFriendText("Guild: " + guild.name) : saved.tag;
-    const friend = { ...saved, name: saved?.name || name, zoneId: saved?.zoneId || "", tag };
-    if (!saved) added++;
-    merged.set(key, friend);
-    changed.set(key, friend);
-  }
-  return { friends: [...merged.values()], changed, added, skipped };
 }
 
 function initGuildLookup(close) {
@@ -6368,6 +5975,7 @@ function initGuildLookup(close) {
 }
 
 function initBuddyImporter() {
+  const createCanvas = () => document.createElement("canvas");
   const panel = el.buddyImportPanel;
   const opener = document.getElementById("clockImportBtn");
   const redetect = panel.querySelector("#buddyRedetectBtn");
@@ -6970,7 +6578,7 @@ function initBuddyImporter() {
   }
 
   function enqueuePage(now) {
-    const item = freezeSocialFrame(el.video, detectedBox);
+    const item = freezeSocialFrame(el.video, detectedBox, createCanvas);
     item.geometry = recording.geometry;
     recording.captureQueue.push(item);
     setBaseline(item);
@@ -7170,7 +6778,9 @@ function initBuddyImporter() {
     syncControls();
     updateStats();
     try {
-      const image = encodeSocialCrop(item.shot, item.boxSnapshot, true);
+      const image = encodeSocialCrop(item.shot, item.boxSnapshot, {
+        createCanvas, encodeScreenshot, encodeCrispImage, frozen: true,
+      });
       const result = await extractBuddyListFromImage({
         apiKey: state.customApiKey, image, cropped: item.cropped, onRequest: reserveRequest,
         signal: AbortSignal.any([signal, AbortSignal.timeout(20_000)]),
