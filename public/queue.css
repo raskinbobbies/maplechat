@@ -172,12 +172,6 @@ button.ml-profile { border-radius: 99px; gap: 6px; background: var(--bg); overfl
   justify-self: end; border-radius: 12px; padding: 3px 8px;
   font-size: 11px; color: var(--muted); background: var(--surface-subtle);
 }
-@media (max-width: 719px) {
-  .ml .history-row { grid-template-columns: 1fr auto auto; gap: 5px 9px; padding: 9px 10px; }
-  .ml .history-seat { grid-column: 1 / -1; display: flex; justify-content: space-between; align-items: center; gap: 6px; }
-  .ml .history-seat .pill { max-width: 50%; }
-  .ml .history-reason { min-width: 68px; text-align: center; }
-}
 .ml .map-card { position: sticky; top: 12px; min-width: 0; }
 .ml .cavern { container-type: inline-size; grid-template-columns: minmax(0,1fr); gap: 8px; padding: 8px; border-radius: 12px; }
 /* Reserve four rows of two 40px pins, including outlines and gaps. */
@@ -768,11 +762,6 @@ dialog.ml:has(.pass-leader) { width: min(480px,94%); }
 .ml .pass-list { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 7px; }
 .ml .pass-player { justify-content: flex-start; padding: 7px; gap: 7px; text-align: left; min-height: 50px; }
 .ml .pass-player small { display: block; margin-top: 2px; color: var(--muted); font-size: 11px; font-weight: 500; }
-@media (max-width: 480px) {
-  dialog.ml form.pass-leader { padding: 12px; }
-  .ml .pass-player .avatar { width: 26px; height: 26px; }
-  .ml .leader-claim button { flex-basis: 100%; }
-}
 .ml .eta-presets { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
 .ml .train-presets { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .ml .eta-presets button { padding: 0; min-height: 38px; background: #fcf3e3; border-color: #ead9bf; }
@@ -814,17 +803,6 @@ dialog.ml:has(.characters) { width: min(470px, 94%); }
 .ml .active-label { flex: none; white-space: nowrap; margin-left: auto; color: #994011; font-size: 11px; }
 .ml .character-actions { display: flex; }
 .ml .character-actions button { min-height: 34px; font-size: 12px; }
-@media (max-width: 480px) {
-  dialog.ml form.characters { padding: 12px; }
-  .ml .character-actions { display: grid; }
-  .ml .character-choice { gap: 6px; padding: 4px; }
-  .ml .character-name { flex: 1; }
-}
-@media (max-width: 400px) {
-  .ml .character-row { flex-direction: column; align-items: stretch; gap: 0; }
-  .ml .character-choice { flex: none; }
-  .ml .character-actions { display: flex; justify-content: flex-end; gap: 6px; }
-}
 .ml .verify-step { gap: 6px; }
 .ml .verify-step h3 { font-size: 14px; }
 .ml .verify-step p, .ml .verify-note { font-size: 12px; }
@@ -848,11 +826,6 @@ dialog.ml:has(.characters) { width: min(470px, 94%); }
 .ml .verify-card :is(.verify-heard, .verify-note):empty { display: none; }
 .ml .verify-card .bare:first-child { color: var(--accent); }
 .ml .verify-credit { justify-self: center; color: var(--muted); font-size: 12px; text-underline-offset: 3px; }
-@media (max-width: 480px) {
-  dialog.ml form:has(.verify-card) { padding: 12px; }
-  .ml .verify-card { padding: 11px; }
-  .ml .verify-status { font-size: 12px; }
-}
 #queueNotice:not([hidden]) {
   position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%); background: #30251e; color: #fffdf9;
   border-radius: 10px; padding: 10px 16px; box-shadow: 0 3px 12px #47260525; z-index: 10; width: max-content; max-width: 90%; pointer-events: none;
@@ -926,6 +899,10 @@ dialog.ml:has(.characters) { width: min(470px, 94%); }
   .ml .preset { font-size: 13px; text-wrap: balance; }
 }
 @media (max-width: 719px) {
+  .ml .history-row { grid-template-columns: 1fr auto auto; gap: 5px 9px; padding: 9px 10px; }
+  .ml .history-seat { grid-column: 1 / -1; display: flex; justify-content: space-between; align-items: center; gap: 6px; }
+  .ml .history-seat .pill { max-width: 50%; }
+  .ml .history-reason { min-width: 68px; text-align: center; }
   .ml .sync-hint { grid-template-columns: auto 1fr; }
   .ml .sync-hint .discord-invite { grid-column: 2; }
   body[data-tab] .app-shell { max-width: 100%; padding: 12px; }
@@ -973,6 +950,16 @@ dialog.ml:has(.characters) { width: min(470px, 94%); }
   .ml .spot .small svg { display: none; }
 }
 @media (max-width: 480px) {
+  dialog.ml form.pass-leader { padding: 12px; }
+  .ml .pass-player .avatar { width: 26px; height: 26px; }
+  .ml .leader-claim button { flex-basis: 100%; }
+  dialog.ml form.characters { padding: 12px; }
+  .ml .character-actions { display: grid; }
+  .ml .character-choice { gap: 6px; padding: 4px; }
+  .ml .character-name { flex: 1; }
+  dialog.ml form:has(.verify-card) { padding: 12px; }
+  .ml .verify-card { padding: 11px; }
+  .ml .verify-status { font-size: 12px; }
   .topbar { padding-inline: 6px; }
   .topbar .brand h1 { font-size: 16px; }
   .brand-mark svg { width: 22px; }
@@ -997,7 +984,12 @@ dialog.ml:has(.characters) { width: min(470px, 94%); }
   .ml .kind { gap: 5px; font-size: 11px; }
   .ml .pref { padding: 0 8px; }
 }
-
+/* Overrides the 480px character rules, so it must stay below them. */
+@media (max-width: 400px) {
+  .ml .character-row { flex-direction: column; align-items: stretch; gap: 0; }
+  .ml .character-choice { flex: none; }
+  .ml .character-actions { display: flex; justify-content: flex-end; gap: 6px; }
+}
 @media (max-width: 390px) {
   #sharingStop { font-size: 11px; padding-inline: 5px; }
   .profile-actions:has(#sharingStop:not(.hidden)) .ml-profile:has(.avatar) { padding: 3px; }

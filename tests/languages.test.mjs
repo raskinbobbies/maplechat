@@ -315,7 +315,7 @@ test("map redraw guide is linked from contributor entry points", () => {
 
 test("Site cleanliness: static-only public/ with no test files or test UI", () => {
   const files = fs.readdirSync(PUBLIC_DIR);
-  assert.deepEqual(files.sort(), ["_headers", "app.js", "gemini.js", "guide.css", "guide.js", "index.html", "privacy.html", "queue-optimistic.js", "queue-schematics.js", "queue.css", "queue.js", "styles.css", "terms.html", "world-map.webp"]);
+  assert.deepEqual(files.sort(), ["_headers", "app.js", "gemini.js", "guide.css", "guide.js", "index.html", "privacy.html", "queue-dnd.js", "queue-optimistic.js", "queue-schematics.js", "queue.css", "queue.js", "styles.css", "terms.html", "world-map.webp"]);
   for (const file of files) assert.ok(fs.lstatSync(path.join(PUBLIC_DIR, file)).isFile(), file);
   assert.doesNotMatch(HTML, /<[^>]+\s(?:style|on[a-z]+)\s*=/i);
   assert.doesNotMatch(HTML, /test-sets|TEST_SETS|Test Sets/i);
