@@ -4,6 +4,7 @@ import test from "node:test";
 import {
   GUIDE_TABS, ROOM_TOUR_STEPS, TOUR_STEPS, buildRoomTourSteps, computePopoverPosition, initGuide, shouldShowWelcomeBar,
 } from "../public/guide.js";
+import { planGuildImport } from "../public/buddy-reconcile.js";
 import { parseRoomLink, parseRoomQuery } from "../public/queue.js";
 
 const html = readFileSync(new URL("../public/index.html", import.meta.url), "utf8");
@@ -206,6 +207,12 @@ test("guild import names ClassicRank and keeps window scanning a separate option
   const buddies = html.split('id="guide-buddies"')[1].split("</section>")[0];
   assert.match(buddies, /by name and world on <b>ClassicRank<\/b> \(no API key or screen share\)/);
   assert.match(TOUR_STEPS[4].copy, /guild.*ClassicRank.*share your MapleStory window.*Buddy or Guild list/);
+});
+
+test("the guild import default excludes members who probably left", () => {
+  const activeOnly = /id="guildActive"[^>]*\bchecked\b/.test(html);
+  const guild = { name: "Maple", roster: [{ ign: "Leaf" }, { ign: "Oak", probablyLeft: true }] };
+  assert.deepEqual(planGuildImport(guild, activeOnly, []).friends.map(friend => friend.name), ["Leaf"]);
 });
 
 test("room invitations suppress the welcome bar even with other parameters or a Discord token", () => {
