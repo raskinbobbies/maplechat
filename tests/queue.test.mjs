@@ -3491,7 +3491,7 @@ test("claim cooldown ticks down, confirmation names the Leader, and a 409 refres
   assert.equal(button.disabled, false);
   button.onclick();
   assert.deepEqual(calls, []);
-  assert.match(dialog.querySelector("p").children[0], /from Oak\?.*60 seconds/);
+  assert.match(dialog.querySelector("p").children[0], /from Oak\?.*3 minutes/);
   await submit();
   assert.equal(dialog.open, false);
   assert.deepEqual(api.notices, ["Please wait 1s."]);
@@ -4959,4 +4959,21 @@ test("Add Player falls back to the typed IGN when ClassicRank lookup fails", asy
   assert.equal(requests[1].body.spotIndex, 1);
   requests[1].resolve({ state: open });
   await saving;
+});
+
+test("incoming leadership claim chimes and sends a desktop notification to the Leader", async t => {
+  const { open, update, clock, sounds, alerts, current } = hudRoom(t);
+  await open();
+  const claim = { requester: { id: "oak", ign: "Oak" }, requestedAt: clock.time, expiresAt: clock.time + 180000 };
+  update({ pendingLeaderClaim: claim });
+  assert.equal(sounds.length, 1);
+  assert.equal(alerts.length, 1);
+  assert.match(alerts[0].title, /Leadership requested/);
+  assert.match(alerts[0].body, /Oak requested Party Leadership.*3 minutes/);
+  // Re-sending the same claim does not double-chime; clearing closes the notification
+  update({ ch: 8, pendingLeaderClaim: claim });
+  assert.equal(sounds.length, 1);
+  assert.equal(alerts.length, 1);
+  update({ pendingLeaderClaim: null });
+  assert.equal(current.leaderClaimNotification, null);
 });

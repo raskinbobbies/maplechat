@@ -1737,6 +1737,8 @@ function revokeManagement(current) {
 function clearManagerControls(current) {
   if (current.hud) current.hud.join = null;
   clearExpiredOffers(current);
+  current.leaderClaimNotification?.close();
+  current.leaderClaimNotification = null;
   clearTimeout(current.pinTimer);
   current.pinTimer = current.movingPin = null;
   current.spotChanges = [];
@@ -2898,6 +2900,25 @@ function expiryApplies(spot, alert) {
 function updateLeaderAlerts(current, previous) {
   const { state, hud } = current;
   let sound = hud?.win && observeLeaderHud(current, previous);
+  const claim = state.pendingLeaderClaim;
+  if (!claim) {
+    current.leaderClaimNotification?.close();
+    current.leaderClaimNotification = null;
+  } else if (firstAlert(current, `leader-claim:${claim.requester.id}:${claim.requestedAt}`)) {
+    sound = true;
+    if (alerts !== "off" && window.Notification?.permission === "granted") {
+      try {
+        current.leaderClaimNotification?.close();
+        const note = new window.Notification(`Leadership requested — ${state.mapName}`, {
+          body: `${displayName(claim.requester)} requested Party Leadership — click Keep Leader within 3 minutes.`,
+          tag: `ml-leader-claim-${state.roomId}`,
+          requireInteraction: true,
+        });
+        note.onclick = () => window.focus();
+        current.leaderClaimNotification = note;
+      } catch { /* Keep the in-room banner and chime if desktop notifications are unavailable. */ }
+    }
+  }
   const expired = current.expiredOffers ??= new Map();
   for (const [index, alert] of expired) {
     if (expiryApplies(state.spots[index], alert)) continue;
@@ -3063,7 +3084,7 @@ function renderLeaderHud(current, line, picker) {
   if (pendingLeaderClaim) {
     const seconds = Math.max(0, Math.ceil((pendingLeaderClaim.expiresAt - Date.now()) / 1000));
     line(`keep:${pendingLeaderClaim.expiresAt}`, "hud-keep", `${displayName(pendingLeaderClaim.requester)} wants to lead`,
-      "", `✋ Keep Leader (${seconds}s)`, () => keepLeader(current, pendingLeaderClaim));
+      "", `✋ Keep Leader (${formatShortTimer(seconds)})`, () => keepLeader(current, pendingLeaderClaim));
   }
   for (const spot of spots) {
     const alert = expiredOffers?.get(spot.index);
@@ -3550,7 +3571,7 @@ function isOwnLeaderClaim(current, claim) {
 function requestLeadership(current) {
   const { state } = current;
   const form = modal("Claim Leader", el("p", "",
-    `Request Leadership from ${leaderName(state) || "the Leader"}? If they don't respond within 60 seconds, Leadership transfers to you.`));
+    `Request Leadership from ${leaderName(state) || "the Leader"}? If they don't respond within 3 minutes, Leadership transfers to you.`));
   submit(form, "Request Leadership", () => {
     if (!sameLeader(state, current.state) || !canRequestLeadership(current) ||
       current.state.leaderClaimCooldownUntil > Date.now()) {
@@ -3561,16 +3582,23 @@ function requestLeadership(current) {
   });
 }
 
+function formatShortTimer(seconds) {
+  if (seconds < 60) return `${seconds}s`;
+  const m = Math.floor(seconds / 60);
+  const s = seconds % 60;
+  return s ? `${m}m ${s}s` : `${m}m`;
+}
+
 function updateClaimButton(control, until) {
   const seconds = Math.ceil((until - Date.now()) / 1000);
   control.disabled = seconds > 0;
-  control.textContent = control.disabled ? `👑 Claim Leader in ${seconds}s` : "👑 Claim Leader";
+  control.textContent = control.disabled ? `👑 Claim Leader in ${formatShortTimer(seconds)}` : "👑 Claim Leader";
 }
 
 function updateClaimBanner(banner, claim) {
   const seconds = Math.ceil((claim.expiresAt - Date.now()) / 1000);
   // The server decides whether cancellation is still possible, even if this clock runs fast.
-  banner.querySelector(".claim-time").textContent = seconds > 0 ? `transfers in ${seconds}s` : "transferring…";
+  banner.querySelector(".claim-time").textContent = seconds > 0 ? `transfers in ${formatShortTimer(seconds)}` : "transferring…";
 }
 
 function claimBanner(current) {
