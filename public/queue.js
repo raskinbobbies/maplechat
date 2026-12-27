@@ -2898,7 +2898,7 @@ function handleQueueLink(initial = false) {
   if (token) void redeemHandoff(token, !standalone);
   if (route) openRoom(route);
   else if (standalone) selectTool("queues");
-  else if (initial && url.searchParams.has("guild")) selectTool("buddies", true);
+  else if (initial && ["delulu"].includes((url.searchParams.get("guild") || "").trim().toLowerCase())) selectTool("buddies", true);
   else if (!initial) openRoom(null);
   else {
     const saved = read("ml_active_tab");

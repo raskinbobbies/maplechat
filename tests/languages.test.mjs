@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { runInNewContext } from "node:vm";
+import * as worldMapLayout from "../public/world-map-layout.js";
+import * as buddyReconcile from "../public/buddy-reconcile.js";
 import { isGuildEmblemUrl } from "../public/queue.js";
 import {
   GEMINI_MODEL,
@@ -16,6 +18,11 @@ import {
   translateChatImage,
   translateReplyText,
 } from "../public/gemini.js";
+
+const {
+  padSocialBox, socialNameStrip, encodeSocialCrop, isConfusableOcrVariant, reconcileSocialPage,
+  checkIgnSuspect, planGuildImport,
+} = buddyReconcile;
 
 const ROOT = path.resolve(import.meta.dirname, "..");
 const PUBLIC_DIR = path.join(ROOT, "public");
@@ -315,7 +322,7 @@ test("map redraw guide is linked from contributor entry points", () => {
 
 test("Site cleanliness: static-only public/ with no test files or test UI", () => {
   const files = fs.readdirSync(PUBLIC_DIR);
-  assert.deepEqual(files.sort(), ["_headers", "app.js", "gemini.js", "guide.css", "guide.js", "index.html", "privacy.html", "queue-dnd.js", "queue-hud.js", "queue-optimistic.js", "queue-profiles.js", "queue-schematics.js", "queue.css", "queue.js", "styles.css", "terms.html", "world-map.webp"]);
+  assert.deepEqual(files.sort(), ["_headers", "app.js", "buddy-reconcile.js", "gemini.js", "guide.css", "guide.js", "index.html", "privacy.html", "queue-dnd.js", "queue-hud.js", "queue-optimistic.js", "queue-profiles.js", "queue-schematics.js", "queue.css", "queue.js", "styles.css", "terms.html", "world-map-layout.js", "world-map.webp"]);
   for (const file of files) assert.ok(fs.lstatSync(path.join(PUBLIC_DIR, file)).isFile(), file);
   assert.doesNotMatch(HTML, /<[^>]+\s(?:style|on[a-z]+)\s*=/i);
   assert.doesNotMatch(HTML, /test-sets|TEST_SETS|Test Sets/i);
@@ -618,60 +625,55 @@ test("Tight social crops request banner metadata and reject UI fragments without
   });
 });
 
-function socialHelpers(context = {}) {
-  return runInNewContext(APP_JS.match(/function padSocialBox[\s\S]*?(?=function initBuddyImporter)/)[0]
-    + "({ padSocialBox, socialNameStrip, encodeSocialCrop, isConfusableOcrVariant, reconcileSocialPage, checkIgnSuspect })", context);
-}
-
 test("Locked crops use native PNG, doubling small bitmap text without smoothing and falling back only above the cap", () => {
   const draws = [];
   let size = 100;
-  const { encodeSocialCrop } = socialHelpers({
-    document: { createElement: () => ({
+  const options = {
+    createCanvas: () => ({
       getContext() { return { drawImage(...args) { draws.push([this.imageSmoothingEnabled, ...args]); } }; },
       toDataURL(type) {
         assert.equal(type, "image/png");
         return { width: this.width, height: this.height, length: size };
       },
-    }) },
+    }),
     encodeScreenshot: () => "full", encodeCrispImage: canvas => canvas.width,
-  });
+  };
   const source = { width: 1000, height: 800 };
-  assert.equal(encodeSocialCrop(source, null), "full");
+  assert.equal(encodeSocialCrop(source, null, options), "full");
   const box = { x: 0.2, y: 0.1, w: 0.3, h: 0.6 };
-  assert.deepEqual(encodeSocialCrop(source, box), { width: 800, height: 1216, length: 100 });
+  assert.deepEqual(encodeSocialCrop(source, box, options), { width: 800, height: 1216, length: 100 });
   assert.deepEqual(draws[0], [false, source, 150, 32, 400, 608, 0, 0, 400, 608]);
   assert.deepEqual(draws[1].slice(2), [0, 0, 800, 1216]);
   assert.equal(draws[1][0], false);
   source.width = 2000;
   size = 2_500_000;
-  assert.deepEqual(encodeSocialCrop(source, box), { width: 800, height: 608, length: size });
+  assert.deepEqual(encodeSocialCrop(source, box, options), { width: 800, height: 608, length: size });
   size++;
-  assert.equal(encodeSocialCrop(source, box), 800);
+  assert.equal(encodeSocialCrop(source, box, options), 800);
 });
 
 test("Large PNG fallbacks shrink until below the payload cap and release all scratch canvases", () => {
   const canvases = [];
-  const { encodeSocialCrop } = socialHelpers({
-    document: { createElement() {
+  const options = {
+    frozen: true,
+    createCanvas() {
       const canvas = {
         getContext: () => ({ drawImage() {} }),
         toDataURL: () => ({ length: 3_600_000 }),
       };
       canvases.push(canvas);
       return canvas;
-    } },
+    },
     encodeCrispImage: canvas => ({ length: canvas.width >= 500 ? 3_500_000 : 3_499_999 }),
-  });
+  };
   const shot = { width: 400, height: 700 };
-  assert.equal(encodeSocialCrop(shot, {}, true).length, 3_499_999);
+  assert.equal(encodeSocialCrop(shot, {}, options).length, 3_499_999);
   assert.equal(shot.width, 400);
   assert.equal(canvases.length, 3);
   assert.ok(canvases.every(canvas => canvas.width === 0));
 });
 
 test("Four OCR slips in overlapping pages reconcile to 51 players with metadata and spelling votes", () => {
-  const { reconcileSocialPage, isConfusableOcrVariant } = socialHelpers();
   const entries = new Set(), dismissed = new Set();
   const players = Array.from({ length: 51 }, (_, i) => ({
     name: ["Moose", "Milky", "Lily", "Summer"][i - 12] || "Leaf" + i, level: i + 30, job: "Wizard",
@@ -699,7 +701,6 @@ test("Four OCR slips in overlapping pages reconcile to 51 players with metadata 
 });
 
 test("Same-page names stay distinct, missing evidence flags variants and dismissed names stay gone", () => {
-  const { reconcileSocialPage, checkIgnSuspect } = socialHelpers();
   const entries = new Set(), dismissed = new Set(["ghost"]);
   const add = (pageIndex, ...buddies) => reconcileSocialPage(entries, buddies, {
     pageIndex, dismissed, avatarLoaded: name => name === "M1nt",
@@ -718,7 +719,6 @@ test("Same-page names stay distinct, missing evidence flags variants and dismiss
 });
 
 test("Co-sightings override older spelling votes and edited aliases are reserved before fuzzy matching", () => {
-  const { reconcileSocialPage } = socialHelpers();
   const entries = new Set();
   const add = (pageIndex, ...names) => reconcileSocialPage(entries, names.map(name => ({ name, level: 45 })),
     { pageIndex, dismissed: new Set(), avatarLoaded: name => name === "BeIIa" && pageIndex >= 3 });
@@ -738,11 +738,10 @@ test("Co-sightings override older spelling votes and edited aliases are reserved
 });
 
 test("Social boxes reject bad coordinates, clamp edges and pad only inside the image", () => {
-  const { padSocialBox: pad, socialNameStrip } = socialHelpers();
   const box = { x: 0.25, y: 0.25, w: 0.5, h: 0.5 };
-  assert.deepEqual({ ...pad(box) }, { x: 0.2, y: 0.19, w: 0.8 - 0.2, h: 0.85 - 0.19 });
-  assert.deepEqual({ ...pad({ x: 0.01, y: 0.01, w: 0.97, h: 0.91 }) }, { x: 0, y: 0, w: 1, h: 1 });
-  assert.deepEqual({ ...socialNameStrip(box) }, { x: 0.27, y: 0.32, w: 0.22, h: 0.39 });
+  assert.deepEqual(padSocialBox(box), { x: 0.2, y: 0.19, w: 0.8 - 0.2, h: 0.85 - 0.19 });
+  assert.deepEqual(padSocialBox({ x: 0.01, y: 0.01, w: 0.97, h: 0.91 }), { x: 0, y: 0, w: 1, h: 1 });
+  assert.deepEqual(socialNameStrip(box), { x: 0.27, y: 0.32, w: 0.22, h: 0.39 });
   for (const raw of [null, [], [10, 10, 20], [0, "0", 800, 900], [0, 0, NaN, 500],
     [Infinity, 0, 800, 900], [800, 0, 200, 400], [0, 500, 400, 500], [0, 0, 99, 900],
     [0, 0, 800, 59], [0, 0, 960, 960], [-1, -1, 1100, 1100]]) {
@@ -751,9 +750,9 @@ test("Social boxes reject bad coordinates, clamp edges and pad only inside the i
   assert.deepEqual(normalizeSocialBox([0, 0, 100, 60]), { x: 0, y: 0, w: 0.06, h: 0.10 });
   const edge = normalizeSocialBox([-10, 500, 500, 1050]);
   assert.deepEqual(edge, { x: 0.5, y: 0, w: 0.5, h: 0.5 });
-  assert.deepEqual({ ...pad(edge) }, { x: 0.45, y: 0, w: 0.55, h: 0.6 });
-  assert.deepEqual({ ...pad({ x: 0, y: 0.5, w: 0.5, h: 0.5 }, 0.25) }, { x: 0, y: 0.25, w: 0.75, h: 0.75 });
-  assert.equal(pad(null), null);
+  assert.deepEqual(padSocialBox(edge), { x: 0.45, y: 0, w: 0.55, h: 0.6 });
+  assert.deepEqual(padSocialBox({ x: 0, y: 0.5, w: 0.5, h: 0.5 }, 0.25), { x: 0, y: 0.25, w: 0.75, h: 0.75 });
+  assert.equal(padSocialBox(null), null);
 });
 
 test("Scroll recording waits for meaningful change, 250ms of settling, and limits repeat scans", () => {
@@ -885,7 +884,7 @@ function importerFixture(overrides = {}) {
     el: { video, buddyImportPanel: panel, apiKeyInput: control("apiKeyInput"), friendName: control("friendName"), friendZone: control("friendZone"),
       friendTag: control("friendTag"), friendDialog: { close() {} },
       unsortedZoneSelect: control("unsortedZoneSelect"), unsortedMove: control("unsortedMove") },
-    ...clockFixture(), Option: class {}, performance: { now: () => clock.now },
+    ...clockFixture(), ...buddyReconcile, Option: class {}, performance: { now: () => clock.now },
     STORAGE_KEYS: { clockFriends: "friends" }, safeStorageSet(key, value) { stored[key] = JSON.parse(value); },
     saveClockIds() { stored.ids = [...state.clockIds]; }, renderWorldClocks() {}, hideFriendHover() {},
     setClassicRankWorld() {},
@@ -893,7 +892,7 @@ function importerFixture(overrides = {}) {
     setInterval: schedule, clearInterval: id => timers.delete(id),
     setTimeout: (fn, ms) => schedule(fn, ms, true), clearTimeout: id => timers.delete(id),
     startCapture: assert.fail,
-    encodeScreenshot: source => source,
+    encodeScreenshot: source => source, encodeCrispImage: assert.fail,
     extractBuddyListFromImage: args => {
       assert.equal(args.onRequest(), 0);
       return new Promise((resolve, reject) => calls.push({ ...args, resolve, reject }));
@@ -1009,11 +1008,10 @@ test("Guild lookup imports once without a key, preserves zones, skips departed m
 });
 
 test("Guild imports preserve custom buddy tags and update blank or previous guild tags", () => {
-  const plan = runInNewContext(APP_JS.match(/function planGuildImport[\s\S]*?\n\}/)[0] + "\nplanGuildImport", clockFixture());
   const friends = [{ name: "Ivy", tag: "sg" }, { name: "Oak" }, { name: "Pine", tag: "Guild: Old" }];
   const roster = friends.map(friend => ({ ign: friend.name }));
-  const result = plan({ name: "Delulu", roster }, true, friends);
-  assert.deepEqual(Array.from(result.friends, friend => friend.tag), ["sg", "Guild: Delulu", "Guild: Delulu"]);
+  const result = planGuildImport({ name: "Delulu", roster }, true, friends);
+  assert.deepEqual(result.friends.map(friend => friend.tag), ["sg", "Guild: Delulu", "Guild: Delulu"]);
 });
 
 test("Guild previews reject unsafe ClassicRank links", async () => {
@@ -1036,9 +1034,8 @@ test("Guild previews reject unsafe ClassicRank links", async () => {
 });
 
 test("Full guild imports still update existing members at the friend cap", () => {
-  const plan = runInNewContext(APP_JS.match(/function planGuildImport[\s\S]*?\n\}/)[0] + "\nplanGuildImport", clockFixture());
   const friends = Array.from({ length: 500 }, (_, i) => ({ name: "Leaf" + i, zoneId: "uk" }));
-  const result = plan({ name: "Guild", roster: [{ ign: "New" }, { ign: "Leaf1" }] }, true, friends);
+  const result = planGuildImport({ name: "Guild", roster: [{ ign: "New" }, { ign: "Leaf1" }] }, true, friends);
   assert.equal(result.skipped, 1);
   assert.equal(result.friends.length, 500);
   assert.equal(result.friends[1].tag, "Guild: Guild");
@@ -1866,7 +1863,6 @@ test("Opening Import previews a contained live frame locally and stays ready in 
 });
 
 test("Live and frozen list samples align across resolutions and detect a change in the bottom row", async () => {
-  const { padSocialBox } = socialHelpers();
   for (const [width, w] of [[1280, .35], [1280, .4], [1280, .5], [1920, .4], [1920, .45], [1920, .5], [2560, .4]]) {
     const { video, clock, record, calls, samples, pixels } = importerFixture();
     const height = width * 9 / 16;
@@ -3553,9 +3549,9 @@ test("Latest reply survives pinning, reload, and unpinning a different reply int
 // Exercise the clock code without booting the capture UI or a browser.
 function clockFixture(savedIds = [], clock24h = true) {
   const source = [
-    APP_JS.match(/const WORLD_CLOCK_ZONES = [\s\S]*?const MAX_CLOCK_FRIENDS = \d+;/)[0],
+    APP_JS.match(/const WORLD_CLOCK_ZONES = [\s\S]*?const UNSORTED_VISIBLE_FRIENDS = \d+;/)[0],
     APP_JS.match(/function loadClockIds\(\) [\s\S]*?\n\}/)[0],
-    APP_JS.match(/function cleanFriendText[\s\S]*?(?=function getPacificDateKey)/)[0],
+    APP_JS.match(/function normalizeClockFriends[\s\S]*?(?=function getPacificDateKey)/)[0],
     APP_JS.match(/function normalizeDetectedLang[\s\S]*?\n\}/)[0],
     APP_JS.match(/const CLOCK_TAGS = [\s\S]*?function clockDayDiff[\s\S]*?\n\}/)[0],
     `({ WORLD_CLOCK_ZONES, DEFAULT_CLOCK_IDS, loadClockIds, getZoneClockParts, clockDayDiff,
@@ -3566,6 +3562,7 @@ function clockFixture(savedIds = [], clock24h = true) {
   ].join("\n");
   let stored = typeof savedIds === "string" ? savedIds : JSON.stringify(savedIds);
   const clock = runInNewContext(source, {
+    ...buddyReconcile,
     STORAGE_KEYS: { clocks: "mc_translator_clocks_v1", clockFriends: "mc_translator_clock_friends_v1" },
     safeStorageGet: () => stored,
     safeStorageSet: (_, value) => { stored = value; },
@@ -4152,11 +4149,13 @@ function friendsMapFixture(friends, { view, sprites = true, atlas, artwork = [],
     "state.clockView = loadClockView(); initFriendsMap(); initFriendDialog(); initClockSearch();",
     directory ? "state.directory = initDirectory();" : "",
     "renderWorldClocks({ refreshFriends: true });",
-    "({ keys: STORAGE_KEYS, mapRegions, mapLayout, mapPinSize, partySlots, seenFirst, arrangeParty, measureSpriteMetrics,",
+    "({ keys: STORAGE_KEYS, mapRegions, mapLayout, partySlots, measureSpriteMetrics,",
+    "   mapPinSize: zone => mapPinSize(zone, WORLD_CLOCK_ZONES), seenFirst: friends => seenFirst(friends, isSeenFriend),",
+    "   arrangeParty: arrangeMapParty,",
     "   refreshSeenFriends, submitFriend, syncClockStorage, renderWorldClocks, createGuildCache,",
     "   initMapExport, loadMapExportAtlas, setAtlasLoader(load) { loadMapExportAtlas = load; } })",
   ].join("\n"), {
-    ...clockFixture(), state, el, document, setTimeout() {}, clearTimeout() {},
+    ...clockFixture(), ...worldMapLayout, ...buddyReconcile, state, el, document, setTimeout() {}, clearTimeout() {},
     Option: class { constructor(text, value) { Object.assign(this, { text, value }); } },
     CSSStyleSheet: class {
       cssRules = [];
@@ -4896,18 +4895,19 @@ test("Map PNG presets and search only filter assigned friends, with safe titles 
   assert.equal(mapExportFilename(" ../ "), "maplelounge-world-map.png");
 });
 
-test("Live guild World Clock feed parser and personal buddy sync preserve custom tags and validate zones", () => {
+test("Live guild World Clock feed parser and personal buddy sync preserve unrelated tags and cap at 500", () => {
   const { parseLiveGuildFeed, mergeLiveGuildIntoPersonal } = runInNewContext([
     APP_JS.match(/const WORLD_CLOCK_ZONES = \[[\s\S]*?\n\];/)[0],
     APP_JS.match(/const LEGACY_CLOCK_IDS = \{[\s\S]*?\n\};/)[0],
-    APP_JS.match(/const MAX_CLOCK_FRIENDS = \d+;/)[0],
-    APP_JS.match(/function cleanFriendName[\s\S]*?\n\}/)[0],
-    APP_JS.match(/function cleanFriendText[\s\S]*?\n\}/)[0],
     APP_JS.match(/function normalizeClockFriends[\s\S]*?\n\}/)[0],
     APP_JS.match(/function parseLiveGuildFeed[\s\S]*?\n\}/)[0],
     APP_JS.match(/function mergeLiveGuildIntoPersonal[\s\S]*?\n\}/)[0],
     "({ parseLiveGuildFeed, mergeLiveGuildIntoPersonal })",
-  ].join("\n"));
+  ].join("\n"), {
+    MAX_CLOCK_FRIENDS: buddyReconcile.MAX_CLOCK_FRIENDS,
+    cleanFriendName: buddyReconcile.cleanFriendName,
+    cleanFriendText: buddyReconcile.cleanFriendText,
+  });
 
   const parsed = parseLiveGuildFeed({
     ok: true,
@@ -4916,6 +4916,9 @@ test("Live guild World Clock feed parser and personal buddy sync preserve custom
     unsetCount: 3,
     members: [
       { name: "MapleHero", zoneId: "sea-east", tier: "guildie" },
+      { name: "PromotedKid", zoneId: "jp", tier: "guildie" },
+      { name: "OtherGuildMate", zoneId: "uk", tier: "guildie" },
+      { name: "OtherInternMate", zoneId: "au", tier: "guildie" },
       { name: "Robin", zoneId: "us-west", tier: "intern" },
       { name: "BadZone", zoneId: "mars", tier: "guildie" },
     ],
@@ -4925,19 +4928,206 @@ test("Live guild World Clock feed parser and personal buddy sync preserve custom
   assert.equal(parsed.unsetCount, 3);
   assert.deepEqual(JSON.parse(JSON.stringify(parsed.friends)), [
     { name: "MapleHero", zoneId: "sea-east", tag: "Guild: Delulu" },
+    { name: "PromotedKid", zoneId: "jp", tag: "Guild: Delulu" },
+    { name: "OtherGuildMate", zoneId: "uk", tag: "Guild: Delulu" },
+    { name: "OtherInternMate", zoneId: "au", tag: "Guild: Delulu" },
     { name: "Robin", zoneId: "us-west", tag: "Delulu Intern" },
   ]);
 
   const personal = [
     { name: "MapleHero", zoneId: "", tag: "RL Friend" },
+    { name: "PromotedKid", zoneId: "jp", tag: "Delulu Intern" },
+    { name: "OtherGuildMate", zoneId: "", tag: "Guild: MapleStars" },
+    { name: "OtherInternMate", zoneId: "", tag: "MapleStars Intern" },
     { name: "SoloBuddy", zoneId: "jp", tag: "PQ" },
   ];
-  const merged = mergeLiveGuildIntoPersonal(parsed.friends, personal);
-  assert.equal(merged.synced, 2);
+  const merged = mergeLiveGuildIntoPersonal(parsed.friends, personal, "Delulu");
+  assert.equal(merged.synced, 5);
+  assert.equal(merged.skipped, 0);
   assert.deepEqual(JSON.parse(JSON.stringify(merged.friends)), [
     { name: "MapleHero", zoneId: "sea-east", tag: "RL Friend" },
+    { name: "PromotedKid", zoneId: "jp", tag: "Guild: Delulu" },
+    { name: "OtherGuildMate", zoneId: "uk", tag: "Guild: MapleStars" },
+    { name: "OtherInternMate", zoneId: "au", tag: "MapleStars Intern" },
     { name: "SoloBuddy", zoneId: "jp", tag: "PQ" },
     { name: "Robin", zoneId: "us-west", tag: "Delulu Intern" },
+  ]);
+
+  const fullPersonal = Array.from({ length: buddyReconcile.MAX_CLOCK_FRIENDS }, (_, i) => ({
+    name: `P${i}`, zoneId: "utc", tag: "",
+  }));
+  const capped = mergeLiveGuildIntoPersonal([{ name: "Extra1", zoneId: "jp", tag: "Guild: Delulu" }], fullPersonal, "Delulu");
+  assert.equal(capped.synced, 0);
+  assert.equal(capped.skipped, 1);
+  assert.equal(capped.friends.length, buddyReconcile.MAX_CLOCK_FRIENDS);
+});
+
+test("Live guild lifecycle enforces read-only storage, guards cross-tab sync, and restores Zenith on Sync to My Buddies", async () => {
+  const storage = new Map([
+    ["mc_translator_clock_friends_v1", JSON.stringify([{ name: "PersonalPal", zoneId: "uk", tag: "RL" }])],
+    ["mc_translator_clocks_v1", JSON.stringify(["uk", "jp"])],
+    ["mc_translator_classicrank_world_v1", "zenith"],
+    ["mc_translator_clock_view_v1", "list"],
+    ["mc_translator_clock_24h_v1", "0"],
+    ["mc_translator_classicrank_sprites_v1", "1"],
+  ]);
+  const listeners = new Map();
+  const makeEl = (id = "") => ({
+    id,
+    hidden: false,
+    disabled: false,
+    textContent: "",
+    dataset: {},
+    addEventListener(type, fn) {
+      listeners.set(`${id}:${type}`, fn);
+    },
+    dispatchEvent() {},
+    contains() { return false; },
+  });
+  const elements = {
+    worldClockBar: makeEl("worldClockBar"),
+    liveGuildBanner: makeEl("liveGuildBanner"),
+    liveGuildTitle: makeEl("liveGuildTitle"),
+    liveGuildMeta: makeEl("liveGuildMeta"),
+    liveGuildRefresh: makeEl("liveGuildRefresh"),
+    liveGuildSync: makeEl("liveGuildSync"),
+    liveGuildExit: makeEl("liveGuildExit"),
+    buddyEmpty: makeEl("buddyEmpty"),
+    clockSpritesToggle: { checked: true },
+    mapExportModal: { open: false },
+    friendDialog: { open: false },
+    clockFriendSearch: { focus() {} },
+    mapPlacement: { hidden: true, contains() { return false; } },
+    mapFilterChip: makeEl("mapFilterChip"),
+    clockFriendsMap: { contains() { return false; } },
+  };
+  let confirmations = [];
+  let dismissUndoCalls = 0;
+  let offerUndoCalls = 0;
+  let replacedUrl = null;
+  let clockViewSet = [];
+
+  const ctx = runInNewContext([
+    APP_JS.match(/const STORAGE_KEYS = \{[\s\S]*?\n\};/)[0],
+    APP_JS.match(/const WORLD_CLOCK_ZONES = \[[\s\S]*?\n\];/)[0],
+    APP_JS.match(/const LEGACY_CLOCK_IDS = \{[\s\S]*?\n\};/)[0],
+    APP_JS.match(/const DEFAULT_CLOCK_IDS = \[[\s\S]*?\];/)[0],
+    APP_JS.match(/const MAX_CLOCK_ZONES = \d+;/)[0],
+    APP_JS.match(/const LIVE_GUILD_REFRESH_MS = [\d_]+;/)[0],
+    APP_JS.match(/const LIVE_GUILD_FEEDS = \{[\s\S]*?\n\};/)[0],
+    APP_JS.match(/function loadClockIds\(\) \{[\s\S]*?\n\}/)[0],
+    APP_JS.match(/function saveClockIds\(\) \{[\s\S]*?\n\}/)[0],
+    APP_JS.match(/function normalizeClockFriends[\s\S]*?\n\}/)[0],
+    APP_JS.match(/function loadClockFriends\(\) \{[\s\S]*?\n\}/)[0],
+    APP_JS.match(/function normalizeClassicRankWorld[\s\S]*?\n\}/)[0],
+    APP_JS.match(/function saveClockFriends[\s\S]*?\n\}/)[0],
+    APP_JS.match(/function removeFriends[\s\S]*?\n\}/)[0],
+    APP_JS.match(/function setClockIds[\s\S]*?\n\}/)[0],
+    APP_JS.match(/function syncClockStorage[\s\S]*?\n\}/)[0],
+    APP_JS.match(/function parseLiveGuildFeed[\s\S]*?\n\}/)[0],
+    APP_JS.match(/function mergeLiveGuildIntoPersonal[\s\S]*?\n\}/)[0],
+    APP_JS.match(/function updateLiveGuildBanner[\s\S]*?\n\}/)[0],
+    APP_JS.match(/async function fetchLiveGuildClock[\s\S]*?\n\}/)[0],
+    APP_JS.match(/function exitLiveGuildView[\s\S]*?\n\}/)[0],
+    APP_JS.match(/function initLiveGuildClock[\s\S]*?\n\}/)[0],
+    "({ state, initLiveGuildClock, fetchLiveGuildClock, exitLiveGuildView, saveClockFriends, saveClockIds, setClockIds, removeFriends, syncClockStorage })",
+  ].join("\n"), {
+    URL,
+    URLSearchParams,
+    Event: class { constructor(t) { this.type = t; } },
+    AbortSignal: { timeout: () => undefined },
+    setInterval: () => 1,
+    clearInterval: () => {},
+    MAX_CLOCK_FRIENDS: buddyReconcile.MAX_CLOCK_FRIENDS,
+    cleanFriendName: buddyReconcile.cleanFriendName,
+    cleanFriendText: buddyReconcile.cleanFriendText,
+    safeStorageGet: (k, fb = "") => (storage.has(k) ? storage.get(k) : fb),
+    safeStorageSet: (k, v) => storage.set(k, String(v)),
+    location: { href: "https://maplelounge.app/?guild=delulu", search: "?guild=delulu", pathname: "/", hash: "" },
+    history: { replaceState(_s, _t, next) { replacedUrl = next; } },
+    document: {
+      hidden: false,
+      activeElement: null,
+      body: { dataset: { tab: "buddies" } },
+      getElementById: (id) => elements[id] || null,
+    },
+    el: elements,
+    state: {
+      clockIds: ["uk", "jp"],
+      clockView: "list",
+      clockFriends: [{ name: "PersonalPal", zoneId: "uk", tag: "RL" }],
+      liveGuild: null,
+      liveGuildTimerId: null,
+      clockTagFilter: "",
+      classicRankWorld: "zenith",
+      classicRankSprites: true,
+      clock24h: false,
+      placingFriend: null,
+      directory: {
+        offerUndo() { offerUndoCalls += 1; },
+        dismissUndo() { dismissUndoCalls += 1; },
+      },
+    },
+    buddyImporter: { refreshFriends() {} },
+    setClassicRankWorld(w) { ctx.state.classicRankWorld = w; },
+    setClockView(v) { ctx.state.clockView = v; clockViewSet.push(v); },
+    loadClockView: () => storage.get("mc_translator_clock_view_v1") || "map",
+    renderWorldClocks() {},
+    refreshClockFriends() {},
+    syncMapExport() {},
+    showFriendConfirmation(msg) { confirmations.push(msg); },
+    fetch: async () => ({
+      ok: true,
+      async json() {
+        return {
+          ok: true,
+          guildName: "Delulu",
+          world: "windia",
+          unsetCount: 2,
+          members: [{ name: "MapleHero", zoneId: "sea-east", tier: "guildie" }],
+        };
+      },
+    }),
+  });
+
+  ctx.initLiveGuildClock();
+  await new Promise((r) => setTimeout(r, 10));
+
+  assert.equal(ctx.state.liveGuild.name, "Delulu");
+  assert.equal(ctx.state.classicRankWorld, "windia");
+  assert.deepEqual(JSON.parse(JSON.stringify(ctx.state.clockFriends)), [
+    { name: "MapleHero", zoneId: "sea-east", tag: "Guild: Delulu" },
+  ]);
+  assert.equal(elements.worldClockBar.dataset.liveGuild, "1");
+  assert.equal(elements.buddyEmpty.hidden, true);
+
+  // Read-only enforcement: mutations & cross-tab storage events must not leak or clobber live state
+  ctx.removeFriends(ctx.state.clockFriends);
+  ctx.setClockIds(["us-east"]);
+  ctx.saveClockFriends([]);
+  assert.equal(offerUndoCalls, 0);
+  assert.equal(storage.get("mc_translator_clocks_v1"), JSON.stringify(["uk", "jp"]));
+  assert.equal(storage.get("mc_translator_clock_friends_v1"), JSON.stringify([{ name: "PersonalPal", zoneId: "uk", tag: "RL" }]));
+
+  storage.set("mc_translator_clocks_v1", JSON.stringify(["us-west"]));
+  storage.set("mc_translator_clock_view_v1", "list");
+  ctx.syncClockStorage({ key: "mc_translator_clock_view_v1" });
+  assert.equal(ctx.state.clockView, "map");
+  assert.equal(ctx.state.classicRankWorld, "windia");
+  assert.deepEqual(JSON.parse(JSON.stringify(ctx.state.clockIds)), ["sea-east"]);
+
+  // Sync to My Buddies: merges into personal storage, restores Zenith world, calls showFriendConfirmation
+  listeners.get("liveGuildSync:click")();
+  assert.equal(ctx.state.liveGuild, null);
+  assert.equal(ctx.state.classicRankWorld, "zenith");
+  assert.equal(dismissUndoCalls, 1);
+  assert.equal(replacedUrl, "/");
+  assert.equal(confirmations.length, 1);
+  assert.match(confirmations[0], /Synced 1 Delulu member to your buddies/);
+  const savedAfterSync = JSON.parse(storage.get("mc_translator_clock_friends_v1"));
+  assert.deepEqual(savedAfterSync, [
+    { name: "PersonalPal", zoneId: "uk", tag: "RL" },
+    { name: "MapleHero", zoneId: "sea-east", tag: "Guild: Delulu" },
   ]);
 });
 

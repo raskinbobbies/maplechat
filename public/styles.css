@@ -2789,9 +2789,16 @@ body.pip-mode .ms-reply-list { max-height: none; }
   gap: 6px;
 }
 #worldClockBar[data-live-guild="1"] .world-clock-actions,
+#worldClockBar[data-live-guild="1"] #clockCustomizeBtn,
 #worldClockBar[data-live-guild="1"] .clock-friend-add,
+#worldClockBar[data-live-guild="1"] .clock-friend-remove,
+#worldClockBar[data-live-guild="1"] .clock-drag-handle,
 #worldClockBar[data-live-guild="1"] #mapRegionAdd,
-#worldClockBar[data-live-guild="1"] #clockUnsorted {
+#worldClockBar[data-live-guild="1"] #clockUnsorted,
+#worldClockBar[data-live-guild="1"] #directoryBulk,
+#worldClockBar[data-live-guild="1"] #directoryAll,
+#worldClockBar[data-live-guild="1"] .member-actions,
+#worldClockBar[data-live-guild="1"] .member-grid > input[type="checkbox"] {
   display: none;
 }
 #buddyAddKey { justify-self: start; color: var(--accent); }
