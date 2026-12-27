@@ -114,6 +114,14 @@ const MAX_CLOCK_ZONES = 10;
 const CLOCK_ZONE_VISIBLE_FRIENDS = 6;
 const UNSORTED_VISIBLE_FRIENDS = 12;
 const MAX_CLOCK_FRIENDS = 500;
+const LIVE_GUILD_REFRESH_MS = 60_000;
+const LIVE_GUILD_FEEDS = {
+  delulu: {
+    id: "delulu",
+    name: "Delulu",
+    url: "https://delulu.maplelounge.app/api/worldclock",
+  },
+};
 
 const MAX_REPLY_HISTORY = 8;
 const MAX_PINNED_REPLIES = 6;
@@ -187,6 +195,8 @@ const state = {
   friendZoneBeforeSearch: null,
   editingFriendKey: null,
   clockFriends: loadClockFriends(),
+  liveGuild: null,
+  liveGuildTimerId: null,
   clockFriendQuery: "",
   clockPlaceId: "",
   searchRegion: "",
@@ -323,6 +333,12 @@ const el = {
   clockFormats: document.querySelectorAll("[data-clock-format]"),
   clockCount: document.getElementById("clockCount"),
   clockCustomizeBtn: document.getElementById("clockCustomizeBtn"),
+  liveGuildBanner: document.getElementById("liveGuildBanner"),
+  liveGuildTitle: document.getElementById("liveGuildTitle"),
+  liveGuildMeta: document.getElementById("liveGuildMeta"),
+  liveGuildRefresh: document.getElementById("liveGuildRefresh"),
+  liveGuildSync: document.getElementById("liveGuildSync"),
+  liveGuildExit: document.getElementById("liveGuildExit"),
   buddyImportPanel: document.getElementById("buddyImportPanel"),
   clockCustomizeModal: document.getElementById("clockCustomizeModal"),
   clockMap: document.getElementById("clockMap"),
@@ -3383,6 +3399,7 @@ function setClassicRankWorld(world, persist = true) {
 }
 
 function saveClockFriends(friends, assignedZones = []) {
+  if (state.liveGuild) return;
   const ids = new Set([...state.clockIds, ...assignedZones.filter(Boolean)]);
   if (ids.size > state.clockIds.length && state.clockIds.length < MAX_CLOCK_ZONES) {
     state.clockIds = [...ids].slice(0, MAX_CLOCK_ZONES);
@@ -5408,9 +5425,9 @@ function mapExportFriends(friends, tag = null, search = "") {
     && friend.name.toLowerCase().includes(query)).sort((a, b) => a.name.localeCompare(b.name));
 }
 
-function mapExportTitle(tag) {
+function mapExportTitle(tag, fallback = "MapleLounge") {
   const name = tag?.replace(/^Guild:\s*/i, "").trim();
-  return `${name || "MapleLounge"} World Map`;
+  return `${name || fallback || "MapleLounge"} World Map`;
 }
 
 function mapExportFilename(title) {
@@ -5624,7 +5641,7 @@ function initMapExport() {
   function paint() {
     if (!atlas) return;
     renderMapExportCanvas(canvas, atlas, {
-      title: heading.value.trim() || mapExportTitle(), times: times.checked, showEmpty: showEmpty.checked,
+      title: heading.value.trim() || mapExportTitle(null, state.liveGuild?.name), times: times.checked, showEmpty: showEmpty.checked,
       friends: assigned.filter(friend => selected.has(friend.name)), now: new Date(), onSprite, allowSprites,
     });
   }
@@ -5691,7 +5708,7 @@ function initMapExport() {
 
   function choose(friends, preset, tag) {
     selected = new Set(friends.map(friend => friend.name));
-    if (!customTitle) heading.value = mapExportTitle(tag);
+    if (!customTitle) heading.value = mapExportTitle(tag, state.liveGuild?.name);
     for (const pill of presets.children) pill.setAttribute("aria-pressed", String(pill === preset));
     renderList();
     updateSelection();
@@ -7379,7 +7396,7 @@ function syncClockStorage({ key }) {
   state.classicRankSprites = safeStorageGet(keys.classicRankSprites, "1") !== "0";
   const world = normalizeClassicRankWorld(safeStorageGet(keys.classicRankWorld));
   if (world !== state.classicRankWorld) setClassicRankWorld(world, false);
-  state.clockFriends = loadClockFriends();
+  if (!state.liveGuild) state.clockFriends = loadClockFriends();
   state.clockIds = loadClockIds();
   if (key === keys.clockView || key === null) setClockView(loadClockView());
   state.clock24h = safeStorageGet(keys.clock24h, "0") === "1";
@@ -7395,6 +7412,169 @@ function syncClockStorage({ key }) {
     if (saved && !state.friendZoneChanged) el.friendZone.value = saved.zoneId;
     updateFriendDialog();
   }
+}
+
+function parseLiveGuildFeed(data, fallbackName = "Guild") {
+  if (!data || !data.ok || !Array.isArray(data.members)) return null;
+  const guildName = cleanFriendText(data.guildName) || fallbackName;
+  const raw = [];
+  for (const member of data.members) {
+    if (!member || typeof member.name !== "string") continue;
+    const zoneId = WORLD_CLOCK_ZONES.some(z => z.id === member.zoneId) ? member.zoneId : "";
+    if (!zoneId) continue;
+    const tag = member.tier === "intern" ? `${guildName} Intern` : `Guild: ${guildName}`;
+    raw.push({ name: member.name, zoneId, tag });
+  }
+  const friends = normalizeClockFriends(raw);
+  const unsetCount = Number.isFinite(data.unsetCount) && data.unsetCount > 0 ? Math.floor(data.unsetCount) : 0;
+  const world = data.world === "zenith" ? "zenith" : data.world === "windia" ? "windia" : null;
+  return { guildName, world, friends, unsetCount, updatedAt: typeof data.updatedAt === "string" ? data.updatedAt : "" };
+}
+
+function mergeLiveGuildIntoPersonal(liveFriends, personalFriends) {
+  const merged = new Map(personalFriends.map(friend => [friend.name.toLowerCase(), friend]));
+  const assignedZones = [];
+  let synced = 0;
+  for (const member of liveFriends) {
+    const key = member.name.toLowerCase();
+    const existing = merged.get(key);
+    if (!existing && merged.size >= MAX_CLOCK_FRIENDS) continue;
+    const tag = !existing?.tag || existing.tag.startsWith("Guild:") || existing.tag.endsWith(" Intern")
+      ? member.tag
+      : existing.tag;
+    merged.set(key, { ...existing, name: existing?.name || member.name, zoneId: member.zoneId, tag });
+    if (member.zoneId) assignedZones.push(member.zoneId);
+    synced += 1;
+  }
+  return { friends: [...merged.values()], assignedZones, synced };
+}
+
+function updateLiveGuildBanner() {
+  if (!el.liveGuildBanner) return;
+  const live = state.liveGuild;
+  el.liveGuildBanner.hidden = !live;
+  if (!live) {
+    delete el.worldClockBar.dataset.liveGuild;
+    return;
+  }
+  el.worldClockBar.dataset.liveGuild = "1";
+  const empty = document.getElementById("buddyEmpty");
+  if (empty) empty.hidden = true;
+  el.liveGuildTitle.textContent = `Live ${live.name} World Map`;
+  if (live.loading && !live.loaded) {
+    el.liveGuildMeta.textContent = "Loading live roster from Discord…";
+  } else if (live.error) {
+    el.liveGuildMeta.textContent = live.error;
+  } else {
+    const count = live.friends.length;
+    const parts = [`${count} ${count === 1 ? "member" : "members"} synced from Discord`];
+    if (live.unsetCount > 0) parts.push(`${live.unsetCount} unset`);
+    if (live.fetchedAt) {
+      parts.push(`updated ${live.fetchedAt.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`);
+    }
+    el.liveGuildMeta.textContent = parts.join(" · ");
+  }
+  if (el.liveGuildRefresh) el.liveGuildRefresh.disabled = !!live.loading;
+  if (el.liveGuildSync) el.liveGuildSync.disabled = !live.friends.length;
+}
+
+async function fetchLiveGuildClock({ silent = false } = {}) {
+  const live = state.liveGuild;
+  if (!live || live.loading) return;
+  live.loading = true;
+  if (!silent) updateLiveGuildBanner();
+  try {
+    const response = await fetch(live.url, { signal: AbortSignal.timeout(12000) });
+    const data = await response.json().catch(() => null);
+    if (state.liveGuild !== live) return;
+    const parsed = response.ok ? parseLiveGuildFeed(data, live.name) : null;
+    if (!parsed) {
+      live.error = "Couldn’t load live guild clock right now. Try Refresh.";
+      live.loading = false;
+      updateLiveGuildBanner();
+      return;
+    }
+    live.name = parsed.guildName;
+    live.friends = parsed.friends;
+    live.unsetCount = parsed.unsetCount;
+    live.error = "";
+    live.loaded = true;
+    live.fetchedAt = new Date();
+    live.loading = false;
+    if (parsed.world) setClassicRankWorld(parsed.world, false);
+    state.clockFriends = live.friends;
+    const activeZones = [...new Set(live.friends.map(f => f.zoneId).filter(Boolean))];
+    if (activeZones.length) {
+      state.clockIds = activeZones.slice(0, MAX_CLOCK_ZONES);
+    }
+    updateLiveGuildBanner();
+    renderWorldClocks({ refreshFriends: true });
+    if (el.mapExportModal?.open) syncMapExport();
+  } catch {
+    if (state.liveGuild !== live) return;
+    live.error = "Couldn’t reach Discord World Clock. Try Refresh.";
+    live.loading = false;
+    updateLiveGuildBanner();
+  }
+}
+
+function exitLiveGuildView({ restorePersonal = true } = {}) {
+  if (!state.liveGuild) return;
+  clearInterval(state.liveGuildTimerId);
+  state.liveGuildTimerId = null;
+  state.liveGuild = null;
+  delete el.worldClockBar.dataset.liveGuild;
+  state.clockIds = loadClockIds();
+  if (restorePersonal) {
+    state.clockFriends = loadClockFriends();
+    setClassicRankWorld(normalizeClassicRankWorld(safeStorageGet(STORAGE_KEYS.classicRankWorld)), false);
+  }
+  const url = new URL(location.href);
+  if (url.searchParams.has("guild")) {
+    url.searchParams.delete("guild");
+    history.replaceState(null, "", url.pathname + url.search + url.hash);
+  }
+  updateLiveGuildBanner();
+  el.worldClockBar?.dispatchEvent?.(new Event("buddieschange"));
+  renderWorldClocks({ refreshFriends: true });
+}
+
+function initLiveGuildClock() {
+  const param = new URLSearchParams(location.search).get("guild")?.trim().toLowerCase();
+  const feed = param ? LIVE_GUILD_FEEDS[param] : null;
+  if (!feed) return;
+  state.liveGuild = {
+    ...feed,
+    friends: [],
+    unsetCount: 0,
+    loading: false,
+    loaded: false,
+    error: "",
+    fetchedAt: null,
+  };
+  state.clockFriends = [];
+  setClockView("map", true);
+  updateLiveGuildBanner();
+  renderWorldClocks({ refreshFriends: true });
+  void fetchLiveGuildClock();
+
+  el.liveGuildRefresh?.addEventListener("click", () => void fetchLiveGuildClock());
+  el.liveGuildExit?.addEventListener("click", () => exitLiveGuildView({ restorePersonal: true }));
+  el.liveGuildSync?.addEventListener("click", () => {
+    const live = state.liveGuild;
+    if (!live?.friends.length) return;
+    const personal = loadClockFriends();
+    const { friends, assignedZones, synced } = mergeLiveGuildIntoPersonal(live.friends, personal);
+    const guildName = live.name;
+    exitLiveGuildView({ restorePersonal: false });
+    saveClockFriends(friends, assignedZones);
+    showBuddyConfirmation(`Synced ${synced} ${guildName} ${synced === 1 ? "member" : "members"} to your buddies.`);
+  });
+  state.liveGuildTimerId = setInterval(() => {
+    if (!document.hidden && state.liveGuild && document.body.dataset.tab === "buddies") {
+      void fetchLiveGuildClock({ silent: true });
+    }
+  }, LIVE_GUILD_REFRESH_MS);
 }
 
 function initWorldClock() {
@@ -7461,6 +7641,7 @@ function initWorldClock() {
     if (event.key === "Escape") hideFriendHover();
   });
   el.clockResetBtn.addEventListener("click", () => setClockIds([...DEFAULT_CLOCK_IDS]));
+  initLiveGuildClock();
   renderWorldClocks({ refreshFriends: true });
   scheduleWorldClockTick();
 }
@@ -7478,6 +7659,9 @@ document.addEventListener("visibilitychange", () => {
   if (!document.hidden) {
     renderWorldClocks();
     scheduleWorldClockTick();
+    if (state.liveGuild && (!state.liveGuild.fetchedAt || Date.now() - state.liveGuild.fetchedAt.getTime() > 30_000)) {
+      void fetchLiveGuildClock({ silent: true });
+    }
     if (state.stream) {
       renderLivePreview();
       startPreviewLoop();

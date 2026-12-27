@@ -328,7 +328,7 @@ test("CSP allows ClassicRank only for images and keeps connections limited to Ge
   const directives = csp.split(";").map((directive) => directive.trim());
   assert.ok(directives.includes("style-src 'self' https://fonts.googleapis.com"));
   assert.deepEqual(directives.filter((d) => d.startsWith("connect-src")), [
-    "connect-src 'self' wss://maplelounge.app https://generativelanguage.googleapis.com https://queue.maplelounge.app wss://queue.maplelounge.app",
+    "connect-src 'self' wss://maplelounge.app https://generativelanguage.googleapis.com https://queue.maplelounge.app wss://queue.maplelounge.app https://delulu.maplelounge.app",
   ]);
   assert.deepEqual(directives.filter((d) => d.includes("classicrank.com")), [
     "img-src 'self' blob: data: https://classicrank.com",
@@ -4890,9 +4890,55 @@ test("Map PNG presets and search only filter assigned friends, with safe titles 
   assert.equal(mapExportTitle("Guild: Delulu"), "Delulu World Map");
   assert.equal(mapExportTitle("sg"), "sg World Map");
   assert.equal(mapExportTitle(""), "MapleLounge World Map");
+  assert.equal(mapExportTitle("", "Delulu"), "Delulu World Map");
   assert.equal(mapExportFilename(mapExportTitle("Guild: Delulu")), "delulu-world-map.png");
   assert.equal(mapExportFilename("../日本 / SG?!"), "日本-sg.png");
   assert.equal(mapExportFilename(" ../ "), "maplelounge-world-map.png");
+});
+
+test("Live guild World Clock feed parser and personal buddy sync preserve custom tags and validate zones", () => {
+  const { parseLiveGuildFeed, mergeLiveGuildIntoPersonal } = runInNewContext([
+    APP_JS.match(/const WORLD_CLOCK_ZONES = \[[\s\S]*?\n\];/)[0],
+    APP_JS.match(/const LEGACY_CLOCK_IDS = \{[\s\S]*?\n\};/)[0],
+    APP_JS.match(/const MAX_CLOCK_FRIENDS = \d+;/)[0],
+    APP_JS.match(/function cleanFriendName[\s\S]*?\n\}/)[0],
+    APP_JS.match(/function cleanFriendText[\s\S]*?\n\}/)[0],
+    APP_JS.match(/function normalizeClockFriends[\s\S]*?\n\}/)[0],
+    APP_JS.match(/function parseLiveGuildFeed[\s\S]*?\n\}/)[0],
+    APP_JS.match(/function mergeLiveGuildIntoPersonal[\s\S]*?\n\}/)[0],
+    "({ parseLiveGuildFeed, mergeLiveGuildIntoPersonal })",
+  ].join("\n"));
+
+  const parsed = parseLiveGuildFeed({
+    ok: true,
+    guildName: "Delulu",
+    world: "windia",
+    unsetCount: 3,
+    members: [
+      { name: "MapleHero", zoneId: "sea-east", tier: "guildie" },
+      { name: "Robin", zoneId: "us-west", tier: "intern" },
+      { name: "BadZone", zoneId: "mars", tier: "guildie" },
+    ],
+  });
+  assert.equal(parsed.guildName, "Delulu");
+  assert.equal(parsed.world, "windia");
+  assert.equal(parsed.unsetCount, 3);
+  assert.deepEqual(JSON.parse(JSON.stringify(parsed.friends)), [
+    { name: "MapleHero", zoneId: "sea-east", tag: "Guild: Delulu" },
+    { name: "Robin", zoneId: "us-west", tag: "Delulu Intern" },
+  ]);
+
+  const personal = [
+    { name: "MapleHero", zoneId: "", tag: "RL Friend" },
+    { name: "SoloBuddy", zoneId: "jp", tag: "PQ" },
+  ];
+  const merged = mergeLiveGuildIntoPersonal(parsed.friends, personal);
+  assert.equal(merged.synced, 2);
+  assert.deepEqual(JSON.parse(JSON.stringify(merged.friends)), [
+    { name: "MapleHero", zoneId: "sea-east", tag: "RL Friend" },
+    { name: "SoloBuddy", zoneId: "jp", tag: "PQ" },
+    { name: "Robin", zoneId: "us-west", tag: "Delulu Intern" },
+  ]);
 });
 
 function mapTimers() {
