@@ -361,7 +361,7 @@ test("privacy disclosures distinguish web sessions, tab sign-ins, internal IDs a
     assert.match(text, /each Discord server[\s\S]*?profile in that server[\s\S]*?Discord ownership[\s\S]*?each synced browser/);
     assert.match(text, /24-hour room token[\s\S]*?5-minute[\s\S]*?Discord ID, IGN and world/);
   }
-  for (const file of ["queue.js", "queue-schematics.js", "queue-optimistic.js", "queue-dnd.js"]) {
+  for (const file of ["queue.js", "queue-schematics.js", "queue-optimistic.js", "queue-dnd.js", "queue-hud.js"]) {
     assert.doesNotMatch(readFileSync(new URL(`../public/${file}`, import.meta.url), "utf8"), /hasImage|\/maps\/.*\.png/);
   }
 });
