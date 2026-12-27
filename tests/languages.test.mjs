@@ -335,7 +335,7 @@ test("CSP allows ClassicRank only for images and keeps connections limited to Ge
   const directives = csp.split(";").map((directive) => directive.trim());
   assert.ok(directives.includes("style-src 'self' https://fonts.googleapis.com"));
   assert.deepEqual(directives.filter((d) => d.startsWith("connect-src")), [
-    "connect-src 'self' wss://maplelounge.app https://generativelanguage.googleapis.com https://queue.maplelounge.app wss://queue.maplelounge.app",
+    "connect-src 'self' wss://maplelounge.app https://generativelanguage.googleapis.com https://queue.maplelounge.app wss://queue.maplelounge.app https://delulu.maplelounge.app",
   ]);
   assert.deepEqual(directives.filter((d) => d.includes("classicrank.com")), [
     "img-src 'self' blob: data: https://classicrank.com",
@@ -4889,9 +4889,246 @@ test("Map PNG presets and search only filter assigned friends, with safe titles 
   assert.equal(mapExportTitle("Guild: Delulu"), "Delulu World Map");
   assert.equal(mapExportTitle("sg"), "sg World Map");
   assert.equal(mapExportTitle(""), "MapleLounge World Map");
+  assert.equal(mapExportTitle("", "Delulu"), "Delulu World Map");
   assert.equal(mapExportFilename(mapExportTitle("Guild: Delulu")), "delulu-world-map.png");
   assert.equal(mapExportFilename("../日本 / SG?!"), "日本-sg.png");
   assert.equal(mapExportFilename(" ../ "), "maplelounge-world-map.png");
+});
+
+test("Live guild World Clock feed parser and personal buddy sync preserve unrelated tags and cap at 500", () => {
+  const { parseLiveGuildFeed, mergeLiveGuildIntoPersonal } = runInNewContext([
+    APP_JS.match(/const WORLD_CLOCK_ZONES = \[[\s\S]*?\n\];/)[0],
+    APP_JS.match(/const LEGACY_CLOCK_IDS = \{[\s\S]*?\n\};/)[0],
+    APP_JS.match(/function normalizeClockFriends[\s\S]*?\n\}/)[0],
+    APP_JS.match(/function parseLiveGuildFeed[\s\S]*?\n\}/)[0],
+    APP_JS.match(/function mergeLiveGuildIntoPersonal[\s\S]*?\n\}/)[0],
+    "({ parseLiveGuildFeed, mergeLiveGuildIntoPersonal })",
+  ].join("\n"), {
+    MAX_CLOCK_FRIENDS: buddyReconcile.MAX_CLOCK_FRIENDS,
+    cleanFriendName: buddyReconcile.cleanFriendName,
+    cleanFriendText: buddyReconcile.cleanFriendText,
+  });
+
+  const parsed = parseLiveGuildFeed({
+    ok: true,
+    guildName: "Delulu",
+    world: "windia",
+    unsetCount: 3,
+    members: [
+      { name: "MapleHero", zoneId: "sea-east", tier: "guildie" },
+      { name: "PromotedKid", zoneId: "jp", tier: "guildie" },
+      { name: "OtherGuildMate", zoneId: "uk", tier: "guildie" },
+      { name: "OtherInternMate", zoneId: "au", tier: "guildie" },
+      { name: "Robin", zoneId: "us-west", tier: "intern" },
+      { name: "BadZone", zoneId: "mars", tier: "guildie" },
+    ],
+  });
+  assert.equal(parsed.guildName, "Delulu");
+  assert.equal(parsed.world, "windia");
+  assert.equal(parsed.unsetCount, 3);
+  assert.deepEqual(JSON.parse(JSON.stringify(parsed.friends)), [
+    { name: "MapleHero", zoneId: "sea-east", tag: "Guild: Delulu" },
+    { name: "PromotedKid", zoneId: "jp", tag: "Guild: Delulu" },
+    { name: "OtherGuildMate", zoneId: "uk", tag: "Guild: Delulu" },
+    { name: "OtherInternMate", zoneId: "au", tag: "Guild: Delulu" },
+    { name: "Robin", zoneId: "us-west", tag: "Delulu Intern" },
+  ]);
+
+  const personal = [
+    { name: "MapleHero", zoneId: "", tag: "RL Friend" },
+    { name: "PromotedKid", zoneId: "jp", tag: "Delulu Intern" },
+    { name: "OtherGuildMate", zoneId: "", tag: "Guild: MapleStars" },
+    { name: "OtherInternMate", zoneId: "", tag: "MapleStars Intern" },
+    { name: "SoloBuddy", zoneId: "jp", tag: "PQ" },
+  ];
+  const merged = mergeLiveGuildIntoPersonal(parsed.friends, personal, "Delulu");
+  assert.equal(merged.synced, 5);
+  assert.equal(merged.skipped, 0);
+  assert.deepEqual(JSON.parse(JSON.stringify(merged.friends)), [
+    { name: "MapleHero", zoneId: "sea-east", tag: "RL Friend" },
+    { name: "PromotedKid", zoneId: "jp", tag: "Guild: Delulu" },
+    { name: "OtherGuildMate", zoneId: "uk", tag: "Guild: MapleStars" },
+    { name: "OtherInternMate", zoneId: "au", tag: "MapleStars Intern" },
+    { name: "SoloBuddy", zoneId: "jp", tag: "PQ" },
+    { name: "Robin", zoneId: "us-west", tag: "Delulu Intern" },
+  ]);
+
+  const fullPersonal = Array.from({ length: buddyReconcile.MAX_CLOCK_FRIENDS }, (_, i) => ({
+    name: `P${i}`, zoneId: "utc", tag: "",
+  }));
+  const capped = mergeLiveGuildIntoPersonal([{ name: "Extra1", zoneId: "jp", tag: "Guild: Delulu" }], fullPersonal, "Delulu");
+  assert.equal(capped.synced, 0);
+  assert.equal(capped.skipped, 1);
+  assert.equal(capped.friends.length, buddyReconcile.MAX_CLOCK_FRIENDS);
+});
+
+test("Live guild lifecycle enforces read-only storage, guards cross-tab sync, and restores Zenith on Sync to My Buddies", async () => {
+  const storage = new Map([
+    ["mc_translator_clock_friends_v1", JSON.stringify([{ name: "PersonalPal", zoneId: "uk", tag: "RL" }])],
+    ["mc_translator_clocks_v1", JSON.stringify(["uk", "jp"])],
+    ["mc_translator_classicrank_world_v1", "zenith"],
+    ["mc_translator_clock_view_v1", "list"],
+    ["mc_translator_clock_24h_v1", "0"],
+    ["mc_translator_classicrank_sprites_v1", "1"],
+  ]);
+  const listeners = new Map();
+  const makeEl = (id = "") => ({
+    id,
+    hidden: false,
+    disabled: false,
+    textContent: "",
+    dataset: {},
+    addEventListener(type, fn) {
+      listeners.set(`${id}:${type}`, fn);
+    },
+    dispatchEvent() {},
+    contains() { return false; },
+  });
+  const elements = {
+    worldClockBar: makeEl("worldClockBar"),
+    liveGuildBanner: makeEl("liveGuildBanner"),
+    liveGuildTitle: makeEl("liveGuildTitle"),
+    liveGuildMeta: makeEl("liveGuildMeta"),
+    liveGuildRefresh: makeEl("liveGuildRefresh"),
+    liveGuildSync: makeEl("liveGuildSync"),
+    liveGuildExit: makeEl("liveGuildExit"),
+    buddyEmpty: makeEl("buddyEmpty"),
+    clockSpritesToggle: { checked: true },
+    mapExportModal: { open: false },
+    friendDialog: { open: false },
+    clockFriendSearch: { focus() {} },
+    mapPlacement: { hidden: true, contains() { return false; } },
+    mapFilterChip: makeEl("mapFilterChip"),
+    clockFriendsMap: { contains() { return false; } },
+  };
+  let confirmations = [];
+  let dismissUndoCalls = 0;
+  let offerUndoCalls = 0;
+  let replacedUrl = null;
+  let clockViewSet = [];
+
+  const ctx = runInNewContext([
+    APP_JS.match(/const STORAGE_KEYS = \{[\s\S]*?\n\};/)[0],
+    APP_JS.match(/const WORLD_CLOCK_ZONES = \[[\s\S]*?\n\];/)[0],
+    APP_JS.match(/const LEGACY_CLOCK_IDS = \{[\s\S]*?\n\};/)[0],
+    APP_JS.match(/const DEFAULT_CLOCK_IDS = \[[\s\S]*?\];/)[0],
+    APP_JS.match(/const MAX_CLOCK_ZONES = \d+;/)[0],
+    APP_JS.match(/const LIVE_GUILD_REFRESH_MS = [\d_]+;/)[0],
+    APP_JS.match(/const LIVE_GUILD_FEEDS = \{[\s\S]*?\n\};/)[0],
+    APP_JS.match(/function loadClockIds\(\) \{[\s\S]*?\n\}/)[0],
+    APP_JS.match(/function saveClockIds\(\) \{[\s\S]*?\n\}/)[0],
+    APP_JS.match(/function normalizeClockFriends[\s\S]*?\n\}/)[0],
+    APP_JS.match(/function loadClockFriends\(\) \{[\s\S]*?\n\}/)[0],
+    APP_JS.match(/function normalizeClassicRankWorld[\s\S]*?\n\}/)[0],
+    APP_JS.match(/function saveClockFriends[\s\S]*?\n\}/)[0],
+    APP_JS.match(/function removeFriends[\s\S]*?\n\}/)[0],
+    APP_JS.match(/function setClockIds[\s\S]*?\n\}/)[0],
+    APP_JS.match(/function syncClockStorage[\s\S]*?\n\}/)[0],
+    APP_JS.match(/function parseLiveGuildFeed[\s\S]*?\n\}/)[0],
+    APP_JS.match(/function mergeLiveGuildIntoPersonal[\s\S]*?\n\}/)[0],
+    APP_JS.match(/function updateLiveGuildBanner[\s\S]*?\n\}/)[0],
+    APP_JS.match(/async function fetchLiveGuildClock[\s\S]*?\n\}/)[0],
+    APP_JS.match(/function exitLiveGuildView[\s\S]*?\n\}/)[0],
+    APP_JS.match(/function initLiveGuildClock[\s\S]*?\n\}/)[0],
+    "({ state, initLiveGuildClock, fetchLiveGuildClock, exitLiveGuildView, saveClockFriends, saveClockIds, setClockIds, removeFriends, syncClockStorage })",
+  ].join("\n"), {
+    URL,
+    URLSearchParams,
+    Event: class { constructor(t) { this.type = t; } },
+    AbortSignal: { timeout: () => undefined },
+    setInterval: () => 1,
+    clearInterval: () => {},
+    MAX_CLOCK_FRIENDS: buddyReconcile.MAX_CLOCK_FRIENDS,
+    cleanFriendName: buddyReconcile.cleanFriendName,
+    cleanFriendText: buddyReconcile.cleanFriendText,
+    safeStorageGet: (k, fb = "") => (storage.has(k) ? storage.get(k) : fb),
+    safeStorageSet: (k, v) => storage.set(k, String(v)),
+    location: { href: "https://maplelounge.app/?guild=delulu", search: "?guild=delulu", pathname: "/", hash: "" },
+    history: { replaceState(_s, _t, next) { replacedUrl = next; } },
+    document: {
+      hidden: false,
+      activeElement: null,
+      body: { dataset: { tab: "buddies" } },
+      getElementById: (id) => elements[id] || null,
+    },
+    el: elements,
+    state: {
+      clockIds: ["uk", "jp"],
+      clockView: "list",
+      clockFriends: [{ name: "PersonalPal", zoneId: "uk", tag: "RL" }],
+      liveGuild: null,
+      liveGuildTimerId: null,
+      clockTagFilter: "",
+      classicRankWorld: "zenith",
+      classicRankSprites: true,
+      clock24h: false,
+      placingFriend: null,
+      directory: {
+        offerUndo() { offerUndoCalls += 1; },
+        dismissUndo() { dismissUndoCalls += 1; },
+      },
+    },
+    buddyImporter: { refreshFriends() {} },
+    setClassicRankWorld(w) { ctx.state.classicRankWorld = w; },
+    setClockView(v) { ctx.state.clockView = v; clockViewSet.push(v); },
+    loadClockView: () => storage.get("mc_translator_clock_view_v1") || "map",
+    renderWorldClocks() {},
+    refreshClockFriends() {},
+    syncMapExport() {},
+    showFriendConfirmation(msg) { confirmations.push(msg); },
+    fetch: async () => ({
+      ok: true,
+      async json() {
+        return {
+          ok: true,
+          guildName: "Delulu",
+          world: "windia",
+          unsetCount: 2,
+          members: [{ name: "MapleHero", zoneId: "sea-east", tier: "guildie" }],
+        };
+      },
+    }),
+  });
+
+  ctx.initLiveGuildClock();
+  await new Promise((r) => setTimeout(r, 10));
+
+  assert.equal(ctx.state.liveGuild.name, "Delulu");
+  assert.equal(ctx.state.classicRankWorld, "windia");
+  assert.deepEqual(JSON.parse(JSON.stringify(ctx.state.clockFriends)), [
+    { name: "MapleHero", zoneId: "sea-east", tag: "Guild: Delulu" },
+  ]);
+  assert.equal(elements.worldClockBar.dataset.liveGuild, "1");
+  assert.equal(elements.buddyEmpty.hidden, true);
+
+  // Read-only enforcement: mutations & cross-tab storage events must not leak or clobber live state
+  ctx.removeFriends(ctx.state.clockFriends);
+  ctx.setClockIds(["us-east"]);
+  ctx.saveClockFriends([]);
+  assert.equal(offerUndoCalls, 0);
+  assert.equal(storage.get("mc_translator_clocks_v1"), JSON.stringify(["uk", "jp"]));
+  assert.equal(storage.get("mc_translator_clock_friends_v1"), JSON.stringify([{ name: "PersonalPal", zoneId: "uk", tag: "RL" }]));
+
+  storage.set("mc_translator_clocks_v1", JSON.stringify(["us-west"]));
+  storage.set("mc_translator_clock_view_v1", "list");
+  ctx.syncClockStorage({ key: "mc_translator_clock_view_v1" });
+  assert.equal(ctx.state.clockView, "map");
+  assert.equal(ctx.state.classicRankWorld, "windia");
+  assert.deepEqual(JSON.parse(JSON.stringify(ctx.state.clockIds)), ["sea-east"]);
+
+  // Sync to My Buddies: merges into personal storage, restores Zenith world, calls showFriendConfirmation
+  listeners.get("liveGuildSync:click")();
+  assert.equal(ctx.state.liveGuild, null);
+  assert.equal(ctx.state.classicRankWorld, "zenith");
+  assert.equal(dismissUndoCalls, 1);
+  assert.equal(replacedUrl, "/");
+  assert.equal(confirmations.length, 1);
+  assert.match(confirmations[0], /Synced 1 Delulu member to your buddies/);
+  const savedAfterSync = JSON.parse(storage.get("mc_translator_clock_friends_v1"));
+  assert.deepEqual(savedAfterSync, [
+    { name: "PersonalPal", zoneId: "uk", tag: "RL" },
+    { name: "MapleHero", zoneId: "sea-east", tag: "Guild: Delulu" },
+  ]);
 });
 
 function mapTimers() {

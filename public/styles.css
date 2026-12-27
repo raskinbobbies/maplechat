@@ -2752,6 +2752,55 @@ body.pip-mode .ms-reply-list { max-height: none; }
 /* Living World Map */
 .world-clock-actions { margin-left: auto; flex-wrap: wrap; }
 #buddyEmpty { margin: 12px 14px; color: var(--muted); font-size: 13px; }
+.live-guild-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  margin: 0 14px 10px;
+  padding: 9px 12px;
+  border: 1px solid #f0cfa1;
+  border-radius: 10px;
+  background: linear-gradient(115deg, #fff6e6, #fffaf2);
+  font-size: 13px;
+}
+.live-guild-banner[hidden] { display: none; }
+.live-guild-copy {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  color: var(--text);
+}
+.live-guild-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--live);
+  box-shadow: 0 0 0 3px rgba(34, 197, 94, 0.2);
+  flex: 0 0 auto;
+}
+#liveGuildMeta { color: var(--muted); }
+.live-guild-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+#worldClockBar[data-live-guild="1"] .world-clock-actions,
+#worldClockBar[data-live-guild="1"] #clockCustomizeBtn,
+#worldClockBar[data-live-guild="1"] .clock-friend-add,
+#worldClockBar[data-live-guild="1"] .clock-friend-remove,
+#worldClockBar[data-live-guild="1"] .clock-drag-handle,
+#worldClockBar[data-live-guild="1"] #mapRegionAdd,
+#worldClockBar[data-live-guild="1"] #clockUnsorted,
+#worldClockBar[data-live-guild="1"] #directoryBulk,
+#worldClockBar[data-live-guild="1"] #directoryAll,
+#worldClockBar[data-live-guild="1"] .member-actions,
+#worldClockBar[data-live-guild="1"] .member-grid > input[type="checkbox"] {
+  display: none;
+}
 #buddyAddKey { justify-self: start; color: var(--accent); }
 @media (max-width: 719px) {
   .world-clock-actions { margin-left: 0; }
@@ -3279,7 +3328,8 @@ body.pip-mode .ms-reply-list { max-height: none; }
     grid-column: 1 / -1;
     grid-row: 2;
   }
-  #worldClockBar[data-view="map"]:has(> #clockUnsorted:not([hidden]), > #mapRegionRoster:not([hidden])) > #buddyEmpty {
+  #worldClockBar[data-view="map"]:has(> #clockUnsorted:not([hidden]), > #mapRegionRoster:not([hidden])) > #buddyEmpty,
+  #worldClockBar[data-view="map"]:has(> #clockUnsorted:not([hidden]), > #mapRegionRoster:not([hidden])) > #liveGuildBanner {
     grid-column: 1 / -1;
     grid-row: 3;
   }

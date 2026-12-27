@@ -398,6 +398,18 @@
             <button id="mapExportBtn" class="clock-action-btn" type="button" aria-haspopup="dialog" aria-controls="mapExportModal">Export PNG</button>
             <button id="clockCustomizeBtn" class="clock-action-btn" type="button" aria-haspopup="dialog" aria-controls="clockCustomizeModal">Customize</button>
           </div>
+          <div id="liveGuildBanner" class="live-guild-banner" hidden role="region" aria-label="Live Discord guild roster">
+            <div class="live-guild-copy">
+              <span class="live-guild-dot" aria-hidden="true"></span>
+              <strong id="liveGuildTitle"></strong>
+              <span id="liveGuildMeta" role="status"></span>
+            </div>
+            <div class="live-guild-actions">
+              <button id="liveGuildRefresh" class="clock-action-btn" type="button">Refresh</button>
+              <button id="liveGuildSync" class="btn btn-secondary btn-sm" type="button">Sync to My Buddies</button>
+              <button id="liveGuildExit" class="clock-action-btn" type="button">My Buddies</button>
+            </div>
+          </div>
           <p id="buddyEmpty" hidden>No buddies yet. Add a friend or import your Buddy or Guild list.</p>
           <div id="buddyConfirmation" role="status"></div>
           <template id="clockCard">
