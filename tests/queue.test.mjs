@@ -574,7 +574,7 @@ test("the ANY dock includes missing, empty and all-spot preferences and updates 
     cavern.clientWidth = width;
     resize();
     const dock = cavern.children.at(-1);
-    assert.deepEqual(dock.querySelector(".dock-any").children, ["ANY"]);
+    assert.deepEqual(dock.querySelector(".dock-any").children, ["Any spot"]);
     assert.deepEqual(waiterLabels(dock), ["#2 Pine1", "#3 Pine2", "#4 Pine3", "#5 Pine4", "#6 Pine5"].slice(0, limit));
     assert.deepEqual(dock.querySelector(".waiter-more").children, [`+${7 - limit}`]);
   }
@@ -584,16 +584,17 @@ test("the dock distinguishes an empty queue from spot waiters and counts only se
   const { spots } = editingMap(t, "rotting2", { pendingOffer: { user } });
   const state = { mapSlug: "rotting2", spots, queue: [], status: "active" };
   const dock = () => mapCard({ state }).querySelector(".queue-dock");
-  assert.deepEqual(dock().querySelector(".dock-empty").children, ["No waiters"]);
+  assert.deepEqual(dock().querySelector(".dock-empty").children, ["No one waiting"]);
+  assert.equal(dock().querySelector(".dock-any"), null);
   state.queue.push({ user, preferredSpots: [1] });
   spots[0].occupant = user;
-  assert.deepEqual(dock().querySelector(".dock-empty").children, ["Spot waiters"]);
-  assert.deepEqual(dock().querySelector(".available").children, ["1 / 4"]);
+  assert.deepEqual(dock().querySelector(".dock-empty").children, ["Waiters queued for specific spots above"]);
+  assert.deepEqual(dock().querySelector(".available").children, ["1 / 4 active"]);
   state.status = "closed";
   assert.equal(dock().querySelector(".available"), null);
   state.status = "active";
   state.spots = spots.map(spot => ({ ...spot, pendingOffer: null, occupant: user }));
-  assert.deepEqual(dock().querySelector(".dock-count").children, ["4 / 4"]);
+  assert.deepEqual(dock().querySelector(".dock-count").children, ["4 / 4 active"]);
   assert.equal(dock().querySelector(".available"), null);
 });
 
@@ -1172,8 +1173,17 @@ test("leader HUD keeps live controls mounted, chimes once per ETA and new waiter
   assert.match(text(), /1 · Leaf leaving in 15m/);
   await keep.onclick();
   update({ queue: [first, { user: { id: "elm", ign: "Elm" } }] });
-  await control("Offer #1").onclick();
+  // Mini HUD shows both active players, all waiters (#1 Oak and #2 Elm), and lets Leader offer any waiter
+  assert.match(text(), /#1 Oak/);
+  assert.match(text(), /#2 Elm/);
+  const openOffer = body().querySelector(".hud-fill").querySelector("button");
+  await openOffer.onclick();
   assert.deepEqual(calls, [{ action: "cancel_leader_claim" }, { action: "fill", spotIndex: 1 }]);
+  // Offering #2 Elm directly from their queue row expands the spot picker and sends targetUserId
+  control("Offer ▾").onclick();
+  const pickLower = descendants(body(), ".hud-pick-btn").find(b => b.children[0].includes("Lower"));
+  await pickLower.onclick();
+  assert.deepEqual(calls.at(-1), { action: "fill", spotIndex: 1, targetUserId: "elm" });
   clock.time += 901000;
   win.tick();
   assert.match(text(), /leaving soon/);
@@ -1950,7 +1960,7 @@ test("Queue another excludes the current seat, updates the minimap and allows le
   assert.deepEqual(descendants(quick(), ".pref").map(b => b.children[0]), ["Any other", "1 Top", "3 Side"]);
   find("3 Side").onclick();
   assert.equal(find("3 Side")["aria-pressed"], true);
-  const joining = find("Join Queue").onclick();
+  const joining = find("Queue for Side").onclick();
   assert.equal(requests[0].body.action, "join");
   assert.deepEqual([...requests[0].body.preferredSpots], [2]);
   const queued = { ...state, spots, queue: [{ user, preferredSpots: [2], joinedAt: now }], revision: 3 };
@@ -2990,7 +3000,7 @@ async function openDiscordRoom(t, state, replies, token = null) {
   mockDocument(t);
   const dialog = Object.assign(document.createElement("dialog"), { open: true });
   document.getElementById = () => dialog;
-  const current = { code: "party", selected: [], seenTurns: new Set() };
+  const current = { code: "party", selected: null, seenTurns: new Set() };
   const calls = [];
   const responses = [{ state, userId: token ? "p_discord" : null, canManage: false }, ...replies];
   const api = liveRoom(current, null, { AbortSignal, async fetch(url, { headers, body }) {
@@ -3133,9 +3143,11 @@ test("a Discord room code lets a Web player join, save preferences, receive a tu
   assert.equal(api.roomRoster(current).querySelector(".open-info").disabled, false);
   const quick = bar();
   const join = quick.children.at(-1);
-  assert.ok(join.children.includes("Join Queue"));
+  assert.deepEqual(join.children, ["Pick a spot"]);
+  assert.equal(join.disabled, true);
   assert.ok(quick.querySelector(".turn-alerts"));
   descendants(quick, ".pref")[1].onclick();
+  assert.equal(join.disabled, false);
   assert.deepEqual(join.children, ["Queue for Top"]);
   join.onclick();
   await settle();
@@ -3185,7 +3197,7 @@ test("opening a Discord room by code automatically adopts a matching guest with 
   assert.equal(bar().querySelector(".meta"), null);
 });
 
-test("a verified Discord seat on another device allows leaving without joining or claiming leadership", async t => {
+test("a verified Discord seat on another device allows leaving or claiming leadership without re-joining", async t => {
   const state = discordRoom({ id: "p_discord", ign: "LEAF", verified: true });
   const { current, api, calls, bar, submit } = await openDiscordRoom(t, state, [
     { state: { ...discordRoom(), revision: 2 } },
@@ -3196,14 +3208,14 @@ test("a verified Discord seat on another device allows leaving without joining o
   assert.deepEqual(quick.querySelector(".meta").children, ["(another device)"]);
   assert.deepEqual(descendants(quick, "button").map(b => b.children[0]), ["Leave spot"]);
   assert.equal(api.roomRoster(current).querySelector(".open-info").disabled, true);
-  assert.equal(api.roomHeader(current).querySelector(".claim-leader"), null);
+  assert.ok(api.roomHeader(current).querySelector(".claim-leader"));
   quick.querySelector("button").onclick();
   await submit();
   assert.equal(calls.length, 2);
   assert.equal(calls[1].body.action, "leave");
   assert.equal(calls[1].headers.Authorization, undefined);
   assert.equal(calls[1].headers["X-Verified-Token"], "proof");
-  assert.ok(bar().children.at(-1).children.includes("Join Queue"));
+  assert.deepEqual(bar().children.at(-1).children, ["Pick a spot"]);
 });
 
 test("Open in Web keeps the personal Discord identity and bearer in its tab when joining", async t => {
@@ -3212,7 +3224,9 @@ test("Open in Web keeps the personal Discord identity and bearer in its tab when
   const { current, api, calls, bar } = await openDiscordRoom(t, state, [
     { state: { ...state, revision: 2, queue: [{ user: player }] }, userId: player.id },
   ], "personal");
-  bar().children.at(-1).onclick();
+  const quick = bar();
+  descendants(quick, ".pref")[0].onclick();
+  quick.children.at(-1).onclick();
   await settle();
   assert.equal(calls[1].body.action, "join");
   assert.equal(calls[1].headers.Authorization, "Bearer personal");
@@ -3223,14 +3237,14 @@ test("Open in Web keeps the personal Discord identity and bearer in its tab when
   assert.ok(bar().children.at(-1).children.includes("Leave"));
 });
 
-test("verified places on another device replace Join Queue with a confirmed Leave action", async t => {
+test("verified places on another device replace Join Queue with a confirmed Leave action and allow claiming leadership", async t => {
   mockDocument(t);
   const dialog = Object.assign(document.createElement("dialog"), { open: true });
   document.getElementById = () => dialog;
   const remote = { id: "other", ign: "LEaF", verified: true };
   const open = { index: 1, label: "Bottom" };
   const state = { source: "web", status: "active", world: "Windia", spots: [], queue: [] };
-  const current = { state, selected: [], userId: "local" };
+  const current = { state, selected: null, userId: "local" };
   const calls = [];
   const api = liveRoom(current, async (_, body, token, signal, verified) => {
     calls.push([body.action, token, verified]);
@@ -3259,7 +3273,7 @@ test("verified places on another device replace Join Queue with a confirmed Leav
     assert.equal(calls.length, before + 1);
     assert.deepEqual(calls.at(-1), ["leave", undefined, "proof"]);
     assert.ok(descendants(api.roomRoster(current), ".open-info").every(button => button.disabled));
-    assert.equal(api.roomHeader(current).querySelector(".claim-leader"), null);
+    assert.ok(api.roomHeader(current).querySelector(".claim-leader"));
     assert.equal(current.userId, "local");
   }
   current.userId = remote.id;
@@ -3285,7 +3299,7 @@ test("only verified IGNs in the same world suppress joining, including after pro
   ]) {
     occupant.verified = verified;
     api.setProfile(character);
-    assert.ok(api.quickBar(current).children.at(-1).children.includes("Join Queue"));
+    assert.ok(api.quickBar(current).children.at(-1).children.includes("Join Queue (Any)"));
     assert.equal(api.roomRoster(current).querySelector(".open-info").disabled, false);
   }
 });
@@ -3358,12 +3372,12 @@ test("verified Discord manager has no participant session and can step down with
   };
   assert.equal(current.userId ?? null, null);
   assert.equal(current.token, null);
-  assert.ok(api.quickBar(current).children.at(-1).children.includes("Join Queue"));
+  assert.ok(api.quickBar(current).children.at(-1).children.includes("Join Queue (Any)"));
   assert.ok(descendants(api.roomHeader(current), ".sync")[0].children.includes("Discord · Synced"));
   api.applyState(current, { ...current.state, revision: 3, spots: [] });
   assert.equal(current.canManage, true);
   const header = api.roomHeader(current);
-  assert.deepEqual(descendants(header, ".leader")[0].children, ["👑 Leader: Leaf"]);
+  assert.deepEqual(descendants(header, ".leader"), []);
   await click(header, "Step down");
   assert.equal(current.canManage, false);
   assert.deepEqual(calls, [[undefined, "pass"], ["step_down_leader", "pass"]]);
@@ -3446,14 +3460,14 @@ test("an active Leader can only be challenged from a seat, or by any participant
   assert.ok(!visible());
   state.queue = [{ user }];
   state.spots = [{ occupant: state.leader }];
-  assert.ok(!visible());
+  assert.ok(visible());
   state.spots = [{ index: 0 }];
   assert.ok(visible());
   state.queue = [];
   state.spots = [{ pendingOffer: { user } }];
   assert.ok(visible());
   state.spots.push({ occupant: state.leader });
-  assert.ok(!visible());
+  assert.ok(visible());
   state.spots = seated.spots;
   state.pendingLeaderClaim = claim;
   assert.ok(!visible());
@@ -3800,10 +3814,18 @@ test("Place warns that the replaced player leaves the party and seats the waiter
   assert.deepEqual(calls, [{ action: "seat_move", targetUserId: user.id, spotIndex: 1 }]);
 });
 
-test("occupied drops replace from the waitlist, swap seated players and queue buddies", async t => {
-  const { roster, current, calls } = placementRoom(t);
+test("occupied drops confirm replacing from the waitlist, swap seated players immediately and queue buddies", async t => {
+  const { roster, current, calls, dialog } = placementRoom(t);
   const target = descendants(roster, ".spot-group")[1];
-  for (const source of [{ user }, { user: current.state.spots[0].occupant, expectedFromSpot: 0 }, { buddy: { name: "Elm" } }]) {
+  // Waitlist drop onto occupied spot opens confirmation before replacing active occupant
+  current.drag = { user };
+  target.ondrop({ preventDefault() {} });
+  assert.equal(calls.length, 0);
+  assert.match(dialog.querySelector(".modal-title").children[0], /Replace Oak\?/);
+  await dialog.querySelector("form").onsubmit({ preventDefault() {} });
+  await settle();
+  // Seated swap and buddy queue drops still run directly
+  for (const source of [{ user: current.state.spots[0].occupant, expectedFromSpot: 0 }, { buddy: { name: "Elm" } }]) {
     current.drag = source;
     target.ondrop({ preventDefault() {} });
     await settle();
@@ -4880,4 +4902,61 @@ test("lobby retry keeps the room credential and redeems a pasted pass only once"
   assert.deepEqual(handoffs, ["sync.signed"]);
   assert.deepEqual(tokens, ["room.signed", "room.signed"]);
   assert.deepEqual(opened, ["demo"]);
+});
+
+test("togglePreference with allowNone requires an explicit choice and collapses all-spots to Any", () => {
+  assert.deepEqual(togglePreference(null, 1, 4, true), [1]);
+  assert.equal(togglePreference([1], 1, 4, true), null);
+  assert.deepEqual(togglePreference(null, null, 4, true), []);
+  assert.equal(togglePreference([], null, 4, true), null);
+  assert.deepEqual(togglePreference([0, 1, 2], 3, 4, true), []);
+});
+
+test("leader display renders in .leader-bar on top of all platforms in roomRoster", t => {
+  const { api, current } = leadershipRoom(t);
+  const roster = api.roomRoster(current);
+  const barIdx = roster.children.findIndex(c => c.className === "leader-bar");
+  const spotsIdx = roster.children.findIndex(c => c.className === "spots");
+  assert.ok(barIdx >= 0 && spotsIdx > barIdx);
+  assert.deepEqual(roster.children[barIdx].querySelector(".leader").children, ["👑 Leader: Oak"]);
+  assert.equal(api.roomHeader(current).querySelector(".leader"), null);
+});
+
+test("live socket updates mid-drag defer DOM replacement so dropping a buddy still adds them", async t => {
+  const { api, current, view, state, socket, requests } = pendingRoom(t);
+  api.mount([]);
+  const open = { ...state, revision: 2, spots: [state.spots[0], { index: 1, label: "Bot" }], spotHistory: [stint("Ivy", 20)] };
+  socket(open);
+  const chip = view.querySelector(".chip");
+  chip.ondragstart({ dataTransfer: { setData() {} } });
+  assert.ok(current.drag);
+  // A live update arrives mid-drag; render must defer instead of wiping current.drag
+  socket({ ...open, revision: 3, ch: 9 });
+  assert.ok(current.drag);
+  assert.equal(current.renderPending, true);
+  descendants(view, ".spot-group")[1].ondrop({ preventDefault() {} });
+  assert.equal(requests[0].body.action, "add_guest");
+  assert.equal(requests[0].body.guest.ign, "Ivy");
+  assert.equal(requests[0].body.spotIndex, 1);
+  requests[0].resolve({ state: { ...open, revision: 4 } });
+  await settle();
+});
+
+test("Add Player falls back to the typed IGN when ClassicRank lookup fails", async t => {
+  const { api, view, dialog, state, socket, requests, submit } = pendingRoom(t);
+  api.mount([]);
+  const open = { ...state, revision: 2, spots: [state.spots[0], { index: 1, label: "Bot" }], spotHistory: [stint("Ivy", 20)] };
+  socket(open);
+  view.querySelector(".chip").onclick();
+  dialog.querySelector("input").value = "  FreshChar  ";
+  dialog.querySelector("select").value = "1";
+  dialog.querySelector("form").isConnected = true;
+  const saving = submit();
+  requests[0].reject(new Error("ClassicRank unavailable"));
+  await settle();
+  assert.equal(requests[1].body.action, "add_guest");
+  assert.equal(requests[1].body.guest.ign, "FreshChar");
+  assert.equal(requests[1].body.spotIndex, 1);
+  requests[1].resolve({ state: open });
+  await saving;
 });
