@@ -8,23 +8,46 @@ import {
   channelNumber, fetchRoom, queueSpotDropPlan, roomHeader, thumbnail, updateRoomSession, roomSyncStatus, roomRoster, togglePreference, zoneBands,
   updatedPasses, verificationState, verifiedTokenFor, withVerification,
 } from "../public/queue.js";
+import { normalizePreferences, previewEdit } from "../public/queue-optimistic.js";
 
-// The vm harnesses run queue.js as a classic script, so its ./queue-*.js modules are loaded
-// for real and their imported bindings injected as sandbox globals.
-const queueModuleStatement = /^(?:import|export)\b([^;"']*?)\bfrom\s*["']\.\/(queue-[\w-]+\.js)["'];?/gm;
-const queueSource = readFileSync(new URL("../public/queue.js", import.meta.url), "utf8");
-const queueImports = {};
-for (const [statement, clause, file] of queueSource.matchAll(queueModuleStatement)) {
-  if (statement.startsWith("export")) continue;
-  const module = await import(new URL(`../public/${file}`, import.meta.url));
-  const namespace = /\*\s*as\s+(\w+)/.exec(clause);
-  if (namespace) queueImports[namespace[1]] = module;
-  else for (const specifier of clause.replace(/[{}]/g, "").split(",")) {
-    const [name, local = name] = specifier.trim().split(/\s+as\s+/);
-    if (name) queueImports[local] = module[name];
-  }
+// The vm harnesses run queue.js as a classic script. Its ./queue-*.js modules are evaluated in the same
+// context, each in its own scope, so they see the sandbox's document, window and Date.
+function vmScript(entry) {
+  const scripts = [];
+  const loaded = new Map();
+  const load = file => {
+    if (loaded.has(file)) {
+      assert.ok(loaded.get(file), `vm shim: import cycle at ${file}`);
+      return loaded.get(file);
+    }
+    loaded.set(file, null);
+    const names = [];
+    const body = readFileSync(new URL(`../public/${file}`, import.meta.url), "utf8")
+      .replace(/^(import|export)\s*\{([^}]*)\}\s*from\s*["']\.\/(queue-[\w-]+\.js)["'];?/gm, (_, keyword, clause, from) => {
+        const dependency = load(from);
+        const bindings = clause.split(",").map(part => part.trim()).filter(Boolean).map(part => {
+          const [name, local = name] = part.split(/\s+as\s+/);
+          assert.ok(dependency.names.includes(name), `vm shim: ${from} has no export ${name}`);
+          return `${name}: ${local}`;
+        });
+        // queue.js only re-exports for host importers, which load the real module.
+        return keyword === "export" ? "" : `const { ${bindings.join(", ")} } = ${dependency.id};`;
+      })
+      .replace(/^export ((?:async )?function\*? |const |class )([\w$]+)/gm, (_, keyword, name) => {
+        names.push(name);
+        return keyword + name;
+      });
+    const unsupported = /^(?:import\b|export\b).*/m.exec(body);
+    assert.ok(!unsupported, `vm shim: unsupported statement in ${file}: ${unsupported?.[0]}`);
+    const module = { id: `__${file.replace(/\W/g, "_")}`, names, body };
+    if (file !== entry) scripts.push(`const ${module.id} = (() => {\n${body}\nreturn { ${names.join(", ")} };\n})();`);
+    loaded.set(file, module);
+    return module;
+  };
+  const { body } = load(entry);
+  return [...scripts, body].join("\n");
 }
-const queueScript = queueSource.replace(queueModuleStatement, "").replaceAll("export ", "");
+const queueScript = vmScript("queue.js");
 
 function characterStore(legacy) {
   const data = new Map([["ml_character", JSON.stringify(legacy)]]);
@@ -38,8 +61,17 @@ function characterStore(legacy) {
       saved: () => read(charactersKey),
       badges: () => characters.map(item => badgeText(withVerification(item, verifiedTokenFor(item)))).join("|"),
     });
-  `, { ...queueImports, document: undefined, localStorage, window: { localStorage } });
+  `, { document: undefined, localStorage, window: { localStorage } });
 }
+
+test("extracted queue modules build DOM from the vm sandbox document", t => {
+  mockDocument(t);
+  const store = characterStore(null);
+  const created = [];
+  store.setDocument({ ...document, createElement: tag => (created.push(tag), document.createElement(tag)) });
+  store.characterGuild({ name: "Delulu" });
+  assert.ok(created.length);
+});
 
 test("Your Characters keeps guild details across switches and only renders ClassicRank guildmarks", t => {
   mockDocument(t);
@@ -1043,7 +1075,7 @@ function liveRoom(current, request, timers = {}) {
   const shared = { getItem: key => storage.get(key), setItem: (key, value) => storage.set(key, value), removeItem: key => storage.delete(key) };
   const events = new EventTarget();
   const notices = [];
-  const env = { ...queueImports, current, send: request, setTimeout, clearTimeout, clearInterval, ...timers,
+  const env = { current, send: request, setTimeout, clearTimeout, clearInterval, ...timers,
     crypto, AbortController, notices, URL, URLSearchParams, atob, Event,
     window: Object.assign(events, { localStorage: shared, sessionStorage: {
       getItem: key => session.get(key), setItem: (key, value) => session.set(key, value), removeItem: key => session.delete(key),
@@ -5668,4 +5700,101 @@ test("character level renders beside seated players, waiters, and handoffs on th
   const roster = roomRoster(current);
   const lvls = descendants(roster, ".lvl").map(el => el.children.join(""));
   assert.deepEqual(lvls, ["Lv.61", "Lv.64", "Lv.54"]);
+});
+
+// Direct previewEdit cases: no vm or DOM. Seat 0 is A's, seat 1 is B's, seat 2 is open; W waits.
+const previewState = () => ({
+  ch: 1,
+  spots: [
+    { index: 0, occupant: { id: "a" }, seatedAt: 1, leavingAt: 2 },
+    { index: 1, occupant: { id: "b" }, seatedAt: 3, leavingAt: null },
+    { index: 2 },
+  ],
+  queue: [{ user: { id: "w" }, preferredSpots: [0], trainMinutes: 30 }],
+});
+const preview = (name, fields, state = previewState(), extra = {}) => {
+  const edit = { name, fields, userId: "w", now: 1000, ...extra };
+  return { ok: previewEdit(state, edit), state, edit };
+};
+const offerState = () => {
+  const state = previewState();
+  state.queue = [];
+  state.spots[2].pendingOffer = { user: { id: "w" }, offeredAt: 5, trainMinutes: 60 };
+  return state;
+};
+
+test("normalizePreferences sorts, dedupes, bounds and collapses every spot to Any", () => {
+  assert.deepEqual(normalizePreferences([2, 0, 2, 9, -1, 1.5], 3), [0, 2]);
+  assert.deepEqual(normalizePreferences([0, 1, 2], 3), []);
+  assert.deepEqual(normalizePreferences(undefined, 3), []);
+});
+
+test("previewEdit applies channel and timer edits without replaying stale echoes", () => {
+  assert.equal(preview("edit_ch", { newCh: 7 }).state.ch, 7);
+  assert.equal(preview("edit_ch", { newCh: 1 }, previewState(), { sent: true }).ok, false);
+  const eta = { spotIndex: 0, minutes: 2, expectedOccupantId: "a" };
+  assert.equal(preview("set_eta", eta).state.spots[0].leavingAt, 121000);
+  assert.equal(preview("set_eta", { ...eta, expectedOccupantId: "b" }).ok, false);
+  assert.equal(preview("set_eta", eta, previewState(), { sent: true, previousEta: 99 }).ok, false);
+});
+
+test("previewEdit set_pref applies partial fields and rebases onto a pending offer", () => {
+  assert.deepEqual(preview("set_pref", { preferredSpots: [2, 1] }).state.queue[0],
+    { user: { id: "w" }, preferredSpots: [1, 2], trainMinutes: 30 });
+  assert.deepEqual(preview("set_pref", { trainMinutes: 0 }).state.queue[0], { user: { id: "w" }, preferredSpots: [0] });
+  assert.equal(preview("set_pref", { preferredSpots: [0] }, previewState(), { sent: true }).ok, false);
+  const offered = preview("set_pref", { preferredSpots: [1], trainMinutes: 90 }, offerState());
+  assert.equal(offered.state.spots[2].pendingOffer.trainMinutes, 90);
+  assert.deepEqual(offered.edit.fields, { trainMinutes: 90 });
+  assert.equal(preview("set_pref", { preferredSpots: [1] }, offerState()).ok, false);
+});
+
+test("previewEdit reorder_queue moves once and ignores its own echo", () => {
+  const state = previewState();
+  state.queue.push({ user: { id: "x" } });
+  const fields = { targetUserId: "w", anchorUserId: "x", position: "after" };
+  assert.deepEqual(preview("reorder_queue", fields, state).state.queue.map(q => q.user.id), ["x", "w"]);
+  assert.equal(preview("reorder_queue", fields, state, { sent: true }).ok, false);
+  assert.deepEqual(state.queue.map(q => q.user.id), ["x", "w"]);
+});
+
+test("previewEdit claim and seat_move land waiters with their training time", () => {
+  const claimed = preview("claim", { spotIndex: 2 }, offerState()).state.spots[2];
+  assert.deepEqual([claimed.occupant.id, claimed.leavingAt, claimed.pendingOffer], ["w", 3601000, null]);
+  assert.equal(preview("claim", { spotIndex: 2 }, offerState(), { cancellingOffer: "expired:2:w:4" }).ok, false);
+  const move = { targetUserId: "w", spotIndex: 2 };
+  const expected = { expectedFromSpot: null, expectedOccupantId: null };
+  const seated = preview("seat_move", move, previewState(), expected).state;
+  assert.deepEqual([seated.spots[2].leavingAt, seated.queue.length], [1801000, 0]);
+  assert.equal(preview("seat_move", move, offerState(), expected).state.spots[2].leavingAt, 3601000);
+  const swap = previewState();
+  swap.queue = [{ user: { id: "a" }, preferredSpots: [1], trainMinutes: 1 }];
+  swap.spots[0].leavingAt = null;
+  const swapped = preview("seat_move", { targetUserId: "a", spotIndex: 1 }, swap,
+    { expectedFromSpot: 0, expectedOccupantId: "b" }).state;
+  assert.deepEqual([swapped.spots[1].occupant.id, swapped.spots[1].leavingAt, swapped.queue], ["a", 61000, []]);
+});
+
+test("previewEdit move_to_queue keeps a seat, merges preferences and honors queueOnly", () => {
+  const fields = { targetUserId: "a", preferredSpots: [1], keepSeat: true, mergePrefs: true };
+  const kept = preview("move_to_queue", fields);
+  assert.equal(kept.state.spots[0].occupant.id, "a");
+  assert.deepEqual(kept.state.queue[1], { user: { id: "a" }, joinedAt: 1000, preferredSpots: [1] });
+  const merged = preview("move_to_queue", { ...fields, preferredSpots: [2] }, kept.state).state.queue[1];
+  assert.deepEqual([merged.preferredSpots, merged.anyOtherSpot], [[1, 2], true]);
+  const two = previewState();
+  two.spots.pop();
+  two.queue = [{ user: { id: "a" } , preferredSpots: [1] }];
+  assert.equal(preview("move_to_queue", fields, two).state.queue[0].anyOtherSpot, undefined);
+  two.queue[0].anyOtherSpot = true;
+  assert.equal(preview("move_to_queue", fields, two).state.queue[0].anyOtherSpot, true);
+  assert.equal(preview("move_to_queue", { targetUserId: "a", queueOnly: true }).ok, false);
+  assert.equal(preview("move_to_queue", { targetUserId: "a" }).state.spots[0].occupant, null);
+});
+
+test("previewEdit remove and leave respect their scope", () => {
+  assert.equal(preview("remove", { targetUserId: "a", scope: "queue" }).ok, false);
+  assert.equal(preview("remove", { targetUserId: "a" }).state.spots[0].occupant, null);
+  assert.deepEqual(preview("leave", { scope: "queue" }).state.queue, []);
+  assert.equal(preview("leave", { scope: "offer" }, offerState()).state.spots[2].pendingOffer, null);
 });
