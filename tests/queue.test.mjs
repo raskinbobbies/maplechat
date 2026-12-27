@@ -4976,3 +4976,49 @@ test("incoming leadership claim chimes and sends a desktop notification to the L
   update({ pendingLeaderClaim: null });
   assert.equal(current.leaderClaimNotification, null);
 });
+
+test("clicking an open spot card or minimap pin opens Add Player for the Leader", async t => {
+  const { api, view, dialog, state, socket } = pendingRoom(t);
+  api.mount([]);
+  const open = { ...state, revision: 2, spots: [state.spots[0], { index: 1, label: "Bot", x: 0.5, y: 0.8 }] };
+  socket(open);
+  const openBtn = descendants(view, ".open-info")[0];
+  assert.equal(openBtn.disabled, false);
+  assert.equal(openBtn["aria-label"], "Add player to Bot");
+  openBtn.onclick();
+  assert.equal(dialog.open, true);
+  assert.equal(dialog.querySelector("h2").children[0], "Add Player");
+  assert.equal(String(dialog.querySelector("select").value), "1");
+  dialog.close();
+
+  const pin = descendants(view, ".pin").find(p => p.classList.contains("open"));
+  assert.ok(pin);
+  pin.onclick({ detail: 1 });
+  assert.equal(dialog.open, true);
+  assert.equal(dialog.querySelector("h2").children[0], "Add Player");
+  assert.equal(String(dialog.querySelector("select").value), "1");
+});
+
+test("Mini HUD renders ClassicRank avatars on player rows and preserves them across ticks", async t => {
+  const { open, update, windows } = hudRoom(t);
+  await open();
+  update({ queue: [{ user: { id: "oak", ign: "Oak" }, joinedAt: 100 }] });
+  const list = windows[0].document.body.querySelector(".hud-list");
+  const avatars = descendants(list, ".hud-avatar");
+  assert.ok(avatars.length >= 2);
+  const imgs = avatars.map(node => node.querySelector("img")).filter(Boolean);
+  assert.ok(imgs.some(img => img.src === `https://classicrank.com/api/avatar/windia/${encodeURIComponent(user.ign || user.name)}`));
+  assert.ok(imgs.some(img => img.src === "https://classicrank.com/api/avatar/windia/Oak"));
+  const firstAvatar = avatars[0];
+  update({ ch: 6 });
+  assert.equal(descendants(list, ".hud-avatar")[0], firstAvatar);
+});
+
+test("layout scales smoothly for wide screens while keeping mobile full-width", () => {
+  const styles = readFileSync(new URL("../public/styles.css", import.meta.url), "utf8");
+  const queueCss = readFileSync(new URL("../public/queue.css", import.meta.url), "utf8");
+  assert.match(styles, /\.app-shell\s*\{[^}]*max-width:\s*min\(1600px,\s*94vw\)/);
+  assert.match(queueCss, /@media \(min-width: 1360px\)[\s\S]*?\.ml \.desk/);
+  assert.match(queueCss, /@media \(min-width: 1680px\)[\s\S]*?\.ml \.minimap/);
+  assert.match(queueCss, /@media \(max-width: 719px\)[\s\S]*?body\[data-tab\] \.app-shell\s*\{[^}]*max-width:\s*100%/);
+});

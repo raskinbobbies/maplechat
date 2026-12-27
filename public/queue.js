@@ -284,21 +284,45 @@ function submit(form, label, run, classes = "orange") {
   };
 }
 
+function avatarSrc(user, world) {
+  if (read(spriteKey) === "0") return null;
+  const name = user.ign || user.name;
+  const photo = user.maplePhotoUrl || user.photoUrl;
+  if (typeof photo === "string" && /^https:\/\/classicrank\.com\/photos\/\d+\.png(?:\?v=[\w%._:+ -]{1,64})?$/.test(photo)) {
+    return photo;
+  }
+  if (validIgn.test(name) && worlds.includes(world)) {
+    return `https://classicrank.com/api/avatar/${world.toLowerCase()}/${encodeURIComponent(name)}`;
+  }
+  return null;
+}
+
 function avatar(user, world) {
   const name = user.ign || user.name;
   const frame = span("avatar", name?.[0]?.toUpperCase() || "?");
-  if (read(spriteKey) === "0") return frame;
+  const src = avatarSrc(user, world);
+  if (!src) return frame;
   const image = el("img");
   image.alt = "";
   image.loading = "lazy";
   image.draggable = false;
   image.onerror = () => image.remove();
-  const photo = user.maplePhotoUrl || user.photoUrl;
-  if (typeof photo === "string" && /^https:\/\/classicrank\.com\/photos\/\d+\.png(?:\?v=[\w%._:+ -]{1,64})?$/.test(photo)) {
-    image.src = photo;
-  } else if (validIgn.test(name) && worlds.includes(world)) {
-    image.src = `https://classicrank.com/api/avatar/${world.toLowerCase()}/${encodeURIComponent(name)}`;
-  } else return frame;
+  image.src = src;
+  frame.append(image);
+  return frame;
+}
+
+function hudAvatar(hud, user, world) {
+  const name = user.ign || user.name;
+  const frame = hud.el("span", "hud-avatar", name?.[0]?.toUpperCase() || "?");
+  const src = avatarSrc(user, world);
+  if (!src) return frame;
+  const image = hud.el("img");
+  image.alt = "";
+  image.loading = "lazy";
+  image.draggable = false;
+  image.onerror = () => image.remove();
+  image.src = src;
   frame.append(image);
   return frame;
 }
@@ -2566,13 +2590,15 @@ function spotCard(current, spot) {
     if (current.canManage) card.append(offerControls(current, spot));
   } else {
     card.classList.add("open");
-    const open = button("Open Spot", () => selectSpot(spotIndex), "bare open-info");
+    const canAdd = current.canManage && current.state.status === "active";
+    const open = button("Open Spot", () => canAdd ? addGuest(current, "", spotIndex) : selectSpot(spotIndex), "bare open-info");
     open.prepend(span("dot"));
-    open.disabled = !canSelectSpot(current);
-    open.setAttribute("aria-label", `Queue for ${spot.label}`);
+    open.disabled = !canAdd && !canSelectSpot(current);
+    open.setAttribute("aria-label", canAdd ? `Add player to ${spot.label}` : `Queue for ${spot.label}`);
     if (!open.disabled) card.onclick = event => {
       if (!event.target.closest("button, .spot-note")) open.click();
     };
+    if (canAdd) card.title = `Click to add a player to ${spot.label}`;
     card.append(open);
     if (current.canManage) card.append(addPlayerButton(current, spotIndex));
   }
@@ -3084,7 +3110,8 @@ function renderLeaderHud(current, line, picker) {
   if (pendingLeaderClaim) {
     const seconds = Math.max(0, Math.ceil((pendingLeaderClaim.expiresAt - Date.now()) / 1000));
     line(`keep:${pendingLeaderClaim.expiresAt}`, "hud-keep", `${displayName(pendingLeaderClaim.requester)} wants to lead`,
-      "", `✋ Keep Leader (${formatShortTimer(seconds)})`, () => keepLeader(current, pendingLeaderClaim));
+      "", `✋ Keep Leader (${formatShortTimer(seconds)})`, () => keepLeader(current, pendingLeaderClaim), undefined,
+      pendingLeaderClaim.requester);
   }
   for (const spot of spots) {
     const alert = expiredOffers?.get(spot.index);
@@ -3102,16 +3129,18 @@ function renderLeaderHud(current, line, picker) {
       const detail = spot.pendingOffer ? `${timing} · → ${displayName(spot.pendingOffer.user)}` : timing;
       line(`spot:${spot.index}:${first?.user.id ?? ""}`, soon ? "hud-soon" : "hud-active",
         `${spot.index + 1} · ${displayName(spot.occupant)}`, detail,
-        first ? "Offer #1" : undefined, first && (() => offerNext(current, spot, first.user.id)));
+        first ? "Offer #1" : undefined, first && (() => offerNext(current, spot, first.user.id)), undefined,
+        spot.occupant);
     } else if (spot.pendingOffer) {
       line(`spot:${spot.index}:offer`, "hud-pending",
         `${hudSpot(spot)} · Offered → ${displayName(spot.pendingOffer.user)}`,
-        countdown(spot.pendingOffer.expiresAt, true));
+        countdown(spot.pendingOffer.expiresAt, true), undefined, undefined, undefined, spot.pendingOffer.user);
     } else {
       const first = spotQueue(queue, spot.index)[0];
       line(`fill:${spot.index}:${first?.user.id ?? ""}`, first ? "hud-fill" : "hud-open",
         `${hudSpot(spot)} · ${first ? `Open · #1 ${displayName(first.user)}` : "Open"}`, "",
-        first ? "Offer #1" : undefined, first && (() => offerNext(current, spot, first.user.id)));
+        first ? "Offer #1" : undefined, first && (() => offerNext(current, spot, first.user.id)), undefined,
+        first?.user ?? null);
     }
   }
   // Show the full queue (#1, #2, ...) and let the Leader offer any waiting player to an eligible spot.
@@ -3130,13 +3159,13 @@ function renderLeaderHud(current, line, picker) {
     if (fallback.length === 1) {
       const target = fallback[0];
       line(`wait:${uid}:${target.index}`, "hud-waiter", `#${idx + 1} ${displayName(entry.user)}`, want,
-        `Offer ${target.label}`, () => offerPlayer(current, target, uid));
+        `Offer ${target.label}`, () => offerPlayer(current, target, uid), undefined, entry.user);
     } else if (fallback.length > 1) {
       line(`wait:${uid}:pick`, "hud-waiter", `#${idx + 1} ${displayName(entry.user)}`, want,
         expanded ? "Close" : "Offer ▾", () => {
           hud.offerUserId = expanded ? null : uid;
           renderHud(current);
-        });
+        }, undefined, entry.user);
       if (expanded) {
         picker(`wait-pick:${uid}`, fallback.map(s => ({
           label: `${s.index + 1} · ${s.label}${isOpen(s) ? "" : " (next)"}`,
@@ -3147,7 +3176,8 @@ function renderLeaderHud(current, line, picker) {
         })));
       }
     } else {
-      line(`wait:${uid}:none`, "hud-waiter", `#${idx + 1} ${displayName(entry.user)}`, want);
+      line(`wait:${uid}:none`, "hud-waiter", `#${idx + 1} ${displayName(entry.user)}`, want,
+        undefined, undefined, undefined, entry.user);
     }
   });
 }
@@ -3163,13 +3193,13 @@ function renderHud(current) {
   const rows = new Map();
   let urgent = false;
   // Keep the actual controls mounted across ticks and unrelated socket updates.
-  function line(key, kind, text, detail = "", label, click, decline) {
+  function line(key, kind, text, detail = "", label, click, decline, who = null) {
     let row = hud.rows.get(key);
     if (!row) {
       if (kind === "hud-keep" || kind === "hud-claim" || kind === "hud-expired") urgent = true;
       const name = hud.el("span", "hud-name"), note = hud.el("span", "hud-note");
       const control = click && hud.el("button");
-      row = { node: hud.el("div", "", name, note), name, note, control };
+      row = { node: hud.el("div", "", name, note), name, note, control, avatar: null, whoKey: "" };
       if (control) {
         row.node.append(control);
         const invoke = async (handler, event) => {
@@ -3193,6 +3223,18 @@ function renderHud(current) {
     row.onClick = click;
     row.onDecline = decline;
     row.node.className = `hud-row ${kind}`;
+    const whoKey = who ? `${who.id ?? ""}|${displayName(who)}|${who.maplePhotoUrl ?? who.photoUrl ?? ""}|${state.world}` : "";
+    if (row.whoKey !== whoKey) {
+      row.whoKey = whoKey;
+      if (row.avatar) {
+        row.avatar.remove();
+        row.avatar = null;
+      }
+      if (who) {
+        row.avatar = hudAvatar(hud, who, state.world);
+        row.node.insertBefore(row.avatar, row.name);
+      }
+    }
     if (row.name.textContent !== text) row.name.textContent = text;
     if (row.note.textContent !== detail) row.note.textContent = detail;
     if (row.control && row.control.textContent !== label) row.control.textContent = label;
@@ -3236,18 +3278,21 @@ function renderHud(current) {
       if (prefs?.length && !prefs.includes(spot.index)) continue;
       const who = spot.occupant ? displayName(spot.occupant) : spot.pendingOffer ? "Offered" : "Open";
       line(`watch:${spot.index}`, leavingSoon(spot) ? "hud-soon" : "", `${hudSpot(spot)} · ${who}`,
-        spot.occupant && spot.leavingAt != null ? etaStatus(spot.leavingAt).label : "");
+        spot.occupant && spot.leavingAt != null ? etaStatus(spot.leavingAt).label : "",
+        undefined, undefined, undefined, spot.occupant ?? spot.pendingOffer?.user ?? null);
     }
   } else if (mine) {
     const next = spotQueue(queue, mine.index)[0];
-    line("seat", "", hudSpot(mine), `Seated ${elapsed(mine.seatedAt)}`);
+    line("seat", "", hudSpot(mine), `Seated ${elapsed(mine.seatedAt)}`, undefined, undefined, undefined, mine.occupant);
     if (mine.leavingAt != null) line("eta", leavingSoon(mine) ? "hud-soon" : "", etaStatus(mine.leavingAt).label);
     line("next", "", mine.pendingOffer ? `Next up · ${displayName(mine.pendingOffer.user)}`
-      : next ? `#1 ${displayName(next.user)} waiting` : "No one waiting");
+      : next ? `#1 ${displayName(next.user)} waiting` : "No one waiting",
+      "", undefined, undefined, undefined, mine.pendingOffer?.user ?? next?.user ?? null);
   } else {
     const soonest = spots.filter(s => s.occupant && s.leavingAt != null).sort((a, b) => a.leavingAt - b.leavingAt)[0];
     line("open", "", `${spots.filter(isOpen).length} open · ${queue.length} waiting`, "", "↗ Open room", () => window.focus());
-    if (soonest) line("soonest", leavingSoon(soonest) ? "hud-soon" : "", hudSpot(soonest), etaStatus(soonest.leavingAt).label);
+    if (soonest) line("soonest", leavingSoon(soonest) ? "hud-soon" : "", hudSpot(soonest),
+      etaStatus(soonest.leavingAt).label, undefined, undefined, undefined, soonest.occupant);
   }
   for (const [key, row] of hud.rows) if (!rows.has(key)) row.node.remove();
   let i = 0;
@@ -4133,7 +4178,8 @@ export function minimapPin(current, spot) {
   const { index } = spot;
   const user = spot.occupant ?? spot.pendingOffer?.user;
   const pin = button(span("num", index + 1), () => {
-    if (!user && canSelectSpot(current)) selectSpot(index);
+    if (!user && current.canManage && state.status === "active") addGuest(current, "", index);
+    else if (!user && canSelectSpot(current)) selectSpot(index);
     else byId(`queueSpot${index}`).focus();
   }, `pin color-${index}`);
   let label = `${hudSpot(spot)} · ${user ? displayName(user) : "Open"}`;

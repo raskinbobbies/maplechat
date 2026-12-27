@@ -79,9 +79,19 @@ a:focus-visible {
 }
 
 .app-shell {
-  max-width: 1120px;
+  width: 100%;
+  max-width: min(1600px, 94vw);
   margin: 0 auto;
-  padding: 20px 18px 32px;
+  padding: 20px clamp(16px, 2.2vw, 32px) 36px;
+}
+
+@media (min-width: 1440px) {
+  html, body { font-size: 15px; }
+  .topbar { padding: 0 24px; }
+}
+
+@media (min-width: 1720px) {
+  html, body { font-size: 15.5px; }
 }
 
 .workspace-grid {
