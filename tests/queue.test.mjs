@@ -5077,6 +5077,37 @@ test("World Map docks Unsorted and Region Roster to the right sidebar on wide sc
   assert.match(styles, /#clockUnsorted\s*\{[^}]*grid-column:\s*2/);
 });
 
+test("dragging over a spot highlights it with an exact action hint and clears on leave or drop", t => {
+  const { api, roster, current } = placementRoom(t);
+  const groups = descendants(roster, ".spot-group");
+  // Buddy over occupied spot -> Queue hint (.over-queue)
+  current.drag = { buddy: { name: "Acorn" } };
+  groups[1].ondragover({ preventDefault() {} });
+  assert.equal(groups[1].classList.contains("over-queue"), true);
+  assert.equal(groups[1].dataset.dropHint, "Queue for 2 · Bottom");
+  // Waiter over occupied spot -> Replace warning hint (.over-queue)
+  current.drag = { user };
+  groups[1].ondragover({ preventDefault() {} });
+  assert.equal(groups[1].classList.contains("over-queue"), true);
+  assert.equal(groups[1].dataset.dropHint, "Replace Oak");
+  // Seated player over occupied spot -> Swap hint (.over)
+  current.drag = { user, expectedFromSpot: 0 };
+  groups[1].ondragover({ preventDefault() {} });
+  assert.equal(groups[1].classList.contains("over"), true);
+  assert.equal(groups[1].dataset.dropHint, "Swap with Oak");
+  // Leaving clears highlight and hint
+  groups[1].ondragleave({ relatedTarget: null });
+  assert.equal(groups[1].classList.contains("over"), false);
+  assert.equal(groups[1].dataset.dropHint, undefined);
+  // Buddy over open spot -> Seat hint (.over)
+  current.state.spots[0].occupant = null;
+  const openGroups = descendants(api.roomRoster(current), ".spot-group");
+  current.drag = { buddy: { name: "Acorn" } };
+  openGroups[0].ondragover({ preventDefault() {} });
+  assert.equal(openGroups[0].classList.contains("over"), true);
+  assert.equal(openGroups[0].dataset.dropHint, "Seat on 1 · Top");
+});
+
 test("layout scales smoothly for wide screens while keeping mobile full-width", () => {
   const styles = readFileSync(new URL("../public/styles.css", import.meta.url), "utf8");
   const queueCss = readFileSync(new URL("../public/queue.css", import.meta.url), "utf8");
