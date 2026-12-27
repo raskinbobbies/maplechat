@@ -2000,7 +2000,20 @@ function previewEdit(state, edit) {
     dest.leavingAt = fields.minutes == null ? null : now + fields.minutes * 60000;
   } else if (name === "set_pref") {
     const entry = state.queue.find(q => q.user.id === userId);
-    if (!entry) return false;
+    if (!entry) {
+      if (Array.isArray(preferredSpots) || fields.trainMinutes === undefined) return false;
+      const offerSpot = state.spots.find(s => s.pendingOffer?.user.id === userId);
+      if (!offerSpot?.pendingOffer) return false;
+      const nextTrain = fields.trainMinutes && fields.trainMinutes > 0 ? fields.trainMinutes : null;
+      const changed = (offerSpot.pendingOffer.trainMinutes ?? null) !== nextTrain;
+      if (changed) {
+        offerSpot.pendingOffer = { ...offerSpot.pendingOffer };
+        if (nextTrain) offerSpot.pendingOffer.trainMinutes = nextTrain;
+        else delete offerSpot.pendingOffer.trainMinutes;
+      }
+      if (edit.sent && !changed) return false;
+      return true;
+    }
     let changed = false;
     if (Array.isArray(preferredSpots)) {
       const seat = state.spots.find(s => s.occupant?.id === userId);
@@ -2056,17 +2069,19 @@ function previewEdit(state, edit) {
         (from?.pendingOffer && dest.occupant) || (from?.index ?? null) !== edit.expectedFromSpot ||
         (dest.occupant?.id ?? null) !== edit.expectedOccupantId) return false;
       if (from) {
+        const destOfferPlanned = dest.pendingOffer?.user.id === targetUserId ? (dest.pendingOffer.trainMinutes ?? null) : null;
+        const fromOfferPlanned = dest.occupant && from.pendingOffer?.user.id === dest.occupant.id ? (from.pendingOffer.trainMinutes ?? null) : null;
         for (const key of ["occupant", "seatedAt", "leavingAt"]) [from[key], dest[key]] = [dest[key], from[key]];
+        if (dest.pendingOffer?.user.id === targetUserId) dest.pendingOffer = null;
+        if (from.occupant && from.pendingOffer?.user.id === from.occupant.id) from.pendingOffer = null;
         // A swap can fulfill either player's preference without affecting unrelated waits.
-        for (const spot of [from, dest]) {
+        for (const [spot, offerPlanned] of [[from, fromOfferPlanned], [dest, destOfferPlanned]]) {
           if (!spot.occupant) continue;
           const landed = state.queue.findIndex(q => q.user.id === spot.occupant.id &&
             (!q.preferredSpots?.length || q.preferredSpots.includes(spot.index)));
-          if (landed >= 0) {
-            const planned = state.queue[landed]?.trainMinutes;
-            if (spot.leavingAt == null && planned) spot.leavingAt = now + planned * 60000;
-            state.queue.splice(landed, 1);
-          }
+          const planned = (landed >= 0 ? state.queue[landed]?.trainMinutes : null) ?? offerPlanned;
+          if (spot.leavingAt == null && planned) spot.leavingAt = now + planned * 60000;
+          if (landed >= 0) state.queue.splice(landed, 1);
         }
       } else {
         const planned = offered?.pendingOffer?.trainMinutes ?? (waiting >= 0 ? state.queue[waiting]?.trainMinutes : null);
@@ -2078,13 +2093,13 @@ function previewEdit(state, edit) {
       if (name === "move_to_queue") {
         if (!from && !offered && waiting < 0) return false;
         if (fields.queueOnly && (from || offered)) return false;
+        if (fields.keepSeat && (!from || offered)) return false;
         const keepSeat = Boolean(fields.keepSeat && from);
         if (from && !keepSeat) Object.assign(from, { occupant: null, seatedAt: null, leavingAt: null });
         if (offered) offered.pendingOffer = null;
         if (waiting < 0) {
           const prefs = Array.isArray(preferredSpots) ? normalizePreferences(preferredSpots, state.spots.length) : [];
-          const anyOther = Boolean(keepSeat && from && prefs.length >= state.spots.length - 1);
-          state.queue.push({ user, joinedAt: now, ...(prefs.length ? { preferredSpots: prefs } : {}), ...(anyOther ? { anyOtherSpot: true } : {}) });
+          state.queue.push({ user, joinedAt: now, ...(prefs.length ? { preferredSpots: prefs } : {}) });
         } else if (Array.isArray(preferredSpots)) {
           const entry = state.queue[waiting];
           const rawPrefs = fields.mergePrefs && keepSeat && from
@@ -2092,7 +2107,9 @@ function previewEdit(state, edit) {
               : [...new Set([...(entry.preferredSpots ?? []), ...preferredSpots])].filter(i => i !== from.index))
             : preferredSpots;
           const prefs = normalizePreferences(rawPrefs, state.spots.length);
-          const anyOther = Boolean(keepSeat && from && (entry.anyOtherSpot && fields.mergePrefs || prefs.length >= state.spots.length - 1));
+          const anyOther = Boolean(
+            keepSeat && from && fields.mergePrefs && (entry.anyOtherSpot || (prefs.length > 1 && prefs.length >= state.spots.length - 1))
+          );
           if (edit.sent && (!from || keepSeat) && !offered && Boolean(entry.anyOtherSpot) === anyOther &&
             normalizePreferences(entry.preferredSpots, state.spots.length).join() === prefs.join()) return false;
           if (prefs.length) entry.preferredSpots = prefs;
@@ -3143,7 +3160,7 @@ function waiter(current, spot, entry, rank) {
   if (from) {
     row.title = "Drag to reorder or move/swap, or click to choose a spot";
     movableRow(current, row, user, () => chooseMove(current, user, from.index, waiterReorderRow(current, spot, user)), from.index, queueMeta);
-  } else {
+  } else if (targets.length || spotQueue(current.state.queue, spot.index).length > 1) {
     row.title = "Drag to reorder in queue or move to a spot, or click to choose one. If the spot is occupied, the replaced player leaves the party.";
     movableRow(current, row, user, () => {
       const form = modal(`Place ${displayName(user)}`);
@@ -3161,7 +3178,7 @@ function waiter(current, spot, entry, rank) {
         }
       }
     }, null, queueMeta);
-  }
+  } else makeDraggable(current, row, { user, ...queueMeta });
   waiterDropTarget(current, row, spot, entry);
   row.append(waiterActions(current, user, spot));
   return row;
@@ -3844,18 +3861,26 @@ function renderHud(current) {
   }
 
   function picker(key, items) {
+    const sig = items.map(item => item.label).join("\0");
+    const existing = hud.rows.get(key);
+    if (existing && existing.sig === sig && existing.handlers) {
+      items.forEach((item, idx) => { existing.handlers[idx] = item.click; });
+      rows.set(key, existing);
+      return;
+    }
     const node = hud.el("div", "hud-row hud-offer-pick");
-    for (const item of items) {
+    const handlers = items.map(item => item.click);
+    items.forEach((item, idx) => {
       const btn = hud.el("button", "hud-pick-btn", item.label);
       btn.onclick = async () => {
         if (btn.disabled) return;
         btn.disabled = true;
-        try { await item.click(); }
+        try { await handlers[idx]?.(); }
         finally { btn.disabled = false; }
       };
       node.append(btn);
-    }
-    rows.set(key, { node });
+    });
+    rows.set(key, { node, sig, handlers });
   }
 
   hud.title.textContent = hud.title.title = `Ch. ${state.ch} · ${state.mapName}`;

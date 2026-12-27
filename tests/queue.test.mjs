@@ -5555,7 +5555,7 @@ test("council audit regressions: set_pref coalescing, reorder_queue echo, seated
   assert.equal(current.state.queue.length, 2);
   assert.equal(current.state.queue[0].user.id, "p_w2");
   requests[reqBefore].resolve({ ok: true, state: current.serverState });
-  await Promise.resolve();
+  await current.editDrain;
 
   // 3. queueSpotDropPlan: seated waiter row uses keepSeat+mergePrefs, Any-Spot buddy/waiter dismisses cleanly, waiter sends queueOnly
   const planRoom = {
@@ -5580,4 +5580,52 @@ test("council audit regressions: set_pref coalescing, reorder_queue echo, seated
   const styles = readFileSync(new URL("../public/styles.css", import.meta.url), "utf8");
   assert.match(styles, /#mapRegionFilter\s*\{\s*flex:\s*0 0 auto;/);
   assert.match(styles, /minmax\(200px,\s*1fr\)\s+minmax\(200px,\s*1fr\)/);
+
+  // 5. Setting trainMinutes after an offer arrives via socket still submits set_pref and doesn't mutate serverState
+  current.userId = "p_w1";
+  current.canManage = false;
+  socket({
+    ...state,
+    revision: 7,
+    leaderId: "p_lead",
+    spots: [
+      { index: 0, label: "Top", occupant: lead, seatedAt: 1000, pendingOffer: null },
+      { index: 1, label: "Mid", occupant: null, seatedAt: null, pendingOffer: null },
+    ],
+    queue: [{ user: w1, joinedAt: 2000, preferredSpots: [1] }],
+  });
+  descendants(view, ".train-btn")[0].onclick();
+  // Offer arrives while the training-time dialog is open
+  const offerExp = Date.now() + 300000;
+  socket({
+    ...state,
+    revision: 8,
+    leaderId: "p_lead",
+    spots: [
+      { index: 0, label: "Top", occupant: lead, seatedAt: 1000, pendingOffer: null },
+      { index: 1, label: "Mid", occupant: null, seatedAt: null, pendingOffer: { user: w1, offeredAt: Date.now(), expiresAt: offerExp } },
+    ],
+    queue: [],
+  });
+  const offerReqBefore = requests.length;
+  click("~2h");
+  assert.equal(requests.length, offerReqBefore + 1);
+  assert.equal(requests[offerReqBefore].body.action, "set_pref");
+  assert.equal(requests[offerReqBefore].body.trainMinutes, 120);
+  assert.equal(current.state.spots[1].pendingOffer.trainMinutes, 120);
+  assert.equal(current.serverState.spots[1].pendingOffer.trainMinutes, undefined);
+  requests[offerReqBefore].resolve({
+    ok: true,
+    state: {
+      ...current.serverState,
+      revision: 9,
+      spots: [
+        { index: 0, label: "Top", occupant: lead, seatedAt: 1000, pendingOffer: null },
+        { index: 1, label: "Mid", occupant: null, seatedAt: null, pendingOffer: { user: w1, offeredAt: Date.now(), expiresAt: offerExp, trainMinutes: 120 } },
+      ],
+    },
+  });
+  await current.editDrain;
+  // Close room at end of test so pendingOffer expiry timers are cleared cleanly
+  socket({ ...current.serverState, revision: 10, status: "closed" });
 });
