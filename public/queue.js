@@ -3272,27 +3272,39 @@ function renderHud(current) {
   }
   if (canManage) {
     renderLeaderHud(current, line, picker);
-  } else if (!mine && (waiting || offer)) {
-    const prefs = waiting?.preferredSpots ?? current.offerPrefs;
-    for (const spot of spots) {
-      if (prefs?.length && !prefs.includes(spot.index)) continue;
-      const who = spot.occupant ? displayName(spot.occupant) : spot.pendingOffer ? "Offered" : "Open";
-      line(`watch:${spot.index}`, leavingSoon(spot) ? "hud-soon" : "", `${hudSpot(spot)} · ${who}`,
-        spot.occupant && spot.leavingAt != null ? etaStatus(spot.leavingAt).label : "",
-        undefined, undefined, undefined, spot.occupant ?? spot.pendingOffer?.user ?? null);
-    }
-  } else if (mine) {
-    const next = spotQueue(queue, mine.index)[0];
-    line("seat", "", hudSpot(mine), `Seated ${elapsed(mine.seatedAt)}`, undefined, undefined, undefined, mine.occupant);
-    if (mine.leavingAt != null) line("eta", leavingSoon(mine) ? "hud-soon" : "", etaStatus(mine.leavingAt).label);
-    line("next", "", mine.pendingOffer ? `Next up · ${displayName(mine.pendingOffer.user)}`
-      : next ? `#1 ${displayName(next.user)} waiting` : "No one waiting",
-      "", undefined, undefined, undefined, mine.pendingOffer?.user ?? next?.user ?? null);
   } else {
-    const soonest = spots.filter(s => s.occupant && s.leavingAt != null).sort((a, b) => a.leavingAt - b.leavingAt)[0];
-    line("open", "", `${spots.filter(isOpen).length} open · ${queue.length} waiting`, "", "↗ Open room", () => window.focus());
-    if (soonest) line("soonest", leavingSoon(soonest) ? "hud-soon" : "", hudSpot(soonest),
-      etaStatus(soonest.leavingAt).label, undefined, undefined, undefined, soonest.occupant);
+    const claim = state.pendingLeaderClaim;
+    if (claim) {
+      const seconds = Math.max(0, Math.ceil((claim.expiresAt - Date.now()) / 1000));
+      const own = isOwnLeaderClaim(current, claim);
+      line(`claim-wait:${claim.expiresAt}`, "hud-pending",
+        `⏳ ${displayName(claim.requester)} requested Leadership`,
+        seconds > 0 ? `transfers in ${formatShortTimer(seconds)}` : "transferring…",
+        own ? "Cancel" : undefined, own ? () => run(current, "cancel_leader_claim") : undefined, undefined,
+        claim.requester);
+    }
+    if (!mine && (waiting || offer)) {
+      const prefs = waiting?.preferredSpots ?? current.offerPrefs;
+      for (const spot of spots) {
+        if (prefs?.length && !prefs.includes(spot.index)) continue;
+        const who = spot.occupant ? displayName(spot.occupant) : spot.pendingOffer ? "Offered" : "Open";
+        line(`watch:${spot.index}`, leavingSoon(spot) ? "hud-soon" : "", `${hudSpot(spot)} · ${who}`,
+          spot.occupant && spot.leavingAt != null ? etaStatus(spot.leavingAt).label : "",
+          undefined, undefined, undefined, spot.occupant ?? spot.pendingOffer?.user ?? null);
+      }
+    } else if (mine) {
+      const next = spotQueue(queue, mine.index)[0];
+      line("seat", "", hudSpot(mine), `Seated ${elapsed(mine.seatedAt)}`, undefined, undefined, undefined, mine.occupant);
+      if (mine.leavingAt != null) line("eta", leavingSoon(mine) ? "hud-soon" : "", etaStatus(mine.leavingAt).label);
+      line("next", "", mine.pendingOffer ? `Next up · ${displayName(mine.pendingOffer.user)}`
+        : next ? `#1 ${displayName(next.user)} waiting` : "No one waiting",
+        "", undefined, undefined, undefined, mine.pendingOffer?.user ?? next?.user ?? null);
+    } else {
+      const soonest = spots.filter(s => s.occupant && s.leavingAt != null).sort((a, b) => a.leavingAt - b.leavingAt)[0];
+      line("open", "", `${spots.filter(isOpen).length} open · ${queue.length} waiting`, "", "↗ Open room", () => window.focus());
+      if (soonest) line("soonest", leavingSoon(soonest) ? "hud-soon" : "", hudSpot(soonest),
+        etaStatus(soonest.leavingAt).label, undefined, undefined, undefined, soonest.occupant);
+    }
   }
   for (const [key, row] of hud.rows) if (!rows.has(key)) row.node.remove();
   let i = 0;
@@ -3683,6 +3695,7 @@ async function updateRoomClocks() {
   if (!claim) return;
   const banner = document.querySelector(".leader-claim");
   if (banner) updateClaimBanner(banner, claim);
+  if (room.hud?.win) renderHud(room);
   // A missed socket update or a slow server clock must not leave the room stuck transferring.
   const now = Date.now();
   if (now >= claim.expiresAt && now >= (room.nextClaimRefresh ?? 0)) {

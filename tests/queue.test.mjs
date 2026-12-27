@@ -5014,6 +5014,25 @@ test("Mini HUD renders ClassicRank avatars on player rows and preserves them acr
   assert.equal(descendants(list, ".hud-avatar")[0], firstAvatar);
 });
 
+test("Mini HUD shows a ticking pending leadership countdown and Cancel button to the requester", async t => {
+  const { open, update, clock, windows, api, calls } = hudRoom(t, "oak");
+  await open();
+  const claim = { requester: { id: "oak", ign: "Oak" }, requestedAt: clock.time, expiresAt: clock.time + 180000 };
+  update({ pendingLeaderClaim: claim });
+  const list = windows[0].document.body.querySelector(".hud-list");
+  const pendingRow = descendants(list, ".hud-pending")[0];
+  assert.ok(pendingRow);
+  assert.match(pendingRow.querySelector(".hud-name").textContent, /Oak requested Leadership/);
+  assert.equal(pendingRow.querySelector(".hud-note").textContent, "transfers in 3m");
+  document.querySelectorAll = () => [];
+  document.querySelector = () => null;
+  clock.time += 15000;
+  await api.updateRoomClocks();
+  assert.equal(pendingRow.querySelector(".hud-note").textContent, "transfers in 2m 45s");
+  await pendingRow.querySelector("button").onclick();
+  assert.deepEqual(calls.at(-1), { action: "cancel_leader_claim" });
+});
+
 test("layout scales smoothly for wide screens while keeping mobile full-width", () => {
   const styles = readFileSync(new URL("../public/styles.css", import.meta.url), "utf8");
   const queueCss = readFileSync(new URL("../public/queue.css", import.meta.url), "utf8");
