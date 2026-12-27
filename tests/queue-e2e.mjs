@@ -313,6 +313,8 @@ async function enterRoom(origin, api, label, ign, code, notify = false) {
 async function joinQueue(page, choice) {
   if (choice) await button(quick(page), choice).click();
   await quick(page).locator("button.push").click();
+  await button(dialog(page), "Skip / Not sure").click();
+  await eventually("training-time dialog did not close", () => dialog(page).evaluate(node => !node.open));
 }
 
 async function openHud(page) {
@@ -335,14 +337,11 @@ async function journeys(origin, api) {
     leader = await openPlayer("Leader", origin, api);
     await linkCharacter(leader, "E2ELeader");
     code = await createRoom(leader, "Rotting Shaft II");
-    await expectRoster([leader], ["E2ELeader", "", "", ""], "creator should hold the first of 4 spots");
-    ok(`room ${code} is Live with 4 spots, Leader seated on Top`);
+    await expectRoster([leader], ["", "", "", ""], "new room should start with 4 open spots");
+    ok(`room ${code} is Live with 4 open spots`);
     await openHud(leader);
-    await button(quick(leader), "Leave spot").click();
-    await confirm(leader);
-    await expectRoster([leader], ["", "", "", ""], "Leader did not leave Top");
     await shows(leader.locator(".room-head summary", { hasText: "Manage" }), "Leader lost management");
-    ok("Leader opened the Mini HUD, left Top and kept Leader controls");
+    ok("Leader opened the Mini HUD and kept Leader controls");
   });
 
   await step("Queuer1 joins by link, turns on alerts and queues for Top", async ok => {
@@ -467,7 +466,7 @@ async function journeys(origin, api) {
       await button(dialog(q1), "Request Leadership").click();
       await shows(banner(leader).filter({ hasText: "E2EQueuer1 requested Leadership" }), "Leader got no challenge");
       await shows(hud(leader).locator(".hud-keep", { hasText: "E2EQueuer1 wants to lead" }), "no HUD challenge");
-      await shows(hud(leader).getByRole("button", { name: /^✋ Keep Leader \(\d+s\)$/ }), "no HUD Keep Leader");
+      await shows(hud(leader).getByRole("button", { name: /^✋ Keep Leader \((\d+m(?: \d+s)?|\d+s)\)$/ }), "no HUD Keep Leader");
     };
     await request();
     await button(banner(q1), "Cancel request").click();
@@ -477,10 +476,10 @@ async function journeys(origin, api) {
     await button(banner(leader), "✋ Keep Leader").click();
     for (const page of [leader, q1]) {
       await gone(banner(page), "challenge did not clear");
-      await shows(page.locator(".room-head .leader", { hasText: "Leader: E2ELeader" }), "Leader changed");
+      await shows(page.locator(".leader-bar .leader", { hasText: "Leader: E2ELeader" }), "Leader changed");
     }
     await gone(hud(leader).locator(".hud-keep"), "HUD challenge lingered");
-    await shows(q1.getByRole("button", { name: /^👑 Claim Leader in \d+s$/, disabled: true }), "no cooldown");
+    await shows(q1.getByRole("button", { name: /^👑 Claim Leader in (\d+m(?: \d+s)?|\d+s)$/, disabled: true }), "no cooldown");
     ok("“✋ Keep Leader” cleared it on both sides, Leader kept, requester on cooldown");
   });
 
