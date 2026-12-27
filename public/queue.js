@@ -1535,7 +1535,7 @@ function pruneWebSessions() {
   }
 }
 
-const isRoomEntry = operation => operation === "join" || operation === "adopt_guest";
+const isRoomEntry = operation => operation === "join" || operation === "adopt_guest" || operation === "claim_leader";
 
 function saveRoomSession(code, token) {
   // Web sessions can be issued in either room type. Personal Discord links stay tab-local.
@@ -3553,19 +3553,28 @@ function canRequestLeadership(current) {
   const { state, canManage } = current;
   if (state.status !== "active" || canManage || state.pendingLeaderClaim) return false;
   const id = me(current);
-  if (id && id !== state.leaderId && (mySpot(current) || myOffer(current) || myEntry(current))) return true;
-  return Boolean(otherDevicePlace(current));
+  return !id || id !== state.leaderId;
 }
 
 function isOwnLeaderClaim(current, claim) {
   if (!claim) return false;
   if (me(current) && me(current) === claim.requester.id) return true;
   return Boolean(
-    otherDevicePlace(current) &&
     profile?.verified &&
+    profile.world === current.state.world &&
     claim.requester.verified &&
     displayName(claim.requester).toLowerCase() === profile.ign.toLowerCase()
   );
+}
+
+function startLeadershipClaim(current) {
+  const send = () => {
+    if (room !== current || current.state.status !== "active" || current.canManage) return;
+    if (!current.state.leaderId) return run(current, "claim_leader");
+    if (canRequestLeadership(current)) requestLeadership(current);
+  };
+  if (current.userId || (profile && profile.world === current.state.world)) return send();
+  linkProfile(current.state.world, send);
 }
 
 function requestLeadership(current) {
@@ -3575,7 +3584,7 @@ function requestLeadership(current) {
   submit(form, "Request Leadership", () => {
     if (!sameLeader(state, current.state) || !canRequestLeadership(current) ||
       current.state.leaderClaimCooldownUntil > Date.now()) {
-      throw new Error("The room changed. Check the current Leader and your spot.");
+      throw new Error("The room changed. Check the current Leader and try again.");
     }
     byId("queueDialog").close();
     return run(current, "claim_leader");
@@ -3665,12 +3674,13 @@ export function roomHeader(current) {
     toggle.setAttribute("aria-pressed", String(Boolean(current.hud)));
     header.append(toggle);
   }
-  if (!state.leaderId && ((me(current) && (current.isMod || mySpot(current) || myOffer(current) || myEntry(current))) || otherDevicePlace(current))) {
-    header.append(button("👑 Claim Leader", () => run(current, "claim_leader"), "small claim-leader"));
-  } else if (state.status === "active" && !state.leaderId) {
-    header.append(span("meta", "Join the queue first to claim leadership."));
+  if (state.status === "active" && !state.leaderId) {
+    header.append(button("👑 Claim Leader", () => {
+      if (current.canManage) return run(current, "claim_leader");
+      return startLeadershipClaim(current);
+    }, "small claim-leader"));
   } else if (state.leaderId && canRequestLeadership(current)) {
-    const claim = button("👑 Claim Leader", () => requestLeadership(current), "small claim-leader");
+    const claim = button("👑 Claim Leader", () => startLeadershipClaim(current), "small claim-leader");
     if (state.leaderClaimCooldownUntil) updateClaimButton(claim, state.leaderClaimCooldownUntil);
     header.append(claim);
   }
