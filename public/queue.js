@@ -2319,7 +2319,18 @@ const setDragging = (on, waiter = false) => {
     view?.classList.toggle("is-dragging", on);
     view?.classList.toggle("is-dragging-waiter", Boolean(on && waiter));
   }
+  if (!on) {
+    for (const zone of queryAll("#queueHub .spot-queue-drop")) zone.hidden = false;
+  }
 };
+
+function syncQueueDropZones(current, source) {
+  for (const zone of queryAll("#queueHub .spot-queue-drop")) {
+    const spot = current.state?.spots?.[Number(zone.dataset.queueSpot)];
+    const plan = spot ? queueSpotDropPlan(source, spot, current.state) : null;
+    zone.hidden = !plan || Boolean(plan.dismiss);
+  }
+}
 
 function clearDropHighlights() {
   for (const item of queryAll("#queueHub :is(.over,.over-queue,.reorder-before,.reorder-after,.over-spot-queue)")) {
@@ -2329,7 +2340,24 @@ function clearDropHighlights() {
 }
 
 export function queueSpotDropPlan(drag, spot, state) {
-  if (!drag?.user || !spot || !state) return null;
+  if (!spot || !state) return null;
+  if (drag?.buddy) {
+    const ignLower = drag.buddy.name?.trim?.().toLowerCase();
+    if (!ignLower) return null;
+    const matches = u => Boolean(u && (u.ign || u.name || "").trim().toLowerCase() === ignLower);
+    if (matches(spot.occupant)) return { dismiss: true };
+    if (state.spots?.some(s => matches(s.pendingOffer?.user))) return { dismiss: true };
+    const existing = state.queue?.find(q => matches(q.user));
+    if (existing?.preferredSpots?.length === 1 && existing.preferredSpots[0] === spot.index) {
+      return { dismiss: true };
+    }
+    return {
+      dismiss: false,
+      action: "add_guest",
+      fields: { guest: { ign: drag.buddy.name }, spotIndex: null, preferredSpots: [spot.index] },
+    };
+  }
+  if (!drag?.user) return null;
   const fromSeat = drag.expectedFromSpot != null && !drag.fromQueue;
   if (!drag.fromQueue && !fromSeat) return null;
   if (spot.occupant?.id === drag.user.id) return { dismiss: true };
@@ -2357,6 +2385,25 @@ export function queueSpotDropPlan(drag, spot, state) {
     targetUserId: drag.user.id,
     preferredSpots: [spot.index],
   };
+}
+
+function queueSpotDropHint(plan, spot) {
+  if (plan.action === "add_guest") return `Queue for ${spot.index + 1} · ${spot.label}`;
+  return plan.keepSeat
+    ? `Queue for ${spot.index + 1} · ${spot.label} (keep seat)`
+    : `Move to ${spot.index + 1} · ${spot.label} queue`;
+}
+
+function runQueueSpotDrop(current, plan) {
+  if (plan.action === "add_guest") {
+    run(current, "add_guest", plan.fields);
+    return;
+  }
+  run(current, "move_to_queue", {
+    targetUserId: plan.targetUserId,
+    preferredSpots: plan.preferredSpots,
+    ...(plan.keepSeat ? { keepSeat: true } : {}),
+  });
 }
 
 export function queueReorderPlan(drag, targetEntry, spot, queue, pointerBefore = null) {
@@ -2411,9 +2458,7 @@ function waiterDropTarget(current, row, spot, entry) {
     event.preventDefault();
     clearDropHighlights();
     row.classList.add("over-spot-queue");
-    row.dataset.dropHint = movePlan.keepSeat
-      ? `Queue for ${spot.index + 1} · ${spot.label} (keep seat)`
-      : `Move to ${spot.index + 1} · ${spot.label} queue`;
+    row.dataset.dropHint = queueSpotDropHint(movePlan, spot);
   };
   row.ondragenter = onOver;
   row.ondragover = onOver;
@@ -2453,11 +2498,7 @@ function waiterDropTarget(current, row, spot, entry) {
     stopDragAutoScroll();
     flushRoomRender(current);
     if (movePlan.dismiss || !drag) return;
-    run(current, "move_to_queue", {
-      targetUserId: movePlan.targetUserId,
-      preferredSpots: movePlan.preferredSpots,
-      ...(movePlan.keepSeat ? { keepSeat: true } : {}),
-    });
+    runQueueSpotDrop(current, movePlan);
   };
 }
 
@@ -2475,9 +2516,7 @@ function spotQueueDropZone(current, spot) {
     event.preventDefault();
     clearDropHighlights();
     zone.classList.add("over-spot-queue");
-    zone.dataset.dropHint = plan.keepSeat
-      ? `Queue for ${spot.index + 1} · ${spot.label} (keep seat)`
-      : `Move to ${spot.index + 1} · ${spot.label} queue`;
+    zone.dataset.dropHint = queueSpotDropHint(plan, spot);
   };
   zone.ondragenter = onOver;
   zone.ondragover = onOver;
@@ -2499,11 +2538,7 @@ function spotQueueDropZone(current, spot) {
     stopDragAutoScroll();
     flushRoomRender(current);
     if (plan.dismiss || !drag) return;
-    run(current, "move_to_queue", {
-      targetUserId: plan.targetUserId,
-      preferredSpots: plan.preferredSpots,
-      ...(plan.keepSeat ? { keepSeat: true } : {}),
-    });
+    runQueueSpotDrop(current, plan);
   };
   return zone;
 }
@@ -2537,7 +2572,17 @@ function makeDraggable(current, node, source) {
     event.dataTransfer.effectAllowed = source.buddy ? "copy" : "move";
     event.dataTransfer.setData("text/plain", displayName(source.buddy || source.user));
     node.classList.add("dragging");
-    setDragging(true, Boolean(!source.buddy && (source.fromQueue ? source.expectedFromSpot == null : source.expectedFromSpot != null)));
+    const showQueueZones = Boolean(
+      source.buddy || (source.fromQueue ? source.expectedFromSpot == null : source.expectedFromSpot != null)
+    );
+    setDragging(true, false);
+    if (showQueueZones) {
+      setTimeout(() => {
+        if (current.drag !== source) return;
+        syncQueueDropZones(current, source);
+        setDragging(true, true);
+      }, 0);
+    }
     startDragAutoScroll(current);
   };
   node.ondragend = () => {
@@ -3166,7 +3211,7 @@ function joinSpotRow(current, spot) {
       items.push(btn);
     }
   }
-  if (current.canManage && (spot.occupant || spot.pendingOffer)) {
+  if (current.canManage) {
     items.push(queueButton(current, spot));
   }
   return items.length ? div("spot-join-row", ...items) : null;
@@ -3190,8 +3235,8 @@ function spotGroup(current, spot) {
     list.setAttribute("aria-label", `${spot.label} queue`);
     if (current.canManage) {
       const onListOver = event => {
-        if (event.target !== list || !current.drag?.fromQueue) return;
-        if (current.drag.queueSpotIndex === spot.index) {
+        if (event.target !== list || !current.drag) return;
+        if (current.drag.fromQueue && current.drag.queueSpotIndex === spot.index) {
           event.stopPropagation?.();
           clearDropHighlights();
           return;
@@ -3206,12 +3251,12 @@ function spotGroup(current, spot) {
         event.preventDefault();
         clearDropHighlights();
         list.classList.add("over-spot-queue");
-        list.dataset.dropHint = `Move to ${spot.index + 1} · ${spot.label} queue`;
+        list.dataset.dropHint = queueSpotDropHint(plan, spot);
       };
       list.ondragover = onListOver;
       list.ondrop = event => {
-        if (event.target !== list || !current.drag?.fromQueue) return;
-        if (current.drag.queueSpotIndex === spot.index) {
+        if (event.target !== list || !current.drag) return;
+        if (current.drag.fromQueue && current.drag.queueSpotIndex === spot.index) {
           event.preventDefault();
           event.stopPropagation?.();
           setDragging(false);
@@ -3232,10 +3277,7 @@ function spotGroup(current, spot) {
         stopDragAutoScroll();
         flushRoomRender(current);
         if (plan.dismiss || !drag) return;
-        run(current, "move_to_queue", {
-          targetUserId: plan.targetUserId,
-          preferredSpots: plan.preferredSpots,
-        });
+        runQueueSpotDrop(current, plan);
       };
     }
     group.append(list);

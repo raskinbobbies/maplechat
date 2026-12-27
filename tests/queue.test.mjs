@@ -5338,6 +5338,19 @@ test("+ Queue renders next to + Join queue in .spot-join-row instead of widening
   assert.equal(descendants(card, ".queue-add").length, 0);
   assert.equal(descendants(joinRow, ".spot-join-btn").length, 1);
   assert.equal(descendants(joinRow, ".queue-add").length, 1);
+  // Open spots also show + Queue next to + Join queue so leaders can add waiters even when open
+  socket({
+    ...state,
+    revision: 3,
+    leaderId: "p_lead",
+    spots: [
+      { index: 0, label: "Top", occupant: null, seatedAt: null, pendingOffer: null },
+    ],
+    queue: [{ user: { id: "p_w1", ign: "Shyboii" }, joinedAt: 2000, preferredSpots: [0] }],
+  });
+  const openJoinRow = descendants(view, ".spot-join-row")[0];
+  assert.equal(descendants(openJoinRow, ".spot-join-btn").length, 1);
+  assert.equal(descendants(openJoinRow, ".queue-add").length, 1);
   const queueCss = readFileSync(new URL("../public/queue.css", import.meta.url), "utf8");
   assert.doesNotMatch(queueCss, /:is\(\.spot,\.wait\) \.tools\s*\{[^}]*min-width:\s*132px/);
 });
@@ -5386,4 +5399,68 @@ test("dragging a seated player into another spot's queue drop zone queues them w
   assert.equal(actions[0].targetUserId, "p_lead");
   assert.equal(actions[0].keepSeat, true);
   assert.deepEqual([...actions[0].preferredSpots], [1]);
+});
+
+test("dragging a buddy or seated player onto a spot queue drop zone or list queues them, and CSS reveals drop strips", () => {
+  const css = readFileSync(new URL("../public/queue.css", import.meta.url), "utf8");
+  assert.match(css, /#queueView\.is-dragging-waiter\s+\.ml\s+\.spot-queue-drop\s*\{\s*display:\s*block;/);
+  assert.doesNotMatch(css, /:where\(#queueView\.is-dragging-waiter\)\s+\.spot-queue-drop/);
+
+  const actions = [];
+  const lead = { id: "p_lead", ign: "Alice" };
+  const waiter = { id: "p_w1", ign: "Cara" };
+  const state = {
+    roomId: "r1",
+    code: "test",
+    status: "active",
+    world: "Windia",
+    ch: 15,
+    mapName: "Rotting Shaft II",
+    leaderId: "p_lead",
+    leader: lead,
+    spots: [
+      { index: 0, label: "Top", occupant: lead, seatedAt: 1000, pendingOffer: null },
+      { index: 1, label: "Bot", occupant: null, seatedAt: null, pendingOffer: null },
+    ],
+    queue: [{ user: waiter, joinedAt: 2000, preferredSpots: [1] }],
+  };
+  const current = { code: "test", userId: "p_lead", canManage: true, state };
+  const api = liveRoom(current, async (_path, body) => {
+    actions.push(body);
+    return { ok: true, state: current.state };
+  });
+  const roster = api.roomRoster(current);
+  const zones = descendants(roster, ".spot-queue-drop");
+  const lists = descendants(roster, ".spot-queue");
+
+  // Buddy dropped on an occupied spot they already hold dismisses
+  current.drag = { buddy: { name: "Alice" } };
+  let prevented = false;
+  zones[0].ondragover({ stopPropagation() {}, preventDefault() { prevented = true; } });
+  assert.equal(prevented, false);
+
+  // Buddy dropped on an open spot's queue drop zone queues them via add_guest (spotIndex: null)
+  current.drag = { buddy: { name: "Dante" } };
+  zones[1].ondragover({ stopPropagation() {}, preventDefault() { prevented = true; } });
+  assert.equal(prevented, true);
+  assert.equal(zones[1].dataset.dropHint, "Queue for 2 · Bot");
+  zones[1].ondrop({ stopPropagation() {}, preventDefault() {} });
+  assert.equal(actions.length, 1);
+  assert.equal(actions[0].action, "add_guest");
+  assert.equal(actions[0].guest.ign, "Dante");
+  assert.equal(actions[0].spotIndex, null);
+  assert.deepEqual([...actions[0].preferredSpots], [1]);
+
+  // Seated player dropped onto another spot's <ol class="spot-queue"> sends move_to_queue with keepSeat: true
+  current.drag = { user: lead, expectedFromSpot: 0 };
+  prevented = false;
+  lists[0].ondragover({ target: lists[0], stopPropagation() {}, preventDefault() { prevented = true; } });
+  assert.equal(prevented, true);
+  assert.equal(lists[0].dataset.dropHint, "Queue for 2 · Bot (keep seat)");
+  lists[0].ondrop({ target: lists[0], stopPropagation() {}, preventDefault() {} });
+  assert.equal(actions.length, 2);
+  assert.equal(actions[1].action, "move_to_queue");
+  assert.equal(actions[1].targetUserId, "p_lead");
+  assert.equal(actions[1].keepSeat, true);
+  assert.deepEqual([...actions[1].preferredSpots], [1]);
 });
