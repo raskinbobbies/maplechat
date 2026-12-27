@@ -631,7 +631,7 @@ button.ml-profile { border-radius: 99px; gap: 6px; background: var(--bg); overfl
   color: var(--deep); font-size: 11.5px; font-weight: 650;
   transition: background .12s, border-color .12s, box-shadow .12s;
 }
-:where(#queueView.is-dragging-waiter) .spot-queue-drop { display: block; }
+#queueView.is-dragging-waiter .ml .spot-queue-drop { display: block; }
 .ml :is(.wait,.spot-queue,.spot-queue-drop).over-spot-queue {
   position: relative;
   background: #e6f4ff; border-color: #2563eb; color: #1d4ed8;
