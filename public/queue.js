@@ -2736,6 +2736,37 @@ function spotNote(current, spot) {
   return line;
 }
 
+function joinSpotRow(current, spot) {
+  const { state } = current;
+  if (state.status !== "active" || otherDevicePlace(current) || myOffer(current)) return null;
+  const seated = mySpot(current);
+  if (seated?.index === spot.index) return null;
+  const waiting = myEntry(current);
+  if (waiting && (!waiting.preferredSpots?.length || waiting.preferredSpots.includes(spot.index))) return null;
+  const label = waiting ? "+ Also queue here" : "+ Join queue";
+  const btn = button(label, () => {
+    unlockBell();
+    const send = () => {
+      if (room !== current || current.state.status !== "active" || otherDevicePlace(current) || myOffer(current)) return;
+      const nowSeated = mySpot(current);
+      if (nowSeated?.index === spot.index) return;
+      const nowWaiting = myEntry(current);
+      if (nowWaiting) {
+        if (!nowWaiting.preferredSpots?.length || nowWaiting.preferredSpots.includes(spot.index)) return;
+        const total = nowSeated ? current.state.spots.length - 1 : current.state.spots.length;
+        const next = [...new Set([...nowWaiting.preferredSpots, spot.index])].sort((a, b) => a - b);
+        return run(current, "set_pref", { preferredSpots: next.length >= total ? [] : next });
+      }
+      return run(current, "join", { preferredSpots: [spot.index] });
+    };
+    if (profile ? profile.world === state.world : current.userId) return send();
+    linkProfile(state.world, send);
+  }, "bare spot-join-btn");
+  btn.setAttribute("aria-label", waiting ? `Also queue for ${spot.label}` : `Join queue for ${spot.label}`);
+  btn.title = waiting ? `Add ${spot.label} to your queued spots` : `Queue for ${spot.label}`;
+  return div("spot-join-row", btn);
+}
+
 function spotGroup(current, spot) {
   const group = div(`spot-group color-${spot.index}`, spotCard(current, spot));
   // Keep the handoff outside the draggable seat so it never moves the current player.
@@ -2754,6 +2785,8 @@ function spotGroup(current, spot) {
     list.setAttribute("aria-label", `${spot.label} queue`);
     group.append(list);
   }
+  const joinRow = joinSpotRow(current, spot);
+  if (joinRow) group.append(joinRow);
   return group;
 }
 

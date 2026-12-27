@@ -3257,6 +3257,82 @@ body.pip-mode .ms-reply-list { max-height: none; }
   #clockMapView, #mapRegionRoster { margin-inline: 14px; }
   .world-clock-actions button { padding: 6px 12px; font-size: 13px; }
 }
+@media (min-width: 1180px) {
+  #worldClockBar[data-view="map"]:has(> #clockUnsorted:not([hidden]), > #mapRegionRoster:not([hidden])) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) clamp(320px, 28vw, 420px);
+    column-gap: 16px;
+    align-items: start;
+  }
+  #worldClockBar[data-view="map"]:has(> #clockUnsorted:not([hidden]), > #mapRegionRoster:not([hidden])) > .world-clock-head {
+    grid-column: 1 / -1;
+    grid-row: 1;
+  }
+  #worldClockBar[data-view="map"]:has(> #clockUnsorted:not([hidden]), > #mapRegionRoster:not([hidden])) > .directory-tools {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+  #worldClockBar[data-view="map"]:has(> #clockUnsorted:not([hidden]), > #mapRegionRoster:not([hidden])) > #buddyEmpty {
+    grid-column: 1 / -1;
+    grid-row: 3;
+  }
+  #worldClockBar[data-view="map"]:has(> #clockUnsorted:not([hidden]), > #mapRegionRoster:not([hidden])) > #buddyConfirmation {
+    grid-column: 1 / -1;
+    grid-row: 4;
+  }
+  #worldClockBar[data-view="map"]:has(> #clockUnsorted:not([hidden]), > #mapRegionRoster:not([hidden])) > #buddyImportPanel {
+    grid-column: 1 / -1;
+    grid-row: 5;
+  }
+  #worldClockBar[data-view="map"]:has(> #clockUnsorted:not([hidden]), > #mapRegionRoster:not([hidden])) > #clockMapView {
+    grid-column: 1;
+    grid-row: 6 / 10;
+    position: sticky;
+    top: 12px;
+    margin: 0 0 12px 14px;
+  }
+  #worldClockBar[data-view="map"]:has(> #clockUnsorted:not([hidden]), > #mapRegionRoster:not([hidden])) > #clockSearchBar {
+    grid-column: 2;
+    grid-row: 6;
+    margin: 0 14px 8px 0;
+  }
+  #worldClockBar[data-view="map"]:has(> #clockUnsorted:not([hidden]), > #mapRegionRoster:not([hidden])) > #clockTagFilter {
+    grid-column: 2;
+    grid-row: 7;
+    margin: 0 14px 8px 0;
+  }
+  #worldClockBar[data-view="map"]:has(> #clockUnsorted:not([hidden]), > #mapRegionRoster:not([hidden])) > #mapRegionRoster {
+    grid-column: 2;
+    grid-row: 8;
+    margin: 0 14px 10px 0;
+  }
+  #worldClockBar[data-view="map"]:has(> #clockUnsorted:not([hidden]), > #mapRegionRoster:not([hidden])) > #clockUnsorted {
+    grid-column: 2;
+    grid-row: 9;
+    margin: 0 14px 12px 0;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: var(--bg);
+  }
+  #worldClockBar[data-view="map"]:has(> #clockUnsorted:not([hidden]), > #mapRegionRoster:not([hidden])) :is(#unsortedFriends, #mapRegionFriends) {
+    grid-template-columns: minmax(0, 1fr);
+    max-height: min(56vh, 520px);
+    overflow-y: auto;
+    padding-right: 4px;
+  }
+  #worldClockBar[data-view="map"]:has(> #clockUnsorted:not([hidden]), > #mapRegionRoster:not([hidden])) .unsorted-head {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  #worldClockBar[data-view="map"]:has(> #clockUnsorted:not([hidden]), > #mapRegionRoster:not([hidden])) .unsorted-actions {
+    max-width: none;
+    width: 100%;
+  }
+  #worldClockBar[data-view="map"]:has(> #clockUnsorted:not([hidden]), > #mapRegionRoster:not([hidden])) > .buddies-credit {
+    grid-column: 1 / -1;
+    grid-row: 10;
+  }
+}
 @container atlas (width < 610px) {
   #clockFriendsMap:not(.dense) .map-time {
     flex-direction: column;
