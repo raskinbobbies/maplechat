@@ -5033,6 +5033,50 @@ test("Mini HUD shows a ticking pending leadership countdown and Cancel button to
   assert.deepEqual(calls.at(-1), { action: "cancel_leader_claim" });
 });
 
+test("each eligible platform shows a Join queue button underneath that joins or adds that spot", async t => {
+  const { view, current, state, requests, socket } = pendingRoom(t);
+  current.userId = "guest_viewer";
+  current.canManage = false;
+  const active = {
+    ...state,
+    status: "active",
+    source: "web",
+    world: "Windia",
+    revision: 2,
+    leaderId: "lead",
+    spots: [
+      { index: 0, label: "Top", occupant: { id: "lead", ign: "Oak" } },
+      { index: 1, label: "Bot", occupant: null },
+    ],
+    queue: [],
+  };
+  socket(active);
+  const joinButtons = descendants(view, ".spot-join-btn");
+  assert.equal(joinButtons.length, 2);
+  assert.equal(joinButtons[0].children[0], "+ Join queue");
+  joinButtons[0].onclick();
+  await settle();
+  assert.equal(requests[0].body.action, "join");
+  assert.deepEqual([...requests[0].body.preferredSpots], [0]);
+  requests[0].resolve({
+    state: { ...active, revision: 3, queue: [{ user: { id: "guest_viewer", ign: "Leaf" }, preferredSpots: [0], joinedAt: 1 }] },
+    userId: "guest_viewer",
+  });
+  await settle();
+  // Spot 0 now hides the button; spot 1 offers "+ Also queue here"
+  const after = descendants(view, ".spot-join-btn");
+  assert.equal(after.length, 1);
+  assert.equal(after[0].children[0], "+ Also queue here");
+  assert.equal(after[0]["aria-label"], "Also queue for Bot");
+});
+
+test("World Map docks Unsorted and Region Roster to the right sidebar on wide screens", () => {
+  const styles = readFileSync(new URL("../public/styles.css", import.meta.url), "utf8");
+  assert.match(styles, /@media \(min-width: 1180px\)[\s\S]*?#worldClockBar\[data-view="map"\]:has\(> #clockUnsorted:not\(\[hidden\]\), > #mapRegionRoster:not\(\[hidden\]\)\)/);
+  assert.match(styles, /#clockMapView\s*\{[^}]*grid-column:\s*1;[^}]*position:\s*sticky/);
+  assert.match(styles, /#clockUnsorted\s*\{[^}]*grid-column:\s*2/);
+});
+
 test("layout scales smoothly for wide screens while keeping mobile full-width", () => {
   const styles = readFileSync(new URL("../public/styles.css", import.meta.url), "utf8");
   const queueCss = readFileSync(new URL("../public/queue.css", import.meta.url), "utf8");
