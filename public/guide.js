@@ -39,6 +39,74 @@ export const TOUR_STEPS = [
   },
 ];
 
+export const ROOM_TOUR_STEPS = [
+  {
+    targets: [".minimap", ".roster"],
+    title: "Minimap & Spots",
+    copy: "See who’s training on each platform and check leaving times. Click an open spot to join or add a player, or click a filled pin to jump to that spot.",
+    tip: "Waiters queued for specific spots appear right under their matching pins.",
+  },
+  {
+    targets: [".quick", ".spot-join-btn", ".roster"],
+    title: "Joining & Waitlist",
+    copy: "Join the queue for any spot or pick specific platforms from the bar or under any spot. Set an optional training time, and use + Leaving in~ once seated.",
+    tip: "When you get an offer, click ✓ Claim Spot within 5 minutes.",
+  },
+  {
+    targets: [".roster", ".spot-group"],
+    leaderOnly: true,
+    title: "Leader Controls — Drag, Offer & Reorder",
+    copy: "Drag players between spots to seat or swap them, or drop them onto a platform’s queue strip to waitlist or reorder. Click an open spot to Add Player, or use Offer and Seat on waiters.",
+    tip: "Open Manage to edit the channel, pass leadership, step down, or close the map.",
+  },
+  {
+    targets: [".buddy-strip"],
+    leaderOnly: true,
+    title: "Buddies & Guild Strip",
+    copy: "Drag imported buddies, guildmates, or recent players onto an open spot to seat them, or onto a filled spot or queue strip to waitlist them.",
+    tip: "Import your buddy or guild list on the Buddies & Guild World Map first.",
+  },
+  {
+    targets: [".hud-toggle", ".turn-alerts"],
+    title: "Alerts & Mini HUD",
+    copy: "Turn on 🔔 Notify me for chimes and desktop alerts when your turn arrives. Click Mini HUD to pop out a compact overlay while playing.",
+    tip: "Mini HUD works in browsers with Document Picture-in-Picture (Chrome, Edge, or Brave).",
+  },
+  {
+    targets: [".sync-button", ".copy", ".room-head"],
+    title: "Discord Sync & Room Link",
+    copy: "Copy the 6-letter room link to invite your party, or click Sync to Discord so your Discord queue card and web room stay live together.",
+    tip: "Anyone with the link or code can open this room. Share it only with your party.",
+  },
+];
+
+function isVisibleTarget(element) {
+  if (!element || element.hidden) return false;
+  if (typeof element.closest === "function" && element.closest("[hidden]")) return false;
+  if (typeof getComputedStyle === "function" && typeof Element !== "undefined" && element instanceof Element) {
+    const style = getComputedStyle(element);
+    if (style.display === "none" || style.visibility === "hidden") return false;
+  }
+  if (typeof element.getClientRects === "function" && element.getClientRects().length === 0) return false;
+  return true;
+}
+
+export function buildRoomTourSteps({ canManage = false, query } = {}) {
+  const find = query || (selector => {
+    const root = typeof document !== "undefined" ? (byId("queueView") || document) : null;
+    return root?.querySelector?.(selector) ?? null;
+  });
+  const steps = [];
+  for (const step of ROOM_TOUR_STEPS) {
+    if (step.leaderOnly && !canManage) continue;
+    const selectors = Array.isArray(step.targets) ? step.targets : [step.target];
+    const target = selectors.find(selector => isVisibleTarget(find(selector)));
+    if (!target) continue;
+    steps.push({ ...step, target, targets: selectors });
+  }
+  return steps;
+}
+
 const commands = [
   ["/map panel", "Post the Party Launcher"],
   ["/map open", "Start a queue"],
@@ -165,6 +233,7 @@ export function initWelcome() {
 }
 
 export function initGuide() {
+  activeTourFinish = null;
   const complete = initWelcome();
   const modal = byId("guideModal");
   const tabs = modal.querySelector(".guide-tabs");
@@ -220,9 +289,18 @@ export function initGuide() {
     modal.close();
     startTour(() => complete("tour"));
   };
+  document.addEventListener("startmlroomtour", event => {
+    modal.close();
+    const steps = buildRoomTourSteps({ canManage: Boolean(event.detail?.canManage) });
+    if (steps.length) startTour(() => {}, steps, { focusFallback: event.detail?.trigger });
+  });
 }
 
-function startTour(onComplete) {
+let activeTourFinish = null;
+
+function startTour(onComplete, steps = TOUR_STEPS, { focusFallback } = {}) {
+  if (!steps?.length) return;
+  activeTourFinish?.(false);
   const tour = byId("tourModal");
   const coach = byId("tourCoach");
   const ring = byId("tourRing");
@@ -230,25 +308,50 @@ function startTour(onComplete) {
   const next = byId("tourNextBtn");
   const guide = byId("tourGuideBtn");
   const example = byId("tourExample");
-  example.replaceChildren(document.querySelector(".guide-map").cloneNode(true));
+  const isRoomTour = steps !== TOUR_STEPS;
+  if (!isRoomTour) {
+    const mapArt = document.querySelector(".guide-map");
+    if (mapArt) example.replaceChildren(mapArt.cloneNode(true));
+  } else {
+    example.replaceChildren();
+  }
   const startTab = document.body.dataset.tab;
-  const startView = byId("worldClockBar").dataset.view;
+  const startView = byId("worldClockBar")?.dataset.view;
   const startScroll = window.scrollY;
-  const trigger = document.activeElement;
+  const trigger = focusFallback || document.activeElement;
   const controller = new AbortController();
   const { signal } = controller;
   let index;
   let frame;
+  let finished = false;
+  let switchedTab = false;
+  let switchedClock = false;
+
+  function fallbackTarget() {
+    return byId("queueView") || document.body;
+  }
 
   function target() {
-    const step = TOUR_STEPS[index];
+    const step = steps[index];
+    if (!step) return fallbackTarget();
+    if (Array.isArray(step.targets)) {
+      const scope = byId("queueView") || document;
+      for (const selector of step.targets) {
+        const found = scope.querySelector?.(selector);
+        if (isVisibleTarget(found)) return found;
+      }
+      return fallbackTarget();
+    }
     const element = document.querySelector(step.target);
+    if (!element) return fallbackTarget();
     if (step.target === "#queueView") return element.querySelector(".presets") || element;
     return element;
   }
 
   function position() {
-    const rect = target().getBoundingClientRect();
+    const element = target();
+    if (!element) return;
+    const rect = element.getBoundingClientRect();
     const size = coach.getBoundingClientRect();
     const viewport = { width: tour.clientWidth, height: tour.clientHeight };
     const pos = computePopoverPosition(rect, size, viewport);
@@ -268,9 +371,10 @@ function startTour(onComplete) {
 
   function reveal(behavior) {
     const element = target();
+    if (!element) return;
     // On phones the real minimap sits below the roster. Scroll to its pins
     // while still framing the room, even with long platform queues.
-    const anchor = element.id === "queueView" && matchMedia("(max-width: 719px)").matches
+    const anchor = !isRoomTour && element.id === "queueView" && matchMedia("(max-width: 719px)").matches
       ? element.querySelector(".minimap") : null;
     const rect = (anchor || element).getBoundingClientRect();
     const available = tour.clientHeight - coach.offsetHeight - gap - margin;
@@ -281,21 +385,30 @@ function startTour(onComplete) {
 
   const observer = new ResizeObserver(schedule);
   observer.observe(coach);
-  observer.observe(byId("queueView"));
-  observer.observe(byId("friendsAtlas"));
+  const queueView = byId("queueView");
+  if (queueView) observer.observe(queueView);
+  const atlas = byId("friendsAtlas");
+  if (atlas) observer.observe(atlas);
   window.addEventListener("resize", () => reveal("instant"), { signal });
   window.addEventListener("scroll", schedule, { signal });
 
   function finish(restore = true) {
+    if (finished) return;
+    finished = true;
+    if (activeTourFinish === finish) activeTourFinish = null;
     controller.abort();
     observer.disconnect();
     cancelAnimationFrame(frame);
-    if (startView === "list") emit("previewmlclock", { view: startView });
-    if (restore) emit("previewmltool", { tab: startTab });
+    if (switchedClock && startView === "list") emit("previewmlclock", { view: startView });
+    if (restore && switchedTab) emit("previewmltool", { tab: startTab });
     tour.close();
     if (restore) window.scrollTo({ top: startScroll, behavior: "instant" });
-    (trigger?.getClientRects().length ? trigger : byId("openGuideBtn")).focus({ preventScroll: true });
+    const focusTarget = trigger?.isConnected !== false && trigger?.getClientRects?.().length
+      ? trigger
+      : (isRoomTour ? byId("queueView")?.querySelector?.(".room-tour") : null) || byId("openGuideBtn");
+    focusTarget?.focus({ preventScroll: true });
   }
+  activeTourFinish = finish;
 
   function completeTour() {
     onComplete();
@@ -304,21 +417,27 @@ function startTour(onComplete) {
 
   function show(i) {
     if (i < 0) return;
-    if (i >= TOUR_STEPS.length) return completeTour();
+    if (i >= steps.length) return completeTour();
     index = i;
-    const step = TOUR_STEPS[i];
-    const last = i === TOUR_STEPS.length - 1;
-    if (document.body.dataset.tab !== step.tool) emit("previewmltool", { tab: step.tool });
-    if (step.tool === "buddies" && startView === "list") emit("previewmlclock", { view: "map" });
-    byId("tourProgress").textContent = `Step ${i + 1} of ${TOUR_STEPS.length}`;
-    byId("tourDots").replaceChildren(...TOUR_STEPS.map((_, n) => {
+    const step = steps[i];
+    const last = i === steps.length - 1;
+    if (step.tool && document.body.dataset.tab !== step.tool) {
+      switchedTab = true;
+      emit("previewmltool", { tab: step.tool });
+    }
+    if (step.tool === "buddies" && startView === "list") {
+      switchedClock = true;
+      emit("previewmlclock", { view: "map" });
+    }
+    byId("tourProgress").textContent = `Step ${i + 1} of ${steps.length}`;
+    byId("tourDots").replaceChildren(...steps.map((_, n) => {
       const dot = document.createElement("i");
       dot.className = n === i ? "now" : n < i ? "past" : "";
       return dot;
     }));
     byId("tourTitle").textContent = step.title;
     byId("tourCopy").textContent = step.copy;
-    example.hidden = step.target !== "#queueView" || !document.querySelector("#queueView .lobby");
+    example.hidden = isRoomTour || step.target !== "#queueView" || !document.querySelector("#queueView .lobby");
     byId("tourTip").textContent = step.tip;
     back.disabled = i === 0;
     guide.hidden = !last;
@@ -333,7 +452,7 @@ function startTour(onComplete) {
   next.addEventListener("click", () => show(index + 1), { signal });
   guide.addEventListener("click", () => {
     completeTour();
-    emit("openmlguide", { tab: "overview" });
+    emit("openmlguide", { tab: isRoomTour ? "queues" : "overview" });
   }, { signal });
   byId("skipTourBtn").addEventListener("click", () => finish(), { signal });
   tour.addEventListener("close", () => {

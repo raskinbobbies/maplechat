@@ -41,6 +41,8 @@
   font-size: inherit; display: inline; padding: 0; min-height: 0; color: #514dac;
 }
 .ml .discord-guide:hover { background: none; text-decoration: underline; }
+.ml .room-tour { color: var(--muted); }
+.ml .room-tour:hover { color: var(--text); }
 #queueDialog .discord-guide { justify-self: start; min-height: 28px; }
 
 html:has(:is(#guideModal, #tourModal)[open]) { overflow: hidden; }
