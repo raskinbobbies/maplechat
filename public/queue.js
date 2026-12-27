@@ -1997,15 +1997,39 @@ function previewEdit(state, edit) {
   } else if (name === "set_pref") {
     const entry = state.queue.find(q => q.user.id === userId);
     if (!entry) return false;
-    const seat = state.spots.find(s => s.occupant?.id === userId);
-    const anyOther = Boolean(seat && !preferredSpots.length);
-    const next = anyOther ? state.spots.filter(s => s !== seat).map(s => s.index)
-      : normalizePreferences(preferredSpots, state.spots.length);
-    if (edit.sent && Boolean(entry.anyOtherSpot) === anyOther &&
-      normalizePreferences(entry.preferredSpots, state.spots.length).join() === next.join()) return false;
-    entry.preferredSpots = next;
-    if (anyOther) entry.anyOtherSpot = true;
-    else delete entry.anyOtherSpot;
+    let changed = false;
+    if (Array.isArray(preferredSpots)) {
+      const seat = state.spots.find(s => s.occupant?.id === userId);
+      const anyOther = Boolean(seat && !preferredSpots.length);
+      const next = anyOther ? state.spots.filter(s => s !== seat).map(s => s.index)
+        : normalizePreferences(preferredSpots, state.spots.length);
+      const samePrefs = Boolean(entry.anyOtherSpot) === anyOther &&
+        normalizePreferences(entry.preferredSpots, state.spots.length).join() === next.join();
+      if (!samePrefs) {
+        entry.preferredSpots = next;
+        if (anyOther) entry.anyOtherSpot = true;
+        else delete entry.anyOtherSpot;
+        changed = true;
+      }
+    }
+    if (fields.trainMinutes !== undefined) {
+      const nextTrain = fields.trainMinutes && fields.trainMinutes > 0 ? fields.trainMinutes : null;
+      if ((entry.trainMinutes ?? null) !== nextTrain) {
+        if (nextTrain) entry.trainMinutes = nextTrain;
+        else delete entry.trainMinutes;
+        changed = true;
+      }
+    }
+    if (edit.sent && !changed) return false;
+  } else if (name === "reorder_queue") {
+    const fromIdx = state.queue.findIndex(q => q.user.id === fields.targetUserId);
+    const anchorIdx = state.queue.findIndex(q => q.user.id === fields.anchorUserId);
+    if (fromIdx === -1 || anchorIdx === -1 || fromIdx === anchorIdx) return false;
+    const [moved] = state.queue.splice(fromIdx, 1);
+    const nextAnchor = state.queue.findIndex(q => q.user.id === fields.anchorUserId);
+    const insertAt = fields.position === "after" ? nextAnchor + 1 : nextAnchor;
+    if (edit.sent && insertAt === fromIdx) return false;
+    state.queue.splice(insertAt, 0, moved);
   } else {
     const targetUserId = name === "leave" ? userId : name === "claim" ? dest?.pendingOffer?.user.id : fields.targetUserId;
     if (!targetUserId) return false;
@@ -2017,8 +2041,9 @@ function previewEdit(state, edit) {
     if (edit.cancellingOffer && (!offered || offerKey(offered) !== edit.cancellingOffer)) return false;
     if (name === "claim") {
       if (!dest || offered !== dest) return false;
+      const planned = offered.pendingOffer.trainMinutes;
       Object.assign(dest, { occupant: offered.pendingOffer.user, seatedAt: from?.seatedAt ?? now,
-        leavingAt: from?.leavingAt ?? null, pendingOffer: null });
+        leavingAt: from?.leavingAt ?? (planned ? now + planned * 60000 : null), pendingOffer: null });
       if (from) Object.assign(from, { occupant: null, seatedAt: null, leavingAt: null });
       if (waiting >= 0) state.queue.splice(waiting, 1);
     } else if (name === "seat_move") {
@@ -2036,9 +2061,10 @@ function previewEdit(state, edit) {
           if (landed >= 0) state.queue.splice(landed, 1);
         }
       } else {
+        const planned = offered?.pendingOffer?.trainMinutes ?? (waiting >= 0 ? state.queue[waiting]?.trainMinutes : null);
         if (offered) offered.pendingOffer = null;
         if (waiting >= 0) state.queue.splice(waiting, 1);
-        Object.assign(dest, { occupant: user, seatedAt: now, leavingAt: null, pendingOffer: null });
+        Object.assign(dest, { occupant: user, seatedAt: now, leavingAt: planned ? now + planned * 60000 : null, pendingOffer: null });
       }
     } else {
       if (name === "move_to_queue" && !from && !offered) return false;
@@ -2276,10 +2302,79 @@ const setDragging = on => {
 };
 
 function clearDropHighlights() {
-  for (const item of queryAll("#queueHub :is(.over,.over-queue)")) {
-    item.classList.remove("over", "over-queue");
+  for (const item of queryAll("#queueHub :is(.over,.over-queue,.reorder-before,.reorder-after)")) {
+    item.classList.remove("over", "over-queue", "reorder-before", "reorder-after");
     delete item.dataset.dropHint;
   }
+}
+
+export function queueReorderPlan(drag, targetEntry, spot, queue, pointerBefore = null) {
+  if (!drag?.fromQueue || !drag.user || !targetEntry?.user) return null;
+  if (drag.user.id === targetEntry.user.id) return { dismiss: true };
+  const list = spotQueue(queue, spot.index);
+  const fromIdx = list.findIndex(q => q.user.id === drag.user.id);
+  const toIdx = list.findIndex(q => q.user.id === targetEntry.user.id);
+  if (fromIdx === -1 || toIdx === -1) return null;
+  let position = pointerBefore == null ? (fromIdx > toIdx ? "before" : "after") : (pointerBefore ? "before" : "after");
+  // Dropping on an immediate neighbor always moves past them instead of acting as a no-op.
+  if (position === "before" && fromIdx === toIdx - 1) position = "after";
+  else if (position === "after" && fromIdx === toIdx + 1) position = "before";
+  return {
+    dismiss: false,
+    targetUserId: drag.user.id,
+    anchorUserId: targetEntry.user.id,
+    position,
+  };
+}
+
+function waiterDropTarget(current, row, spot, entry) {
+  if (!current.canManage) return;
+  const planFor = event => {
+    const rect = typeof row.getBoundingClientRect === "function" ? row.getBoundingClientRect() : null;
+    const pointerBefore = rect && Number.isFinite(event?.clientY)
+      ? event.clientY < rect.top + rect.height / 2
+      : null;
+    return queueReorderPlan(current.drag, entry, spot, current.state.queue, pointerBefore);
+  };
+  const onOver = event => {
+    const plan = planFor(event);
+    if (!plan) return;
+    event.stopPropagation?.();
+    if (plan.dismiss) {
+      clearDropHighlights();
+      return;
+    }
+    event.preventDefault();
+    clearDropHighlights();
+    row.classList.add(plan.position === "before" ? "reorder-before" : "reorder-after");
+    row.dataset.dropHint = `${plan.position === "before" ? "Move above" : "Move below"} ${displayName(entry.user)}`;
+  };
+  row.ondragenter = onOver;
+  row.ondragover = onOver;
+  row.ondragleave = event => {
+    if (!row.contains?.(event.relatedTarget)) {
+      row.classList.remove("reorder-before", "reorder-after");
+      delete row.dataset.dropHint;
+    }
+  };
+  row.ondrop = event => {
+    const plan = planFor(event);
+    if (!plan) return;
+    event.preventDefault();
+    event.stopPropagation?.();
+    setDragging(false);
+    clearDropHighlights();
+    const drag = current.drag;
+    current.drag = null;
+    stopDragAutoScroll();
+    flushRoomRender(current);
+    if (plan.dismiss || !drag) return;
+    run(current, "reorder_queue", {
+      targetUserId: plan.targetUserId,
+      anchorUserId: plan.anchorUserId,
+      position: plan.position,
+    });
+  };
 }
 
 function dropHint(spot, drop, drag) {
@@ -2588,8 +2683,8 @@ function leavingEta(current, spot) {
   return item;
 }
 
-function movableRow(current, row, user, choose, expectedFromSpot = null) {
-  makeDraggable(current, row, { user, expectedFromSpot });
+function movableRow(current, row, user, choose, expectedFromSpot = null, extra = null) {
+  makeDraggable(current, row, extra ? { user, expectedFromSpot, ...extra } : { user, expectedFromSpot });
   row.tabIndex = 0;
   row.onclick = event => {
     if (!row.classList.contains("dragging") && !event.target.closest("button, .spot-note")) choose();
@@ -2684,6 +2779,40 @@ function waiterActions(current, user, spot, inDialog = false) {
   return tools;
 }
 
+const trainDurationPresets = [30, 60, 90, 120, 180, 240];
+
+function formatTrainDuration(minutes) {
+  if (!Number.isFinite(minutes) || minutes <= 0) return "";
+  const total = Math.max(1, Math.round(minutes));
+  const hours = Math.floor(total / 60);
+  const mins = total % 60;
+  if (hours === 0) return `~${mins}m`;
+  return mins === 0 ? `~${hours}h` : `~${hours}h ${mins}m`;
+}
+
+function trainDurationSelect(current, waiting) {
+  const active = waiting ? (waiting.trainMinutes ?? null) : (current.trainMinutes ?? null);
+  const control = el("select", "train-select");
+  const options = [["", "Train time (optional)"]];
+  for (const mins of trainDurationPresets) options.push([String(mins), formatTrainDuration(mins)]);
+  if (active && !trainDurationPresets.includes(active)) options.push([String(active), formatTrainDuration(active)]);
+  for (const [val, label] of options) {
+    const opt = el("option", "", label);
+    opt.value = val;
+    if (val === (active ? String(active) : "")) opt.selected = true;
+    control.append(opt);
+  }
+  control.value = active ? String(active) : "";
+  control.setAttribute("aria-label", "How long do you want to train (optional)");
+  control.title = "Optional: how long you plan to train";
+  control.onchange = () => {
+    const minutes = control.value ? Number(control.value) : null;
+    if (waiting) return run(current, "set_pref", { trainMinutes: minutes });
+    current.trainMinutes = minutes;
+  };
+  return control;
+}
+
 function waiter(current, spot, entry, rank) {
   const { user, preferredSpots } = entry;
   const info = div("wait-info", player(current, user));
@@ -2695,17 +2824,24 @@ function waiter(current, spot, entry, rank) {
       .map(s => s.label).join(", ");
     info.append(badge);
   }
+  if (entry.trainMinutes) {
+    const dur = formatTrainDuration(entry.trainMinutes);
+    const pill = span("pill train-pill", dur);
+    pill.title = `Plans to train for ${dur}`;
+    info.append(pill);
+  }
   info.append(timer(entry.joinedAt, true));
   const row = el("li", "wait", span("rank", `#${rank}`), info);
   row.dataset.key = `wait-${spot.index}-${user.id}`;
   if (!current.canManage) return row;
   const from = current.state.spots.find(s => s.occupant?.id === user.id);
   const targets = current.state.spots.filter(target => !target.pendingOffer);
+  const queueMeta = { fromQueue: true, queueSpotIndex: spot.index };
   if (from) {
-    row.title = "Drag to move or swap, or click to choose a spot";
-    movableRow(current, row, user, () => chooseMove(current, user, from.index), from.index);
+    row.title = "Drag to reorder or move/swap, or click to choose a spot";
+    movableRow(current, row, user, () => chooseMove(current, user, from.index), from.index, queueMeta);
   } else if (targets.length) {
-    row.title = "Drag to a spot, or click to choose one. If the spot is occupied, the replaced player leaves the party.";
+    row.title = "Drag to reorder in queue or move to a spot, or click to choose one. If the spot is occupied, the replaced player leaves the party.";
     movableRow(current, row, user, () => {
       const form = modal(`Place ${displayName(user)}`);
       for (const target of targets) {
@@ -2719,8 +2855,9 @@ function waiter(current, spot, entry, rank) {
           }));
         }
       }
-    });
-  } else makeDraggable(current, row, { user });
+    }, null, queueMeta);
+  } else makeDraggable(current, row, { user, ...queueMeta });
+  waiterDropTarget(current, row, spot, entry);
   row.append(waiterActions(current, user, spot));
   return row;
 }
@@ -2814,7 +2951,9 @@ function joinSpotRow(current, spot) {
         const next = [...new Set([...nowWaiting.preferredSpots, spot.index])].sort((a, b) => a - b);
         return run(current, "set_pref", { preferredSpots: next.length >= total ? [] : next });
       }
-      return run(current, "join", { preferredSpots: [spot.index] });
+      const fields = { preferredSpots: [spot.index] };
+      if (current.trainMinutes) fields.trainMinutes = current.trainMinutes;
+      return run(current, "join", fields);
     };
     if (profile ? profile.world === state.world : current.userId) return send();
     linkProfile(state.world, send);
@@ -2840,6 +2979,26 @@ function spotGroup(current, spot) {
   if (queue.length) {
     const list = el("ol", "spot-queue", ...queue.map((entry, i) => waiter(current, spot, entry, i + 1)));
     list.setAttribute("aria-label", `${spot.label} queue`);
+    if (current.canManage) {
+      const cancelGap = event => {
+        if (current.drag?.fromQueue && current.drag.queueSpotIndex === spot.index && event.target === list) {
+          event.stopPropagation?.();
+          clearDropHighlights();
+        }
+      };
+      list.ondragover = cancelGap;
+      list.ondrop = event => {
+        if (current.drag?.fromQueue && current.drag.queueSpotIndex === spot.index && event.target === list) {
+          event.preventDefault();
+          event.stopPropagation?.();
+          setDragging(false);
+          clearDropHighlights();
+          current.drag = null;
+          stopDragAutoScroll();
+          flushRoomRender(current);
+        }
+      };
+    }
     group.append(list);
   }
   const joinRow = joinSpotRow(current, spot);
@@ -3101,7 +3260,7 @@ async function toggleHud(current) {
   const close = () => closeHud(current);
   window.addEventListener("pagehide", close, { signal });
   try {
-    const win = await window.documentPictureInPicture.requestWindow({ width: 340, height: 230 });
+    const win = await window.documentPictureInPicture.requestWindow({ width: 340, height: 205 });
     if (signal.aborted) return win.close();
     hud.win = win;
     const doc = win.document;
@@ -3241,7 +3400,8 @@ function renderLeaderHud(current, line, picker) {
   if (hud.offerUserId && !queue.some(entry => entry.user.id === hud.offerUserId)) hud.offerUserId = null;
   queue.forEach((entry, idx) => {
     const uid = entry.user.id;
-    const want = entry.preferredSpots?.map(i => spots[i]?.label).filter(Boolean).join(", ") || "Any";
+    const train = entry.trainMinutes ? ` · ${formatTrainDuration(entry.trainMinutes)}` : "";
+    const want = (entry.preferredSpots?.map(i => spots[i]?.label).filter(Boolean).join(", ") || "Any") + train;
     const eligible = spots.filter(s => !s.pendingOffer && s.occupant?.id !== uid &&
       (!entry.preferredSpots?.length || entry.preferredSpots.includes(s.index)));
     const fallback = eligible.length ? eligible : spots.filter(s => !s.pendingOffer && s.occupant?.id !== uid);
@@ -3454,11 +3614,13 @@ function seatedQueue(current, bar, spot, waiting) {
     : button("Pick a spot", () => {
       if (current.otherPrefs === null || mySpot(current)?.index !== spot.index) return notify(roomChanged);
       unlockBell();
-      return runAction(current, "join", { preferredSpots: current.otherPrefs },
+      const fields = { preferredSpots: current.otherPrefs };
+      if (current.trainMinutes) fields.trainMinutes = current.trainMinutes;
+      return runAction(current, "join", fields,
         () => mySpot(current)?.index === spot.index && !myEntry(current) && !myOffer(current));
     }, "orange");
   syncOtherJoin(initial);
-  bar.append(div("line other-spots", chips, control));
+  bar.append(div("line other-spots", chips, trainDurationSelect(current, waiting), control));
 }
 
 function quickBar(current) {
@@ -3518,7 +3680,9 @@ function quickBar(current) {
     const send = () => {
       // Linking a character can reveal an existing place before the join resumes.
       if (!otherDevicePlace(current) && current.selected !== null) {
-        return run(current, "join", { preferredSpots: current.selected });
+        const fields = { preferredSpots: current.selected };
+        if (current.trainMinutes) fields.trainMinutes = current.trainMinutes;
+        return run(current, "join", fields);
       }
     };
     if (profile ? profile.world === state.world : current.userId) send();
@@ -3546,7 +3710,7 @@ function quickBar(current) {
     current.selected = next;
     label(next);
   }, null, !waiting);
-  bar.append(prefs, alertsBtn, waiting ? leave : join);
+  bar.append(prefs, trainDurationSelect(current, waiting), alertsBtn, waiting ? leave : join);
   return bar;
 }
 
@@ -4040,7 +4204,7 @@ function renderActiveRoom(current, view, { node: history, entries }) {
   if (canManage) roster.querySelector(".friends").scrollTop = buddyScroll;
   for (const details of view.querySelectorAll("details")) details.open = opened.includes(details.dataset.key);
   if (key && !focused.isConnected) {
-    const controls = view.querySelectorAll("button,summary,[tabindex]");
+    const controls = view.querySelectorAll("button,summary,select,[tabindex]");
     [...controls].find(node => node.closest("[data-key]")?.dataset.key === key && action(node) === action(focused))
       ?.focus({ preventScroll: true });
   }
