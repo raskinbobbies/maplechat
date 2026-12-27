@@ -542,11 +542,41 @@ button.ml-profile { border-radius: 99px; gap: 6px; background: var(--bg); overfl
 .ml .handoff .tools { margin-left: auto; }
 .ml .quick.claim .expires { color: inherit; font-weight: 500; }
 .ml .spot:focus, .ml .wait:focus-visible { outline: 2px solid var(--deep); }
-.ml .spot-group:is(.over,.over-queue) { border-radius: 8px; }
-.ml .spot-group.over { background: #e4f5eb; outline: 2px solid #197351; }
-.ml .spot-group.over-queue { background: #fff1de; outline: 2px solid #cf7125; }
-.ml .pin.over { outline: 3px solid #64e9a4; }
-.ml .pin.over-queue { outline: 3px solid #ffb45e; }
+.ml.is-dragging .spot-group, #queueView.is-dragging .spot-group {
+  border-radius: 10px; padding-inline: 6px; margin-inline: -6px;
+  outline: 1.5px dashed color-mix(in srgb, var(--zone) 45%, var(--border-strong));
+  outline-offset: -1px;
+  transition: background .12s, outline-color .12s, box-shadow .12s;
+}
+.ml .spot-group:is(.over,.over-queue) {
+  position: relative; border-radius: 10px; padding-inline: 6px; margin-inline: -6px;
+}
+.ml .spot-group.over {
+  background: #dff5e8; outline: 2.5px solid #168057;
+  box-shadow: inset 4px 0 0 #168057, 0 0 0 4px #16805724;
+}
+.ml .spot-group.over-queue {
+  background: #ffeed9; outline: 2.5px solid #cf6b19;
+  box-shadow: inset 4px 0 0 #cf6b19, 0 0 0 4px #cf6b1924;
+}
+.ml .spot-group:is(.over,.over-queue)[data-drop-hint]::after {
+  content: attr(data-drop-hint);
+  position: absolute; top: -10px; right: 8px; z-index: 5; pointer-events: none;
+  padding: 2px 9px; border-radius: 99px; font-size: 11px; font-weight: 760; line-height: 1.35;
+  color: #fff; box-shadow: 0 2px 8px #00000028; white-space: nowrap;
+}
+.ml .spot-group.over[data-drop-hint]::after { background: #168057; }
+.ml .spot-group.over-queue[data-drop-hint]::after { background: #cf6b19; }
+.ml .pin.over {
+  outline: 3px solid #4ef09c; outline-offset: 2px;
+  box-shadow: 0 0 0 6px #4ef09c44, 0 4px 12px #00000066;
+  scale: 1.08; z-index: 4;
+}
+.ml .pin.over-queue {
+  outline: 3px solid #ffae4d; outline-offset: 2px;
+  box-shadow: 0 0 0 6px #ffae4d44, 0 4px 12px #00000066;
+  scale: 1.08; z-index: 4;
+}
 .ml [draggable="true"] { cursor: grab; }
 .ml [draggable="true"]:is(:active,.dragging) { cursor: grabbing; }
 .ml .chip.dragging { opacity: .6; border-style: dashed; }

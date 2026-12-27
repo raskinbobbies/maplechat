@@ -2270,6 +2270,32 @@ function startDragAutoScroll(current) {
   }
 }
 
+const queryAll = selector => (typeof document.querySelectorAll === "function" ? [...document.querySelectorAll(selector)] : []);
+const setDragging = on => {
+  if (typeof document.getElementById === "function") byId("queueView")?.classList.toggle("is-dragging", on);
+};
+
+function clearDropHighlights() {
+  for (const item of queryAll("#queueHub :is(.over,.over-queue)")) {
+    item.classList.remove("over", "over-queue");
+    delete item.dataset.dropHint;
+  }
+}
+
+function dropHint(spot, drop, drag) {
+  const target = `${spot.index + 1} · ${spot.label}`;
+  if (drop.action === "add_guest") {
+    return drop.fields.spotIndex === null ? `Queue for ${target}` : `Seat on ${target}`;
+  }
+  if (drop.action === "choose") return `Offer or Seat on ${target}`;
+  if (spot.occupant) {
+    return drag?.expectedFromSpot != null
+      ? `Swap with ${displayName(spot.occupant)}`
+      : `Replace ${displayName(spot.occupant)}`;
+  }
+  return `Move to ${target}`;
+}
+
 function makeDraggable(current, node, source) {
   if (!current.canManage) return;
   node.draggable = true;
@@ -2285,6 +2311,7 @@ function makeDraggable(current, node, source) {
     event.dataTransfer.effectAllowed = source.buddy ? "copy" : "move";
     event.dataTransfer.setData("text/plain", displayName(source.buddy || source.user));
     node.classList.add("dragging");
+    setDragging(true);
     startDragAutoScroll(current);
   };
   node.ondragend = () => {
@@ -2292,7 +2319,8 @@ function makeDraggable(current, node, source) {
     current.drag = null;
     // Keep a click synthesized at the end of a drag from opening the buddy dialog.
     setTimeout(() => node.classList.remove("dragging"), 0);
-    document.querySelectorAll("#queueHub :is(.over,.over-queue)").forEach(item => item.classList.remove("over", "over-queue"));
+    setDragging(false);
+    clearDropHighlights();
     flushRoomRender(current);
   };
 }
@@ -2311,24 +2339,53 @@ export function dropAction(source, spot, queue) {
 
 function dropTarget(current, node, spot) {
   if (!current.canManage) return;
+  node.dataset.spotIndex = String(spot.index);
   const expectedOccupantId = spot.occupant?.id ?? null;
   const route = () => {
     // A swap would put the displaced occupant on a reserved platform.
     if (spot.occupant && current.state.spots?.[current.drag?.expectedFromSpot]?.pendingOffer) return null;
     return dropAction(current.drag, spot, current.state.queue);
   };
+  const pairedTargets = () => {
+    const matched = queryAll(`#queueHub [data-spot-index="${spot.index}"]`);
+    return matched.includes(node) ? matched : [node, ...matched];
+  };
   node.ondragenter = node.ondragover = event => {
     const drop = route();
     if (!drop) return;
     event.preventDefault();
-    node.classList.add(drop.fields.spotIndex === null ? "over-queue" : "over");
+    const isWarn = drop.fields.spotIndex === null || (drop.action === "seat_move" && Boolean(spot.occupant) && current.drag?.expectedFromSpot == null);
+    const kind = isWarn ? "over-queue" : "over";
+    const hint = dropHint(spot, drop, current.drag);
+    const active = pairedTargets();
+    for (const item of queryAll("#queueHub :is(.over,.over-queue)")) {
+      if (!active.includes(item)) {
+        item.classList.remove("over", "over-queue");
+        delete item.dataset.dropHint;
+      }
+    }
+    for (const item of active) {
+      item.classList.remove(isWarn ? "over" : "over-queue");
+      item.classList.add(kind);
+      item.dataset.dropHint = hint;
+    }
   };
   node.ondragleave = event => {
-    if (!node.contains(event.relatedTarget)) node.classList.remove("over", "over-queue");
+    if (!node.contains?.(event.relatedTarget)) {
+      for (const item of pairedTargets()) {
+        item.classList.remove("over", "over-queue");
+        delete item.dataset.dropHint;
+      }
+    }
   };
   node.ondrop = event => {
     event.preventDefault();
-    node.classList.remove("over", "over-queue");
+    setDragging(false);
+    clearDropHighlights();
+    for (const item of pairedTargets()) {
+      item.classList.remove("over", "over-queue");
+      delete item.dataset.dropHint;
+    }
     const drop = route();
     const drag = current.drag;
     current.drag = null;
