@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { GUIDE_TABS, TOUR_STEPS, computePopoverPosition, initGuide, shouldShowWelcomeBar } from "../public/guide.js";
+import {
+  GUIDE_TABS, ROOM_TOUR_STEPS, TOUR_STEPS, buildRoomTourSteps, computePopoverPosition, initGuide, shouldShowWelcomeBar,
+} from "../public/guide.js";
 import { parseRoomLink, parseRoomQuery } from "../public/queue.js";
 
 const html = readFileSync(new URL("../public/index.html", import.meta.url), "utf8");
@@ -21,7 +23,7 @@ function guidePage(t) {
     localStorage: { getItem: key => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, value) },
     location: new URL("https://maplelounge.app/"), document: null, window: null,
     ResizeObserver: class { observe() {} disconnect() {} },
-    matchMedia: () => ({ matches: false }), cancelAnimationFrame() {},
+    matchMedia: () => ({ matches: false }), requestAnimationFrame: fn => (fn(), 1), cancelAnimationFrame() {},
   };
   for (const [key, value] of Object.entries(globals)) {
     const previous = globalThis[key];
@@ -379,4 +381,107 @@ test("guide and privacy notices explain separate Scanner whispers and Discord au
   assert.doesNotMatch(html, /live (window )?IGN verification|white speech bubble|ML-XXXX/i);
   assert.match(TOUR_STEPS[0].copy, /\/w.*Scanner.*Enter.*LOUNGE-XXXXXX.*separately/);
   assert.match(TOUR_STEPS[0].tip, /\/map ign.*auto-verify.*ClassicRank/);
+});
+
+test("buildRoomTourSteps tailors steps by Leader role and skips hidden or missing targets", () => {
+  assert.ok(ROOM_TOUR_STEPS.length >= 4 && ROOM_TOUR_STEPS.length <= 6);
+  const allTargets = new Set([".minimap", ".quick", ".roster", ".buddy-strip", ".hud-toggle", ".sync-button"]);
+  const present = selector => allTargets.has(selector) ? { hidden: false } : null;
+
+  const leaderSteps = buildRoomTourSteps({ canManage: true, query: present });
+  assert.equal(leaderSteps.length, 6);
+  assert.deepEqual(leaderSteps.map(step => step.target),
+    [".minimap", ".quick", ".roster", ".buddy-strip", ".hud-toggle", ".sync-button"]);
+
+  const playerSteps = buildRoomTourSteps({ canManage: false, query: present });
+  assert.equal(playerSteps.length, 4);
+  assert.ok(playerSteps.every(step => !step.leaderOnly));
+  assert.deepEqual(playerSteps.map(step => step.target), [".minimap", ".quick", ".hud-toggle", ".sync-button"]);
+
+  // Hidden buddy strip and missing PiP/Sync fall back or skip cleanly.
+  const fallbackMap = {
+    ".minimap": { hidden: false },
+    ".spot-join-btn": { hidden: false },
+    ".spot-group": { hidden: false },
+    ".buddy-strip": { hidden: true },
+    ".turn-alerts": { hidden: false },
+    ".copy": { hidden: false },
+  };
+  const fallbackSteps = buildRoomTourSteps({ canManage: true, query: selector => fallbackMap[selector] ?? null });
+  assert.equal(fallbackSteps.length, 5);
+  assert.deepEqual(fallbackSteps.map(step => step.target),
+    [".minimap", ".spot-join-btn", ".spot-group", ".turn-alerts", ".copy"]);
+
+  // Lobby or closed room has no matching active-room controls.
+  assert.deepEqual(buildRoomTourSteps({ canManage: true, query: () => null }), []);
+});
+
+test("startmlroomtour runs filtered room steps without switching tabs, lobby art, or crashing on re-render", t => {
+  const { load, seen } = guidePage(t);
+  const ui = load();
+  const roomNodes = new Map();
+  const makeNode = rect => ({
+    hidden: false,
+    isConnected: true,
+    getClientRects: () => [rect],
+    getBoundingClientRect: () => rect,
+    focus() { this.focused = true; },
+  });
+  for (const selector of [".minimap", ".quick", ".turn-alerts", ".copy"]) {
+    roomNodes.set(selector, makeNode({ top: 80, bottom: 180, left: 20, right: 320, width: 300, height: 100 }));
+  }
+  ui.queueView.querySelector = selector => roomNodes.get(selector) ?? null;
+
+  const events = [];
+  for (const name of ["previewmltool", "previewmlclock", "openmlguide"]) {
+    document.addEventListener(name, event => events.push([name, event.detail]));
+  }
+
+  ui.openGuideBtn.onclick();
+  assert.equal(ui.guideModal.open, true);
+
+  const trigger = makeNode({ top: 10, bottom: 40, left: 200, right: 270, width: 70, height: 30 });
+  document.dispatchEvent(new CustomEvent("startmlroomtour", { detail: { canManage: false, trigger } }));
+
+  assert.equal(ui.guideModal.open, false);
+  assert.equal(ui.tourModal.open, true);
+  assert.equal(ui.tourProgress.textContent, "Step 1 of 4");
+  assert.equal(ui.tourTitle.textContent, "Minimap & Spots");
+  assert.equal(ui.tourExample.hidden, true);
+  assert.deepEqual(events, []);
+
+  // Simulate a live socket update removing all room targets mid-tour (e.g. room closes).
+  roomNodes.clear();
+  ui.tourNextBtn.dispatchEvent(new Event("click"));
+  assert.equal(ui.tourProgress.textContent, "Step 2 of 4");
+  assert.equal(ui.tourExample.hidden, true);
+  window.dispatchEvent(new Event("resize"));
+  window.dispatchEvent(new Event("scroll"));
+
+  // Advance to the final step and finish without marking the lobby tour checklist or switching tabs.
+  ui.tourNextBtn.dispatchEvent(new Event("click"));
+  ui.tourNextBtn.dispatchEvent(new Event("click"));
+  assert.equal(ui.tourNextBtn.textContent, "Finish Tour");
+  assert.equal(ui.tourGuideBtn.hidden, false);
+  ui.tourGuideBtn.dispatchEvent(new Event("click"));
+  assert.equal(ui.tourModal.open, false);
+  assert.equal(trigger.focused, true);
+  assert.equal(seen(), "steps:guide");
+  assert.deepEqual(events, [["openmlguide", { tab: "queues" }]]);
+
+  // Re-rendered header detaches the original trigger: focus falls back to the fresh .room-tour button.
+  const freshTourBtn = makeNode({ top: 10, bottom: 40, left: 200, right: 270, width: 70, height: 30 });
+  roomNodes.set(".minimap", makeNode({ top: 80, bottom: 180, left: 20, right: 320, width: 300, height: 100 }));
+  roomNodes.set(".room-tour", freshTourBtn);
+  const detachedTrigger = makeNode({ top: 10, bottom: 40, left: 200, right: 270, width: 70, height: 30 });
+  document.dispatchEvent(new CustomEvent("startmlroomtour", { detail: { canManage: false, trigger: detachedTrigger } }));
+  detachedTrigger.isConnected = false;
+  ui.skipTourBtn.dispatchEvent(new Event("click"));
+  assert.equal(ui.tourModal.open, false);
+  assert.equal(freshTourBtn.focused, true);
+
+  // Empty room (no matching targets) does not open the tour modal.
+  roomNodes.clear();
+  document.dispatchEvent(new CustomEvent("startmlroomtour", { detail: { canManage: true } }));
+  assert.equal(ui.tourModal.open, false);
 });

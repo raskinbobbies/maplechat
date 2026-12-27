@@ -5809,3 +5809,24 @@ test("previewEdit remove and leave respect their scope", () => {
   assert.deepEqual(preview("leave", { scope: "queue" }).state.queue, []);
   assert.equal(preview("leave", { scope: "offer" }, offerState()).state.spots[2].pendingOffer, null);
 });
+
+test("roomHeader shows ? Tour on active rooms and dispatches startmlroomtour with role", t => {
+  mockDocument(t);
+  const dispatched = [];
+  document.dispatchEvent = event => dispatched.push(event);
+
+  for (const canManage of [true, false]) {
+    const header = roomHeader({ code: "abc123", state: { source: "web", status: "active", mapName: "Test", ch: 1, world: "Windia" }, canManage });
+    const btn = header.querySelector(".room-tour");
+    assert.ok(btn);
+    assert.deepEqual(btn.children, ["? Tour"]);
+    assert.equal(btn.title, "Interactive tour of this room");
+    btn.onclick({ currentTarget: btn });
+    const event = dispatched.at(-1);
+    assert.equal(event.type, "startmlroomtour");
+    assert.deepEqual(event.detail, { canManage, trigger: btn });
+  }
+
+  const closed = roomHeader({ code: "abc123", state: { source: "web", status: "closed", mapName: "Test", ch: 1, world: "Windia" }, canManage: true });
+  assert.equal(closed.querySelector(".room-tour"), null);
+});

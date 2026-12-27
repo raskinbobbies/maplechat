@@ -2762,6 +2762,12 @@ export function roomHeader(current) {
     toggle.setAttribute("aria-pressed", String(Boolean(current.hud)));
     header.append(toggle);
   }
+  if (state.status === "active") {
+    const tour = button("? Tour", event => document.dispatchEvent(
+      new CustomEvent("startmlroomtour", { detail: { canManage, trigger: event?.currentTarget ?? tour } })), "small room-tour");
+    tour.title = "Interactive tour of this room";
+    header.append(tour);
+  }
   if (state.status === "active" && !state.leaderId) {
     header.append(button("👑 Claim Leader", () => {
       if (current.canManage) return run(current, "claim_leader");
