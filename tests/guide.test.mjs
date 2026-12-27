@@ -361,7 +361,9 @@ test("privacy disclosures distinguish web sessions, tab sign-ins, internal IDs a
     assert.match(text, /each Discord server[\s\S]*?profile in that server[\s\S]*?Discord ownership[\s\S]*?each synced browser/);
     assert.match(text, /24-hour room token[\s\S]*?5-minute[\s\S]*?Discord ID, IGN and world/);
   }
-  assert.doesNotMatch(readFileSync(new URL("../public/queue.js", import.meta.url), "utf8"), /hasImage|\/maps\/.*\.png/);
+  for (const file of ["queue.js", "queue-schematics.js"]) {
+    assert.doesNotMatch(readFileSync(new URL(`../public/${file}`, import.meta.url), "utf8"), /hasImage|\/maps\/.*\.png/);
+  }
 });
 
 test("guide and privacy notices explain separate Scanner whispers and Discord auto-verification", () => {
