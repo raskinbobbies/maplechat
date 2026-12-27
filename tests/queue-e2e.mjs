@@ -339,9 +339,15 @@ async function journeys(origin, api) {
     code = await createRoom(leader, "Rotting Shaft II");
     await expectRoster([leader], ["", "", "", ""], "new room should start with 4 open spots");
     ok(`room ${code} is Live with 4 open spots`);
+    await joinQueue(leader, "1 Top");
+    await button(leader, "Seat E2ELeader at Top").click();
+    await expectRoster([leader], ["E2ELeader", "", "", ""], "Leader not seated");
     await openHud(leader);
+    await button(quick(leader), "Leave spot").click();
+    await confirm(leader);
+    await expectRoster([leader], ["", "", "", ""], "Leader did not leave Top");
     await shows(leader.locator(".room-head summary", { hasText: "Manage" }), "Leader lost management");
-    ok("Leader opened the Mini HUD and kept Leader controls");
+    ok("Leader seated on Top, opened the Mini HUD, left Top and kept Leader controls");
   });
 
   await step("Queuer1 joins by link, turns on alerts and queues for Top", async ok => {
