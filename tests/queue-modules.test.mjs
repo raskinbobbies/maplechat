@@ -7,6 +7,9 @@ import {
 } from "../public/queue-dnd.js";
 import { createHudController, detectTurnAlert, expiryApplies, hudSpot, leavingSoon, newSeat, sameOffer } from "../public/queue-hud.js";
 import { createOptimisticEngine } from "../public/queue-optimistic.js";
+import {
+  badgeText, createProfileController, updatedPasses, verificationState, verifiedTokenFor, withVerification,
+} from "../public/queue-profiles.js";
 
 const lead = { id: "lead", ign: "Oak" };
 const ann = { id: "ann", ign: "Ann" };
@@ -549,4 +552,94 @@ test("storage sync updates the HUD mute button and closeHud releases the PiP win
   assert.equal(win.cleared, 42);
   assert.ok(win.closed);
   assert.equal(toggle["aria-pressed"], "false");
+});
+
+const windia = { ign: "Leaf", world: "Windia" };
+const zenith = { ...windia, world: "Zenith" };
+
+test("stored passes override legacy tokens and are keyed by case-insensitive IGN and world", () => {
+  const legacy = withVerification(windia, "old");
+  assert.equal(verifiedTokenFor(legacy, "malformed"), "old");
+  let passes = updatedPasses("[]", windia, " first ");
+  passes = updatedPasses(passes, zenith, "second");
+  assert.equal(verifiedTokenFor({ ...legacy, ign: "LEAF" }, passes), "first");
+  passes = updatedPasses(passes, windia, " ");
+  assert.equal(verifiedTokenFor(windia, passes), undefined);
+  assert.equal(verifiedTokenFor(zenith, passes), "second");
+});
+
+test("verification requires ownership and a usable pass, and removing it clears the badge", () => {
+  const owned = { verified: true, ownedByCaller: true };
+  assert.equal(verificationState("pass", owned), "verified");
+  assert.equal(verificationState(" ", owned), "locked");
+  assert.equal(verificationState("pass", { ...owned, ownedByCaller: false }), "locked");
+  assert.equal(verificationState("pass", { verified: false }), "unverified");
+  const verified = withVerification(windia, " pass ");
+  assert.deepEqual(verified, { ...windia, verified: true, verifiedToken: "pass" });
+  assert.equal(badgeText(verified), "✓");
+  assert.equal(badgeText({ verified: "true" }), "");
+  const released = withVerification(verified, null);
+  assert.deepEqual(released, windia);
+  assert.equal(badgeText(released), "");
+});
+
+function profileStore(storage = new Map(), overrides = {}) {
+  const controller = createProfileController({
+    read: key => storage.get(key), save: (key, value) => storage.set(key, value), remove: key => storage.delete(key),
+    onProfileSaved() {}, ...overrides,
+  });
+  return { controller, storage };
+}
+
+test("the eight-character cap permits switching and updating an existing IGN without displacing a save", () => {
+  const { controller, storage } = profileStore();
+  for (let i = 0; i < 8; i++) controller.setProfile({ ign: "Alt" + i, world: "Windia" });
+  const updated = { ign: "ALT0", world: "Windia", level: 42 };
+  controller.setProfile(updated);
+  const saved = JSON.parse(storage.get("ml_characters"));
+  assert.equal(saved.length, 8);
+  assert.deepEqual(saved[0], updated);
+  assert.throws(() => controller.setProfile(zenith), /up to 8/);
+  assert.deepEqual(JSON.parse(storage.get("ml_characters")), saved);
+  assert.deepEqual(JSON.parse(storage.get("ml_character")), updated);
+  assert.equal(controller.active, updated);
+});
+
+test("profile switching keeps credentials out of the roster and restores the next character's pass", () => {
+  const storage = new Map([["ml_character", JSON.stringify(withVerification(windia, "legacy"))], ["ml_player_id", "web_test"]]);
+  const { controller } = profileStore(storage);
+  controller.setProfile(zenith);
+  controller.savePass(zenith, "second");
+  assert.equal(controller.actor("Windia").verifiedToken, undefined);
+  assert.equal(controller.actor("Zenith").verifiedToken, "second");
+  assert.deepEqual(JSON.parse(storage.get("ml_characters")), [windia, zenith]);
+  assert.deepEqual(JSON.parse(storage.get("ml_verified_tokens")), { "leaf:Windia": "legacy", "leaf:Zenith": "second" });
+  controller.savePass(windia, "renewed");
+  assert.deepEqual(controller.active, withVerification(zenith, "second"));
+  const reloaded = profileStore(storage).controller;
+  reloaded.removeCharacter(zenith);
+  assert.deepEqual(JSON.parse(storage.get("ml_character")), withVerification(windia, "renewed"));
+  assert.equal(reloaded.actor("Windia").verifiedToken, "renewed");
+  reloaded.savePass(windia, null);
+  assert.equal(verifiedTokenFor(reloaded.active, storage.get("ml_verified_tokens")), undefined);
+  reloaded.removeCharacter(windia);
+  assert.equal(storage.has("ml_character"), false);
+});
+
+test("a cross-tab profile switch refreshes the current room and closes a pending verification", () => {
+  let room = null;
+  const changes = [];
+  const dialog = { querySelector: selector => selector.includes(".verify-card"), close() { this.closed = true; } };
+  const { controller, storage } = profileStore(new Map(), {
+    getRoom: () => room, profileChanged: current => changes.push(current), byId: id => id === "queueDialog" && dialog,
+  });
+  controller.setProfile(windia);
+  room = { state: roomState() };
+  storage.set("ml_character", JSON.stringify(zenith));
+  assert.equal(controller.syncProfileFromStorage("other"), false);
+  assert.equal(controller.active, windia);
+  assert.equal(controller.syncProfileFromStorage("ml_character"), true);
+  assert.deepEqual(controller.active, zenith);
+  assert.deepEqual(changes, [room]);
+  assert.ok(dialog.closed);
 });

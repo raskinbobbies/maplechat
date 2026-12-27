@@ -55,11 +55,13 @@ function characterStore(legacy) {
     getItem: key => data.get(key), setItem: (key, value) => data.set(key, value), removeItem: key => data.delete(key),
   };
   return runInNewContext(queueScript + `
-    renderProfile = () => {};
+    profiles.renderProfile = () => {};
+    const { characterGuild, characterName, badgeText, withVerification } = __queue_profiles_js;
+    const { setProfile, removeCharacter, savePass } = profiles;
     ({ setProfile, removeCharacter, savePass, characterGuild, characterName, setDocument(value) { document = value; },
-      active: () => read(profileKey),
-      saved: () => read(charactersKey),
-      badges: () => characters.map(item => badgeText(withVerification(item, verifiedTokenFor(item)))).join("|"),
+      active: () => read("ml_character"),
+      saved: () => read("ml_characters"),
+      badges: () => json(read("ml_characters")).map(item => badgeText(withVerification(item, verifiedTokenFor(item)))).join("|"),
     });
   `, { document: undefined, localStorage, window: { localStorage } });
 }
@@ -120,6 +122,24 @@ test("Your Characters places the verified tick between IGN and world and reserve
   assert.ok(verified.querySelector(".verified-badge"));
   assert.equal(store.characterName(item).children.length, 1);
   assert.equal(store.characterName({ ign: "Leaf" }).children[0].children.length, 1);
+});
+
+test("queue startup warns and keeps the legacy profile when migration writes fail", () => {
+  const legacy = withVerification({ ign: "Leaf", world: "Windia" }, "legacy");
+  const localStorage = {
+    getItem: key => key === "ml_character" ? JSON.stringify(legacy) : null,
+    setItem() { throw new Error("Quota exceeded"); },
+  };
+  const notice = { hidden: true };
+  let active;
+  // Stub only page setup so module initialization still runs the real migration and notice code.
+  runInNewContext(queueScript + `\nfunction init() { ready(profiles.active); }`, {
+    window: { localStorage }, document: { getElementById: id => id === "queueNotice" ? notice : null },
+    setTimeout() {}, clearTimeout() {}, ready(profile) { active = profile; },
+  });
+  assert.equal(active.verifiedToken, "legacy");
+  assert.equal(notice.hidden, false);
+  assert.match(notice.textContent, /Browser storage is unavailable/);
 });
 
 test("legacy profile migrates without copying credentials and badges follow each world", () => {
@@ -1083,8 +1103,9 @@ function liveRoom(current, request, timers = {}) {
   const api = runInNewContext(queueScript + `
     room = current;
     if (send) request = send;
-    renderProfile = () => {};
-    if (typeof promptWorld === "function") linkProfile = promptWorld;
+    profiles.renderProfile = () => {};
+    if (typeof promptWorld === "function") profiles.linkProfile = promptWorld;
+    const { setProfile, verifyCharacter, confirmRelease, linkProfile } = profiles;
     const tryRender = renderRoom;
     const showNotice = notify;
     notify = message => { notices.push(message); if (room?.hud) showNotice(message); };
@@ -1096,7 +1117,12 @@ function liveRoom(current, request, timers = {}) {
       switchRoom(next) { room = next; },
       refreshPermissions, refreshRooms, editSpots, openRoom, run, syncDiscord,
       mockNavigation(select, open) { selectTool = select; openRoom = open; },
-      adopt(character) { profile = character; return maybeAdoptGuest(current); } });
+      adopt(character) {
+        room = null;
+        setProfile(character);
+        room = current;
+        return maybeAdoptGuest(current);
+      } });
   `, env);
   env.document = globalThis.document;
   return { ...api, storage, session, events, notices };
