@@ -5,7 +5,7 @@ import { runInNewContext } from "node:vm";
 import {
   badgeText, codeExpiry, elapsed, etaStatus, nextOpeningSpot, findAdoptableGuest, spotQueue, parseBuddies, parseRoomHash, parseRoomLink,
   detectTurnAlert, discordSyncHint, dragAutoScrollDelta, dropAction, mapCard, minimapPin, pinPositions, recentPath, recentRooms, refreshedRooms,
-  channelNumber, fetchRoom, roomHeader, thumbnail, updateRoomSession, roomSyncStatus, roomRoster, togglePreference, zoneBands,
+  channelNumber, fetchRoom, queueSpotDropPlan, roomHeader, thumbnail, updateRoomSession, roomSyncStatus, roomRoster, togglePreference, zoneBands,
   updatedPasses, verificationState, verifiedTokenFor, withVerification,
 } from "../public/queue.js";
 
@@ -5245,7 +5245,7 @@ test("dragging a waiter onto themselves dismisses the drag, and dragging onto an
 
 test("World Map sidebar aligns vertical height with the map using flexible grid tracks", () => {
   const styles = readFileSync(new URL("../public/styles.css", import.meta.url), "utf8");
-  assert.match(styles, /grid-template-rows:\s*auto auto auto auto auto auto auto auto minmax\(0, 1fr\) auto/);
+  assert.match(styles, /grid-template-rows:\s*auto auto auto auto auto auto auto auto minmax\(220px, 1fr\) auto/);
   assert.match(styles, /:is\(#clockUnsorted, #mapRegionRoster\):not\(\[hidden\]\)\s*\{[^}]*align-self:\s*stretch;[^}]*display:\s*flex/);
   assert.match(styles, /:is\(#unsortedFriends, #mapRegionFriends\)\s*\{[^}]*flex:\s*1 1 0;[^}]*max-height:\s*none/);
 });
@@ -5341,7 +5341,7 @@ test("+ Queue renders next to + Join queue in .spot-join-row instead of widening
   // Open spots also show + Queue next to + Join queue so leaders can add waiters even when open
   socket({
     ...state,
-    revision: 3,
+    revision: 5,
     leaderId: "p_lead",
     spots: [
       { index: 0, label: "Top", occupant: null, seatedAt: null, pendingOffer: null },
@@ -5402,9 +5402,12 @@ test("dragging a seated player into another spot's queue drop zone queues them w
 });
 
 test("dragging a buddy or seated player onto a spot queue drop zone or list queues them, and CSS reveals drop strips", () => {
+  const html = readFileSync(new URL("../public/index.html", import.meta.url), "utf8");
+  assert.match(html, /<section id="queueHub" class="ml"[\s\S]*?<div id="queueView"><\/div>[\s\S]*?<\/section>/);
   const css = readFileSync(new URL("../public/queue.css", import.meta.url), "utf8");
-  assert.match(css, /#queueView\.is-dragging-waiter\s+\.ml\s+\.spot-queue-drop\s*\{\s*display:\s*block;/);
+  assert.match(css, /\.ml\s+#queueView\.is-dragging-waiter\s+\.spot-queue-drop\s*\{\s*display:\s*block;/);
   assert.doesNotMatch(css, /:where\(#queueView\.is-dragging-waiter\)\s+\.spot-queue-drop/);
+  assert.doesNotMatch(css, /#queueView\.is-dragging-waiter\s+\.ml\s+\.spot-queue-drop/);
 
   const actions = [];
   const lead = { id: "p_lead", ign: "Alice" };
@@ -5462,5 +5465,119 @@ test("dragging a buddy or seated player onto a spot queue drop zone or list queu
   assert.equal(actions[1].action, "move_to_queue");
   assert.equal(actions[1].targetUserId, "p_lead");
   assert.equal(actions[1].keepSeat, true);
+  assert.equal(actions[1].mergePrefs, true);
   assert.deepEqual([...actions[1].preferredSpots], [1]);
+});
+
+test("council audit regressions: set_pref coalescing, reorder_queue echo, seated waiter queue drag, keyboard reorder, and map filter flex", async t => {
+  const { view, current, requests, state, socket, click } = pendingRoom(t);
+  const lead = { id: "p_lead", ign: "Lead" };
+  const w1 = { id: "p_w1", ign: "Alpha" };
+  const w2 = { id: "p_w2", ign: "Beta" };
+  current.userId = "p_w1";
+  current.canManage = false;
+  socket({
+    ...state,
+    revision: 2,
+    leaderId: "p_lead",
+    spots: [
+      { index: 0, label: "Top", occupant: lead, seatedAt: 1000, pendingOffer: null },
+      { index: 1, label: "Mid", occupant: null, seatedAt: null, pendingOffer: null },
+      { index: 2, label: "Bot", occupant: null, seatedAt: null, pendingOffer: null },
+    ],
+    queue: [
+      { user: w1, joinedAt: 2000, preferredSpots: [0] },
+      { user: w2, joinedAt: 3000, preferredSpots: [0] },
+    ],
+  });
+
+  // 1. Mixed-field set_pref burst behind an in-flight request merges preferredSpots + trainMinutes
+  const joinBtns = descendants(view, ".spot-join-btn");
+  joinBtns[0].onclick(); // in-flight set_pref (preferredSpots: [0, 1])
+  const trainBtn = descendants(view, ".train-btn")[0];
+  trainBtn.onclick();
+  click("~2h");
+  assert.equal(requests.length, 1);
+  assert.equal(current.pendingEdits.length, 2);
+  assert.equal(current.pendingEdits[1].fields.trainMinutes, 120);
+  // Push a preferredSpots edit (spot 2) while trainMinutes is queued unsent
+  descendants(view, ".spot-join-btn")[0].onclick();
+  assert.equal(current.pendingEdits.length, 2);
+  assert.equal(current.pendingEdits[1].fields.trainMinutes, 120);
+  assert.ok(Array.isArray(current.pendingEdits[1].fields.preferredSpots));
+  requests[0].resolve({ ok: true, state: { ...current.serverState, revision: 3, queue: [
+    { user: w1, joinedAt: 2000, preferredSpots: [0, 1] },
+    { user: w2, joinedAt: 3000, preferredSpots: [0] },
+  ] } });
+  await new Promise(r => setTimeout(r, 0));
+  assert.equal(requests.length, 2);
+  assert.equal(requests[1].body.trainMinutes, 120);
+  assert.ok(Array.isArray(requests[1].body.preferredSpots));
+  requests[1].resolve({ ok: true, state: { ...current.serverState, revision: 4, queue: [
+    { user: w1, joinedAt: 2000, trainMinutes: 120 },
+    { user: w2, joinedAt: 3000, preferredSpots: [0] },
+  ] } });
+  await current.editDrain;
+
+  // 2. reorder_queue runs optimistically, survives a socket echo without losing entries, and has keyboard buttons
+  current.userId = "p_lead";
+  current.canManage = true;
+  socket({
+    ...state,
+    revision: 5,
+    leaderId: "p_lead",
+    spots: [
+      { index: 0, label: "Top", occupant: lead, seatedAt: 1000, pendingOffer: null },
+      { index: 1, label: "Mid", occupant: null, seatedAt: null, pendingOffer: null },
+      { index: 2, label: "Bot", occupant: null, seatedAt: null, pendingOffer: null },
+    ],
+    queue: [
+      { user: w1, joinedAt: 2000, preferredSpots: [0] },
+      { user: w2, joinedAt: 3000, preferredSpots: [0] },
+    ],
+  });
+  const rows = descendants(view, ".wait");
+  rows[1].onclick({ target: rows[1] });
+  const reqBefore = requests.length;
+  click("↑ Move up");
+  // Optimistically reordered immediately before server responds
+  assert.equal(current.state.queue[0].user.id, "p_w2");
+  assert.equal(current.state.queue[1].user.id, "p_w1");
+  // Socket echo already reflecting the reorder must NOT shrink the queue
+  socket({
+    ...current.serverState,
+    revision: 6,
+    queue: [
+      { user: w2, joinedAt: 3000, preferredSpots: [0] },
+      { user: w1, joinedAt: 2000, preferredSpots: [0] },
+    ],
+  });
+  assert.equal(current.state.queue.length, 2);
+  assert.equal(current.state.queue[0].user.id, "p_w2");
+  requests[reqBefore].resolve({ ok: true, state: current.serverState });
+  await Promise.resolve();
+
+  // 3. queueSpotDropPlan: seated waiter row uses keepSeat+mergePrefs, Any-Spot buddy/waiter dismisses cleanly, waiter sends queueOnly
+  const planRoom = {
+    spots: [
+      { index: 0, label: "Top", occupant: lead, pendingOffer: null },
+      { index: 1, label: "Mid", occupant: null, pendingOffer: null },
+      { index: 2, label: "Bot", occupant: null, pendingOffer: null },
+    ],
+    queue: [
+      { user: lead, joinedAt: 1000, preferredSpots: [1] },
+      { user: w1, joinedAt: 2000 }, // Any spot
+    ],
+  };
+  const seatedWaiterPlan = queueSpotDropPlan({ user: lead, expectedFromSpot: 0, fromQueue: true, queueSpotIndex: 1 }, planRoom.spots[2], planRoom);
+  assert.deepEqual(seatedWaiterPlan, { dismiss: false, targetUserId: "p_lead", preferredSpots: [2], keepSeat: true, mergePrefs: true });
+  assert.deepEqual(queueSpotDropPlan({ buddy: { name: "Alpha" } }, planRoom.spots[2], planRoom), { dismiss: true });
+  assert.deepEqual(queueSpotDropPlan({ user: w1, expectedFromSpot: null, fromQueue: true, queueSpotIndex: 1 }, planRoom.spots[1], planRoom), { dismiss: true });
+  const unseatedPlan = queueSpotDropPlan({ user: w1, expectedFromSpot: null, fromQueue: true, queueSpotIndex: 1 }, planRoom.spots[2], planRoom);
+  assert.deepEqual(unseatedPlan, { dismiss: false, targetUserId: "p_w1", preferredSpots: [2], queueOnly: true });
+
+  // 4. World Map docked filter does not inherit vertical 155px flex-basis
+  const styles = readFileSync(new URL("../public/styles.css", import.meta.url), "utf8");
+  assert.match(styles, /#mapRegionFilter\s*\{\s*flex:\s*0 0 auto;/);
+  assert.match(styles, /minmax\(200px,\s*1fr\)\s+minmax\(200px,\s*1fr\)/);
 });

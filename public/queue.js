@@ -1901,18 +1901,21 @@ async function action(current, action, fields = {}, optimistic = false, validate
         return false;
       }
     }
-    if (room !== current) return;
+    if (room !== current) return false;
     if (action === "reopen") {
-      if (current.state.status !== "closed" || !current.canManage) return;
-    } else if (current.state.status !== "active") return;
-    if (validate && !validate()) return notify(roomChanged);
+      if (current.state.status !== "closed" || !current.canManage) return false;
+    } else if (current.state.status !== "active") return false;
+    if (validate && !validate()) {
+      notify(roomChanged);
+      return false;
+    }
     // Recheck personal actions after pending edits drain, then preview them against that snapshot.
     if (validate && (action === "claim" || action === "leave")) {
       return optimisticRun(current, action, fields);
     }
   }
   if (action === "join") {
-    if (current.joining) return;
+    if (current.joining) return false;
     current.joining = true;
   }
   const actingProfile = profile;
@@ -1972,9 +1975,10 @@ async function action(current, action, fields = {}, optimistic = false, validate
   const sameActor = sameCredentials(actingProfile);
   applyState(current, data.state, sameActor ? data : null, changed, optimistic);
   if (!sameActor && room === current) refreshPermissions(current);
+  return true;
 }
 
-const instantActions = new Set(["set_eta", "set_pref", "seat_move", "move_to_queue", "remove", "edit_ch"]);
+const instantActions = new Set(["set_eta", "set_pref", "seat_move", "move_to_queue", "reorder_queue", "remove", "edit_ch"]);
 const roomChanged = "The room changed. Check the roster and try again.";
 
 function normalizePreferences(indices, count) {
@@ -2025,10 +2029,10 @@ function previewEdit(state, edit) {
     const fromIdx = state.queue.findIndex(q => q.user.id === fields.targetUserId);
     const anchorIdx = state.queue.findIndex(q => q.user.id === fields.anchorUserId);
     if (fromIdx === -1 || anchorIdx === -1 || fromIdx === anchorIdx) return false;
-    const [moved] = state.queue.splice(fromIdx, 1);
-    const nextAnchor = state.queue.findIndex(q => q.user.id === fields.anchorUserId);
-    const insertAt = fields.position === "after" ? nextAnchor + 1 : nextAnchor;
+    const adjustedAnchor = fromIdx < anchorIdx ? anchorIdx - 1 : anchorIdx;
+    const insertAt = fields.position === "after" ? adjustedAnchor + 1 : adjustedAnchor;
     if (edit.sent && insertAt === fromIdx) return false;
+    const [moved] = state.queue.splice(fromIdx, 1);
     state.queue.splice(insertAt, 0, moved);
   } else {
     const targetUserId = name === "leave" ? userId : name === "claim" ? dest?.pendingOffer?.user.id : fields.targetUserId;
@@ -2058,7 +2062,11 @@ function previewEdit(state, edit) {
           if (!spot.occupant) continue;
           const landed = state.queue.findIndex(q => q.user.id === spot.occupant.id &&
             (!q.preferredSpots?.length || q.preferredSpots.includes(spot.index)));
-          if (landed >= 0) state.queue.splice(landed, 1);
+          if (landed >= 0) {
+            const planned = state.queue[landed]?.trainMinutes;
+            if (spot.leavingAt == null && planned) spot.leavingAt = now + planned * 60000;
+            state.queue.splice(landed, 1);
+          }
         }
       } else {
         const planned = offered?.pendingOffer?.trainMinutes ?? (waiting >= 0 ? state.queue[waiting]?.trainMinutes : null);
@@ -2069,20 +2077,28 @@ function previewEdit(state, edit) {
     } else {
       if (name === "move_to_queue") {
         if (!from && !offered && waiting < 0) return false;
+        if (fields.queueOnly && (from || offered)) return false;
         const keepSeat = Boolean(fields.keepSeat && from);
         if (from && !keepSeat) Object.assign(from, { occupant: null, seatedAt: null, leavingAt: null });
         if (offered) offered.pendingOffer = null;
         if (waiting < 0) {
           const prefs = Array.isArray(preferredSpots) ? normalizePreferences(preferredSpots, state.spots.length) : [];
-          state.queue.push({ user, joinedAt: now, ...(prefs.length ? { preferredSpots: prefs } : {}) });
+          const anyOther = Boolean(keepSeat && from && prefs.length >= state.spots.length - 1);
+          state.queue.push({ user, joinedAt: now, ...(prefs.length ? { preferredSpots: prefs } : {}), ...(anyOther ? { anyOtherSpot: true } : {}) });
         } else if (Array.isArray(preferredSpots)) {
-          const prefs = normalizePreferences(preferredSpots, state.spots.length);
           const entry = state.queue[waiting];
-          if (edit.sent && (!from || keepSeat) && !offered && !entry.anyOtherSpot &&
+          const rawPrefs = fields.mergePrefs && keepSeat && from
+            ? (entry.anyOtherSpot ? state.spots.filter(s => s !== from).map(s => s.index)
+              : [...new Set([...(entry.preferredSpots ?? []), ...preferredSpots])].filter(i => i !== from.index))
+            : preferredSpots;
+          const prefs = normalizePreferences(rawPrefs, state.spots.length);
+          const anyOther = Boolean(keepSeat && from && (entry.anyOtherSpot && fields.mergePrefs || prefs.length >= state.spots.length - 1));
+          if (edit.sent && (!from || keepSeat) && !offered && Boolean(entry.anyOtherSpot) === anyOther &&
             normalizePreferences(entry.preferredSpots, state.spots.length).join() === prefs.join()) return false;
           if (prefs.length) entry.preferredSpots = prefs;
           else delete entry.preferredSpots;
-          delete entry.anyOtherSpot;
+          if (anyOther) entry.anyOtherSpot = true;
+          else delete entry.anyOtherSpot;
         }
       } else {
         if ((scope === "seat" && !from) || (scope === "offer" && !offered) || (scope === "queue" && waiting < 0)) return false;
@@ -2143,8 +2159,11 @@ function optimisticRun(current, name, fields, expectedOccupantId, expectedFromSp
     edit.expectedFromSpot = expectedFromSpot;
     edit.expectedOccupantId = expectedOccupantId;
   }
-  // Keep the latest choice in a burst of preference clicks behind an outstanding request.
-  if (name === "set_pref" && pending.length > 1 && pending.at(-1).name === name) pending.pop();
+  // Merge consecutive unsent preference edits so spot prefs and trainMinutes never discard each other.
+  if (name === "set_pref" && pending.length > 1 && pending.at(-1).name === name) {
+    const prev = pending.pop();
+    edit.fields = { ...prev.fields, ...fields };
+  }
   pending.push(edit);
   renderEdits(current);
   if (pending.length === 1) current.editDrain = drainEdits(current, pending);
@@ -2191,9 +2210,10 @@ function run(current, name, fields, expectedOccupantId, expectedFromSpot = null)
 
 function runAction(current, name, fields, validate) {
   return action(current, name, fields, false, validate).catch(err => {
-    if (room !== current) return;
+    if (room !== current) return false;
     notify(err.message);
     if (err.status === 409 && (name === "claim_leader" || name === "cancel_leader_claim")) refreshPermissions(current);
+    return false;
   });
 }
 
@@ -2242,7 +2262,7 @@ function addGuest(current, initial = "", spotIndex = null, preferredSpots = []) 
   });
 }
 
-function chooseMove(current, user, expectedFromSpot) {
+function chooseMove(current, user, expectedFromSpot, extra = null) {
   const targetUserId = user.id;
   const options = div("prefs");
   const reserved = current.state.spots[expectedFromSpot]?.pendingOffer;
@@ -2260,6 +2280,7 @@ function chooseMove(current, user, expectedFromSpot) {
     run(current, "move_to_queue", { targetUserId });
   }));
   const form = modal(`Move ${displayName(user)}`, el("p", "", "Choose a spot to move or swap."), options);
+  if (extra) form.append(extra);
   if (!matchesCurrentLeader(current.state, user)) {
     form.append(button("Pass Leader", () => confirmAction(current, "Pass Leader",
       `Make ${displayName(user)} the new leader?`, "pass_leader", { targetUserId })));
@@ -2348,7 +2369,7 @@ export function queueSpotDropPlan(drag, spot, state) {
     if (matches(spot.occupant)) return { dismiss: true };
     if (state.spots?.some(s => matches(s.pendingOffer?.user))) return { dismiss: true };
     const existing = state.queue?.find(q => matches(q.user));
-    if (existing?.preferredSpots?.length === 1 && existing.preferredSpots[0] === spot.index) {
+    if (existing && (!existing.preferredSpots?.length || existing.anyOtherSpot || existing.preferredSpots.includes(spot.index))) {
       return { dismiss: true };
     }
     return {
@@ -2358,13 +2379,14 @@ export function queueSpotDropPlan(drag, spot, state) {
     };
   }
   if (!drag?.user) return null;
-  const fromSeat = drag.expectedFromSpot != null && !drag.fromQueue;
+  const fromSeat = drag.expectedFromSpot != null;
   if (!drag.fromQueue && !fromSeat) return null;
   if (spot.occupant?.id === drag.user.id) return { dismiss: true };
   if (fromSeat) {
     if (state.spots?.some(s => s.pendingOffer?.user.id === drag.user.id)) return { dismiss: true };
+    if (drag.fromQueue && drag.queueSpotIndex === spot.index) return { dismiss: true };
     const existing = state.queue?.find(q => q.user.id === drag.user.id);
-    if (existing?.preferredSpots?.length === 1 && existing.preferredSpots[0] === spot.index) {
+    if (existing && (existing.anyOtherSpot || existing.preferredSpots?.includes(spot.index))) {
       return { dismiss: true };
     }
     return {
@@ -2372,9 +2394,10 @@ export function queueSpotDropPlan(drag, spot, state) {
       targetUserId: drag.user.id,
       preferredSpots: [spot.index],
       keepSeat: true,
+      mergePrefs: true,
     };
   }
-  if (drag.expectedFromSpot != null) return null;
+  if (drag.queueSpotIndex === spot.index) return { dismiss: true };
   const entry = state.queue?.find(q => q.user.id === drag.user.id);
   if (!entry) return null;
   if (entry.preferredSpots?.length === 1 && entry.preferredSpots[0] === spot.index) {
@@ -2384,6 +2407,7 @@ export function queueSpotDropPlan(drag, spot, state) {
     dismiss: false,
     targetUserId: drag.user.id,
     preferredSpots: [spot.index],
+    queueOnly: true,
   };
 }
 
@@ -2403,6 +2427,8 @@ function runQueueSpotDrop(current, plan) {
     targetUserId: plan.targetUserId,
     preferredSpots: plan.preferredSpots,
     ...(plan.keepSeat ? { keepSeat: true } : {}),
+    ...(plan.mergePrefs ? { mergePrefs: true } : {}),
+    ...(plan.queueOnly ? { queueOnly: true } : {}),
   });
 }
 
@@ -2464,6 +2490,9 @@ function waiterDropTarget(current, row, spot, entry) {
   row.ondragover = onOver;
   row.ondragleave = event => {
     if (!row.contains?.(event.relatedTarget)) {
+      if (row.classList.contains("reorder-before") || row.classList.contains("reorder-after") || row.classList.contains("over-spot-queue")) {
+        event.stopPropagation?.();
+      }
       row.classList.remove("reorder-before", "reorder-after", "over-spot-queue");
       delete row.dataset.dropHint;
     }
@@ -2522,6 +2551,7 @@ function spotQueueDropZone(current, spot) {
   zone.ondragover = onOver;
   zone.ondragleave = event => {
     if (!zone.contains?.(event.relatedTarget)) {
+      if (zone.classList.contains("over-spot-queue")) event.stopPropagation?.();
       zone.classList.remove("over-spot-queue");
       delete zone.dataset.dropHint;
     }
@@ -2572,9 +2602,7 @@ function makeDraggable(current, node, source) {
     event.dataTransfer.effectAllowed = source.buddy ? "copy" : "move";
     event.dataTransfer.setData("text/plain", displayName(source.buddy || source.user));
     node.classList.add("dragging");
-    const showQueueZones = Boolean(
-      source.buddy || (source.fromQueue ? source.expectedFromSpot == null : source.expectedFromSpot != null)
-    );
+    const showQueueZones = Boolean(source.buddy || source.fromQueue || source.expectedFromSpot != null);
     setDragging(true, false);
     if (showQueueZones) {
       setTimeout(() => {
@@ -3011,7 +3039,7 @@ function chooseTrainDuration(current, afterJoin = false) {
   if (!dialog || (afterJoin && dialog.open)) return;
   function set(minutes) {
     dialog.close();
-    if (room !== current || current.state.status !== "active" || !myEntry(current)) return;
+    if (room !== current || current.state.status !== "active" || (!myEntry(current) && !myOffer(current))) return;
     return run(current, "set_pref", { trainMinutes: minutes });
   }
   const presets = trainDurationPresets.map(minutes =>
@@ -3044,7 +3072,7 @@ function chooseTrainDuration(current, afterJoin = false) {
 
 async function joinAndPromptTrain(current, joinPromise) {
   const ok = await joinPromise;
-  if (ok === false) return ok;
+  if (ok !== true) return ok;
   const entry = myEntry(current);
   if (room === current && current.state.status === "active" && entry && !entry.trainMinutes) {
     chooseTrainDuration(current, true);
@@ -3058,6 +3086,34 @@ function trainDurationButton(current, waiting) {
   const btn = button(label, () => chooseTrainDuration(current, false), "small train-btn");
   btn.title = waiting.trainMinutes ? "Change or clear your planned training time" : "Set how long you plan to train (optional)";
   return btn;
+}
+
+function waiterReorderRow(current, spot, user) {
+  const list = spotQueue(current.state.queue, spot.index);
+  const idx = list.findIndex(q => q.user.id === user.id);
+  if (idx === -1 || list.length < 2) return null;
+  const controls = [];
+  if (idx > 0) {
+    controls.push(button("↑ Move up", () => {
+      byId("queueDialog").close();
+      run(current, "reorder_queue", {
+        targetUserId: user.id,
+        anchorUserId: list[idx - 1].user.id,
+        position: "before",
+      });
+    }, "small"));
+  }
+  if (idx < list.length - 1) {
+    controls.push(button("↓ Move down", () => {
+      byId("queueDialog").close();
+      run(current, "reorder_queue", {
+        targetUserId: user.id,
+        anchorUserId: list[idx + 1].user.id,
+        position: "after",
+      });
+    }, "small"));
+  }
+  return controls.length ? div("line", span("meta", `Queue order (${spot.label})`), div("prefs", ...controls)) : null;
 }
 
 function waiter(current, spot, entry, rank) {
@@ -3086,11 +3142,13 @@ function waiter(current, spot, entry, rank) {
   const queueMeta = { fromQueue: true, queueSpotIndex: spot.index };
   if (from) {
     row.title = "Drag to reorder or move/swap, or click to choose a spot";
-    movableRow(current, row, user, () => chooseMove(current, user, from.index), from.index, queueMeta);
-  } else if (targets.length) {
+    movableRow(current, row, user, () => chooseMove(current, user, from.index, waiterReorderRow(current, spot, user)), from.index, queueMeta);
+  } else {
     row.title = "Drag to reorder in queue or move to a spot, or click to choose one. If the spot is occupied, the replaced player leaves the party.";
     movableRow(current, row, user, () => {
       const form = modal(`Place ${displayName(user)}`);
+      const reorder = waiterReorderRow(current, spot, user);
+      if (reorder) form.append(reorder);
       for (const target of targets) {
         if (isOpen(target)) {
           form.append(div("line", target.label, waiterActions(current, user, target, true)));
@@ -3103,7 +3161,7 @@ function waiter(current, spot, entry, rank) {
         }
       }
     }, null, queueMeta);
-  } else makeDraggable(current, row, { user, ...queueMeta });
+  }
   waiterDropTarget(current, row, spot, entry);
   row.append(waiterActions(current, user, spot));
   return row;
@@ -3253,7 +3311,15 @@ function spotGroup(current, spot) {
         list.classList.add("over-spot-queue");
         list.dataset.dropHint = queueSpotDropHint(plan, spot);
       };
+      list.ondragenter = onListOver;
       list.ondragover = onListOver;
+      list.ondragleave = event => {
+        if (!list.contains?.(event.relatedTarget)) {
+          if (list.classList.contains("over-spot-queue")) event.stopPropagation?.();
+          list.classList.remove("over-spot-queue");
+          delete list.dataset.dropHint;
+        }
+      };
       list.ondrop = event => {
         if (event.target !== list || !current.drag) return;
         if (current.drag.fromQueue && current.drag.queueSpotIndex === spot.index) {
@@ -3770,6 +3836,7 @@ function renderHud(current) {
       }
     }
     if (row.name.textContent !== text) row.name.textContent = text;
+    if (row.name.title !== text) row.name.title = text;
     if (row.note.textContent !== detail) row.note.textContent = detail;
     if (row.control && row.control.textContent !== label) row.control.textContent = label;
     rows.set(key, row);
@@ -3811,7 +3878,7 @@ function renderHud(current) {
     if (claim) {
       const seconds = Math.max(0, Math.ceil((claim.expiresAt - Date.now()) / 1000));
       const own = isOwnLeaderClaim(current, claim);
-      line(`claim-wait:${claim.expiresAt}`, "hud-pending",
+      line(`claim-wait:${claim.expiresAt}:${own ? 1 : 0}`, "hud-pending",
         `⏳ ${displayName(claim.requester)} requested Leadership`,
         seconds > 0 ? `transfers in ${formatShortTimer(seconds)}` : "transferring…",
         own ? "Cancel" : undefined, own ? () => run(current, "cancel_leader_claim") : undefined, undefined,
@@ -3840,7 +3907,7 @@ function renderHud(current) {
         etaStatus(soonest.leavingAt).label, undefined, undefined, undefined, soonest.occupant);
     }
   }
-  for (const [key, row] of hud.rows) if (!rows.has(key)) row.node.remove();
+  for (const [key, row] of hud.rows) if (rows.get(key)?.node !== row.node) row.node.remove();
   let i = 0;
   for (const { node } of rows.values()) {
     const before = hud.list.children[i++];
