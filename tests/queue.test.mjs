@@ -5856,3 +5856,68 @@ test("roomHeader shows ? Tour on active rooms and dispatches startmlroomtour wit
   const closed = roomHeader({ code: "abc123", state: { source: "web", status: "closed", mapName: "Test", ch: 1, world: "Windia" }, canManage: true });
   assert.equal(closed.querySelector(".room-tour"), null);
 });
+
+test("Request cover button appears on Discord-linked lanes, honors 5m cooldown, and Add Player surfaces up to 5 recent IGNs", async t => {
+  const { api, view, dialog, state, socket, requests } = pendingRoom(t);
+  api.mount([]);
+  const now = Date.now();
+  const base = {
+    ...state,
+    recentPlayers: [
+      { id: "p_lead", ign: "RaskinRobbi" },
+      { id: "p_r1", ign: "Shyboii", maplePhotoUrl: "https://classicrank.com/p/1.png" },
+      { id: "p_r2", ign: "Amichu" },
+      { id: "p_r3", ign: "Miupha" },
+      { id: "p_r4", ign: "EvokeCB" },
+      { id: "p_r5", ign: "Quantummy" },
+      { id: "p_r6", ign: "Tal1" },
+    ],
+    spots: [
+      { index: 0, label: "Top", occupant: { id: "p_lead", ign: "RaskinRobbi" }, seatedAt: 1000, pendingOffer: null, coverRequestedAt: now - 60_000 },
+      { index: 1, label: "Mid", occupant: null, seatedAt: null, pendingOffer: null },
+      { index: 2, label: "Bot", occupant: null, seatedAt: null, pendingOffer: { user: { id: "p_r1", ign: "Shyboii" }, offeredAt: now, expiresAt: now + 60000 } },
+    ],
+    queue: [],
+  };
+
+  // Unlinked web-only room hides Request cover
+  socket({ ...base, revision: 2, discordLinked: false });
+  assert.equal(descendants(view, ".spot-cover-btn").length, 0);
+
+  // Discord-linked room shows Request cover on spots without a pending offer and disables cooled-down spots
+  socket({ ...base, revision: 3, discordLinked: true });
+  const coverBtns = descendants(view, ".spot-cover-btn");
+  assert.equal(coverBtns.length, 2); // spots 0 and 1; spot 2 has a pending offer
+  assert.equal(coverBtns[0].disabled, true);
+  assert.match(coverBtns[0].children.join(""), /Cover sent \(4m/);
+  assert.ok(!coverBtns[1].disabled);
+  assert.equal(coverBtns[1].children.join(""), "Request cover");
+
+  // Clicking Request cover sends request_cover for that spot
+  const reqBefore = requests.length;
+  const sending = coverBtns[1].onclick();
+  assert.equal(requests.length, reqBefore + 1);
+  assert.equal(requests[reqBefore].body.action, "request_cover");
+  assert.equal(requests[reqBefore].body.spotIndex, 1);
+  requests[reqBefore].resolve({ ok: true, state: { ...base, revision: 4, discordLinked: true } });
+  await sending;
+
+  // Clicking "+ Queue" opens Add Player modal with up to 5 recent IGNs in datalist + clickable pills
+  descendants(view, ".queue-add")[0].onclick();
+  assert.equal(dialog.open, true);
+  const ignField = descendants(dialog, "input")[0];
+  assert.equal(ignField.getAttribute("list"), "recentIgnList");
+  const datalist = descendants(dialog, "datalist")[0];
+  assert.deepEqual(
+    datalist.children.map(o => o.value),
+    ["Amichu", "Miupha", "EvokeCB", "Quantummy", "Tal1"]
+  );
+  const pills = descendants(dialog, ".recent-ign");
+  assert.equal(pills.length, 5);
+  assert.equal(pills[0].dataset.ign, "Amichu");
+  pills[1].onclick();
+  assert.equal(ignField.value, "Miupha");
+  assert.equal(pills[1].getAttribute("aria-pressed"), "true");
+  assert.equal(pills[0].getAttribute("aria-pressed"), "false");
+  socket({ ...base, revision: 5, status: "closed" });
+});
