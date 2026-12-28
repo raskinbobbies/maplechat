@@ -629,7 +629,9 @@ function pruneWebSessions() {
   }
 }
 
-const isRoomEntry = operation => operation === "join" || operation === "adopt_guest" || operation === "claim_leader";
+const COVER_COOLDOWN_MS = 5 * 60 * 1000;
+const isRoomEntry = operation =>
+  operation === "join" || operation === "adopt_guest" || operation === "claim_leader" || operation === "request_cover";
 
 function saveRoomSession(code, token) {
   // Web sessions can be issued in either room type. Personal Discord links stay tab-local.
@@ -1094,14 +1096,86 @@ function editChannel(current) {
   submit(form, "Save Channel", () => submitAction(current, "edit_ch", { newCh: channelNumber(ch.value) }));
 }
 
+function recentAddCandidates(state, limit = 5) {
+  const active = new Set();
+  for (const s of state.spots || []) {
+    if (s.occupant) active.add(displayName(s.occupant).toLowerCase());
+    if (s.pendingOffer?.user) active.add(displayName(s.pendingOffer.user).toLowerCase());
+  }
+  for (const q of state.queue || []) {
+    if (q.user) active.add(displayName(q.user).toLowerCase());
+  }
+  const seen = new Set();
+  const away = [];
+  const inRoom = [];
+  const push = (rawIgn, photoUrl = null) => {
+    const ign = String(rawIgn || "").trim();
+    const key = ign.toLowerCase();
+    if (!validIgn.test(ign) || seen.has(key)) return;
+    seen.add(key);
+    const entry = { ign, maplePhotoUrl: photoUrl || null };
+    (active.has(key) ? inRoom : away).push(entry);
+  };
+  for (const user of state.recentPlayers || []) {
+    push(user?.ign || user?.name, user?.maplePhotoUrl);
+  }
+  const history = state.spotHistory || [];
+  for (let i = history.length - 1; i >= 0; i--) {
+    push(history[i]?.ign, history[i]?.maplePhotoUrl);
+  }
+  return [...away, ...inRoom].slice(0, limit);
+}
+
 function addGuest(current, initial = "", spotIndex = null, preferredSpots = []) {
   const { spots, world } = current.state;
   const name = ignInput(initial);
+  const recent = recentAddCandidates(current.state, 5);
+  const ignExtras = [];
+  if (recent.length) {
+    const listId = "recentIgnList";
+    name.setAttribute("list", listId);
+    const datalist = el("datalist");
+    datalist.id = listId;
+    for (const candidate of recent) {
+      const opt = el("option");
+      opt.value = candidate.ign;
+      datalist.append(opt);
+    }
+    const picker = div("recent-igns", span("recent-label", "Recent"));
+    const pills = [];
+    const syncSelected = () => {
+      const val = name.value.trim().toLowerCase();
+      for (const pill of pills) {
+        pill.setAttribute("aria-pressed", String(pill.dataset.ign.toLowerCase() === val));
+      }
+    };
+    for (const candidate of recent) {
+      const pill = button("", () => {
+        name.value = candidate.ign;
+        syncSelected();
+        name.focus();
+      }, "bare recent-ign");
+      pill.dataset.ign = candidate.ign;
+      pill.setAttribute("aria-pressed", "false");
+      if (candidate.maplePhotoUrl) {
+        const img = el("img", "recent-avatar");
+        img.src = candidate.maplePhotoUrl;
+        img.alt = "";
+        pill.append(img);
+      }
+      pill.append(span("", candidate.ign));
+      pills.push(pill);
+      picker.append(pill);
+    }
+    name.oninput = syncSelected;
+    syncSelected();
+    ignExtras.push(datalist, picker);
+  }
   const destination = select([["queue", "Queue"], ...spots.filter(isOpen).map(s => [s.index, `${s.index + 1} · ${s.label}`])], spotIndex ?? "queue");
   const prefs = div("stack", "Spot preference", preferences(spots, preferredSpots, value => { preferredSpots = value; }));
   destination.onchange = () => { prefs.hidden = destination.value !== "queue"; };
   destination.onchange();
-  const form = modal("Add Player", field(`ClassicRank IGN · ${world}`, name), field("Add to", destination), prefs);
+  const form = modal("Add Player", field(`ClassicRank IGN · ${world}`, name), ...ignExtras, field("Add to", destination), prefs);
   submit(form, "Look Up & Add", async () => {
     const ign = name.value.trim();
     if (!validIgn.test(ign)) throw new Error("IGN must be 2–13 letters or numbers.");
@@ -1699,6 +1773,31 @@ function joinSpotRow(current, spot) {
   if (current.canManage) {
     items.push(queueButton(current, spot));
   }
+  if (state.status === "active" && state.discordLinked && !spot.pendingOffer) {
+    const until = spot.coverRequestedAt != null ? spot.coverRequestedAt + COVER_COOLDOWN_MS : 0;
+    const cooling = until > Date.now();
+    const coverBtn = button(
+      cooling ? `Cover sent (${formatShortTimer(Math.ceil((until - Date.now()) / 1000))})` : "Request cover",
+      () => {
+        const send = async () => {
+          if (room !== current || current.state.status !== "active") return;
+          const ok = await run(current, "request_cover", { spotIndex: spot.index });
+          if (ok && room === current) notify(`Pinged Discord for cover on ${spot.label}.`);
+        };
+        const profile = profiles.active;
+        if (profile ? profile.world === state.world : current.userId) return send();
+        profiles.linkProfile(state.world, send);
+      },
+      "bare spot-cover-btn"
+    );
+    coverBtn.setAttribute("aria-label", `Request Discord cover for ${spot.label}`);
+    coverBtn.title = `Ping the linked Discord thread asking for cover on ${spot.label}`;
+    if (cooling) {
+      coverBtn.disabled = true;
+      coverBtn.dataset.coverUntil = String(until);
+    }
+    items.push(coverBtn);
+  }
   return items.length ? div("spot-join-row", ...items) : null;
 }
 
@@ -2110,8 +2209,21 @@ function claimBanner(current) {
 }
 
 async function updateRoomClocks() {
+  const now = Date.now();
   for (const item of document.querySelectorAll("#queueHub [data-expires]")) {
     item.textContent = countdown(Number(item.dataset.expires));
+  }
+  for (const btn of document.querySelectorAll("#queueHub [data-cover-until]")) {
+    if (!btn.dataset?.coverUntil) continue;
+    const remaining = Number(btn.dataset.coverUntil) - now;
+    if (remaining > 0) {
+      btn.textContent = `Cover sent (${formatShortTimer(Math.ceil(remaining / 1000))})`;
+      btn.disabled = true;
+    } else {
+      delete btn.dataset.coverUntil;
+      btn.textContent = "Request cover";
+      btn.disabled = false;
+    }
   }
   if (room?.state?.status === "closed" && (room.canManage || room.socket || room.retry) && closedRoomExpired(room.state)) {
     disconnect(room);
@@ -2128,8 +2240,8 @@ async function updateRoomClocks() {
   if (banner) updateClaimBanner(banner, claim);
   if (room.hud?.win) renderHud(room);
   // A missed socket update or a slow server clock must not leave the room stuck transferring.
-  const now = Date.now();
-  if (now >= claim.expiresAt && now >= (room.nextClaimRefresh ?? 0)) {
+  const claimNow = Date.now();
+  if (claimNow >= claim.expiresAt && claimNow >= (room.nextClaimRefresh ?? 0)) {
     const current = room;
     current.nextClaimRefresh = Infinity;
     await refreshPermissions(current);
