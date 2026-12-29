@@ -476,6 +476,7 @@ button.ml-profile { border-radius: 99px; gap: 6px; background: var(--bg); overfl
 #queueConnection.live { width: 7px; height: 7px; border-radius: 50%; background: #25945e; }
 .ml .copy { color: var(--muted); margin-left: auto; white-space: normal; }
 .ml .copy b { font-family: Consolas, monospace; color: var(--text); }
+.ml .manager-code input { font-family: ui-monospace, monospace; letter-spacing: .06em; }
 .ml .menu { position: relative; }
 .ml .menu summary {
   cursor: pointer; list-style: none; font-weight: 670; font-size: 12px; line-height: 28px;
@@ -973,7 +974,7 @@ dialog.ml:has(.characters) { width: min(470px, 94%); }
   .ml .sync { font-size: 10.5px; padding-inline: 6px; }
   .ml .copy { margin-left: 0; margin-right: auto; }
   .ml .room-head::after { content: ""; flex-basis: 100%; order: 1; }
-  .ml .room-head > :is(.copy,.sync-button,.hud-toggle,.claim-leader,.menu) { order: 2; }
+  .ml .room-head > :is(.copy,.sync-button,.hud-toggle,.claim-leader,.manager-enter,.menu) { order: 2; }
   #queueView:has(.desk) { display: flex; flex-direction: column; }
   .ml .quick {
     order: 3; position: sticky; z-index: 4; bottom: env(safe-area-inset-bottom,0);

@@ -105,6 +105,8 @@ export function parseBuddies(value) {
 
 const buddyKey = "mc_translator_clock_friends_v1";
 const recentKey = "ml_recent_rooms";
+const managerKey = code => `ml_manager_${code}`;
+const managerSession = code => json(read(managerKey(code), "sessionStorage"));
 const tokenKey = code => `ml_queue_token_${code}`;
 const webSessionPrefix = "ml_room_session_";
 const webSessionLifetime = 24 * 60 * 60 * 1000;
@@ -132,6 +134,9 @@ const QUEUE_API_BASE = (() => {
 const api = `${QUEUE_API_BASE.replace(/\/$/, "")}/api/web`;
 async function request(path, body, token, signal, verifiedToken) {
   const headers = {};
+  const roomPath = path.match(/^\/rooms\/([a-z0-9_-]+)(?:\/action)?$/i);
+  const grant = roomPath && managerSession(roomPath[1])?.token;
+  if (grant) headers["X-Manager-Token"] = grant;
   if (verifiedToken) headers["X-Verified-Token"] = verifiedToken;
   if (token) headers.Authorization = `Bearer ${token}`;
   if (body) headers["Content-Type"] = "application/json";
@@ -148,6 +153,10 @@ async function request(path, body, token, signal, verifiedToken) {
   }
   const data = await response.json().catch(() => null);
   if (!response.ok || !data?.ok || data.code === "VERIFY_UNAVAILABLE") {
+    if (grant && data?.canManage === false && [401, 403].includes(response.status) &&
+        managerSession(roomPath[1])?.token === grant) {
+      removeStored(managerKey(roomPath[1]), "sessionStorage");
+    }
     const reasons = {
       invalid_ign: "Use 2–13 letters or numbers.",
       not_found: "Character not found. Check the spelling and world.",
@@ -655,6 +664,7 @@ function removeStored(key, storage = "localStorage") {
 }
 
 function forgetRoomSession(code) {
+  removeStored(managerKey(code), "sessionStorage");
   removeStored(tokenKey(code), "sessionStorage");
   removeStored(webSessionPrefix + code);
 }
@@ -956,13 +966,13 @@ function maybeAdoptGuest(current) {
 
 function profileChanged(current) {
   // A grant based on the previous character must not survive a failed refresh.
-  if (!current.isMod && (!current.userId || current.userId !== current.state.leaderId)) revokeManagement(current);
+  if (!current.managerOnly && !current.isMod && (!current.userId || current.userId !== current.state.leaderId)) revokeManagement(current);
   refreshPermissions(current);
   renderEdits(current);
 }
 
 function revokeManagement(current) {
-  current.canManage = false;
+  current.canManage = current.managerOnly = current.managerDiscord = false;
   clearManagerControls(current);
 }
 
@@ -982,7 +992,7 @@ function sameLeader(a, b) {
 }
 
 function terminalRoomError(err) {
-  return err.status === 404 || err.status === 410 || (err.status === 403 && err.canManage === false);
+  return err.status === 404 || err.status === 410 || ([401, 403].includes(err.status) && err.canManage === false);
 }
 
 // A permission lookup or an earlier POST can fail while the first edit is still in flight.
@@ -1001,7 +1011,7 @@ async function refreshPermissions(current, retry = true) {
       data.state.roomId !== current.state.roomId) return;
     // An unrelated socket update can advance the room while the viewer's grant is in flight.
     const stale = data.state.revision < current.state.revision;
-    if (stale && !sameLeader(data.state, current.state)) {
+    if (stale && (!sameLeader(data.state, current.state) || data.state.managerVersion !== current.state.managerVersion)) {
       if (retry) return refreshPermissions(current, false);
       return;
     }
@@ -1045,10 +1055,30 @@ function applyState(current, state, response, identityChanged = false, settled =
   current.serverState = current.state = state;
   const wasManager = current.canManage;
   const leaderChanged = previous && !sameLeader(previous, state);
+  const rotated = previous && previous.managerVersion !== state.managerVersion;
+  if (rotated || state.status !== "active" || (!previous && managerSession(current.code))) {
+    // A reconnecting tab may have just redeemed a newer code before the socket caught up.
+    if (state.status !== "active" || managerSession(current.code)?.version !== state.managerVersion) {
+      removeStored(managerKey(current.code), "sessionStorage");
+    }
+    if (room === current && (current.managerOnly || byId("queueDialog")?.querySelector(".manager-code"))) {
+      byId("queueDialog")?.close();
+    }
+    if (current.managerOnly) {
+      invalidateEdits(current);
+      revokeManagement(current);
+    }
+  }
   if (response || identityChanged || !previous || leaderChanged) {
+    if (response?.canManage != null) {
+      current.managerOnly = Boolean(response.managerOnly);
+      current.managerDiscord = Boolean(response.managerDiscord);
+    }
+
     current.permissionRequest = null;
     // Retain an existing verified Leader grant only while the latest roster still matches.
     current.canManage = response?.canManage ?? Boolean(current.isMod ||
+      (current.managerOnly && !rotated && state.status === "active" && state.managerVersion) ||
       (current.userId && current.userId === state.leaderId) ||
       (refreshIdentity && current.canManage && matchesCurrentLeader(state, profile)));
   }
@@ -1370,7 +1400,7 @@ function chooseMove(current, user, expectedFromSpot, extra = null) {
   }));
   const form = modal(`Move ${displayName(user)}`, el("p", "", "Choose a spot to move or swap."), options);
   if (extra) form.append(extra);
-  if (!matchesCurrentLeader(current.state, user)) {
+  if (!current.managerOnly && !matchesCurrentLeader(current.state, user)) {
     form.append(button("Pass Leader", () => confirmAction(current, "Pass Leader",
       `Make ${displayName(user)} the new leader?`, "pass_leader", { targetUserId })));
   }
@@ -2304,7 +2334,7 @@ function passLeadership(current) {
 
 function canRequestLeadership(current) {
   const { state, canManage } = current;
-  if (state.status !== "active" || canManage || state.pendingLeaderClaim) return false;
+  if (state.status !== "active" || (canManage && !current.managerOnly) || state.pendingLeaderClaim) return false;
   const id = me(current);
   return !id || id !== state.leaderId;
 }
@@ -2323,7 +2353,7 @@ function isOwnLeaderClaim(current, claim) {
 
 function startLeadershipClaim(current) {
   const send = () => {
-    if (room !== current || current.state.status !== "active" || current.canManage) return;
+    if (room !== current || current.state.status !== "active" || (current.canManage && !current.managerOnly)) return;
     if (!current.state.leaderId) return run(current, "claim_leader");
     if (canRequestLeadership(current)) requestLeadership(current);
   };
@@ -2370,7 +2400,7 @@ function claimBanner(current) {
   const banner = div("leader-claim", span("", "⏳ ", el("strong", "", displayName(claim.requester)),
     " requested Leadership — ", span("claim-time")));
   const cancel = () => run(current, "cancel_leader_claim");
-  if (current.canManage) banner.append(button("✋ Keep Leader", () => keepLeader(current, claim), "green"));
+  if (current.canManage && !current.managerOnly) banner.append(button("✋ Keep Leader", () => keepLeader(current, claim), "green"));
   else if (isOwnLeaderClaim(current, claim)) banner.append(button("Cancel request", cancel));
   updateClaimBanner(banner, claim);
   return banner;
@@ -2427,6 +2457,67 @@ function menu(title, ...items) {
   return details;
 }
 
+function managerDialog(current) {
+  const code = current.code;
+  const send = (action, managerCode) => request(`/rooms/${code}/action`, { action, managerCode },
+    current.token, undefined, actor(current.state.world).verifiedToken);
+  const dialog = byId("queueDialog");
+  if (current.managerOnly) {
+    const form = modal("Manager access", el("p", "meta",
+      "You can manage this party’s players, queue, timers and map. Leadership stays with the Party Leader."));
+    if (current.managerDiscord) return;
+    form.append(button("Stop managing in this tab", () => {
+      removeStored(managerKey(code), "sessionStorage");
+      dialog.close();
+      revokeManagement(current);
+      renderRoom(current);
+      refreshPermissions(current);
+    }, "bare danger"));
+    return;
+  }
+  if (!current.canManage) {
+    const inputCode = input("", { type: "password", maxLength: 64, autocomplete: "off", autocapitalize: "none", spellcheck: false, placeholder: "Private code from the leader" });
+    const form = modal("Manager access", field("Manager Code", inputCode),
+      el("p", "meta", "Use the private code, separate from the room link. Access stays in this tab."));
+    submit(form, "Start managing", async () => {
+      const data = await send("manager_redeem", inputCode.value.trim());
+      if (room !== current || !form.isConnected) return;
+      save(managerKey(code), JSON.stringify({ token: data.managerToken, version: data.managerVersion }), "sessionStorage");
+      await refreshPermissions(current);
+      if (!current.canManage) throw new Error("Couldn’t activate manager access. Check the code and try again.");
+    });
+    return;
+  }
+  const show = async action => {
+    const data = await send(action);
+    if (room !== current || (current.state.revision > data.state.revision &&
+      current.state.managerVersion !== data.state.managerVersion)) return;
+    applyState(current, data.state, data);
+    if (!data.managerCode) {
+      dialog.close();
+      notify("Manager access revoked.");
+      return;
+    }
+    const secret = input(data.managerCode, { readOnly: true, spellcheck: false, autocomplete: "off" });
+    const copy = button("Copy Manager Code", async () => {
+      try {
+        await navigator.clipboard.writeText(secret.value);
+        copy.textContent = "Copied";
+      } catch { secret.select(); }
+    }, "orange");
+    const change = (label, operation) => {
+      const form = modal(label, el("p", "", "All current managers will lose access immediately."));
+      submit(form, label, () => show(operation));
+    };
+    modal("Manager Code", div("manager-code", field("Private code", secret)),
+      el("p", "meta", "Share privately. Anyone with this code can manage players, the queue and the map until leadership changes or the room closes."),
+      copy, button("Replace code", () => change("Replace code", "manager_rotate")),
+      button("Disable code", () => change("Disable code", "manager_revoke"), "bare danger"));
+    return false;
+  };
+  show("manager_share").catch(err => notify(err.message));
+}
+
 export function roomHeader(current) {
   const { state, canManage, code } = current;
   const live = span("");
@@ -2452,7 +2543,7 @@ export function roomHeader(current) {
   }
   if (state.status === "active" && !state.leaderId) {
     header.append(button("👑 Claim Leader", () => {
-      if (current.canManage) return run(current, "claim_leader");
+      if (current.canManage && !current.managerOnly) return run(current, "claim_leader");
       return startLeadershipClaim(current);
     }, "small claim-leader"));
   } else if (state.leaderId && canRequestLeadership(current)) {
@@ -2460,17 +2551,21 @@ export function roomHeader(current) {
     if (state.leaderClaimCooldownUntil) updateClaimButton(claim, state.leaderClaimCooldownUntil);
     header.append(claim);
   }
-  if (canManage) header.append(menu("Manage",
+  if (state.status === "active" && !canManage) {
+    header.append(button("Enter Manager Code", () => managerDialog(current), "small manager-enter"));
+  }
+  if (canManage) header.append(menu(current.managerOnly ? "Manager" : "Manage",
     button("Edit Channel", () => editChannel(current), "bare"),
     button("Save layout", () => saveLayout(current), "bare"),
-    button("Pass Leader", () => passLeadership(current), "bare"),
+    button(current.managerOnly ? "Manager access" : "Share Manager Code", () => managerDialog(current), "bare"),
+    !current.managerOnly ? button("Pass Leader", () => passLeadership(current), "bare") : null,
     current.isMod && me(current) && state.leaderId && current.userId !== state.leaderId
       ? button("👑 Claim Leader", () => confirmAction(current, "Claim Leader",
         "Take over Party Leader right now?", "claim_leader"), "bare") : null,
-    state.leaderId && (!current.isMod || current.userId === state.leaderId)
+    !current.managerOnly && state.leaderId && (!current.isMod || current.userId === state.leaderId)
       ? button("Step down", () => confirmAction(current, "Step down",
         "Give up your Leader controls for this map?", "step_down_leader"), "bare") : null,
-    button("Close Map", () => confirmAction(current, "Close Map", "Close this queue for everyone?", "close"), "bare danger")));
+    !current.managerOnly ? button("Close Map", () => confirmAction(current, "Close Map", "Close this queue for everyone?", "close"), "bare danger") : null));
   if (state.pendingLeaderClaim) header.append(claimBanner(current));
   if (canManage) for (const [index, alert] of current.expiredOffers ?? []) {
     const spot = state.spots[index];

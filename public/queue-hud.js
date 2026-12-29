@@ -247,7 +247,7 @@ export function createHudController({
   function updateLeaderAlerts(current, previous) {
     const { state, hud } = current;
     let sound = hud?.win && observeLeaderHud(current, previous);
-    const claim = state.pendingLeaderClaim;
+    const claim = current.managerOnly ? null : state.pendingLeaderClaim;
     if (!claim) {
       current.leaderClaimNotification?.close();
       current.leaderClaimNotification = null;
@@ -398,7 +398,7 @@ export function createHudController({
   function keepLeader(current, expected) {
     return runAction(current, "cancel_leader_claim", {}, () => {
       const claim = current.state.pendingLeaderClaim;
-      return current.canManage && claim && claim.requester.id === expected.requester.id &&
+      return current.canManage && !current.managerOnly && claim && claim.requester.id === expected.requester.id &&
         claim.requestedAt === expected.requestedAt && claim.expiresAt === expected.expiresAt;
     });
   }
@@ -443,7 +443,7 @@ export function createHudController({
   function renderLeaderHud(current, line, picker) {
     const { hud, state, expiredOffers } = current;
     const { spots, queue, pendingLeaderClaim } = state;
-    if (pendingLeaderClaim) {
+    if (pendingLeaderClaim && !current.managerOnly) {
       const seconds = Math.max(0, Math.ceil((pendingLeaderClaim.expiresAt - serverNow()) / 1000));
       line(`keep:${pendingLeaderClaim.expiresAt}`, "hud-keep", `${displayName(pendingLeaderClaim.requester)} wants to lead`,
         "", `✋ Keep Leader (${formatShortTimer(seconds)})`, () => keepLeader(current, pendingLeaderClaim), undefined,

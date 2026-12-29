@@ -500,6 +500,54 @@ async function journeys(origin, api) {
     ok("Add Player seated a guest and Remove took them out");
   });
 
+  await step("Private Manager Code in a second browser without a linked character", async ok => {
+    const manager = await openPlayer("Manager", origin, api);
+    // Simulate a browser that has not received the first Manager Code revision by socket.
+    await manager.evaluate(() => { window.WebSocket = class { constructor() { throw new Error("Offline"); } }; });
+    await manager.evaluate(value => { location.hash = "#queue/" + value; }, code);
+    await shows(manager.locator("#queueConnection", { hasText: "checking every 12s" }), "HTTP fallback unavailable");
+    const openCode = async () => {
+      await leader.locator(".room-head summary").click();
+      await button(leader, "Share Manager Code").click();
+      return dialog(leader).getByLabel("Private code").inputValue();
+    };
+    const secret = await openCode();
+    await button(dialog(leader), "Close").click();
+    await button(manager, "Enter Manager Code").click();
+    const field = dialog(manager).getByLabel("Manager Code", { exact: true });
+    await field.fill(code);
+    await confirm(manager);
+    await shows(dialog(manager).getByText(/Invalid or expired/), "public room code accepted");
+    await field.fill(secret);
+    await confirm(manager);
+    const controls = manager.locator(".room-head summary", { hasText: "Manager" });
+    await shows(controls, "manager controls missing");
+    await manager.reload();
+    await live(manager);
+    await controls.click();
+    assert.doesNotMatch(await manager.locator(".room-head .menu .panel").innerText(), /false/);
+    assert.equal(await button(manager, "Pass Leader").count(), 0);
+    assert.equal(await button(manager, "Close Map").count(), 0);
+    assert.equal(await button(manager, "Share Manager Code").count(), 0);
+    await button(manager, "Edit Channel").click();
+    await dialog(manager).locator("input[type=number]").fill("8");
+    await confirm(manager);
+    await shows(leader.locator(".room-head .meta", { hasText: "Ch. 8" }), "delegated edit failed");
+    assert.equal(await openCode(), secret);
+    await button(leader, "Replace code").click();
+    await confirm(leader);
+    await shows(button(manager, "Enter Manager Code"), "rotating code did not revoke other browser");
+    await shows(dialog(leader).getByLabel("Private code"), "replacement code missing");
+    assert.notEqual(await dialog(leader).getByLabel("Private code").inputValue(), secret);
+    await button(dialog(leader), "Close").click();
+    await button(manager, "Enter Manager Code").click();
+    await field.fill(secret);
+    await confirm(manager);
+    await shows(dialog(manager).getByText(/Invalid or expired/), "old code still accepted");
+    await button(dialog(manager), "Close").click();
+    ok("Leader retained control, manager edited the room and lost access immediately on rotation");
+  });
+
   await step("Leadership request: withdraw, request again, Leader keeps", async ok => {
     const banner = page => page.locator(".leader-claim");
     const request = async () => {
