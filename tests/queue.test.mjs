@@ -534,7 +534,12 @@ test("tomb fallback preset has the four grinding spots", t => {
   assert.deepEqual([...line.matchAll(/\["([^"]+)", \./g)].map(m => m[1]), ["Top", "Mid", "Lower", "Bot"]);
 });
 
-test("Dilapidated Tomb exits sit on the middle-right ledge and bottom-left floor", () => {
+test("preset portals mark only exits to other maps", () => {
+  assert.deepEqual(blueprints.pd3.portals, [[0.09, 0.213], [0.1, 0.915]]);
+  assert.deepEqual(blueprints.rotting2.portals, [[0.79, 0.945]]);
+  assert.deepEqual(blueprints.sleepy3.portals, [[0.32, 0.087], [0.76, 0.86]]);
+  assert.deepEqual(blueprints.sleepy4.portals, [[0.76, 0.11], [0.15, 0.82]]);
+  assert.deepEqual(blueprints.dv2.portals, [[0.86, 0.83]]);
   assert.deepEqual(blueprints.tomb.portals, [[0.86, 0.55], [0.15, 0.91]]);
 });
 
@@ -542,8 +547,8 @@ test("lobby and live rooms share original vector architecture independent of edi
   const features = {
     pd3: { wall: 4, rim: 15, rope: 2, ladder: 1, portal: 2, stone: 1 },
     rotting2: { wall: 3, rim: 10, rope: 5, ladder: 4, portal: 1 },
-    sleepy3: { wall: 2, rim: 6, rope: 6, ladder: 1, portal: 1 },
-    sleepy4: { wall: 4, rim: 4, rope: 3, ladder: 1, portal: 1 },
+    sleepy3: { wall: 2, rim: 6, rope: 6, ladder: 1, portal: 2 },
+    sleepy4: { wall: 4, rim: 4, rope: 3, ladder: 1, portal: 2 },
     dv2: { wall: 5, rim: 12, rope: 2, ladder: 1, portal: 1, stone: 5 },
     tomb: { wall: 4, rim: 17, rope: 3, ladder: 4, portal: 2, stone: 9 },
   };
@@ -1041,6 +1046,17 @@ test("a small drag on an eight-spot Tomb stays near the drop even when the origi
   const landed = pinPositions(spots, 335, 286);
   assert.ok(Math.hypot(landed[1].x - drop.left, landed[1].y - drop.top) <= 40);
   assert.ok(landed[3].y > landed[2].y);
+});
+
+test("bottom labels clear floor exits on narrow PD3 and Sleepy III maps", () => {
+  const leftExit = { x: 29, radius: 12, top: 311 };
+  const [left, right] = pinPositions([{ x: .32, y: .89 }, { x: .74, y: .89 }], 292, 365, 130, 40, leftExit);
+  assert.ok(left.y + 20 <= leftExit.top);
+  assert.ok(right.x - left.x >= 140 || Math.abs(right.y - left.y) >= 50);
+  const rightExit = { x: 202, radius: 12, top: 327 };
+  const [bot] = pinPositions([{ x: .5, y: .85 }], 314, 410, 130, 40, rightExit);
+  assert.ok(bot.x + 65 <= rightExit.x - rightExit.radius);
+  assert.equal(bot.y, .85 * 410);
 });
 
 test("eight avatar pins fit at crowded anchors and edges across phone and desktop map dimensions", () => {
