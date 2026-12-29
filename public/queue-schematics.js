@@ -250,7 +250,8 @@ export const blueprints = {
     ],
     ropes: [climb(0.37, 0.3, 0.48), climb(0.158, 0.48, 0.66), climb(0.405, 0.48, 0.72)],
     ladders: [climb(0.14, 0.26, 0.42), climb(0.26, 0.66, 0.89), climb(0.51, 0.72, 0.89), climb(0.8, 0.72, 0.89)],
-    portals: [[0.86, 0.91]]
+    // Precipice of Darkness on the right ledge, Another Sanctuary on the left end of the floor.
+    portals: [[0.86, 0.55], [0.15, 0.91]]
   }
 };
 
