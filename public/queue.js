@@ -75,16 +75,20 @@ export function nextOpeningSpot(state) {
 }
 
 function etaCountdown(leavingAt, now = serverNow()) {
-  const minutes = Math.ceil((leavingAt - now) / 60000);
-  if (minutes <= 0) return { duration: "", urgency: "eta-due" };
+  const remaining = leavingAt - now;
+  if (remaining === 0) return { duration: "", urgency: "eta-due" };
+  // Round up the countdown but count only full minutes past the planned departure.
+  const minutes = remaining > 0 ? Math.ceil(remaining / 60000) : Math.floor(-remaining / 60000);
+  if (minutes === 0) return { duration: "<1m", urgency: "eta-due" };
   const hours = Math.floor(minutes / 60);
   const duration = [hours && `${hours}h`, minutes % 60 && `${minutes % 60}m`].filter(Boolean).join(" ");
-  return { duration, urgency: minutes <= 10 ? "eta-soon" : "" };
+  return { duration, urgency: remaining < 0 ? "eta-due" : minutes <= 10 ? "eta-soon" : "" };
 }
 
 export function etaStatus(leavingAt, now) {
   const { duration, urgency } = etaCountdown(leavingAt, now);
-  return { label: duration ? `leaving in ${duration}` : "leaving soon", urgency };
+  if (urgency === "eta-due") return { label: duration ? `${duration} over` : "due now", urgency };
+  return { label: `leaving in ${duration}`, urgency };
 }
 
 export function parseBuddies(value) {
@@ -1432,7 +1436,8 @@ function updateEta(item, now) {
 
 function updateNextOpening(item, now) {
   const { duration, urgency } = etaCountdown(Number(item.dataset.nextOpening), now);
-  item.textContent = duration ? `next opening ~${duration}` : "next opening soon";
+  const estimate = urgency === "eta-due" ? (duration ? `${duration} overdue` : "due now") : `~${duration}`;
+  item.textContent = `next opening ${estimate}`;
   updateUrgency(item, urgency);
 }
 

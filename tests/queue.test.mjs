@@ -275,7 +275,9 @@ test("leaving estimates round up until due and change urgency at exactly ten min
   for (const [ms, label, urgency] of [
     [7200000, "leaving in 2h", ""], [4500000, "leaving in 1h 15m", ""], [3600000, "leaving in 1h", ""],
     [600001, "leaving in 11m", ""], [600000, "leaving in 10m", "eta-soon"], [1, "leaving in 1m", "eta-soon"],
-    [0, "leaving soon", "eta-due"], [-1, "leaving soon", "eta-due"],
+    [0, "due now", "eta-due"], [-1, "<1m over", "eta-due"], [-59999, "<1m over", "eta-due"],
+    [-60000, "1m over", "eta-due"], [-3599999, "59m over", "eta-due"],
+    [-3600000, "1h over", "eta-due"], [-3900000, "1h 5m over", "eta-due"],
   ]) assert.deepEqual(etaStatus(now + ms, now), { label, urgency });
 });
 
@@ -1302,7 +1304,10 @@ test("leader HUD keeps live controls mounted, chimes once per ETA and new waiter
   assert.deepEqual(calls.at(-1), { action: "fill", spotIndex: 1, targetUserId: "elm" });
   clock.time += 901000;
   win.tick();
-  assert.match(text(), /leaving soon/);
+  assert.match(text(), /<1m over/);
+  clock.time += 5 * 60000;
+  win.tick();
+  assert.match(text(), /1 · Leaf 5m over/);
   assert.equal(sounds.length, 3);
   update({ spots: [{ ...top, leavingAt: clock.time + 300000 }, bot] });
   win.tick();
@@ -2953,7 +2958,8 @@ test("next opening ticks through soon and due without a roster redraw", t => {
   assert.equal(pill.textContent, "next opening ~1h 30m");
   document.querySelectorAll = selector => selector === "#queueHub [data-next-opening]" ? [pill] : [];
   for (const [minute, label, soon, due] of [
-    [75, "~15m", false, false], [80, "~10m", true, false], [90, "soon", false, true],
+    [75, "~15m", false, false], [80, "~10m", true, false], [90, "due now", false, true],
+    [95, "5m overdue", false, true],
   ]) {
     clock.time = now + minute * 60000;
     api.updateTimers();
@@ -2962,7 +2968,7 @@ test("next opening ticks through soon and due without a roster redraw", t => {
     assert.equal(pill.classList.has("eta-due"), due);
   }
   clock.time++;
-  assert.equal(api.roomRoster(current).querySelector(".ml-next-opening").textContent, "next opening soon");
+  assert.equal(api.roomRoster(current).querySelector(".ml-next-opening").textContent, "next opening 5m overdue");
 });
 
 test("timer ticks update seated titles and leaving urgency without rendering a new roster", t => {
@@ -2978,7 +2984,8 @@ test("timer ticks update seated titles and leaving urgency without rendering a n
   })[selector];
   for (const [minute, seated, label, soon, due] of [
     [1, "15m", "leaving in 10m", true, false],
-    [11, "25m", "leaving soon", false, true],
+    [11, "25m", "due now", false, true],
+    [17, "31m", "6m over", false, true],
     [0, "14m", "leaving in 11m", false, false],
   ]) {
     clock.time = now + minute * 60000;
@@ -3018,9 +3025,9 @@ test("room redraws keep keyboard focus on the same ETA button as its accessible 
     assert.equal(trigger().title, "Change or clear leave time for Mid");
     assert.equal(trigger()["aria-label"], `leaving in ${minutes}m — change or clear leave time for Mid`);
   }
-  clock.time = spots[1].leavingAt;
+  clock.time = spots[1].leavingAt + 7 * 60000;
   api.updateTimers();
-  assert.equal(trigger()["aria-label"], "leaving soon — change or clear leave time for Mid");
+  assert.equal(trigger()["aria-label"], "7m over — change or clear leave time for Mid");
   spots[1].leavingAt = null;
   api.tryRender(current);
   assert.equal(document.activeElement, trigger());
