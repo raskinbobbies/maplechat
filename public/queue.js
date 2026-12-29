@@ -2701,7 +2701,7 @@ const clampPin = (value, size, extent) => {
 
 // Try each label at its anchor or just clear of the center line on either side.
 // At most eight spots. A pair of half-width columns always fits the reserved height.
-export function pinPositions(spots, width, height, pinWidth, pinHeight) {
+export function pinPositions(spots, width, height, pinWidth, pinHeight, floorExit) {
   const boxes = spots.map(({ x, y, width: w = pinWidth, height: h = pinHeight, offsetY = 0, drop }, i) => {
     const target = clampPin(drop?.left ?? x * width, w, width);
     const ideal = clampPin(drop?.top ?? y * height + offsetY, h, height);
@@ -2710,6 +2710,12 @@ export function pinPositions(spots, width, height, pinWidth, pinHeight) {
     if (left >= w / 2 + pinInset) {
       choices.add(Math.min(target, left));
       choices.add(Math.max(target, width - left));
+    }
+    // Try sliding along the platform before lifting a label over a floor exit.
+    if (floorExit && ideal + h / 2 > floorExit.top) {
+      const clearance = floorExit.radius + w / 2;
+      const dx = target - floorExit.x;
+      if (Math.abs(dx) < clearance) choices.add(clampPin(floorExit.x + Math.sign(dx || 1) * clearance, w, width));
     }
     return { i, w, h, choices, target, y, ideal, weight: drop ? spots.length : 1 };
   }).sort((a, b) => a.y - b.y);
@@ -2730,6 +2736,9 @@ export function pinPositions(spots, width, height, pinWidth, pinHeight) {
     for (let i = n - 1; i >= 0; i--) {
       const box = boxes[i];
       box.bottom = height - pinInset;
+      if (floorExit && Math.abs(box.x - floorExit.x) < floorExit.radius + box.w / 2 - .01) {
+        box.bottom = Math.min(box.bottom, floorExit.top);
+      }
       for (let j = i + 1; j < n; j++) {
         const next = boxes[j];
         if (overlaps(box, next)) box.bottom = Math.min(box.bottom, next.bottom - next.h - pinGap);
@@ -2752,6 +2761,8 @@ export function pinPositions(spots, width, height, pinWidth, pinHeight) {
     for (const box of boxes) best[box.i] = { x: box.x, y: box.center };
   }
   arrange(0, 0);
+  // Dense custom layouts still need all pins to fit.
+  if (!best && floorExit) return pinPositions(spots, width, height, pinWidth, pinHeight);
   return best;
 }
 
@@ -2944,7 +2955,11 @@ function minimap(current) {
   const spots = state.spots.map(spot => ({ ...spot }));
   const preset = presets.find(p => p.slug === state.mapSlug);
   const aspect = preset?.aspect || 0.85;
-  const bounds = blueprints[state.mapSlug]?.zoneBands;
+  const plan = preset && blueprints[preset.slug];
+  const bounds = plan?.zoneBands;
+  // Only the lowest floor constrains the bottom of the layout. Pins can sit below higher exits.
+  const floorY = plan && Math.max(...plan.platforms.map(p => Math.max(p.y1, p.y2)));
+  const floorPortal = plan?.portals.find(([, y]) => y === floorY);
   const shaft = Boolean(bounds);
   const tall = aspect < 0.6;
   const { any, targeted } = mapWaiters(state);
@@ -3002,6 +3017,11 @@ function minimap(current) {
     // Tall maps can use the empty margins beside the artwork for waiter chips.
     const inset = tall ? (cavern.clientWidth - map.clientWidth) / 2 - 7 : 0;
     const frame = map.clientWidth + 2 * inset;
+    const floorExit = floorPortal && {
+      x: inset + floorPortal[0] * map.clientWidth,
+      radius: .018 * map.clientWidth / aspect + pinInset,
+      top: (floorY - .05) * map.clientHeight - pinInset,
+    };
     if (shaft) {
       const minimums = map.clientHeight ? bandHeights.map(h => h / map.clientHeight) : [];
       for (const { i, start, end } of zoneBands(spots, bounds, minimums)) {
@@ -3010,11 +3030,14 @@ function minimap(current) {
         if (map.clientWidth) {
           const half = pins[i].offsetHeight / 2;
           const header = compact(i) ? 5 : 42;
+          const left = compact(i) ? zones[i].firstElementChild.offsetWidth + 10 : 0;
           const y = Math.max(start * map.clientHeight + header + half,
             Math.min(spots[i].y * map.clientHeight, end * map.clientHeight - half - 4));
+          // Leave space for the right-hand shaft exit when the band is wide enough.
+          const right = floorExit && y + half > floorExit.top ? floorExit.x - floorExit.radius : frame;
+          const available = right - left >= pins[i].offsetWidth + 2 * pinInset ? right - left : frame - left;
+          const x = clampPin(inset + spots[i].x * map.clientWidth - left, pins[i].offsetWidth, available);
           pins[i].style.top = `${y}px`;
-          const left = compact(i) ? zones[i].firstElementChild.offsetWidth + 10 : 0;
-          const x = clampPin(inset + spots[i].x * map.clientWidth - left, pins[i].offsetWidth, frame - left);
           pins[i].style.left = `${left + x - inset}px`;
         }
       }
@@ -3031,7 +3054,7 @@ function minimap(current) {
       width: pins[i].offsetWidth, height: pins[i].offsetHeight,
       offsetY: !tall && targeted[i].length ? (pins[i].offsetHeight - pins[i].firstElementChild.offsetHeight) / 2 : 0,
     }));
-    const positions = pinPositions(anchors, frame, map.clientHeight);
+    const positions = pinPositions(anchors, frame, map.clientHeight, undefined, undefined, floorExit);
     positions.forEach(({ x, y }, i) => {
       pins[i].style.left = `${x - inset}px`;
       pins[i].style.top = `${y}px`;

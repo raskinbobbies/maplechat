@@ -146,7 +146,8 @@ export const blueprints = {
     ],
     ropes: [climb(0.61, 0.18, 0.3), climb(0.197, 0.64, 0.885)],
     ladders: [climb(0.44, 0.775, 0.865)],
-    portals: [[0.06, 0.213], [0.9, 0.662]]
+    // Perilous Descent II and Decayed Tunnel I both exit on the left.
+    portals: [[0.09, 0.213], [0.1, 0.915]]
   },
   rotting2: {
     theme: { ...CRIMSON, bgTop: "#241b2c", bgBottom: "#0f0c16" },
@@ -165,7 +166,8 @@ export const blueprints = {
     ],
     ropes: [climb(0.62, 0.13, 0.217), climb(0.62, 0.307, 0.385), climb(0.62, 0.492, 0.565), climb(0.62, 0.67, 0.75), climb(0.62, 0.857, 0.94)],
     ladders: [climb(0.39, 0.217, 0.295), climb(0.39, 0.399, 0.475), climb(0.39, 0.58, 0.655), climb(0.39, 0.764, 0.84)],
-    portals: [[0.3, 0.13]],
+    // Only the exit to Rotting Shaft I. Omit the two same-map teleporters.
+    portals: [[0.79, 0.945]],
     zoneBands: [0.03, 0.945]
   },
   sleepy3: {
@@ -181,7 +183,8 @@ export const blueprints = {
     ],
     ropes: [climb(0.21, 0.125, 0.27), climb(0.45, 0.38, 0.51), climb(0.28, 0.53, 0.68), climb(0.77, 0.53, 0.68), climb(0.28, 0.7, 0.84), climb(0.84, 0.7, 0.86)],
     ladders: [climb(0.32, 0, 0.125)],
-    portals: [[0.1, 0.86]]
+    // Sleepy Dungeon II on the upper ladder, IV on the right of the floor.
+    portals: [[0.32, 0.087], [0.76, 0.86]]
   },
   sleepy4: {
     theme: MOSS,
@@ -195,7 +198,8 @@ export const blueprints = {
     platforms: [deck(0.66, 0.94, 0.16), deck(0.07, 0.61, 0.39), deck(0.07, 0.61, 0.62), floor(0, 1, 0.82)],
     ropes: [climb(0.66, 0.17, 0.64), climb(0.15, 0.39, 0.59), climb(0.21, 0.62, 0.78)],
     ladders: [climb(0.76, 0, 0.16)],
-    portals: [[0.9, 0.82]]
+    // Sleepy Dungeon III on the upper ladder, V on the left of the floor.
+    portals: [[0.76, 0.11], [0.15, 0.82]]
   },
   dv2: {
     theme: SANDSTONE,
