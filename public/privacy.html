@@ -18,7 +18,11 @@
     </nav>
     <main>
       <h1>Privacy Policy</h1>
-      <p>MapleLounge stores preferences in your browser. Sharing a window starts a local preview. Scans send images to the services described below, so hide private information first.</p>
+      <p>MapleLounge stores preferences in your browser. You can <a href="#feedback">opt out of usage counts</a> or <a href="#deletion">clear your data</a>.</p>
+
+      <h2>Game safety and screen sharing</h2>
+      <p>MapleLounge is an independent fan tool for MapleStory Classic. Nexon does not sponsor or endorse it. Browser screen capture is read-only. MapleLounge does not read game memory, modify game files, inject code or control your game. We cannot guarantee anti-cheat compatibility.</p>
+      <p>Several tools can share the same window. Preview, cropping and change detection run in your browser. Hide private information before scanning or importing. The <a href="#gemini">Google Gemini section</a> explains which images and text leave your browser.</p>
 
       <h2>What stays in your browser</h2>
       <p>We use <code>localStorage</code> to remember the following across visits on this device.</p>
@@ -31,7 +35,7 @@
       <p>When you create or join a web room or claim a guest spot, <code>localStorage</code> saves a web-room session token (<code>ml_room_session_…</code>) so you can reopen the room in another tab. Tokens expire locally after 24 hours. The app removes them when it detects a closed or missing room or an expired token.</p>
       <p>In this tab, <code>sessionStorage</code> holds Discord sign-in tokens and the Quick Guide’s open or closed state. Keep personal Discord sign-in links and tokens private. Use the room’s Code button to copy a shareable link.</p>
 
-      <h2>Google Gemini</h2>
+      <h2 id="gemini">Google Gemini</h2>
       <p><strong>Your Gemini API key never reaches MapleLounge servers.</strong> Your browser sends it directly to <code>generativelanguage.googleapis.com</code> for key checks, Chat Translator and the Buddy/Guild Importer.</p>
       <p>Chat scans send a crop of your chat box. Reply translations send your text. Both can include recent chat context. Auto mode scans as chat changes. Translate full screen sends the entire image. The importer sends full window frames until it finds the list, then a crop with a small margin. Re-detect resumes full-window scans.</p>
       <p>Google may use free-tier inputs and outputs to improve products, including through human review. Never send personal, confidential or sensitive data on that tier. Review <a href="https://ai.google.dev/gemini-api/terms">Google’s Gemini API terms</a> and our <a href="/terms.html">eligibility requirements</a>.</p>
@@ -51,7 +55,7 @@
       <p>MapleLounge counts page loads, tool opens, queues created and joined, cover requests, manual buddy additions, chat scans, image translations and translated replies. We store daily totals without visitor IDs, URLs, IGNs, images, keys or message content. A local date (<code>ml_usage_day</code>) helps estimate how many browsers visit each UTC day. Enable Global Privacy Control or Do Not Track in your browser to opt out of these counts.</p>
       <p>Feedback sends only your selected tool, category and message. The developer can read reports for 90 days. Expired reports are removed on the next submission, dashboard visit or scheduled cleanup. Cloudflare processes your IP address. For feedback and usage counters, we limit requests using a separate keyed digest of the IP address (IPv6 network prefix) that changes every ten minutes. We clear expired limits on the next rate-limited request. Keep private information out of feedback.</p>
 
-      <h2>Data deletion</h2>
+      <h2 id="deletion">Data deletion</h2>
       <ol>
         <li>To release an IGN claim, choose <strong>Unverify</strong> in Your Characters before removing your pass.</li>
         <li>Close other MapleLounge tabs, then open Chat Translator and choose <strong>Settings → General → Clear all local data</strong> and confirm. Repeat on other browsers or devices. This clears local copies only. To revoke a Gemini key, use Google AI Studio.</li>

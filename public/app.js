@@ -237,12 +237,8 @@ const el = {
   drawerBtn: document.getElementById("drawerBtn"),
   settingsDrawer: document.getElementById("settingsDrawer"),
   closeSettingsBtn: document.getElementById("closeSettingsBtn"),
-  openPrivacyBtn: document.getElementById("openPrivacyBtn"),
-  privacyModal: document.getElementById("privacyModal"),
   screenshotModal: document.getElementById("screenshotModal"),
   retakeScreenshot: document.getElementById("retakeScreenshot"),
-  closePrivacyBtn: document.getElementById("closePrivacyBtn"),
-  reopenIntroBtn: document.getElementById("reopenIntroBtn"),
   chatShell: document.getElementById("chatShell"),
   quickGuideDetails: document.getElementById("quickGuideDetails"),
   desktopPreviewToggleBtn: document.getElementById("desktopPreviewToggleBtn"),
@@ -2679,11 +2675,6 @@ for (const dialog of document.querySelectorAll("dialog")) {
   });
 }
 
-el.openPrivacyBtn.addEventListener("click", () => {
-  if (!el.privacyModal.open) el.privacyModal.showModal();
-});
-el.closePrivacyBtn.addEventListener("click", () => el.privacyModal.close());
-
 function initQuickGuide() {
   const guide = el.quickGuideDetails;
   guide.open = false;
@@ -2699,11 +2690,6 @@ function initQuickGuide() {
   });
 }
 
-el.reopenIntroBtn.addEventListener("click", () => {
-  document.getElementById("aboutModal").showModal();
-});
-
-document.getElementById("clearSiteData").addEventListener("click", clearLocalData);
 el.settingsDrawer.querySelectorAll(".drawer-tab").forEach((btn, index, tabs) => {
   const pane = document.getElementById("pane-" + btn.dataset.dtab);
   btn.id = "settings-" + btn.dataset.dtab;

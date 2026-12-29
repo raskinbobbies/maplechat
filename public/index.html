@@ -1027,21 +1027,15 @@
         <footer class="site-footer">
           <span>Independent fan tool, not affiliated with Nexon.</span>
           <a class="footer-link credit" href="https://classicrank.com/" target="_blank" rel="noopener noreferrer">Character data &amp; avatars by ClassicRank</a>
-          <div class="footer-links">
+          <nav class="footer-links" aria-label="Footer">
+            <button id="footerGuideBtn" class="footer-link" type="button" aria-haspopup="dialog" aria-controls="guideModal">Quick Guide</button>
+            <span aria-hidden="true">·</span>
             <button id="openFeedbackBtn" class="footer-link" type="button" aria-haspopup="dialog" aria-controls="feedbackModal">Feedback</button>
-            <span aria-hidden="true">·</span>
-            <button id="footerGuideBtn" class="footer-link" type="button" aria-haspopup="dialog" aria-controls="guideModal">Guide</button>
-            <span aria-hidden="true">·</span>
-            <button id="reopenIntroBtn" class="footer-link" type="button">About</button>
-            <span aria-hidden="true">·</span>
-            <button id="openPrivacyBtn" class="footer-link" type="button">Safety &amp; Privacy</button>
             <span aria-hidden="true">·</span>
             <a class="footer-link" href="/privacy.html">Privacy Policy</a>
             <span aria-hidden="true">·</span>
             <a class="footer-link" href="/terms.html">Terms</a>
-            <span aria-hidden="true">·</span>
-            <a class="footer-link" href="https://github.com/raskinbobbies/maplechat" target="_blank" rel="noopener noreferrer">GitHub</a>
-          </div>
+          </nav>
         </footer>
 
         <dialog class="settings-modal" id="confirmChange" aria-labelledby="confirmTitle" aria-describedby="confirmInfo">
@@ -1087,48 +1081,6 @@
               <button>Done</button>
               <button type="button" id="feedbackAnother">Send another</button>
             </form>
-          </div>
-        </dialog>
-
-        <dialog class="settings-modal" id="aboutModal" aria-labelledby="aboutTitle">
-          <div class="modal-head">
-            <h2 class="modal-title" id="aboutTitle">About MapleLounge</h2>
-            <form method="dialog"><button class="modal-close" aria-label="Close About">×</button></form>
-          </div>
-          <div class="drawer-pane">
-            <p>MapleLounge is an independent fan tool for MapleStory Classic.</p>
-            <p>Share a private map queue with your party, compare local times with buddies and guildmates, or translate game chat and replies with your own Gemini key.</p>
-          </div>
-        </dialog>
-
-        <!-- Safety & Privacy Popup Modal -->
-        <dialog class="settings-modal" id="privacyModal" aria-label="Safety and Privacy">
-          <div class="modal-head">
-            <span class="modal-title">Safety &amp; Privacy</span>
-            <button id="closePrivacyBtn" class="modal-close" type="button" aria-label="Close safety and privacy">
-              <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
-                <path d="M4 4l8 8M12 4l-8 8" />
-              </svg>
-            </button>
-          </div>
-          <div class="drawer-pane privacy-body">
-            <h2>Game safety</h2>
-            <p>MapleLounge is an independent fan tool with no Nexon affiliation or endorsement. Browser screen capture is read-only. It does not access game memory, modify files, inject code or control your game. Anti-cheat compatibility is not guaranteed.</p>
-            <h2>Privacy and data handling</h2>
-            <ul>
-              <li><strong>Screen sharing.</strong> Preview, cropping and change detection run locally. Hide private information before scanning. Several tools can share the same window.</li>
-              <li><strong>Usage and feedback.</strong> We count page loads, tool opens and actions without attaching game data. Optional feedback goes to the developer. <a href="/privacy.html#feedback">Details and opt-out</a>.</li>
-              <li><strong>Chat Translator and Buddy/Guild Importer.</strong> Your browser sends your Gemini API key only to <code>generativelanguage.googleapis.com</code>, never to MapleLounge servers. Google receives chat crops or reply text with recent context, the entire image for full-screen translation, and full window frames for imports until the list is located, then the padded list area. Re-detect resumes full-window scans.</li>
-              <li><strong>Gemini eligibility.</strong> You must be 18+. This app requires paid Gemini service in the EEA, UK and Switzerland. Google may use free-tier submissions for product improvement and human review. Never submit personal, confidential or sensitive data on the free tier. Read <a href="https://ai.google.dev/gemini-api/terms" target="_blank" rel="noopener noreferrer">Google’s terms</a>.</li>
-              <li><strong>Map Queues and Discord.</strong> Cloudflare hosts MapleLounge. Durable Objects store room and player IDs internally, along with room activity, Discord profiles linked via <code>/map ign</code> and verified IGN claims that expire after 1 year. Web visitors see opaque per-room IDs, names, timers and preferences. Closed rooms are automatically purged after 24 hours. Keep personal sign-in links private.</li>
-              <li>Discord’s <strong>Open in Web</strong> uses a personal 24-hour room token. It and <strong>Sync ✓ to Website</strong> can also carry a separate signed 5-minute verification token. Its readable payload includes your Discord ID, IGN and world. We clear the URL <code>#</code> fragment credentials immediately on load. Keep these links private.</li>
-              <li><strong>Optional IGN verification.</strong> ClassicRank’s in-game Scanner checks your whisper. Your browser player ID, IGN and world go to MapleLounge and ClassicRank. No screenshots, screen sharing or Gemini key are needed. Discord’s <code>/map ign</code> can auto-verify characters already verified on ClassicRank. Use <strong>Unverify</strong> in Your Characters to release your claim before clearing data.</li>
-              <li><strong>ClassicRank.</strong> Buddies &amp; Guild and Map Queues request avatars from ClassicRank by IGN and world or photo ID. With avatars enabled, saved IGNs and world are also used to look up guilds. Disable Show ClassicRank avatars in Customize to stop automatic buddy lookups. Guild imports and linked characters may display ClassicRank emblems. Queue character lookups still use the ClassicRank API through MapleLounge.</li>
-              <li><strong>Browser storage.</strong> <code>localStorage</code> keeps your Gemini API key, eligibility confirmation, crop box, languages, last 8 unpinned and up to 6 pinned replies, display and scan settings, daily counts, buddies, guild, tags, time zones, world clock and avatar settings, player ID, character, verification passes, recent rooms, web-room session tokens (up to 24 hours), queue alerts, saved map layouts, active tab and tour flag. <code>sessionStorage</code> keeps Discord sign-in tokens and Quick Guide state in this tab.</li>
-              <li><strong>Google Fonts.</strong> The app requests styles from <code>fonts.googleapis.com</code> and fonts from <code>fonts.gstatic.com</code>.</li>
-              <li><strong>Data deletion.</strong> Clear local data below to reset this browser. Run <code>/map deletedata</code> in each Discord server where you linked an IGN. It deletes your bot profile in that server and releases Discord ownership of your IGN. Use <strong>Unverify</strong> separately in each synced browser. See the <a href="/privacy.html">Privacy Policy</a> and <a href="/terms.html">Terms</a>.</li>
-            </ul>
-            <button type="button" id="clearSiteData" class="btn btn-danger-ghost">Clear all local data</button>
           </div>
         </dialog>
       </main>
