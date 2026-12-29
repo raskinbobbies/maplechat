@@ -682,7 +682,7 @@ function pruneWebSessions() {
 
 const COVER_COOLDOWN_MS = 5 * 60 * 1000;
 const isRoomEntry = operation =>
-  operation === "join" || operation === "adopt_guest" || operation === "claim_leader" || operation === "request_cover";
+  operation === "join" || operation === "adopt_guest" || operation === "claim_leader";
 
 function saveRoomSession(code, token) {
   // Web sessions can be issued in either room type. Personal Discord links stay tab-local.
@@ -1312,10 +1312,26 @@ function addGuest(current, initial = "", spotIndex = null, preferredSpots = []) 
   const prefs = div("stack", "Spot preference", preferences(spots, preferredSpots, value => { preferredSpots = value; }));
   destination.onchange = () => { prefs.hidden = destination.value !== "queue"; };
   destination.onchange();
-  const form = modal("Add Player", field(`ClassicRank IGN · ${world}`, name), ...ignExtras, field("Add to", destination), prefs);
+  const duration = select([
+    ["", "Not sure"],
+    ...trainDurationPresets.map(minutes => [minutes, formatTrainDuration(minutes).slice(1)]),
+    ["custom", "Custom…"],
+  ], "");
+  const custom = input("", { type: "text", required: false, maxLength: 32, placeholder: "e.g. 1h 30m, 2.5h, or 45m" });
+  const customField = field("Custom duration", custom);
+  customField.hidden = true;
+  duration.onchange = () => {
+    customField.hidden = duration.value !== "custom";
+    if (!customField.hidden) custom.focus();
+  };
+  const form = modal("Add Player", field(`ClassicRank IGN · ${world}`, name), ...ignExtras,
+    field("Add to", destination), prefs, field("Training duration (optional)", duration), customField,
+    el("p", "meta", "The timer starts when the player gets a spot."));
   submit(form, "Look Up & Add", async () => {
     const ign = name.value.trim();
     if (!validIgn.test(ign)) throw new Error("IGN must be 2–13 letters or numbers.");
+    const trainMinutes = parseEtaInput(duration.value === "custom" ? custom.value : duration.value);
+    if (duration.value && !trainMinutes) throw new Error("Enter a training duration from 1m to 12h, or choose Not sure.");
     let character = { ign, photoUrl: null, level: null };
     try {
       const res = await lookup(ign, world);
@@ -1323,6 +1339,7 @@ function addGuest(current, initial = "", spotIndex = null, preferredSpots = []) 
     } catch { /* Allow adding in-game players even if ClassicRank hasn't indexed them yet. */ }
     if (!form.isConnected || !byId("queueDialog").open) return;
     const sent = await action(current, "add_guest", {
+      ...(trainMinutes ? { trainMinutes } : {}),
       guest: {
         ign: character.ign,
         maplePhotoUrl: character.photoUrl,
@@ -1669,14 +1686,21 @@ function formatTrainDuration(minutes) {
   return mins === 0 ? `~${hours}h` : `~${hours}h ${mins}m`;
 }
 
-function chooseTrainDuration(current, afterJoin = false) {
-  const entry = myEntry(current);
+function chooseTrainDuration(current, afterJoin = false, guestEntry = null) {
+  const entry = guestEntry || myEntry(current);
   if (room !== current || current.state.status !== "active" || !entry) return;
   const dialog = byId("queueDialog");
   if (!dialog || (afterJoin && dialog.open)) return;
   function set(minutes) {
     dialog.close();
-    if (room !== current || current.state.status !== "active" || (!myEntry(current) && !myOffer(current))) return;
+    if (room !== current || current.state.status !== "active") return;
+    if (guestEntry) {
+      const targetUserId = guestEntry.user.id;
+      const latest = current.state.queue.find(q => q.user.id === targetUserId);
+      if (!current.canManage || !latest || latest.joinedAt !== guestEntry.joinedAt) return notify(roomChanged);
+      return run(current, "set_guest_train", { targetUserId, trainMinutes: minutes });
+    }
+    if (!myEntry(current) && !myOffer(current)) return;
     return run(current, "set_pref", { trainMinutes: minutes });
   }
   const presets = trainDurationPresets.map(minutes =>
@@ -1688,8 +1712,8 @@ function chooseTrainDuration(current, afterJoin = false) {
   const go = el("button", "orange", "Set");
   go.type = "submit";
   const form = modal(
-    "How long do you want to train?",
-    el("p", "meta", "Optional — auto-fills your leaving timer once seated."),
+    guestEntry ? `Training duration for ${displayName(entry.user)}` : "How long do you want to train?",
+    el("p", "meta", guestEntry ? "The timer starts when the player gets a spot." : "Optional — auto-fills your leaving timer once seated."),
     div("eta-presets train-presets", ...presets),
     div("eta-custom", custom, go),
     errorNote,
@@ -1764,7 +1788,12 @@ function waiter(current, spot, entry, rank) {
       .map(s => s.label).join(", ");
     info.append(badge);
   }
-  if (entry.trainMinutes) {
+  if (current.canManage && guest(user)) {
+    const duration = button(formatTrainDuration(entry.trainMinutes) || "+ Train time",
+      () => chooseTrainDuration(current, false, entry), "pill train-pill");
+    duration.setAttribute("aria-label", `Training duration for ${displayName(user)}`);
+    info.append(duration);
+  } else if (entry.trainMinutes) {
     const dur = formatTrainDuration(entry.trainMinutes);
     const pill = span("pill train-pill", dur);
     pill.title = `Plans to train for ${dur}`;

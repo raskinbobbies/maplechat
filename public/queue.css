@@ -650,6 +650,8 @@ button.ml-profile { border-radius: 99px; gap: 6px; background: var(--bg); overfl
 .ml .wait strong { font-weight: 600; }
 .ml .wait .avatar { width: 23px; height: 23px; }
 .ml .wait .pill { color: var(--muted); background: var(--surface-subtle); font-size: 10.5px; padding: 2px 6px; white-space: nowrap; }
+.ml .wait button.train-pill { min-height: 24px; box-shadow: none; cursor: pointer; }
+.ml .wait button.train-pill:hover { border-color: var(--accent); }
 .ml .wait .train-pill { background: #fcf3e3; color: #765022; border: 1px solid #ead9bf; }
 .ml .wait:is(.reorder-before,.reorder-after) {
   position: relative; background: #e6f7ed; border-radius: 7px; padding-inline: 5px; margin-inline: -5px;
