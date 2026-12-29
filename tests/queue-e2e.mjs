@@ -458,11 +458,13 @@ async function journeys(origin, api) {
     await confirm(leader);
     for (const page of [leader, q1]) await shows(page.locator(".room-head .meta", { hasText: "Ch. 7 · Windia" }), "channel");
     ok("Edit Channel moved the room to Ch. 7 for everyone");
-    await button(spot(leader, 2), "Add note for Lower").click();
-    await spot(leader, 2).locator(".spot-note input").fill("Rec. Lv 55+");
-    await spot(leader, 2).locator(".spot-note input").press("Enter");
-    await shows(button(spot(q1, 2), "Rec. Lv 55+"), "note not visible to Queuer1");
-    ok("Spot note reached the queuer");
+    const lower = leader.locator(".map-card .zone").filter({ has: leader.getByLabel("Spot 3 label", { exact: true }) });
+    await button(lower, "Add note for Lower").click();
+    await lower.locator(".spot-note input").fill("Rec. Lv 55+");
+    await lower.locator(".spot-note input").press("Enter");
+    await shows(button(q1.locator(".map-card .zone"), "Rec. Lv 55+"), "note not visible to Queuer1");
+    for (const page of [leader, q1]) await gone(page.locator(".roster .spot-note"), "note leaked into roster");
+    ok("Spot note reached the queuer on the minimap only");
 
     await button(spot(leader, 3), "Add Player").click();
     await dialog(leader).getByPlaceholder("Character name").fill("E2EGuest");
@@ -513,6 +515,13 @@ async function journeys(origin, api) {
     await button(leader.locator(".room-head"), "Lobby").click();
     const presets = (await (await fetch(`${api}/api/web/presets`)).json()).presets;
     const tomb = await createRoom(leader, "Dilapidated Tomb");
+    await leader.locator(".map-card .rename summary").click();
+    const top = leader.locator(".map-card .spot-editor").first();
+    await button(top, "Add note for Top").click();
+    await top.locator(".spot-note input").fill("Tomb note");
+    await top.locator(".spot-note input").press("Enter");
+    await shows(button(top, "Edit note for Top: Tomb note"), "missing Tomb note");
+    await gone(leader.locator(".roster .spot-note"), "Tomb note leaked into roster");
     await eventually("Tomb spots should match the Worker preset",
       () => leader.locator(".spot .kind").evaluateAll(nodes => nodes.map(node => node.lastChild.textContent)),
       presets.find(preset => preset.slug === "tomb").spots.map(item => item.label));

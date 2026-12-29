@@ -713,10 +713,10 @@ for (const last of [{ occupant: user }, { pendingOffer: { user } }]) {
 }
 
 for (const slug of ["pd3", "dv2", "sleepy3", "sleepy4", "tomb", "custom"]) {
-  test(`${slug} keeps one label input per spot under Rename spots`, t => {
+  test(`${slug} keeps one label input per spot under Edit spots & notes`, t => {
     const { card, spots } = editingMap(t, slug);
     const [editor] = descendants(card, ".editor");
-    assert.deepEqual(descendants(card, "summary")[0].children, ["Rename spots"]);
+    assert.deepEqual(descendants(card, "summary")[0].children, ["Edit spots & notes"]);
     assert.equal(descendants(descendants(card, ".minimap")[0], "input").length, 0);
     assert.deepEqual(descendants(editor, "input").map(node => node.value), spots.map(spot => spot.label));
     assert.equal(descendants(editor, ".remove-spot").length, 1);
@@ -2020,7 +2020,8 @@ test("available buddies have a counted heading above the chips and only empty no
   assert.equal(heading.children[0], "From Buddies / Guild");
   assert.deepEqual(heading.querySelector(".ml-count").children, [2]);
   assert.deepEqual(descendants(chips, ".chip").map(b => b.children[1]), ["Elm", "Ash"]);
-  const [filled, empty] = cards().map(card => card.querySelector(".spot-note").querySelector("button"));
+  for (const card of cards()) assert.equal(card.querySelector(".spot-note"), null);
+  const [filled, empty] = descendants(view.querySelector(".map-card"), ".spot-note").map(line => line.querySelector("button"));
   assert.equal(filled.textContent, "Rec Lvl 60++");
   assert.equal(filled.classList.contains("note-add"), false);
   assert.equal(empty.textContent, "+ Add note");
@@ -4058,61 +4059,35 @@ test("shaft label blur and Enter save only a changed non-empty name", async t =>
   assert.deepEqual(structuredClone(edits[0].spots), [{ label: "Hill", x: .5, y: .2, note: spot.note }]);
 });
 
-test("players see only nonblank notes, under the platform label and above its FIFO", t => {
-  mockDocument(t);
-  const spots = [null, undefined, " ", "", "Rec. Lv 55+"].map((note, index) => ({ index, label: "Top", note }));
-  const queue = [{ user, preferredSpots: [4], joinedAt: 123 }];
-  const current = { state: { spots, queue } };
-  const groups = descendants(roomRoster(current), ".spot-group");
-  for (const group of groups.slice(0, 4)) assert.equal(descendants(group, ".spot-note").length, 0);
-  const [card, list] = groups.at(-1).children;
-  const [label] = card.children;
-  assert.equal(label.className, "spot-label");
-  const [kind, line] = label.children;
-  assert.equal(kind.className, "kind");
-  assert.equal(line.className, "spot-note");
-  assert.deepEqual(line.children, ["Rec. Lv 55+"]);
-  assert.equal(line["aria-expanded"], "false");
-  line.onclick();
-  assert.equal(line.className, "spot-note expanded");
-  current.state = { ...current.state, revision: 2 };
-  const [updated] = descendants(roomRoster(current), ".spot-note");
-  assert.equal(updated.className, "spot-note expanded");
-  assert.equal(updated["aria-expanded"], "true");
-  updated.onclick();
-  assert.equal(updated.className, "spot-note");
-  assert.equal(updated["aria-expanded"], "false");
-  assert.equal(list.className, "spot-queue");
-});
-
-test("selecting a platform note never starts a player drag and blur restores dragging", t => {
-  mockDocument(t);
-  const spot = { index: 0, label: "Top", occupant: user, note: "Leave room" };
-  const current = { canManage: true, state: { spots: [spot], queue: [] } };
-  const [card] = descendants(roomRoster(current), ".spot");
-  const [line] = descendants(card, ".spot-note");
-  line.closest = selector => selector === "[draggable='true']" ? card : null;
-  assert.equal(card.draggable, true);
-  const trigger = line.children[0];
-  trigger.closest = selector => selector.includes(".spot-note") ? line : null;
-  card.onpointerdown({ target: trigger });
-  let prevented = false;
-  card.ondragstart({ target: card, preventDefault() { prevented = true; } });
-  assert.ok(prevented);
-  assert.equal(current.drag, undefined);
-  card.onpointerdown({ target: card });
-  for (const target of [line, { tag: "input" }]) {
-    let cancelled = false;
-    card.ondragstart({ target: { closest: selector => selector.includes("input, .spot-note") && target },
-      preventDefault() { cancelled = true; } });
-    assert.ok(cancelled);
-    assert.equal(current.drag, undefined);
-  }
-  line.children[0].onclick();
-  assert.equal(card.draggable, false);
-  line.children[0].blur();
-  assert.equal(card.draggable, true);
-});
+for (const mapSlug of ["rotting2", "tomb", "custom"]) {
+  test(`${mapSlug} shows only saved notes to players in the minimap and keeps the roster clear`, t => {
+    const { spots } = editingMap(t, mapSlug);
+    spots[0].note = " ";
+    spots[1].note = "Rec. Lv 55+";
+    const current = { state: { mapSlug, spots, queue: [] } };
+    const card = mapCard(current);
+    const notes = descendants(card, ".spot-note");
+    assert.equal(notes.length, 1);
+    const [line] = notes;
+    assert.deepEqual(line.children, ["Rec. Lv 55+"]);
+    assert.equal(line["aria-expanded"], "false");
+    line.onclick();
+    const [updated] = descendants(mapCard(current), ".spot-note");
+    assert.equal(updated["aria-expanded"], "true");
+    updated.onclick();
+    assert.equal(updated["aria-expanded"], "false");
+    assert.equal(descendants(roomRoster(current), ".spot-note").length, 0);
+    current.canManage = true;
+    assert.equal(descendants(roomRoster(current), ".spot-note").length, 0);
+    const editors = descendants(mapCard(current), mapSlug === "rotting2" ? ".zone" : ".spot-editor");
+    assert.equal(editors.length, spots.length);
+    for (const [index, editor] of editors.entries()) {
+      assert.equal(descendants(editor.children[0], "input")[0].value, spots[index].label);
+      assert.equal(editor.children[1].className, "spot-note");
+      assert.equal(editor.children[1].children[0].textContent, spots[index].note?.trim() || "+ Add note");
+    }
+  });
+}
 
 test("mobile note editors use 16px text to avoid focus zoom", () => {
   const css = readFileSync(new URL("../public/queue.css", import.meta.url), "utf8");
