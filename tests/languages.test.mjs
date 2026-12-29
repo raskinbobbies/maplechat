@@ -513,7 +513,7 @@ test("Zoom keeps presets, corners and full-window crops in bounds", () => {
 test("Settings closes active dialogs and changes only its own drawer panes", () => {
   const pane = id => ({ id, classList: { toggle(_, value) { this.hidden = value; } } });
   const panes = [pane("pane-general"), pane("pane-apikey")];
-  const dialogs = ["screenshotModal", "privacyModal", "clockCustomizeModal", "friendDialog"]
+  const dialogs = ["screenshotModal", "feedbackModal", "clockCustomizeModal", "friendDialog"]
     .map(id => ({ id, body: pane(id), open: true, close() { this.open = false; } }));
   const settingsDrawer = {
     showModal() {

@@ -615,6 +615,33 @@ async function journeys(origin, api) {
     ok("Feedback retry, Send another and Guide jump succeeded");
   });
 
+  await step("Footer links and local data controls", async ok => {
+    const page = await openPlayer("Footer", origin, api);
+    const footer = page.locator(".site-footer");
+    await footer.getByRole("button", { name: "Quick Guide" }).click();
+    await shows(page.locator("#guideModal"), "footer guide did not open");
+    await page.keyboard.press("Escape");
+    await footer.getByRole("button", { name: "Feedback" }).click();
+    await shows(page.locator("#feedbackModal"), "footer feedback did not open");
+    await page.keyboard.press("Escape");
+    await footer.getByRole("link", { name: "Privacy Policy" }).click();
+    await shows(page.getByRole("heading", { name: /Game safety/ }), "missing safety information");
+    await page.getByRole("link", { name: "clear your data" }).click();
+    await page.waitForURL("**#deletion");
+    await page.goto(origin);
+    await page.click("[data-tool=chat]");
+    await page.click("#drawerBtn");
+    await page.click("#settings-general");
+    await page.evaluate(() => { localStorage.ml_reset_fixture = "keep until confirmed"; });
+    await page.click("#clearLocalDataBtn");
+    await page.click("#confirmChange [value=cancel]");
+    assert.equal(await page.evaluate(() => localStorage.ml_reset_fixture), "keep until confirmed");
+    await page.click("#clearLocalDataBtn");
+    await Promise.all([page.waitForEvent("load"), page.click("#confirmChange [value=accept]")]);
+    assert.equal(await page.evaluate(() => localStorage.getItem("ml_reset_fixture")), null);
+    ok("Guide, feedback, game safety and both reset choices worked");
+  });
+
   assert.deepStrictEqual(pageErrors, [], "browsers reported script or CSP errors");
   assert.deepStrictEqual(blockedOutbound, [], "the Worker attempted outbound requests");
 }

@@ -8,6 +8,7 @@ import { planGuildImport } from "../public/buddy-reconcile.js";
 import { parseRoomLink, parseRoomQuery } from "../public/queue.js";
 
 const html = readFileSync(new URL("../public/index.html", import.meta.url), "utf8");
+const privacy = readFileSync(new URL("../public/privacy.html", import.meta.url), "utf8");
 
 test("only new visitors and partial checklists see the welcome bar", () => {
   assert.equal(shouldShowWelcomeBar("", null), true);
@@ -338,6 +339,9 @@ test("the spotlight and coach stay separate for tall maps, scrolled rooms and sh
 test("footer links CSP-safe legal pages and credits ClassicRank", () => {
   const footer = html.match(/<footer class="site-footer">[\s\S]*?<\/footer>/)[0];
   assert.match(footer, /Character data &amp; avatars by ClassicRank/);
+  const navigation = footer.match(/<nav class="footer-links"[\s\S]*?<\/nav>/)[0];
+  assert.deepEqual([...navigation.matchAll(/<(?:a|button)\b[^>]*>([^<]+)</g)].map(match => match[1]),
+    ["Quick Guide", "Feedback", "Privacy Policy", "Terms"]);
   for (const file of ["privacy.html", "terms.html"]) {
     assert.ok(footer.includes(`href="/${file}"`));
     const page = readFileSync(new URL(`../public/${file}`, import.meta.url), "utf8");
@@ -359,31 +363,33 @@ test("guides describe Discord permissions, deletion and fallback requests withou
   assert.ok(readFileSync(new URL("../public/guide.js", import.meta.url), "utf8").includes("/map deletedata"));
 });
 
+test("game safety lives in the policy and the only local reset is in General settings", () => {
+  assert.doesNotMatch(html, /privacyModal|openPrivacyBtn|clearSiteData/);
+  assert.match(privacy, /Game safety[\s\S]*?screen capture is read-only[\s\S]*?game memory[\s\S]*?anti-cheat/);
+  assert.match(privacy, /Preview, cropping and change detection run in your browser/);
+  assert.match(privacy, /Settings → General → Clear all local data/);
+  assert.equal(html.match(/>Clear all local data<\/button>/g).length, 1);
+  const general = html.slice(html.indexOf('id="pane-general"'), html.indexOf('id="pane-crop"'));
+  assert.match(general, /id="clearLocalDataBtn"/);
+});
+
 test("privacy disclosures distinguish web sessions, tab sign-ins, internal IDs and Discord deletion scope", () => {
-  const privacy = readFileSync(new URL("../public/privacy.html", import.meta.url), "utf8");
-  const modal = html.match(/id="privacyModal"[\s\S]*?<\/dialog>/)[0];
-  for (const text of [privacy, modal]) {
-    assert.match(text, /localStorage[\s\S]*?web-room session token/);
-    assert.match(text, /sessionStorage<\/code> [^<]*Discord sign-in tokens/);
-    assert.match(text, /eligibility confirmation/);
-    assert.match(text, /room and player IDs internally[\s\S]*?opaque per-room IDs/);
-    assert.match(text, /each Discord server[\s\S]*?profile in that server[\s\S]*?Discord ownership[\s\S]*?each synced browser/);
-    assert.match(text, /24-hour room token[\s\S]*?5-minute[\s\S]*?Discord ID, IGN and world/);
-  }
+  assert.match(privacy, /localStorage[\s\S]*?web-room session token/);
+  assert.match(privacy, /sessionStorage<\/code> [^<]*Discord sign-in tokens/);
+  assert.match(privacy, /eligibility confirmation/);
+  assert.match(privacy, /room and player IDs internally[\s\S]*?opaque per-room IDs/);
+  assert.match(privacy, /each Discord server[\s\S]*?profile in that server[\s\S]*?Discord ownership[\s\S]*?each synced browser/);
+  assert.match(privacy, /24-hour room token[\s\S]*?5-minute[\s\S]*?Discord ID, IGN and world/);
   for (const file of ["queue.js", "queue-schematics.js", "queue-optimistic.js", "queue-dnd.js", "queue-hud.js", "queue-profiles.js"]) {
     assert.doesNotMatch(readFileSync(new URL(`../public/${file}`, import.meta.url), "utf8"), /hasImage|\/maps\/.*\.png/);
   }
 });
 
-test("guide and privacy notices explain separate Scanner whispers and Discord auto-verification", () => {
-  const privacy = readFileSync(new URL("../public/privacy.html", import.meta.url), "utf8");
-  const modal = html.match(/id="privacyModal"[\s\S]*?<\/dialog>/)[0];
-  for (const text of [privacy, modal]) {
-    assert.match(text, /in-game Scanner.*whisper.*browser player ID, IGN and world.*MapleLounge and ClassicRank/);
-    assert.match(text, /No screenshots, screen sharing or Gemini key/);
-    assert.match(text, /\/map ign.*auto-verify characters already verified on ClassicRank/);
-    assert.doesNotMatch(text, /verification.*full window frame|server’s key/i);
-  }
+test("guide and privacy policy explain separate Scanner whispers and Discord auto-verification", () => {
+  assert.match(privacy, /in-game Scanner.*whisper.*browser player ID, IGN and world.*MapleLounge and ClassicRank/);
+  assert.match(privacy, /No screenshots, screen sharing or Gemini key/);
+  assert.match(privacy, /\/map ign.*auto-verify characters already verified on ClassicRank/);
+  assert.doesNotMatch(privacy, /verification.*full window frame|server’s key/i);
   assert.match(html, /\/w ScannerName.*press Enter[\s\S]*LOUNGE-XXXXXX.*second message.*Incorrect ID/);
   assert.doesNotMatch(html, /live (window )?IGN verification|white speech bubble|ML-XXXX/i);
   assert.match(TOUR_STEPS[0].copy, /\/w.*Scanner.*Enter.*LOUNGE-XXXXXX.*separately/);
