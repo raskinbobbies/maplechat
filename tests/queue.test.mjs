@@ -506,7 +506,7 @@ function descendants(node, selector) {
 
 test("all six lobby schematics use preset coordinates without any image requests", t => {
   mockDocument(t);
-  for (const [slug, count] of Object.entries({ pd3: 5, rotting2: 4, sleepy3: 4, sleepy4: 3, dv2: 4, tomb: 4 })) {
+  for (const [slug, count] of Object.entries({ pd3: 5, rotting2: 4, sleepy3: 4, sleepy4: 3, dv2: 3, tomb: 4 })) {
     const tile = thumbnail(slug);
     assert.equal(descendants(tile, "img").length, 0);
     assert.equal(descendants(tile, ".marker").length, count);
@@ -515,6 +515,13 @@ test("all six lobby schematics use preset coordinates without any image requests
       assert.ok(parseFloat(ledge.style.left) > 0 && parseFloat(ledge.style.top) > 0);
     }
   }
+});
+
+test("DV2 fallback has one centered bottom marker", t => {
+  mockDocument(t);
+  const markers = descendants(thumbnail("dv2"), ".marker");
+  assert.deepEqual(markers.map(m => [parseFloat(m.style.left), parseFloat(m.style.top)]),
+    [[44, 22], [50, 54], [50, 89]]);
 });
 
 test("tomb fallback preset has the four grinding spots", t => {
@@ -962,12 +969,14 @@ test("occupied and offered pins render ClassicRank, keep the fallback initial an
 });
 
 for (const [mapSlug, aspect, points] of [
+  ["dv2", 1.27, [[.44, .22], [.5, .54], [.5, .89]]],
+  // Existing rooms can still have the original split bottom platform.
   ["dv2", 1.27, [[.44, .22], [.5, .54], [.28, .89], [.74, .89]]],
   ["tomb", 1.17, [[.38, .28], [.44, .46], [.6, .7], [.58, .89]]],
 ]) {
-  test(`${mapSlug} keeps individual pins near their platforms and tracks a drag with a targeted waiter`, t => {
+  test(`${mapSlug} keeps ${points.length} pins near their platforms and tracks a drag with a targeted waiter`, t => {
     editingMap(t, mapSlug);
-    for (const width of [397, 335]) for (const target of [0, 1, 2, 3]) {
+    for (const width of [397, 335]) for (const target of points.keys()) {
       const height = Math.round(width / aspect);
       const spots = points.map(([x, y], index) => ({ x, y, index, label: "Spot " + index, occupant: user }));
       const state = { mapSlug, spots, queue: [{ user, preferredSpots: [target] }] };
@@ -987,7 +996,9 @@ for (const [mapSlug, aspect, points] of [
         assert.ok(Math.abs(x - spots[i].x * width) < 40);
         assert.ok(Math.abs(y - spots[i].y * height) < 55);
       });
-      if (mapSlug === "dv2") {
+      if (mapSlug === "dv2" && points.length === 3) {
+        assert.ok(before[2].y > height * .65);
+      } else if (mapSlug === "dv2") {
         assert.ok(before[2].x < width / 2 && before[3].x > width / 2);
         assert.ok(before[2].y > height * .65 && before[3].y > height * .65);
       } else assert.ok(before[3].y > before[2].y);
