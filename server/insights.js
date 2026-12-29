@@ -19,7 +19,7 @@ export function respond(status) {
 }
 
 export function configured(env) {
-  return env.INSIGHTS && env.DEV_PASSWORD?.length >= 32;
+  return env.INSIGHTS && env.RATE_LIMIT_SECRET?.length >= 32;
 }
 
 // Enforce a byte limit even for requests with no Content-Length.
@@ -43,8 +43,7 @@ export async function readBody(request, type, limit) {
 }
 
 const encode = value => new TextEncoder().encode(value);
-export const digest = value => crypto.subtle.digest("SHA-256", encode(value));
-export const hex = buffer => Array.from(new Uint8Array(buffer), n => n.toString(16).padStart(2, "0")).join("");
+const hex = buffer => Array.from(new Uint8Array(buffer), n => n.toString(16).padStart(2, "0")).join("");
 
 export function safeHandler(handler) {
   return async context => {
@@ -57,7 +56,7 @@ export function safeHandler(handler) {
   };
 }
 
-export async function keyedDigest(secret, data) {
+async function keyedDigest(secret, data) {
   const key = await crypto.subtle.importKey("raw", encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
   return hex(await crypto.subtle.sign("HMAC", key, encode(data)));
 }
@@ -75,7 +74,7 @@ function network(ip) {
 export async function allowed(request, env, scope, max) {
   const expires = (Math.floor(Date.now() / 600000) + 1) * 600;
   const ip = request.headers.get("CF-Connecting-IP") || "local";
-  const bucket = await keyedDigest(env.DEV_PASSWORD, [scope, expires, network(ip)].join("/"));
+  const bucket = await keyedDigest(env.RATE_LIMIT_SECRET, [scope, expires, network(ip)].join("/"));
   const db = env.INSIGHTS;
   const [, result] = await db.batch([
     db.prepare("DELETE FROM request_limits WHERE expires <= unixepoch()"),

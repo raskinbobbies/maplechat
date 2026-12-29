@@ -58,7 +58,7 @@ npm install
 npm run dev
 ```
 
-To use the private dashboard locally, put a randomly generated password of at least 32 characters in the ignored root `.dev.vars` file as `DEV_PASSWORD=...` before starting the server. Use a different password from production. The dev script initializes local D1 storage. Visit `/dev` on localhost and sign in. Without the binding or secret, the dashboard and write endpoints return 503 and the other tools still work.
+The dev script initializes local D1 storage. Open `/dev` on localhost to view the local dashboard. To test public feedback and usage writes, set `RATE_LIMIT_SECRET` in the ignored root `.dev.vars` to a random local value of at least 32 characters. Without it the write endpoints return 503.
 
 Run syntax checks and tests, including the local Workers and D1 integration tests.
 
@@ -69,9 +69,9 @@ npm test
 
 ## Deploy (Cloudflare Pages and Functions)
 
-The main branch deploys via GitHub Actions. For a fresh Pages project, create a D1 database, apply [the schema](migrations/0001_insights.sql), bind it as `INSIGHTS` and set `DEV_PASSWORD` as a production secret before deploying. Use separate resources for preview deployments. Keep secrets out of static assets and source control.
+The main branch deploys via GitHub Actions. For a fresh Pages project, create a D1 database, apply [the schema](migrations/0001_insights.sql), bind it as `INSIGHTS` and set `RATE_LIMIT_SECRET` to a random production secret of at least 32 characters before deploying. Use separate resources for preview deployments. Keep secrets out of static assets and source control.
 
-The dashboard uses eight-hour sessions. Signing out revokes the current session. Rotating the password invalidates sessions on the next deployment. Remove old deployments that can still access production data. Usage totals are best-effort browser reports and exclude activity performed entirely in Discord. Each browser stores only a UTC date for the daily browser estimate.
+The dashboard verifies a signed Cloudflare Access token on every request. Access sessions last eight hours. Signing out ends the user’s Access sessions across this team’s applications. Usage totals are best-effort browser reports and exclude activity performed entirely in Discord. Each browser stores only a UTC date for the daily browser estimate.
 
 ## Disclaimer
 
@@ -79,7 +79,7 @@ Independent fan tool, not affiliated with or endorsed by Nexon.
 
 ### Developer access rollout
 
-1. Create a [Cloudflare Access self-hosted application](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/self-hosted-public-app/) covering `maplelounge.app/dev` and its subpaths. Keep the public tools, feedback and usage endpoints outside Access. Allow a single exact owner email, restrict the login method to the configured Google identity provider, and require [independent MFA](https://developers.cloudflare.com/cloudflare-one/access-controls/policies/mfa-requirements/) for this app. Remove overlapping bypass and broad allow rules.
-2. Set Pages production secrets `OWNER_EMAIL`, `ACCESS_ISSUER` (the team URL, for example `https://your-team.cloudflareaccess.com` without a trailing slash) and `ACCESS_AUD` (the Access application audience). Keep the separate `DEV_PASSWORD` secret. Never set `LOCAL_DEV` on Pages. Without the identity configuration, the production dashboard returns 404 even with the correct password.
-3. Before rollout, verify that an unauthenticated visit goes to Access and that a different identity is denied. Protect or retire existing deployment aliases with production D1 bindings. After rollout verify the owner can complete MFA, sign in with the dashboard password, view the inbox and sign out. Check that direct dashboard requests on Pages aliases return 404. Verify public feedback still works signed out.
+1. Create a [Cloudflare Access self-hosted application](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/self-hosted-public-app/) covering `maplelounge.app/dev` and its subpaths. Keep the public tools, feedback and usage endpoints outside Access. Allow a single exact owner email, require the One-time PIN login method, and require [independent MFA](https://developers.cloudflare.com/cloudflare-one/access-controls/policies/mfa-requirements/) for this app. Enable the [App Launcher](https://developers.cloudflare.com/cloudflare-one/access-controls/access-settings/app-launcher/) for the same owner via email PIN so they can enroll their first MFA device. Remove overlapping bypass and broad allow rules.
+2. Set Pages production secrets `OWNER_EMAIL`, `ACCESS_ISSUER` (the team URL, for example `https://your-team.cloudflareaccess.com` without a trailing slash) and `ACCESS_AUD` (the Access application audience). Never set `LOCAL_DEV` on Pages. Without the identity configuration, the production dashboard returns 404.
+3. Before rollout, verify that an unauthenticated visit goes to Access and that a different identity is denied. Protect or retire existing deployment aliases with production D1 bindings. After rollout verify the owner can complete MFA, view the inbox and sign out. Check that direct dashboard requests on Pages aliases are blocked. Verify public feedback still works signed out.
 4. The daily cleanup workflow uses the repository Cloudflare credentials and requires D1 Edit permission for the production account. Check the first run and configure failure notifications. The application also removes expired feedback on submission and inbox reads. The usage endpoint accepts up to 600 events per network per ten-minute window. Monitor D1 write volume and configure Cloudflare usage notifications for the account.

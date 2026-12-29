@@ -11,15 +11,13 @@ h2 { font-size: 16px; margin-bottom: 8px; }
 p, time, small { color: #746355; font-size: 13px; }
 a { color: #aa3811; text-decoration: none; font-weight: 600; }
 a:hover { text-decoration: underline; }
-button, input, nav a { font: inherit; border-radius: 9px; padding: 8px 14px; border: 1px solid #dfd6ca; background: #fffefa; }
+button, nav a { font: inherit; border-radius: 9px; padding: 8px 14px; border: 1px solid #dfd6ca; background: #fffefa; }
 button, nav a { font-size: 14px; font-weight: 600; cursor: pointer; color: inherit; }
 button:hover, nav a:not([aria-current]):hover { background: #ffebdb; text-decoration: none; }
-.login button, nav [aria-current] { background: #b43d12; color: white; border-color: #b43d12; }
+nav [aria-current] { background: #b43d12; color: white; border-color: #b43d12; }
 header + div, #inbox { margin: 28px 0 12px; }
 .panel { padding: 22px; background: #fffefa; border: 1px solid #e7ddcf; border-radius: 16px; box-shadow: 0 3px 10px #50391406; }
-.login { display: grid; gap: 14px; max-width: 390px; margin: 12vh auto; }
-.login input { min-width: 0; }
-.login strong, article b { color: #ab3c14; }
+article b { color: #ab3c14; }
 .metrics { display: grid; gap: 16px; grid-template-columns: 1.5fr 1fr; margin: 16px 0; }
 .metrics strong { display: block; font-size: 36px; line-height: 1.2; margin-bottom: 18px; }
 .row { padding: 7px 0; border-top: 1px solid #eee5db; }
@@ -47,4 +45,3 @@ table { width: 100%; font-size: 14px; text-align: right; }
 th:first-child { text-align: left; }
 td, th { padding: 6px 0; border-bottom: 1px solid #e7ddcf; }
 :focus-visible { outline: 3px solid #853510; outline-offset: 3px; }
-@media (max-width: 640px) { input { font-size: 16px; } }

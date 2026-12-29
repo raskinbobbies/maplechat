@@ -12,14 +12,6 @@ export function page(content, status = 200) {
     { status, headers: { ...headers, "Content-Type": "text/html; charset=utf-8" } });
 }
 
-export function login(message, status) {
-  return page(`<form class="login panel" method="post" action="/dev">
-    <h1>Developer sign in</h1><label for="password">Password</label>
-    <input id="password" type="password" name="password" autocomplete="current-password" required>
-    ${message ? `<strong role="alert">${escape(message)}</strong>` : ""}
-    <button>Sign in</button></form>`, status);
-}
-
 const number = n => n.toLocaleString("en-US");
 function chart(series) {
   const max = Math.max(1, ...series.map(d => d.load));
@@ -35,7 +27,7 @@ function chart(series) {
   <tbody>${series.map(d => `<tr><th scope="row">${d.date}</th><td>${number(d.load)}</td><td>${number(d.browser)}</td></tr>`).join("")}</tbody></table></details>`;
 }
 
-export function dashboard({ today, days, resolved, before, stats, counts, messages }) {
+export function dashboard({ local, today, days, resolved, before, stats, counts, messages }) {
   const series = Array.from({ length: days }, (_, i) => {
     const date = new Date(Date.parse(today) - (days - i - 1) * 86400000).toISOString().slice(0, 10);
     const daily = stats.filter(row => row.day === date);
@@ -51,7 +43,7 @@ export function dashboard({ today, days, resolved, before, stats, counts, messag
   const rows = items => Object.entries(items).map(([key, title]) =>
     `<div class="row"><span>${escape(title)}</span><b>${number(sum(key))}</b></div>`).join("");
   return `<div class="line"><h1>Site activity</h1>
-    <form method="post"><button name="logout">Sign out</button></form></div>
+    ${local ? "<span>Local preview</span>" : '<a href="/cdn-cgi/access/logout">Sign out of Cloudflare Access</a>'}</div>
     <div class="line"><p>${series[0].date} – ${today} · UTC</p>
     ${tabs([7, 30].map(n => [n, n + " days", link(n, resolved)]), days, "Reporting period")}</div>
     <div class="metrics">
