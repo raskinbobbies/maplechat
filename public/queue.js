@@ -2650,19 +2650,47 @@ const historyReasons = {
 };
 const historyTime = new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit" });
 const historyDay = new Intl.DateTimeFormat("en-US", { weekday: "short" });
+const historyDetail = new Intl.DateTimeFormat("en-US", {
+  month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit", timeZoneName: "shortOffset",
+});
+const historyColumns = ["Player", "Platform", "Time range", "Duration", "Reason"];
+
+function historyZone() {
+  const zone = historyTime.resolvedOptions().timeZone;
+  const city = zone?.includes("/") && !zone.startsWith("Etc/") ? zone.split("/").pop().replaceAll("_", " ") : "";
+  const offset = historyDetail.formatToParts().find(part => part.type === "timeZoneName")?.value.replace("GMT", "UTC");
+  return city && offset ? `${city} (${offset})` : offset || zone;
+}
 
 function historyRow(entry, world) {
   const { spotIndex, spotLabel, startedAt, endedAt } = entry;
   const overnight = new Date(startedAt).toDateString() !== new Date(endedAt).toDateString();
   const time = at => (overnight ? historyDay.format(at) + " " : "") + historyTime.format(at);
   const duration = endedAt - startedAt < 60000 ? "<1m" : elapsed(startedAt, endedAt);
-  return el("li", "history-row",
-    div("history-seat",
-      div("player", avatar(entry, world), el("strong", "", entry.ign), verifiedBadge(entry)),
-      spotPill(spotIndex, `${spotIndex + 1} · ${spotLabel}`)),
-    span("history-range", `${time(startedAt)} – ${time(endedAt)}`),
-    el("b", "history-duration", duration),
-    span("history-reason", historyReasons[entry.reason] ?? "Ended"));
+  const range = el("td", "history-range", `${time(startedAt)} – ${time(endedAt)}`);
+  range.title = `${historyDetail.format(startedAt)} – ${historyDetail.format(endedAt)}`;
+  const cells = [
+    el("td", "history-seat", div("player", avatar(entry, world), el("strong", "", entry.ign), verifiedBadge(entry))),
+    el("td", "history-platform", spotPill(spotIndex, `${spotIndex + 1} · ${spotLabel}`)),
+    range,
+    el("td", "history-duration", duration),
+    el("td", "history-outcome", span("history-reason", historyReasons[entry.reason] ?? "Ended")),
+  ];
+  cells.forEach((cell, index) => { cell.dataset.label = historyColumns[index]; });
+  return el("tr", "history-row", ...cells);
+}
+
+function historyTable(entries, world) {
+  const headers = historyColumns.map(label => {
+    const th = el("th", "", label);
+    th.scope = "col";
+    return th;
+  });
+  const table = el("table", "history-table",
+    el("thead", "", el("tr", "", ...headers)),
+    el("tbody", "", ...entries.map(entry => historyRow(entry, world))));
+  table.setAttribute("aria-label", "Map History in your local time");
+  return div("history-list", table);
 }
 
 function validTime(at) {
@@ -2685,9 +2713,9 @@ function mapHistory(current) {
   const entries = completedStints(spotHistory);
   const node = el("section", "panel map-history",
     div("meta", el("h3", "", "Map History", span("ml-count", entries.length)),
-      span("", "Completed spot stints on this map")),
+      entries.length ? span("history-zone", icon("globe"), `Your local time · ${historyZone()}`) : null),
     entries.length
-      ? el("ol", "history-list", ...entries.map(entry => historyRow(entry, world)))
+      ? historyTable(entries, world)
       : el("p", "", "No completed spots yet — players appear here once they leave or switch spots."));
   current.historyPanel = { key, node, entries };
   return current.historyPanel;

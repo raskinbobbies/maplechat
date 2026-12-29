@@ -150,26 +150,35 @@ button.ml-profile { border-radius: 99px; gap: 6px; background: var(--bg); overfl
 .ml .color-6 { --zone: #b3d967; --pale: #eff7d6; --deep: #486315; }
 .ml .color-7 { --zone: #a1a9ff; --pale: #e6eaff; --deep: #3e469e; }
 .ml .desk { display: grid; grid-template-columns: minmax(0,39fr) minmax(0,61fr); gap: 24px; align-items: start; }
-.ml .map-history { margin-top: 20px; min-width: 0; }
+.ml .map-history { margin-top: 20px; min-width: 0; overflow: hidden; }
 .ml .map-history .meta { padding: 11px 14px; gap: 3px 12px; }
 .ml .map-history h3 { margin: 0; min-height: 0; color: var(--text); }
 .ml .map-history p { padding: 0 14px 12px; font-size: 12px; }
 .ml .history-list {
-  margin: 0; padding: 0; max-height: 220px; overflow-y: auto; border-top: 1px solid var(--border);
+  max-height: 254px; overflow-y: auto; border-top: 1px solid var(--border);
   font-size: 12px; font-variant-numeric: tabular-nums;
 }
-.ml .history-row {
-  display: grid; align-items: center; grid-template-columns: minmax(158px,1fr) 1fr 1.35fr 56px 70px;
-  gap: 6px 12px; padding: 8px 14px;
+.ml .history-zone { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; }
+.ml .history-table { width: 100%; table-layout: fixed; border-spacing: 0; text-align: left; }
+.ml .history-table :is(th,td) { padding: 8px 7px; }
+.ml .history-table :is(th,td):first-child { padding-left: 14px; }
+.ml .history-table :is(th,td):last-child { padding-right: 14px; text-align: center; }
+.ml .history-table th {
+  position: sticky; top: 0; z-index: 1; background: var(--bg); color: var(--muted);
+  font-weight: 700; border-bottom: 1px solid var(--border);
 }
-.ml .history-row + .history-row { border-top: 1px solid var(--surface-subtle); }
-.ml .history-seat { display: contents; }
+.ml .history-table th:nth-child(1) { width: 25%; }
+.ml .history-table th:nth-child(2) { width: 24%; }
+.ml .history-table th:nth-child(4) { width: 86px; }
+.ml .history-table th:nth-child(5) { width: 98px; }
+.ml .history-row + .history-row td { border-top: 1px solid var(--surface-subtle); }
+.ml .history-duration { font-weight: 700; }
 .ml .history-seat .player { font-size: 13px; }
 .ml .history-seat .avatar { width: 24px; height: 24px; }
-.ml .history-seat .pill { justify-self: start; }
+.ml .history-platform .pill { display: inline-block; }
 .ml .history-range { color: var(--muted); }
 .ml .history-reason {
-  justify-self: end; border-radius: 12px; padding: 3px 8px;
+  display: inline-block; border-radius: 12px; padding: 3px 8px;
   font-size: 11px; color: var(--muted); background: var(--surface-subtle);
 }
 .ml .map-card { position: sticky; top: 12px; min-width: 0; }
@@ -904,7 +913,8 @@ dialog.ml:has(.characters) { width: min(470px, 94%); }
   .ml .leader-bar { padding: 9px 14px; font-size: 14px; }
   .ml .quick { padding: 13px 16px; gap: 9px; }
   .ml .quick h3 { font-size: 14px; }
-  .ml .history-row { font-size: 13px; padding: 10px 16px; }
+  .ml .history-list { font-size: 13px; }
+  .ml .history-table td { padding-block: 10px; }
   .ml .history-seat .avatar { width: 26px; height: 26px; }
   .ml .presets { gap: 16px; }
   .ml .thumb { height: clamp(160px, 13.5vw, 224px); }
@@ -943,10 +953,21 @@ dialog.ml:has(.characters) { width: min(470px, 94%); }
   .ml .preset { font-size: 13px; text-wrap: balance; }
 }
 @media (max-width: 719px) {
-  .ml .history-row { grid-template-columns: 1fr auto auto; gap: 5px 9px; padding: 9px 10px; }
-  .ml .history-seat { grid-column: 1 / -1; display: flex; justify-content: space-between; align-items: center; gap: 6px; }
-  .ml .history-seat .pill { max-width: 50%; }
-  .ml .history-reason { min-width: 68px; text-align: center; }
+  .ml .history-zone { margin-left: 0; }
+  .ml .history-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .ml .history-table, .ml .history-table tbody { display: block; }
+  .ml .history-row {
+    display: grid; grid-template-columns: minmax(0,1fr) 56px 72px; gap: 7px 9px;
+    align-items: center; padding: 10px;
+  }
+  .ml .history-row + .history-row { border-top: 1px solid var(--border); }
+  .ml .history-table .history-row td { padding: 0; border: 0; }
+  .ml .history-platform { grid-column: 2 / -1; text-align: right; }
+  .ml .history-row td:nth-child(n+3) { align-self: start; }
+  .ml .history-row td:nth-child(n+3)::before {
+    content: attr(data-label); display: block; margin-bottom: 3px;
+    color: var(--muted); font-size: 11px; font-weight: 600;
+  }
   .ml .sync-hint { grid-template-columns: auto 1fr; }
   .ml .sync-hint .discord-invite { grid-column: 2; }
   body[data-tab] .app-shell { max-width: 100%; padding: 12px; }

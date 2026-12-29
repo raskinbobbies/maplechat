@@ -1853,7 +1853,12 @@ test("map history shows local ranges, durations, safe avatars and outcomes in de
   const panel = view.querySelector(".map-history");
   assert.equal(view.children.at(-1), panel);
   assert.equal(panel.querySelector(".ml-count").children[0], 7);
+  const headers = descendants(panel, "th");
+  assert.deepEqual(headers.map(th => th.children[0]), ["Player", "Platform", "Time range", "Duration", "Reason"]);
+  assert.ok(headers.every(th => th.scope === "col"));
+  assert.match(panel.querySelector(".history-zone").children.at(-1), /^Your local time · .*UTC/);
   const rows = descendants(panel, ".history-row");
+  assert.ok(rows.every(row => row.children.length === headers.length));
   const column = selector => rows.map(row => row.querySelector(selector).children[0]);
   assert.deepEqual(column("strong"), ["Skyze", "Ash", "Fern", "Elm", "Maple", "Pine", "Oak"]);
   assert.deepEqual(column(".history-reason"), ["Left", "Replaced", "Swapped", "Swapped", "Queued", "Moved", "Removed"]);
