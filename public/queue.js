@@ -1566,7 +1566,7 @@ function movableRow(current, row, user, choose, expectedFromSpot = null, extra =
   makeDraggable(current, row, extra ? { user, expectedFromSpot, ...extra } : { user, expectedFromSpot });
   row.tabIndex = 0;
   row.onclick = event => {
-    if (!row.classList.contains("dragging") && !event.target.closest("button, .spot-note")) choose();
+    if (!row.classList.contains("dragging") && !event.target.closest("button")) choose();
   };
   row.onkeydown = event => {
     if (event.target === row && (event.key === "Enter" || event.key === " ")) {
@@ -1601,7 +1601,7 @@ function offerControls(current, spot) {
 
 function spotCard(current, spot) {
   const { index: spotIndex, occupant, pendingOffer } = spot;
-  const label = div("spot-label", div("kind", span("num", spotIndex + 1), spot.label), spotNote(current, spot));
+  const label = div("spot-label", div("kind", span("num", spotIndex + 1), spot.label));
   const card = div(`spot color-${spotIndex}`, label);
   card.id = `queueSpot${spotIndex}`;
   card.dataset.key = card.id;
@@ -1627,7 +1627,7 @@ function spotCard(current, spot) {
     open.disabled = !canAdd && !canSelectSpot(current);
     open.setAttribute("aria-label", canAdd ? `Add player to ${spot.label}` : `Queue for ${spot.label}`);
     if (!open.disabled) card.onclick = event => {
-      if (!event.target.closest("button, .spot-note")) open.click();
+      if (!event.target.closest("button")) open.click();
     };
     if (canAdd) card.title = `Click to add a player to ${spot.label}`;
     card.append(open);
@@ -1825,8 +1825,6 @@ function spotNote(current, spot) {
   const line = div("spot-note");
   let displayed = current.pendingNotes?.get(spot.index) ?? saved;
   const trigger = button(null, () => {
-    const host = line.closest("[draggable='true']");
-    if (host) host.draggable = false;
     const original = displayed;
     const field = input(original, {
       type: "text", required: false, maxLength: 60, placeholder: "Add note (e.g. Rec. Lv 55+)…",
@@ -1841,7 +1839,6 @@ function spotNote(current, spot) {
       field.blur();
     };
     field.onblur = () => {
-      if (host) host.draggable = true;
       const note = field.value.replace(/[\r\n\u2028\u2029]+/g, " ").trim() || null;
       line.replaceChildren(trigger);
       if (returnFocus) trigger.focus({ preventScroll: true });
@@ -2982,18 +2979,25 @@ function minimap(current) {
   spots.forEach((spot, i) => {
     const controls = canManage && spotControls(current, spot, shaft);
     if (!shaft) {
-      if (controls) rows.push(controls);
+      if (controls) rows.push(div("spot-editor", controls, spotNote(current, spot)));
+      else if (spot.note?.trim()) {
+        rows.push(div(`spot-editor color-${i}`, div("kind", span("num", i + 1), spot.label), spotNote(current, spot)));
+      }
       return;
     }
     const label = controls || span("zone-label", el("b", "", i + 1), span("zone-name", spot.label));
-    const zone = div(`zone color-${i}`, label);
+    const zone = div(`zone color-${i}`, label, spotNote(current, spot));
     if (compact(i)) zone.classList.add("compact-zone");
     zones.push(zone);
     map.append(zone);
   });
   map.append(...pins);
   // Crowded shaft bands without waiters can fit their label and pin side by side.
-  const bandHeights = shaft ? spots.map((_, i) => compact(i) ? 54 : 96) : [];
+  const hasNote = i => canManage || Boolean(spots[i].note?.trim());
+  const bandHeights = shaft ? spots.map((_, i) => {
+    if (hasNote(i)) return compact(i) ? 58 : 118;
+    return compact(i) ? 54 : 96;
+  }) : [];
   // Reserve the tallest possible column before observing the map. A 47px strip
   // adds 7px beside a 40px pin or 52px underneath it, including the gap.
   const rowsNeeded = tall ? spots.length : Math.ceil(spots.length / 2);
@@ -3029,8 +3033,8 @@ function minimap(current) {
         zones[i].style.bottom = `${(1 - end) * 100}%`;
         if (map.clientWidth) {
           const half = pins[i].offsetHeight / 2;
-          const header = compact(i) ? 5 : 42;
-          const left = compact(i) ? zones[i].firstElementChild.offsetWidth + 10 : 0;
+          const header = compact(i) ? 5 : hasNote(i) ? 65 : 42;
+          const left = compact(i) ? Math.max(hasNote(i) ? 82 : 0, zones[i].firstElementChild.offsetWidth) + 10 : 0;
           const y = Math.max(start * map.clientHeight + header + half,
             Math.min(spots[i].y * map.clientHeight, end * map.clientHeight - half - 4));
           // Leave space for the right-hand shaft exit when the band is wide enough.
@@ -3138,8 +3142,10 @@ export function mapCard(current) {
   const card = el("aside", "map-card", mapTools(current), cavern);
   card.dataset.key = "map";
   card.setAttribute("aria-label", `${current.state.mapName} minimap`);
-  if (rows.length) {
-    const rename = el("details", "rename", el("summary", "", "Rename spots"), div("stack editor", ...rows));
+  if (rows.length && !current.canManage) {
+    card.append(div("stack editor", ...rows));
+  } else if (rows.length) {
+    const rename = el("details", "rename", el("summary", "", "Edit spots & notes"), div("stack editor", ...rows));
     rename.dataset.key = "rename";
     card.append(rename);
   }
