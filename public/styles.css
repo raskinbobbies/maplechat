@@ -3769,3 +3769,28 @@ body.legal {
 .legal p, .legal li { margin: .6em 0; }
 .legal :is(ul,ol) { padding-left: 1.3em; }
 .legal code, .privacy-body code { font-size: .9em; overflow-wrap: anywhere; }
+
+#headerFeedback { background: transparent; border: 0; box-shadow: none; color: var(--muted); }
+#headerFeedback:hover { color: var(--accent); background: var(--accent-soft); }
+@media (max-width: 1080px) { #headerFeedback { display: none; } }
+#openFeedbackBtn, #feedbackForm a { color: var(--accent); font-weight: 700; }
+#feedbackModal { width: min(490px, calc(100vw - 28px)); }
+#feedbackForm:not([hidden]), #feedbackForm label { display: grid; gap: 14px; }
+#feedbackForm label { gap: 5px; font-weight: 650; min-width: 0; }
+.feedback-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+#feedbackForm :is(textarea, select) {
+  font-family: inherit; font-weight: 400; font-size: 14px; line-height: 1.5;
+  background: white; border: 1px solid var(--border-strong); border-radius: 8px; color: inherit;
+  padding: 10px; resize: vertical; width: 100%; min-width: 0;
+}
+#feedbackForm textarea:focus-visible { outline: 2px solid var(--accent); }
+#feedbackForm p { margin: 0; color: var(--muted); font-size: 13px; }
+#feedbackForm button {
+  background: var(--accent); color: white; font: inherit; font-weight: 700;
+  padding: 10px 14px; border-radius: 9px; border: none; cursor: pointer;
+}
+#feedbackForm button:hover { background: var(--accent-hover); }
+#feedbackForm button:disabled { opacity: .6; cursor: progress; }
+#feedbackStatus:empty { margin: 0; }
+#feedbackForm[hidden] + #feedbackStatus { color: var(--live); }
+@media (max-width: 420px) { .feedback-fields { grid-template-columns: 1fr; } }

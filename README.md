@@ -36,6 +36,7 @@ MapleStory Classic only renders basic ASCII and Korean Hangul, so players type C
 
 ## Safety & privacy
 
+- Daily site counters track tool opens and successful web actions. The usage endpoint accepts only fixed event names. The feedback form sends the selected tool, category and message to a private inbox. See [usage and feedback](public/privacy.html#feedback) for retention and opt-out details.
 - The translator runs in your browser. Map Queues uses the MapleLounge queue service for room state and ClassicRank lookups. Room visitors can see IGNs, timers and spot preferences. Web-room session tokens stay in `localStorage` for up to 24 hours so a new tab can recover your place. The app removes them when it detects that a room closed or disappeared. Validated Discord sign-in tokens stay in this tab’s `sessionStorage`. The linked character and recent rooms stay in `localStorage`.
 - Uses standard browser screen capture (the same API as Discord screen share). It does not hook into, inject into, or read memory from the game client.
 - Previewing your chat box is 100% local (0 requests). In **Manual**, click the preview or **Scan Chat** to translate. **Auto** also scans for new player chat. Each scan sends the cropped chat-box image (WebP/JPEG) and recent chat lines directly from your browser over HTTPS to Google's Gemini API. Independently, translating a reply sends your reply text and recent chat context directly to Google's Gemini API.
@@ -51,18 +52,20 @@ npm install
 npm run dev
 ```
 
-Run syntax checks and the queue and 21-language tests:
+To use the private dashboard locally, put a randomly generated password of at least 32 characters in the ignored root `.dev.vars` file as `DEV_PASSWORD=...` before starting the server. Use a different password from production. The dev script initializes local D1 storage. Visit `/dev` on localhost and sign in. Without the binding or secret, the dashboard and write endpoints return 503 and the other tools still work.
+
+Run syntax checks and tests, including the local Workers and D1 integration tests.
 
 ```bash
 npm run check
 npm test
 ```
 
-## Deploy (Cloudflare Pages — static site)
+## Deploy (Cloudflare Pages and Functions)
 
-```bash
-npm run deploy
-```
+The main branch deploys via GitHub Actions. For a fresh Pages project, create a D1 database, apply [the schema](migrations/0001_insights.sql), bind it as `INSIGHTS` and set `DEV_PASSWORD` as a production secret before deploying. Use separate resources for preview deployments. Keep secrets out of static assets and source control.
+
+The dashboard uses eight-hour sessions. Sign out to revoke the current session. When rotating a compromised password, also clear the `dev_sessions` table. Usage totals are best-effort browser reports and exclude activity performed entirely in Discord. Each browser stores only a UTC date for the daily browser estimate.
 
 ## Disclaimer
 

@@ -1,0 +1,42 @@
+* { box-sizing: border-box; }
+body { margin: 0; color: #32251e; background: #faf7f1; font: 15px/1.5 system-ui, sans-serif; }
+main { max-width: 980px; margin: auto; padding: 24px 20px 80px; }
+header, .line, .row, nav { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
+header { padding-bottom: 18px; border-bottom: 1px solid #e7ddcf; color: #776859; }
+header a { font-size: 20px; font-weight: 800; letter-spacing: -.04em; }
+.line, .row { justify-content: space-between; }
+h1, h2, p { margin: 0; }
+h1 { font-size: 28px; letter-spacing: -.04em; }
+h2 { font-size: 16px; margin-bottom: 8px; }
+p, time, small { color: #746355; font-size: 13px; }
+a { color: #aa3811; text-decoration: none; font-weight: 600; }
+a:hover { text-decoration: underline; }
+button, input, nav a { font: inherit; border-radius: 9px; padding: 8px 14px; border: 1px solid #dfd6ca; background: #fffefa; }
+button, nav a { font-size: 14px; font-weight: 600; cursor: pointer; color: inherit; }
+button:hover, nav a:hover { background: #ffebdb; text-decoration: none; }
+.login button, nav [aria-current] { background: #b43d12; color: white; border-color: #b43d12; }
+header + div, #inbox { margin: 28px 0 12px; }
+.panel { padding: 22px; background: #fffefa; border: 1px solid #e7ddcf; border-radius: 16px; box-shadow: 0 3px 10px #50391406; }
+.login { display: grid; gap: 14px; max-width: 390px; margin: 12vh auto; }
+.login input { min-width: 0; }
+.login strong, article b { color: #ab3c14; }
+.metrics { display: grid; gap: 16px; grid-template-columns: 1.5fr 1fr; margin: 16px 0; }
+.metrics strong { display: block; font-size: 36px; line-height: 1.2; margin-bottom: 18px; }
+.row { padding: 7px 0; border-top: 1px solid #eee5db; }
+.chart { position: relative; display: flex; gap: 1%; text-align: center; }
+.chart div { flex: 1; min-width: 0; }
+.chart svg { width: 100%; height: 100px; border-bottom: 1px solid #e7ddcf; fill: #ef9564; }
+.chart div:is(:last-child, :hover, :focus) svg { fill: #bb4116; }
+.chart span { display: none; position: absolute; top: -2em; right: 0; background: #32251e; color: white; border-radius: 8px; padding: 5px 10px; font-size: 12px; pointer-events: none; }
+.chart div:is(:hover,:focus) span { display: block; }
+.chart small { font-size: 11px; }
+.chart div:last-child small { float: right; }
+article, p.panel { margin: 14px 0; }
+.message { white-space: pre-wrap; overflow-wrap: anywhere; margin: 16px 0; }
+@media (max-width: 640px) {
+  .metrics { grid-template-columns: 1fr; }
+  main { padding: 16px 12px 60px; }
+  .panel { padding: 16px; }
+  nav { gap: 6px; }
+  nav a { padding-inline: 10px; }
+}

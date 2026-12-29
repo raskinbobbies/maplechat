@@ -1,0 +1,78 @@
+const dialog = document.getElementById("feedbackModal");
+const form = document.getElementById("feedbackForm");
+const status = document.getElementById("feedbackStatus");
+const submit = form.querySelector("button");
+const message = form.elements.message;
+
+for (const button of document.querySelectorAll('[aria-controls="feedbackModal"]')) {
+  button.addEventListener("click", () => {
+    if (!message.value && !submit.disabled) {
+      form.elements.tool.value = document.body.dataset.tab;
+      status.textContent = "";
+      form.hidden = false;
+    }
+    dialog.showModal();
+    if (!submit.disabled) message.focus();
+  });
+}
+
+message.addEventListener("input", () => message.setCustomValidity(""));
+form.addEventListener("submit", async event => {
+  event.preventDefault();
+  if (submit.disabled) return;
+  if (!message.value.trim()) {
+    message.setCustomValidity("Please enter a message.");
+    message.reportValidity();
+    return;
+  }
+  const body = JSON.stringify(Object.fromEntries(new FormData(form)));
+  for (const field of form.elements) field.disabled = true;
+  status.textContent = "Sending…";
+  try {
+    const response = await fetch("/api/feedback", {
+      method: "POST", body, credentials: "omit", headers: { "Content-Type": "application/json" },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (response.status === 429) {
+      status.textContent = "Too many reports. Please try again in 10 minutes.";
+    } else if (response.status === 201) {
+      form.reset();
+      form.hidden = true;
+      status.textContent = "Thanks! Your feedback was sent to the developer.";
+      dialog.querySelector(".modal-close").focus();
+    } else {
+      status.textContent = "Couldn’t send feedback. Please try again later.";
+    }
+  } catch {
+    status.textContent = "Couldn’t confirm delivery. Check your connection and try again.";
+  } finally {
+    for (const field of form.elements) field.disabled = false;
+  }
+});
+
+// Only fixed event names cross the network. A usage failure must never block the tools.
+if (!navigator.globalPrivacyControl && navigator.doNotTrack !== "1") {
+  function count(event) {
+    fetch("/api/usage", { method: "POST", body: event, credentials: "omit", keepalive: true }).catch(() => {});
+  }
+  function countBrowser() {
+    const today = new Date().toISOString().slice(0, 10);
+    try {
+      if (localStorage.getItem("ml_usage_day") === today) return;
+      localStorage.setItem("ml_usage_day", today);
+      count("browser");
+    } catch { /* No browser estimate when local storage is unavailable. */ }
+  }
+  count("load");
+  countBrowser();
+  let tool = document.body.dataset.tab;
+  count(tool);
+  document.addEventListener("toolchange", () => {
+    if (tool === document.body.dataset.tab) return;
+    tool = document.body.dataset.tab;
+    count(tool);
+  });
+  for (const action of ["create", "join", "cover", "buddy", "scan", "reply"]) {
+    window.addEventListener("ml:" + action, () => count(action));
+  }
+}

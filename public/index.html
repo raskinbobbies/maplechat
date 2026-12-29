@@ -71,6 +71,9 @@
             <svg width="28" height="28" fill="currentColor"><use href="#ml-leaf"/></svg>
           </span>
           <h1>MapleLounge</h1>
+          <button id="headerFeedback" type="button" class="ml" aria-haspopup="dialog" aria-controls="feedbackModal">
+            <svg aria-hidden="true"><use href="#ml-chat"/></svg>Feedback
+          </button>
         </div>
         <nav class="ml ml-tabs" aria-label="MapleLounge tools">
           <button type="button" data-tool="queues" aria-current="page">Map Queues</button>
@@ -1001,6 +1004,8 @@
           <span>Independent fan tool, not affiliated with Nexon.</span>
           <a class="footer-link credit" href="https://classicrank.com/" target="_blank" rel="noopener noreferrer">Character data &amp; avatars by ClassicRank</a>
           <div class="footer-links">
+            <button id="openFeedbackBtn" class="footer-link" type="button" aria-haspopup="dialog" aria-controls="feedbackModal">Feedback</button>
+            <span aria-hidden="true">·</span>
             <button id="footerGuideBtn" class="footer-link" type="button" aria-haspopup="dialog" aria-controls="guideModal">Guide</button>
             <span aria-hidden="true">·</span>
             <button id="reopenIntroBtn" class="footer-link" type="button">About</button>
@@ -1014,6 +1019,40 @@
             <a class="footer-link" href="https://github.com/raskinbobbies/maplechat" target="_blank" rel="noopener noreferrer">GitHub</a>
           </div>
         </footer>
+
+        <dialog class="settings-modal" id="feedbackModal" aria-labelledby="feedbackTitle">
+          <div class="modal-head">
+            <h2 class="modal-title" id="feedbackTitle">Send feedback</h2>
+            <form method="dialog"><button class="modal-close" aria-label="Close feedback">×</button></form>
+          </div>
+          <div class="drawer-pane">
+            <form id="feedbackForm" method="post">
+              <div class="feedback-fields">
+                <label>Tool
+                  <select name="tool">
+                    <option value="general">General</option>
+                    <option value="queues">Map Queues</option>
+                    <option value="buddies">Buddies &amp; Guild</option>
+                    <option value="chat">Chat Translator</option>
+                  </select>
+                </label>
+                <label>Type
+                  <select name="category">
+                    <option value="idea">Suggestion</option>
+                    <option value="bug">Bug report</option>
+                    <option value="other">Other</option>
+                  </select>
+                </label>
+              </div>
+              <label>Message
+                <textarea name="message" rows="5" maxlength="1500" required placeholder="What happened or what would you like to see?"></textarea>
+              </label>
+              <p>Only the developer can read this. Please leave out API keys, invite links and personal details. <a href="/privacy.html#feedback" target="_blank" rel="noopener">Privacy</a></p>
+              <button type="submit">Send feedback</button>
+            </form>
+            <p id="feedbackStatus" role="status"></p>
+          </div>
+        </dialog>
 
         <dialog class="settings-modal" id="aboutModal" aria-labelledby="aboutTitle">
           <div class="modal-head">
@@ -1042,6 +1081,7 @@
             <h2>Privacy and data handling</h2>
             <ul>
               <li><strong>Screen sharing.</strong> Preview, cropping and change detection run locally. Hide private information before scanning. Several tools can share the same window.</li>
+              <li><strong>Usage and feedback.</strong> We count page loads, tool opens and actions without attaching game data. Optional feedback goes to the developer. <a href="/privacy.html#feedback">Details and opt-out</a>.</li>
               <li><strong>Chat Translator and Buddy/Guild Importer.</strong> Your browser sends your Gemini API key only to <code>generativelanguage.googleapis.com</code>, never to MapleLounge servers. Google receives chat crops or reply text with recent context, the entire image for full-screen translation, and full window frames for imports until the list is located, then the padded list area. Re-detect resumes full-window scans.</li>
               <li><strong>Gemini eligibility.</strong> You must be 18+. This app requires paid Gemini service in the EEA, UK and Switzerland. Google may use free-tier submissions for product improvement and human review. Never submit personal, confidential or sensitive data on the free tier. Read <a href="https://ai.google.dev/gemini-api/terms" target="_blank" rel="noopener noreferrer">Google’s terms</a>.</li>
               <li><strong>Map Queues and Discord.</strong> Cloudflare hosts MapleLounge. Durable Objects store room and player IDs internally, along with room activity, Discord profiles linked via <code>/map ign</code> and verified IGN claims that expire after 1 year. Web visitors see opaque per-room IDs, names, timers and preferences. Closed rooms are automatically purged after 24 hours. Keep personal sign-in links private.</li>
@@ -1295,5 +1335,6 @@
     <script type="module" src="/queue.js"></script>
     <script type="module" src="/app.js"></script>
     <script type="module" src="/guide.js"></script>
+    <script type="module" src="/feedback.js"></script>
   </body>
 </html>
