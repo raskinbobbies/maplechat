@@ -153,6 +153,10 @@ async function request(path, body, token, signal, verifiedToken) {
   }
   const data = await response.json().catch(() => null);
   if (!response.ok || !data?.ok || data.code === "VERIFY_UNAVAILABLE") {
+    if (grant && data?.canManage === false && [401, 403].includes(response.status) &&
+        managerSession(roomPath[1])?.token === grant) {
+      removeStored(managerKey(roomPath[1]), "sessionStorage");
+    }
     const reasons = {
       invalid_ign: "Use 2–13 letters or numbers.",
       not_found: "Character not found. Check the spelling and world.",
@@ -962,13 +966,13 @@ function maybeAdoptGuest(current) {
 
 function profileChanged(current) {
   // A grant based on the previous character must not survive a failed refresh.
-  if (!current.isMod && (!current.userId || current.userId !== current.state.leaderId)) revokeManagement(current);
+  if (!current.managerOnly && !current.isMod && (!current.userId || current.userId !== current.state.leaderId)) revokeManagement(current);
   refreshPermissions(current);
   renderEdits(current);
 }
 
 function revokeManagement(current) {
-  current.canManage = current.managerOnly = false;
+  current.canManage = current.managerOnly = current.managerDiscord = false;
   clearManagerControls(current);
 }
 
@@ -988,7 +992,7 @@ function sameLeader(a, b) {
 }
 
 function terminalRoomError(err) {
-  return err.status === 404 || err.status === 410 || (err.status === 403 && err.canManage === false);
+  return err.status === 404 || err.status === 410 || ([401, 403].includes(err.status) && err.canManage === false);
 }
 
 // A permission lookup or an earlier POST can fail while the first edit is still in flight.
@@ -1074,6 +1078,7 @@ function applyState(current, state, response, identityChanged = false, settled =
     current.permissionRequest = null;
     // Retain an existing verified Leader grant only while the latest roster still matches.
     current.canManage = response?.canManage ?? Boolean(current.isMod ||
+      (current.managerOnly && !rotated && state.status === "active" && state.managerVersion) ||
       (current.userId && current.userId === state.leaderId) ||
       (refreshIdentity && current.canManage && matchesCurrentLeader(state, profile)));
   }
@@ -2523,7 +2528,7 @@ export function roomHeader(current) {
   const header = div("room-head", button("Lobby", () => navigate(null), "bare", "left"),
     div("title", el("h2", "", state.mapName), span("meta", `Ch. ${state.ch} · ${state.world}`)),
     span(`sync ${canSync ? "web" : ""}`, icon(canSync ? "globe" : "discord"), label, live), copy,
-    canSync && !current.managerOnly ? button("Sync to Discord", () => syncDiscord(code), "small sync-button", "discord") : null);
+    canSync ? button("Sync to Discord", () => syncDiscord(code), "small sync-button", "discord") : null);
   header.dataset.key = "header";
   if (typeof window !== "undefined" && "documentPictureInPicture" in window) {
     const toggle = button("Mini HUD", () => toggleHud(current), "small hud-toggle");
@@ -2553,14 +2558,14 @@ export function roomHeader(current) {
     button("Edit Channel", () => editChannel(current), "bare"),
     button("Save layout", () => saveLayout(current), "bare"),
     button(current.managerOnly ? "Manager access" : "Share Manager Code", () => managerDialog(current), "bare"),
-    !current.managerOnly && button("Pass Leader", () => passLeadership(current), "bare"),
+    !current.managerOnly ? button("Pass Leader", () => passLeadership(current), "bare") : null,
     current.isMod && me(current) && state.leaderId && current.userId !== state.leaderId
       ? button("👑 Claim Leader", () => confirmAction(current, "Claim Leader",
         "Take over Party Leader right now?", "claim_leader"), "bare") : null,
     !current.managerOnly && state.leaderId && (!current.isMod || current.userId === state.leaderId)
       ? button("Step down", () => confirmAction(current, "Step down",
         "Give up your Leader controls for this map?", "step_down_leader"), "bare") : null,
-    !current.managerOnly && button("Close Map", () => confirmAction(current, "Close Map", "Close this queue for everyone?", "close"), "bare danger")));
+    !current.managerOnly ? button("Close Map", () => confirmAction(current, "Close Map", "Close this queue for everyone?", "close"), "bare danger") : null));
   if (state.pendingLeaderClaim) header.append(claimBanner(current));
   if (canManage) for (const [index, alert] of current.expiredOffers ?? []) {
     const spot = state.spots[index];

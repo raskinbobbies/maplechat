@@ -525,6 +525,7 @@ async function journeys(origin, api) {
     await manager.reload();
     await live(manager);
     await controls.click();
+    assert.doesNotMatch(await manager.locator(".room-head .menu .panel").innerText(), /false/);
     assert.equal(await button(manager, "Pass Leader").count(), 0);
     assert.equal(await button(manager, "Close Map").count(), 0);
     assert.equal(await button(manager, "Share Manager Code").count(), 0);

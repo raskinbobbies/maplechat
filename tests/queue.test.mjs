@@ -2712,14 +2712,14 @@ test("Offer waits for the queued removal to free the requested platform", async 
   await settle();
 });
 
-for (const status of [404, 410, 403]) {
+for (const status of [404, 410, 401, 403]) {
   test(`terminal ${status} clears queued writes and blocks a waiting leadership transfer`, async t => {
     const { api, requests, state, current, seats, remove, channel } = pendingRoom(t);
     remove("Oak");
     channel(31);
     const waiting = api.action(current, "pass_leader", { targetUserId: "pine" });
     const error = Object.assign(new Error("Room unavailable"), { status });
-    if (status === 403) error.canManage = false;
+    if (status === 401 || status === 403) error.canManage = false;
     requests[0].reject(error);
     await waiting;
     assert.equal(requests.length, 1);
@@ -2727,7 +2727,7 @@ for (const status of [404, 410, 403]) {
     assert.equal(current.state, state);
     assert.deepEqual(seats(), ["Pine", "Oak"]);
     assert.deepEqual(api.notices, ["Room unavailable"]);
-    if (status === 403) assert.equal(current.canManage, false);
+    if (status === 401 || status === 403) assert.equal(current.canManage, false);
   });
 }
 
@@ -3817,6 +3817,22 @@ test("Pass Leader includes guests and up to eight distinct recent map IGNs, pref
     { action: "pass_leader", targetUserId: "old" }, { action: "pass_leader", targetIgn: "Ivy" }]);
 });
 
+test("a Discord manager keeps controls when the leader updates their profile or the helper switches character", async t => {
+  mockDocument(t);
+  document.getElementById = () => null;
+  const current = { code: "party", userId: "helper", selected: [], canManage: true, managerOnly: true,
+    managerDiscord: true, state: { roomId: "room", source: "discord", leaderId: "leader", leader: { ign: "Oak" },
+      managerVersion: "one", status: "active", world: "Windia", revision: 1, spots: [], queue: [] } };
+  const api = liveRoom(current, async () => ({ state: current.state, canManage: true, managerOnly: true, managerDiscord: true }));
+  api.applyState(current, { ...current.state, revision: 2, leader: { ign: "Oak", verified: true } });
+  assert.equal(current.canManage, true);
+  api.setProfile(leaf);
+  assert.equal(current.canManage, true);
+  await settle();
+  api.applyState(current, { ...current.state, revision: 3, managerVersion: "two" });
+  assert.equal(current.canManage, false);
+});
+
 test("socket leadership changes and profile switches refresh permissions without replaying stale grants", async () => {
   const current = { code: "party", selected: [], state: { roomId: "room", source: "discord",
     status: "active", world: "Windia", revision: 1, spots: [], queue: [] } };
@@ -3895,6 +3911,16 @@ test("a permission grant survives an unrelated socket revision without rolling b
   await settle();
   assert.equal(current.canManage, true);
   assert.equal(current.state, latest);
+});
+
+test("a rejected manager session is forgotten even while disconnected from the socket", async () => {
+  const current = { code: "party", managerOnly: true, canManage: true, state: { status: "active", world: "Windia" } };
+  const api = liveRoom(current, null, { AbortSignal, fetch: async () =>
+    Response.json({ ok: false, canManage: false, error: "Expired" }, { status: 401 }) });
+  api.session.set("ml_manager_party", JSON.stringify({ token: "expired", version: "one" }));
+  await assert.rejects(api.action(current, "edit_ch"), { status: 401, canManage: false });
+  assert.equal(api.session.has("ml_manager_party"), false);
+  assert.equal(current.canManage, false);
 });
 
 test("403 revokes management and redraws controls", async () => {
