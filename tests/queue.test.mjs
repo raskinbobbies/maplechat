@@ -9,6 +9,7 @@ import {
   updatedPasses, verificationState, verifiedTokenFor, withVerification,
 } from "../public/queue.js";
 import { normalizePreferences, previewEdit } from "../public/queue-optimistic.js";
+import { blueprints } from "../public/queue-schematics.js";
 
 // The vm harnesses run queue.js as a classic script. Its ./queue-*.js modules are evaluated in the same
 // context, each in its own scope, so they see the sandbox's document, window and Date.
@@ -533,6 +534,10 @@ test("tomb fallback preset has the four grinding spots", t => {
   assert.deepEqual([...line.matchAll(/\["([^"]+)", \./g)].map(m => m[1]), ["Top", "Mid", "Lower", "Bot"]);
 });
 
+test("Dilapidated Tomb exits sit on the middle-right ledge and bottom-left floor", () => {
+  assert.deepEqual(blueprints.tomb.portals, [[0.86, 0.55], [0.15, 0.91]]);
+});
+
 test("lobby and live rooms share original vector architecture independent of editable spots", t => {
   const features = {
     pd3: { wall: 4, rim: 15, rope: 2, ladder: 1, portal: 2, stone: 1 },
@@ -540,7 +545,7 @@ test("lobby and live rooms share original vector architecture independent of edi
     sleepy3: { wall: 2, rim: 6, rope: 6, ladder: 1, portal: 1 },
     sleepy4: { wall: 4, rim: 4, rope: 3, ladder: 1, portal: 1 },
     dv2: { wall: 5, rim: 12, rope: 2, ladder: 1, portal: 1, stone: 5 },
-    tomb: { wall: 4, rim: 17, rope: 3, ladder: 4, portal: 1, stone: 9 },
+    tomb: { wall: 4, rim: 17, rope: 3, ladder: 4, portal: 2, stone: 9 },
   };
   for (const [slug, expected] of Object.entries(features)) {
     const { card } = editingMap(t, slug);
