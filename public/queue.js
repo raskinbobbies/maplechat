@@ -574,6 +574,7 @@ function newQueue(slug = presets[0].slug, draft = {}) {
     const creator = ign.disabled ? initialCharacter : await link();
     if (!creator) return false;
     const result = await request("/rooms", { ...body, creator: actor(body.world, creator) });
+    globalThis.dispatchEvent?.(new Event("ml:create"));
     navigate({ code: result.code }, result, "create");
   };
   submit(form, "Create Queue", create);
@@ -1001,6 +1002,8 @@ async function action(current, action, fields = {}, optimistic = false, validate
     }
     data = await request(`/rooms/${current.code}/action`, { action, actor: player, ...fields },
       current.token, undefined, player.verifiedToken);
+    if (action === "join") globalThis.dispatchEvent?.(new Event("ml:join"));
+    if (action === "request_cover") globalThis.dispatchEvent?.(new Event("ml:cover"));
   } catch (err) {
     // A missing guest is a normal adoption race, not a missing room.
     const gone = err.status === 410 || (err.status === 404 && action !== "adopt_guest");

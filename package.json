@@ -5,14 +5,16 @@
   "type": "module",
   "description": "MapleLounge for MapleStory Classic map queues, buddies and chat translation.",
   "scripts": {
-    "dev": "wrangler pages dev public",
+    "dev": "npm run db:local && wrangler pages dev public --d1 INSIGHTS --compatibility-date 2026-12-29",
     "deploy": "wrangler pages deploy public --project-name maplechat --branch main",
     "deploy:preview": "wrangler pages deploy public --project-name maplechat --branch preview",
-    "check": "node --check public/gemini.js && node --check public/app.js && node --check public/world-map-layout.js && node --check public/buddy-reconcile.js && node --check public/queue.js && node --check public/queue-schematics.js && node --check public/queue-optimistic.js && node --check public/queue-dnd.js && node --check public/queue-hud.js && node --check public/queue-profiles.js && node --check public/guide.js && node --check tests/languages.test.mjs && node --check tests/world-map-modules.test.mjs && node --check tests/queue.test.mjs && node --check tests/queue-modules.test.mjs && node --check tests/guide.test.mjs && node --check tests/queue-e2e.mjs",
+    "check": "node --check public/gemini.js && node --check public/app.js && node --check public/world-map-layout.js && node --check public/buddy-reconcile.js && node --check public/queue.js && node --check public/queue-schematics.js && node --check public/queue-optimistic.js && node --check public/queue-dnd.js && node --check public/queue-hud.js && node --check public/queue-profiles.js && node --check public/guide.js && node --check tests/languages.test.mjs && node --check tests/world-map-modules.test.mjs && node --check tests/queue.test.mjs && node --check tests/queue-modules.test.mjs && node --check tests/guide.test.mjs && node --check tests/queue-e2e.mjs && node --check public/feedback.js && node --check functions/dev.js && node --check functions/api/feedback.js && node --check functions/api/usage.js && node --check server/dashboard.js && node --check server/insights.js && node --check scripts/local-db.mjs && node --check tests/insights.test.mjs",
     "test:e2e": "node tests/queue-e2e.mjs",
-    "test": "node --test tests/languages.test.mjs tests/world-map-modules.test.mjs tests/queue.test.mjs tests/queue-modules.test.mjs tests/guide.test.mjs"
+    "test": "node --test tests/languages.test.mjs tests/world-map-modules.test.mjs tests/queue.test.mjs tests/queue-modules.test.mjs tests/guide.test.mjs tests/insights.test.mjs",
+    "db:local": "node scripts/local-db.mjs --init"
   },
   "devDependencies": {
+    "miniflare": "5.20261216.0",
     "wrangler": "^4.0.0"
   }
 }

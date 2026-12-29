@@ -1766,6 +1766,7 @@ async function scanFrame({ force = false, refresh = false, allowUpdate = false, 
     state.lastDiffSnap = currSnap;
     state.scanCount++;
     recordDailyUsage("scan");
+    globalThis.dispatchEvent?.(new Event("ml:scan"));
     // If a manual scan succeeded during an Auto backoff, clear backoff and resume polling
     if (state.live) {
       if (state.backoffTimerId) {
@@ -3062,6 +3063,7 @@ async function translateReply(evt) {
     }
 
     recordDailyUsage("reply");
+    globalThis.dispatchEvent?.(new Event("ml:reply"));
     updateControlsUI();
 
     const nativeLabel =
@@ -3430,6 +3432,7 @@ function submitFriend(event) {
     ? state.clockFriends.map(friend => friend === existing ? { name, zoneId, tag } : friend)
     : [...state.clockFriends, { name, zoneId, tag }];
   saveClockFriends(friends, [zoneId]);
+  if (!existing) globalThis.dispatchEvent?.(new Event("ml:buddy"));
   el.friendDialog.close();
 }
 
