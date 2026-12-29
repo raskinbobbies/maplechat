@@ -728,7 +728,7 @@ test("Manage offers channel, layout, leadership and end actions, no room switche
   const header = roomHeader({ state: { source: "web", leaderId: "lead" }, canManage: true });
   assert.deepEqual(descendants(header, "summary").map(s => s.children[0]), ["Manage"]);
   assert.deepEqual(descendants(descendants(header, ".menu")[0], "button").map(b => b.children[0]),
-    ["Edit Channel", "Save layout", "Pass Leader", "Step down", "Close Map"]);
+    ["Edit Channel", "Save layout", "Share Manager Code", "Pass Leader", "Step down", "Close Map"]);
 });
 
 test("only whole channels 1 through 40 are valid", () => {
