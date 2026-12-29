@@ -643,3 +643,43 @@ test("a cross-tab profile switch refreshes the current room and closes a pending
   assert.deepEqual(changes, [room]);
   assert.ok(dialog.closed);
 });
+
+test("personal layouts strip room data, enforce geometry and survive storage damage", async () => {
+  const { cleanLayout, loadLayouts } = await import("../public/queue-layouts.js");
+  const safe = { title: "My layout", mapSlug: "custom", mapName: "Cave", spots: [{ label: "Top", x: .4, y: .2 }] };
+  const room = { ...safe, leaderToken: "private", ch: 2, spots: [{ ...safe.spots[0], occupant: { id: "other" }, note: "private" }] };
+  assert.deepEqual(cleanLayout(room), safe);
+  assert.deepEqual(loadLayouts(JSON.stringify([room, null, {}, { ...safe, spots: [{ label: "Left", x: 2, y: .4 }] }])), [safe]);
+  assert.deepEqual(loadLayouts("invalid"), []);
+});
+
+test("early turn alerts require first place, an eligible spot and an upcoming departure", async () => {
+  const { upcomingSpot } = await import("../public/queue-hud.js");
+  const now = 100000;
+  const spot = { index: 0, occupant: { id: "player" }, leavingAt: now + 600000 };
+  const me = { user: { id: "me" }, preferredSpots: [0] };
+  const other = { user: { id: "other" }, preferredSpots: [1] };
+  const room = { status: "active", queue: [other, me], spots: [spot] };
+  assert.equal(upcomingSpot(room, "me", now), spot);
+  assert.equal(upcomingSpot(room, "me", now - 1), null);
+  assert.equal(upcomingSpot(room, "me", spot.leavingAt), null);
+  assert.equal(upcomingSpot({ ...room, status: "closed" }, "me", now), null);
+  other.preferredSpots = [];
+  assert.equal(upcomingSpot(room, "me", now), null);
+  room.queue = [me];
+  spot.pendingOffer = { user: other.user };
+  assert.equal(upcomingSpot(room, "me", now), null);
+});
+
+test("deadline clock corrects a fast device and retains the estimate when offline", async t => {
+  const { serverNow, syncClock } = await import("../public/queue-time.js?test");
+  const correct = Date.now() - 600000;
+  const original = globalThis.fetch;
+  t.after(() => { globalThis.fetch = original; });
+  globalThis.fetch = async () => Response.json({ now: correct });
+  await syncClock();
+  assert.ok(Math.abs(serverNow() - correct) < 1000);
+  globalThis.fetch = async () => { throw new Error("offline"); };
+  await syncClock();
+  assert.ok(Math.abs(serverNow() - correct) < 1000);
+});

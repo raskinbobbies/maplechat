@@ -4,7 +4,11 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Privacy Policy · MapleLounge</title>
-    <link rel="icon" href="data:," />
+    <link
+      rel="icon"
+      type="image/svg+xml"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' rx='6' fill='%23bf4317'/%3E%3Cpath fill='%23fff' d='M12 3.2 13.8 7l2.9-1.1-.8 3.1 3.5.7-2.5 2.3 1.1 1.8-3.6-.4.5 3-2.1-1.1V20h-1.6v-4.7l-2.1 1.1.5-3-3.6.4 1.1-1.8-2.5-2.3 3.5-.7-.8-3.1L10.2 7 12 3.2Z'/%3E%3C/svg%3E"
+    />
     <link rel="stylesheet" href="/styles.css" />
   </head>
   <body class="legal">
@@ -21,7 +25,7 @@
       <ul>
         <li><strong>Chat Translator</strong> saves your Gemini API key, eligibility confirmation (<code>ml_gemini_eligibility_ok</code>), crop box, languages, display and sound preferences, scan settings, daily usage counts, the last 8 unpinned replies and up to 6 pinned replies.</li>
         <li><strong>Buddies &amp; Guild</strong> saves names, guild and group tags, time zones, world clock settings, ClassicRank world and avatar preferences.</li>
-        <li><strong>Map Queues</strong> saves your browser player ID (<code>ml_player_id</code>), active character (<code>ml_character</code>), saved characters (<code>ml_characters</code>), verification passes (<code>ml_verified_tokens</code>), recent rooms (<code>ml_recent_rooms</code>) and alert preferences (<code>ml_queue_alerts</code>).</li>
+        <li><strong>Map Queues</strong> saves your browser player ID (<code>ml_player_id</code>), active character (<code>ml_character</code>), saved characters (<code>ml_characters</code>), verification passes (<code>ml_verified_tokens</code>), recent rooms (<code>ml_recent_rooms</code>), saved layouts, early alert history (room, spot and expected departure) and alert preferences (<code>ml_queue_alerts</code>).</li>
         <li>We remember the active tool (<code>ml_active_tab</code>) and whether you’ve seen the tour (<code>ml_tour_seen</code>).</li>
       </ul>
       <p>When you create or join a web room or claim a guest spot, <code>localStorage</code> saves a web-room session token (<code>ml_room_session_…</code>) so you can reopen the room in another tab. Tokens expire locally after 24 hours. The app removes them when it detects a closed or missing room or an expired token.</p>
@@ -37,19 +41,19 @@
       <p>The Discord bot stores profiles linked through <code>/map ign</code>, including your Discord ID, character and world. Verified IGN claims expire after 1 year.</p>
       <p>Discord’s <strong>Open in Web</strong> uses a personal 24-hour room token. It and <strong>Sync ✓ to Website</strong> can also carry a separate signed 5-minute verification token. Its readable payload includes your Discord ID, IGN and world. We clear the URL <code>#</code> fragment credentials immediately on load. Keep these links private.</p>
       <p>Optional web IGN verification uses ClassicRank’s in-game Scanner to check your whisper. Your browser player ID, IGN and world go to MapleLounge and ClassicRank. No screenshots, screen sharing or Gemini key are needed. Discord’s <code>/map ign</code> can auto-verify characters already verified on ClassicRank.</p>
-      <p>Opening a live guild World Map link (such as <code>?guild=delulu</code>) fetches that guild’s public World Clock roster (IGN, time zone and guild or intern status) from <code>delulu.maplelounge.app</code>. Personal buddies stay in your browser unless you choose <strong>Sync to My Buddies</strong>.</p>
+      <p>Opening a live guild World Map link (such as <code>?guild=delulu</code>) fetches that guild’s public World Clock roster (IGN, time zone and guild or intern status) from <code>delulu.maplelounge.app</code>. <strong>Sync to My Buddies</strong> previews changes to your local list. Exported backups contain names, time zones and tags. Anyone with the file can read them.</p>
 
       <h2>ClassicRank and Google Fonts</h2>
       <p>Map Queues looks up your IGN and world through MapleLounge and the <a href="https://classicrank.com/">ClassicRank</a> API. Buddies &amp; Guild and Map Queues request avatar images directly from ClassicRank using an IGN and world or a photo ID. Turn off Show ClassicRank avatars in Customize to stop new avatar requests. With avatars enabled, MapleLounge may look up saved characters’ guild names and emblems through ClassicRank. You can also request a guild roster by name. Imported friends and guild details are stored locally, including a six-hour cache (<code>ml_classicrank_guilds</code>). Opening a character profile still takes you to ClassicRank.</p>
       <p>The app loads Google Fonts styles from <code>fonts.googleapis.com</code> and font files from <code>fonts.gstatic.com</code>. Direct requests to other sites expose network information such as your IP address to those sites.</p>
 
       <h2 id="feedback">Usage and feedback</h2>
-      <p>MapleLounge counts page loads, tool opens, queues created and joined, cover requests, manual buddy additions, chat scans and translated replies. We store daily totals without visitor IDs, URLs, IGNs, images, keys or message content. A local date (<code>ml_usage_day</code>) helps estimate how many browsers visit each UTC day. Enable Global Privacy Control or Do Not Track in your browser to opt out of these counts.</p>
-      <p>Feedback sends only your selected tool, category and message. The developer can read reports for 90 days. Older messages are removed on the next submission or dashboard visit. Cloudflare processes your IP address. To limit spam, we store a separate keyed digest of the address in ten-minute intervals and clear expired limits on the next feedback or sign-in attempt. Keep private information out of feedback.</p>
+      <p>MapleLounge counts page loads, tool opens, queues created and joined, cover requests, manual buddy additions, chat scans, image translations and translated replies. We store daily totals without visitor IDs, URLs, IGNs, images, keys or message content. A local date (<code>ml_usage_day</code>) helps estimate how many browsers visit each UTC day. Enable Global Privacy Control or Do Not Track in your browser to opt out of these counts.</p>
+      <p>Feedback sends only your selected tool, category and message. The developer can read reports for 90 days. Expired reports are removed on the next submission, dashboard visit or scheduled cleanup. Cloudflare processes your IP address. For feedback, usage counters and developer sign-in, we limit requests using a separate keyed digest of the IP address (IPv6 network prefix) that changes every ten minutes. We clear expired limits on the next rate-limited request. Keep private information out of feedback.</p>
 
       <h2>Data deletion</h2>
       <ol>
-        <li>To release an IGN claim, choose <strong>Unverify</strong> in Your Character before removing your pass.</li>
+        <li>To release an IGN claim, choose <strong>Unverify</strong> in Your Characters before removing your pass.</li>
         <li>Close other MapleLounge tabs, then open Chat Translator and choose <strong>Settings → General → Clear all local data</strong> and confirm. Repeat on other browsers or devices. This clears local copies only. To revoke a Gemini key, use Google AI Studio.</li>
         <li>Run <code>/map deletedata</code> in each Discord server where you linked an IGN. This deletes your Discord bot profile in that server and releases Discord ownership of your IGN. Use <strong>Unverify</strong> separately in each synced browser. For other deletion requests or questions, contact us via <a href="https://github.com/raskinbobbies/maplechat">github.com/raskinbobbies/maplechat</a>. Keep tokens, keys and personal details out of public posts.</li>
       </ol>

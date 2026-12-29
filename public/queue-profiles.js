@@ -205,11 +205,11 @@ export function createProfileController({
       if (world) pill.dispatchEvent(new Event("worldchange"));
     }
     pill.dispatchEvent(new Event("profilechange"));
-    pill.title = profile ? `${profile.ign} · ${profile.world}` : "Link IGN";
+    pill.title = profile ? `${profile.ign} · ${profile.world}` : "Link Character";
     if (profile) {
       pill.replaceChildren(avatar(profile, profile.world), span("ign", profile.ign), el("small", "", profile.world));
       if (profile.verified) pill.querySelector(".ign").after(verifiedBadge(profile));
-    } else pill.replaceChildren(icon("link"), "Link IGN");
+    } else pill.replaceChildren(icon("link"), "Link Character");
   }
 
   const ignInput = name => {
@@ -644,11 +644,11 @@ export function createProfileController({
     const name = ignInput(profile?.ign || "");
     const server = worldSelect(world);
     server.disabled = true;
-    const form = modal("Link IGN", el("p", "", "Look up your MapleStory Classic character on ClassicRank."),
+    const form = modal("Link Character", el("p", "", "Look up your MapleStory Classic character on ClassicRank."),
       field("In-game name", name), field("World", server));
     // The resumed join handles guest adoption in the same server action.
     const link = characterLookup(form, name, server, { resume: next, adopt: false });
-    submit(form, "Link IGN", async () => {
+    submit(form, "Link Character", async () => {
       const character = await link();
       if (!character) return false;
       notify(`Linked ${character.ign} · ${character.world}`);

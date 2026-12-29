@@ -194,3 +194,50 @@ export function planGuildImport(guild, activeOnly, friends) {
   }
   return { friends: [...merged.values()], changed, added, skipped };
 }
+
+export function buddyBackup(friends) {
+  return JSON.stringify({ format: "maplelounge-buddies", version: 1,
+    friends: friends.map(({ name, zoneId, tag }) => ({ name, zoneId, ...(tag && { tag }) })) }, null, 2);
+}
+
+export function parseBuddyBackup(text, zones) {
+  const data = JSON.parse(text);
+  if (data?.format !== "maplelounge-buddies" || data.version !== 1 ||
+      !Array.isArray(data.friends) || !data.friends.length || data.friends.length > MAX_CLOCK_FRIENDS) {
+    throw new Error("Choose a non-empty MapleLounge buddy backup (version 1).");
+  }
+  const seen = new Set();
+  return data.friends.map(item => {
+    const name = cleanFriendName(item?.name);
+    const tag = cleanFriendText(item?.tag);
+    if (!name || name !== item.name || seen.has(name.toLowerCase()) || tag !== (item.tag ?? "") ||
+        (item.zoneId !== "" && !zones.some(z => z.id === item.zoneId))) {
+      throw new Error("This file contains an invalid buddy, duplicate name or unknown time zone.");
+    }
+    seen.add(name.toLowerCase());
+    return { name, zoneId: item.zoneId, ...(tag && { tag }) };
+  });
+}
+
+export function planBuddyMerge(personal, incoming, replace = false) {
+  const merged = new Map(personal.map(item => [item.name.toLowerCase(), item]));
+  const conflicts = [];
+  const changed = new Map();
+  let skipped = 0, added = 0;
+  for (const item of incoming) {
+    const key = item.name.toLowerCase();
+    const old = merged.get(key);
+    if (!old && merged.size >= MAX_CLOCK_FRIENDS) { skipped++; continue; }
+    const next = { name: old?.name || item.name, zoneId: item.zoneId };
+    const tag = item.tag;
+    if (tag) next.tag = tag;
+    if (old) {
+      if (old.zoneId === next.zoneId && (old.tag || "") === (next.tag || "")) continue;
+      conflicts.push({ old, next });
+      if (!replace) continue;
+    } else added++;
+    merged.set(key, next);
+    changed.set(key, next);
+  }
+  return { friends: [...merged.values()], changed, conflicts, added, skipped };
+}

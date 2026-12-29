@@ -1,4 +1,5 @@
-import { allowed, configured, digest, respond, headers, hex, readBody } from "../server/insights.js";
+import { ownerAllowed } from "../server/access.js";
+import { allowed, configured, digest, respond, headers, hex, readBody, keyedDigest, safeHandler } from "../server/insights.js";
 import { dashboard, login, page } from "../server/dashboard.js";
 
 const cookie = "__Host-ml-dev";
@@ -19,12 +20,15 @@ async function signIn(request, env, password) {
   const db = env.INSIGHTS;
   await db.batch([
     db.prepare("DELETE FROM dev_sessions WHERE expires <= unixepoch()"),
-    db.prepare("INSERT INTO dev_sessions VALUES (?, unixepoch('now', '+8 hours'))").bind(hex(await digest(token))),
+    db.prepare("INSERT INTO dev_sessions VALUES (?, unixepoch('now', '+8 hours'))").bind(await keyedDigest(env.DEV_PASSWORD, "session/" + token)),
   ]);
   return redirect("/dev", token);
 }
 
-export async function onRequest({ request, env }) {
+export const onRequest = safeHandler(handle);
+
+async function handle({ request, env }) {
+  if (!await ownerAllowed(request, env)) return respond(404);
   if (!configured(env)) return respond(503);
   const db = env.INSIGHTS;
   const url = new URL(request.url);
@@ -40,7 +44,7 @@ export async function onRequest({ request, env }) {
   } else if (request.method !== "GET") return respond(405);
 
   const token = request.headers.get("Cookie")?.match(/(?:^|;\s*)__Host-ml-dev=([0-9a-f]{64})(?:;|$)/)?.[1];
-  const session = token && hex(await digest(token));
+  const session = token && await keyedDigest(env.DEV_PASSWORD, "session/" + token);
   if (!session || !await db.prepare("SELECT 1 FROM dev_sessions WHERE digest = ? AND expires > unixepoch()").bind(session).first()) {
     return login(form ? "Session expired. Sign in again." : "", form ? 401 : 200);
   }
@@ -50,7 +54,14 @@ export async function onRequest({ request, env }) {
       return redirect("/dev", "");
     }
     const id = Number(form.get("id"));
-    if (!Number.isSafeInteger(id) || id <= 0 || !["0", "1"].includes(form.get("status"))) return respond(400);
+    if (!Number.isSafeInteger(id) || id <= 0) return respond(400);
+    if (form.get("delete") === "permanent") {
+      const created = Number(form.get("created"));
+      if (!Number.isSafeInteger(created) || created <= 0) return respond(400);
+      await db.prepare("DELETE FROM feedback WHERE id = ? AND created = ?").bind(id, created).run();
+      return redirect("/dev" + url.search + "#inbox");
+    }
+    if (!["0", "1"].includes(form.get("status"))) return respond(400);
     await db.prepare("UPDATE feedback SET resolved = ? WHERE id = ?").bind(Number(form.get("status")), id).run();
     return redirect("/dev" + url.search + "#inbox");
   }
@@ -63,6 +74,6 @@ export async function onRequest({ request, env }) {
     db.prepare("SELECT resolved, count(*) AS total FROM feedback GROUP BY resolved"),
     db.prepare("SELECT * FROM feedback WHERE resolved = ? AND id < ? ORDER BY id DESC LIMIT 21").bind(resolved, cursor),
   ]);
-  return page(dashboard({ today, days, resolved, before: cursor !== Number.MAX_SAFE_INTEGER,
+  return page(dashboard({ today, days, resolved, before: cursor === Number.MAX_SAFE_INTEGER ? null : cursor,
     stats: stats.results, counts: counts.results, messages: messages.results }));
 }

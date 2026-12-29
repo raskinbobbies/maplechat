@@ -1,3 +1,5 @@
+import { cleanLayout, loadLayouts } from "./queue-layouts.js";
+import { serverNow, syncClock } from "./queue-time.js";
 import { createDndHandlers, isOpen, spotQueue } from "./queue-dnd.js";
 import { createHudController, expiryApplies, hudSpot, leavingSoon, sameOffer } from "./queue-hud.js";
 import { createOptimisticEngine, instantActions, normalizePreferences } from "./queue-optimistic.js";
@@ -55,7 +57,7 @@ export function togglePreference(selected, index, total = null, allowNone = fals
   return next;
 }
 
-export function elapsed(start, now = Date.now()) {
+export function elapsed(start, now = serverNow()) {
   const minutes = Math.max(0, Math.floor((now - (start ?? now)) / 60000));
   return minutes < 60 ? `${minutes}m` : `${Math.floor(minutes / 60)}h ${String(minutes % 60).padStart(2, "0")}m`;
 }
@@ -72,7 +74,7 @@ export function nextOpeningSpot(state) {
   return spot && { spot, leavingAt: spot.leavingAt };
 }
 
-function etaCountdown(leavingAt, now = Date.now()) {
+function etaCountdown(leavingAt, now = serverNow()) {
   const minutes = Math.ceil((leavingAt - now) / 60000);
   if (minutes <= 0) return { duration: "", urgency: "eta-due" };
   const hours = Math.floor(minutes / 60);
@@ -331,7 +333,7 @@ function renderBuddies() {
   if (room?.state) renderRoom(room);
 }
 
-export function recentRooms(value, now = Date.now()) {
+export function recentRooms(value, now = serverNow()) {
   const entries = json(value);
   if (!Array.isArray(entries)) return [];
   const unique = new Map();
@@ -344,7 +346,7 @@ export function recentRooms(value, now = Date.now()) {
 }
 
 // Keep the browser's order and allowlist. Never cache server routing data or credentials.
-export function refreshedRooms(saved, results, now = Date.now()) {
+export function refreshedRooms(saved, results, now = serverNow()) {
   const matches = new Map(results.map(entry => [entry.code, entry]));
   return saved.flatMap(({ code }) => {
     const entry = matches.get(code);
@@ -364,7 +366,7 @@ export function recentPath(saved, currentCode) {
 // Auto-closed rooms can still carry the old active deadline. Retention starts at close.
 function closedRoomExpired(state) {
   const deadline = Number.isFinite(state.updatedAt) ? state.updatedAt + 24 * 60 * 60 * 1000 : state.expiresAt;
-  return state.status === "closed" && deadline <= Date.now();
+  return state.status === "closed" && deadline <= serverNow();
 }
 
 function remember({ code, state, canManage }) {
@@ -389,7 +391,7 @@ async function refreshRooms() {
     const refreshed = refreshedRooms(saved, results);
     // The public directory cannot tell whether our signed session can reopen a closed room.
     for (const { code, expiresAt } of results) {
-      if (code !== room?.code && saved.some(entry => entry.code === code) && expiresAt <= Date.now()) {
+      if (code !== room?.code && saved.some(entry => entry.code === code) && expiresAt <= serverNow()) {
         forgetRoomSession(code);
       }
     }
@@ -526,8 +528,43 @@ function presetCards() {
   }));
 }
 
+const layoutKey = "ml_queue_layouts";
+function writeLayouts(list) {
+  const value = JSON.stringify(list);
+  if (list.length > 20) throw new Error("Remove a saved layout first. You can keep up to 20.");
+  save(layoutKey, value);
+  if (read(layoutKey) !== value) throw new Error("Storage unavailable. The layout change was not saved.");
+}
+
+function saveLayout(current) {
+  const name = input(current.state.mapName.slice(0, 48), { maxLength: 48 });
+  const form = modal("Save layout", field("Layout name", name),
+    el("p", "", "Saves only the map, platform names and pin positions in this browser. Select it under Map when creating a queue."));
+  submit(form, "Save layout", () => {
+    const layout = cleanLayout({ ...current.state, title: name.value });
+    if (!layout) throw new Error("Check the name and make sure each platform has a unique label and position.");
+    const list = loadLayouts(read(layoutKey));
+    if (list.some(item => item.title.toLowerCase() === layout.title.toLowerCase())) throw new Error("That name is already saved. Choose another.");
+    writeLayouts([layout, ...list]);
+    notify("Layout saved in New Queue → Map.");
+  });
+}
+
 function newQueue(slug = presets[0].slug, draft = {}) {
-  const map = select([...presets, custom].map(p => [p.slug, p.name]), slug);
+  const layouts = loadLayouts(read(layoutKey));
+  const choices = new Map(layouts.map(item => ["saved:" + item.title, item]));
+  const map = select([...presets, custom].map(p => [p.slug, p.name])
+    .concat(layouts.map(item => ["saved:" + item.title, "Saved · " + item.title])), slug);
+  const remove = button("Remove saved layout", () => {
+    const selected = choices.get(map.value);
+    if (!selected) return;
+    const confirm = modal("Remove layout", el("p", "", "Remove “" + selected.title + "” from this browser? Active rooms will stay open."));
+    submit(confirm, "Remove", () => {
+      writeLayouts(loadLayouts(read(layoutKey)).filter(item => item.title !== selected.title));
+      newQueue();
+      return false;
+    }, "danger");
+  }, "bare danger");
   const name = input(draft.name ?? "", { placeholder: "Map name", maxLength: 56 });
   const labels = input(draft.labels ?? "Top, Mid, Bot", { maxLength: 208 });
   const fields = div("stack", field("Map name", name), field("Platform names · 1–8, separated by commas", labels));
@@ -535,7 +572,8 @@ function newQueue(slug = presets[0].slug, draft = {}) {
   map.onchange = () => {
     fields.hidden = map.value !== "custom";
     name.disabled = labels.disabled = fields.hidden;
-    const selected = presets.find(p => p.slug === map.value);
+    remove.hidden = !choices.has(map.value);
+    const selected = choices.get(map.value) || presets.find(p => p.slug === map.value);
     preview.hidden = !selected;
     if (selected) preview.replaceChildren(...selected.spots.map((s, i) => spotPill(i, s.label)));
   };
@@ -551,13 +589,18 @@ function newQueue(slug = presets[0].slug, draft = {}) {
   };
   world.onchange();
   const form = modal("New Queue", el("p", "", "Private by default — only players with the link can join."),
-    field("Map", map), preview, fields, div("pair", field("Channel", ch), field("World", world)), character);
+    field("Map", map), preview, remove, fields, div("pair", field("Channel", ch), field("World", world)), character);
   const link = characterLookup(form, ign, world, {
     resume: () => newQueue(map.value, { name: name.value, labels: labels.value, ch: ch.value }),
   });
   const create = async () => {
     const body = { mapSlug: map.value, ch: channelNumber(ch.value), world: world.value, isPublic: false };
-    if (body.mapSlug === "custom") {
+    const layout = choices.get(map.value);
+    if (layout) {
+      body.mapSlug = presets.some(p => p.slug === layout.mapSlug) ? layout.mapSlug : "custom";
+      body.mapName = layout.mapName;
+      body.spots = layout.spots;
+    } else if (body.mapSlug === "custom") {
       const spots = labels.value.split(",").map(s => s.trim());
       if (!name.value.trim() || spots.length > 8 || spots.some(s => !s || s.length > 24)
         || new Set(spots.map(s => s.toLowerCase())).size !== spots.length) {
@@ -575,6 +618,13 @@ function newQueue(slug = presets[0].slug, draft = {}) {
     if (!creator) return false;
     const result = await request("/rooms", { ...body, creator: actor(body.world, creator) });
     globalThis.dispatchEvent?.(new Event("ml:create"));
+    if (!form.isConnected || !byId("queueDialog").open || document.body.dataset.tab !== "queues") {
+      updateRoomSession({ code: result.code }, result, "create");
+      remember(result);
+      if (!room) refreshRooms();
+      notify("Queue created. Open it from Your Queues.");
+      return;
+    }
     navigate({ code: result.code }, result, "create");
   };
   submit(form, "Create Queue", create);
@@ -737,7 +787,13 @@ function openRoom(route, initial, operation = "open") {
   start();
 }
 
-function disconnect(current) {
+function disconnect(current, retrying = false) {
+  clearTimeout(current.handshake);
+  if (!retrying) {
+    clearInterval(current.poll);
+    current.poll = null;
+    current.snapshot = null;
+  }
   clearTimeout(current.retry);
   current.retry = null;
   clearInterval(current.ping);
@@ -748,20 +804,93 @@ function disconnect(current) {
 
 function connection(current, status) {
   current.status = status;
+  const warning = status === "Live" ? "" : status === "Connecting" ? "Connecting…" :
+    status === "Polling" ? "Live updates interrupted · checking every 12s" : "Reconnecting · queue may be stale";
+  if (current.hud?.connection) current.hud.connection.textContent = warning;
   const label = byId("queueConnection");
   if (!label) return;
   label.classList.toggle("live", status === "Live");
-  label.setAttribute("role", "img");
+  label.setAttribute("role", "status");
+  label.textContent = warning;
   label.title = status;
-  label.setAttribute("aria-label", status);
+  label.setAttribute("aria-label", warning || status);
+}
+
+function expireIdentity(current) {
+  const key = tokenKey(current.code);
+  try {
+    if (read(key, "sessionStorage") === current.token) sessionStorage.removeItem(key);
+    if (webSession(current.code) === current.token) localStorage.removeItem(webSessionPrefix + current.code);
+  } catch { /* Session cleanup can fail in private browsing. */ }
+  current.token = current.userId = null;
+  current.isMod = false;
+  invalidateEdits(current);
+  revokeManagement(current);
+  clearTurnAlert();
+  notify("Room access expired. Rejoin to participate.");
+}
+
+async function snapshot(current) {
+  if (room !== current || current.snapshot || current.ended || closedRoomExpired(current.state)) return;
+  const id = current.snapshot = Symbol();
+  const token = current.token;
+  const profile = profiles.active;
+  const valid = () => room === current && current.snapshot === id && current.token === token && profiles.active === profile;
+  try {
+    const data = await fetchRoom(current, true);
+    if (!valid()) return;
+    current.freshAt = Date.now();
+    if (current.poll) connection(current, "Polling");
+    // The service may return a valid public room after a personal 24-hour grant expires.
+    if (token && current.userId && data.userId === null) {
+      expireIdentity(current);
+      applyState(current, data.state, data, true);
+      return;
+    }
+    applyState(current, data.state, data);
+  } catch (err) {
+    if (!valid()) return;
+    if ([404, 410].includes(err.status)) {
+      current.ended = true;
+      disconnect(current);
+      remember({ code: current.code });
+      invalidateEdits(current);
+      clearTurnAlert();
+      closeHud(current);
+      byId("queueDialog").close();
+      byId("queueView").replaceChildren(div("panel loading", "This room has expired or closed.",
+        button("Back to lobby", () => navigate(null))));
+    } else if (err.status === 401 || err.status === 403) {
+      expireIdentity(current);
+      renderEdits(current);
+    } else if (current.poll) connection(current, "Reconnecting");
+  } finally {
+    if (current.snapshot === id) current.snapshot = null;
+  }
+}
+
+function recoverRoom() {
+  if (!room?.state || room.ended || closedRoomExpired(room.state)) return;
+  syncClock();
+  if (room.status !== "Live" || Date.now() - room.freshAt > 60000) {
+    disconnect(room, true);
+    connection(room, "Reconnecting");
+    connect(room);
+  }
+  snapshot(room);
 }
 
 function connect(current) {
-  if (room !== current || current.socket || closedRoomExpired(current.state)) return;
+  if (room !== current || current.ended || current.socket || closedRoomExpired(current.state)) return;
   clearTimeout(current.retry);
   const retry = () => {
-    disconnect(current);
-    connection(current, "Reconnecting");
+    if (room !== current || current.ended || (socket && current.socket !== socket)) return;
+    disconnect(current, true);
+    if (!current.poll) {
+      connection(current, "Reconnecting");
+      current.poll = setInterval(() => snapshot(current), 12000);
+      snapshot(current);
+    }
     const delay = Math.min(30000, 1000 * 2 ** current.retries++);
     current.retry = setTimeout(() => connect(current), delay);
   };
@@ -769,9 +898,9 @@ function connect(current) {
   try {
     socket = current.socket = new WebSocket(`${api.replace(/^http/, "ws")}/rooms/${current.code}/ws`);
   } catch { return retry(); }
+  current.handshake = setTimeout(retry, 10000);
   socket.onopen = () => {
     if (current.socket !== socket) return;
-    connection(current, "Live");
     let lastSeen = Date.now();
     current.ping = setInterval(() => {
       if (Date.now() - lastSeen > 60000) return retry();
@@ -779,10 +908,15 @@ function connect(current) {
     }, 25000);
     socket.onmessage = event => {
       if (current.socket !== socket) return;
-      lastSeen = Date.now();
-      current.retries = 0;
+      lastSeen = current.freshAt = Date.now();
       const update = json(event.data);
-      if (update?.type === "state" && update.state) applyState(current, update.state);
+      if (update?.type !== "state" || !update.state) return;
+      clearTimeout(current.handshake);
+      clearInterval(current.poll);
+      current.poll = null;
+      current.retries = 0;
+      connection(current, "Live");
+      applyState(current, update.state);
     };
   };
   socket.onclose = () => { if (current.socket === socket) retry(); };
@@ -888,7 +1022,7 @@ async function refreshPermissions(current, retry = true) {
 
 function applyState(current, state, response, identityChanged = false, settled = false) {
   // A detached room still needs authoritative snapshots to validate its remaining writes.
-  if (room !== current && !settled) return;
+  if (current.ended || (room !== current && !settled)) return;
   const previous = current.serverState ?? current.state;
   if (previous && previous.roomId !== state.roomId) {
     if (current.pendingEdits) current.pendingEdits.length = 0;
@@ -1261,7 +1395,7 @@ function updateUrgency(item, urgency) {
 }
 
 function updateTimers() {
-  const now = Date.now();
+  const now = serverNow();
   for (const item of document.querySelectorAll("#queueHub [data-since]")) {
     item.textContent = elapsed(Number(item.dataset.since), now);
     if (item.title) item.title = `Seated for ${item.textContent}`;
@@ -1271,7 +1405,7 @@ function updateTimers() {
 }
 
 function countdown(expiresAt, hud = false) {
-  const seconds = Math.max(0, Math.ceil((expiresAt - Date.now()) / 1000));
+  const seconds = Math.max(0, Math.ceil((expiresAt - serverNow()) / 1000));
   const minutes = Math.floor(seconds / 60);
   if (hud) return `${minutes}m ${seconds % 60}s`;
   const duration = `${String(minutes).padStart(2, "0")}:${String(seconds % 60).padStart(2, "0")}`;
@@ -1778,9 +1912,9 @@ function joinSpotRow(current, spot) {
   }
   if (state.status === "active" && state.discordLinked && !spot.pendingOffer) {
     const until = spot.coverRequestedAt != null ? spot.coverRequestedAt + COVER_COOLDOWN_MS : 0;
-    const cooling = until > Date.now();
+    const cooling = until > serverNow();
     const coverBtn = button(
-      cooling ? `Cover sent (${formatShortTimer(Math.ceil((until - Date.now()) / 1000))})` : "Request cover",
+      cooling ? `Cover sent (${formatShortTimer(Math.ceil((until - serverNow()) / 1000))})` : "Request cover",
       () => {
         const send = async () => {
           if (room !== current || current.state.status !== "active") return;
@@ -1832,7 +1966,7 @@ function spotGroup(current, spot) {
 }
 
 const {
-  syncAlertsFromStorage, unlockBellIfActive, unlockBell, clearTurnAlert, updateTurnAlert, updateAlertButton, toggleAlerts,
+  checkEarly, toggleEarly, updateEarlyButton, syncAlertsFromStorage, unlockBellIfActive, unlockBell, clearTurnAlert, updateTurnAlert, updateAlertButton, toggleAlerts,
   observeLeaderHud, clearExpiredOffers, updateLeaderAlerts, closeHud, toggleHud, renderHud,
   offerNext, keepLeader, claimOffer, dismissExpiry,
 } = createHudController({
@@ -1911,6 +2045,11 @@ function quickBar(current) {
   bar.dataset.key = "quick";
   const showAlerts = current.canManage || (!remote && (spot || !offered));
   const alertsBtn = showAlerts ? button("", toggleAlerts, "small turn-alerts") : null;
+  if (waiting && !remote && !offered) {
+    const toggle = button("", toggleEarly, "small next-alerts");
+    updateEarlyButton(toggle);
+    bar.append(toggle);
+  }
   if (remote) {
     if (alertsBtn) bar.append(alertsBtn);
     const { spot, rank, seated } = remote;
@@ -2120,7 +2259,7 @@ function passLeadership(current) {
       [spot.occupant, `Spot ${hudSpot(spot)}`],
       [spot.pendingOffer?.user, `Offer ${hudSpot(spot)}`],
     ]),
-    ...queue.map(({ user }, index) => [user, `Waitlist #${index + 1}`]),
+    ...queue.map(({ user }, index) => [user, `Queue #${index + 1}`]),
   ].filter(([user]) => user && !matchesCurrentLeader(state, user));
   form.append(el("section", "", el("h3", "", "In This Room"), participants.length
     ? div("pass-list", ...participants.map(([user, status]) => choice(user, status)))
@@ -2173,7 +2312,7 @@ function requestLeadership(current) {
     `Request Leadership from ${leaderName(state) || "the Leader"}? If they don't respond within 3 minutes, Leadership transfers to you.`));
   submit(form, "Request Leadership", () => {
     if (!sameLeader(state, current.state) || !canRequestLeadership(current) ||
-      current.state.leaderClaimCooldownUntil > Date.now()) {
+      current.state.leaderClaimCooldownUntil > serverNow()) {
       throw new Error("The room changed. Check the current Leader and try again.");
     }
     byId("queueDialog").close();
@@ -2189,13 +2328,13 @@ function formatShortTimer(seconds) {
 }
 
 function updateClaimButton(control, until) {
-  const seconds = Math.ceil((until - Date.now()) / 1000);
+  const seconds = Math.ceil((until - serverNow()) / 1000);
   control.disabled = seconds > 0;
   control.textContent = control.disabled ? `👑 Claim Leader in ${formatShortTimer(seconds)}` : "👑 Claim Leader";
 }
 
 function updateClaimBanner(banner, claim) {
-  const seconds = Math.ceil((claim.expiresAt - Date.now()) / 1000);
+  const seconds = Math.ceil((claim.expiresAt - serverNow()) / 1000);
   // The server decides whether cancellation is still possible, even if this clock runs fast.
   banner.querySelector(".claim-time").textContent = seconds > 0 ? `transfers in ${formatShortTimer(seconds)}` : "transferring…";
 }
@@ -2212,7 +2351,7 @@ function claimBanner(current) {
 }
 
 async function updateRoomClocks() {
-  const now = Date.now();
+  const now = serverNow();
   for (const item of document.querySelectorAll("#queueHub [data-expires]")) {
     item.textContent = countdown(Number(item.dataset.expires));
   }
@@ -2234,7 +2373,8 @@ async function updateRoomClocks() {
     revokeManagement(room);
     renderRoom(room);
   }
-  if (room?.state?.status !== "active") return;
+  if (room?.state?.status !== "active" || room.ended) return;
+  checkEarly(room);
   const { pendingLeaderClaim: claim, leaderClaimCooldownUntil } = room.state;
   const control = document.querySelector(".claim-leader:disabled");
   if (control) updateClaimButton(control, leaderClaimCooldownUntil);
@@ -2243,12 +2383,12 @@ async function updateRoomClocks() {
   if (banner) updateClaimBanner(banner, claim);
   if (room.hud?.win) renderHud(room);
   // A missed socket update or a slow server clock must not leave the room stuck transferring.
-  const claimNow = Date.now();
+  const claimNow = serverNow();
   if (claimNow >= claim.expiresAt && claimNow >= (room.nextClaimRefresh ?? 0)) {
     const current = room;
     current.nextClaimRefresh = Infinity;
     await refreshPermissions(current);
-    current.nextClaimRefresh = Date.now() + 5000;
+    current.nextClaimRefresh = serverNow() + 5000;
   }
 }
 
@@ -2296,6 +2436,7 @@ export function roomHeader(current) {
   }
   if (canManage) header.append(menu("Manage",
     button("Edit Channel", () => editChannel(current), "bare"),
+    button("Save layout", () => saveLayout(current), "bare"),
     button("Pass Leader", () => passLeadership(current), "bare"),
     current.isMod && me(current) && state.leaderId && current.userId !== state.leaderId
       ? button("👑 Claim Leader", () => confirmAction(current, "Claim Leader",
@@ -2379,7 +2520,7 @@ function flushRoomRender(current) {
 
 const historyReasons = {
   left: "Left", removed: "Removed", replaced: "Replaced", moved: "Moved",
-  swapped: "Swapped", vacated: "Waitlisted", closed: "Closed",
+  swapped: "Swapped", vacated: "Queued", closed: "Closed",
 };
 const historyTime = new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit" });
 const historyDay = new Intl.DateTimeFormat("en-US", { weekday: "short" });
@@ -3023,6 +3164,9 @@ function handleQueueLink(initial = false) {
 }
 
 function init() {
+  syncClock();
+  window.addEventListener("online", recoverRoom);
+  window.addEventListener("pageshow", event => { if (event.persisted) recoverRoom(); });
   trackRoomPointer(byId("queueView"));
   pruneWebSessions();
   window.addEventListener("focus", clearTurnAlert);
@@ -3031,7 +3175,10 @@ function init() {
     if (room) clearExpiredOffers(room);
   });
   document.addEventListener("visibilitychange", () => {
-    if (!document.hidden) clearTurnAlert();
+    if (!document.hidden) {
+      clearTurnAlert();
+      recoverRoom();
+    }
   });
   document.addEventListener("click", event => {
     unlockBellIfActive();
@@ -3086,6 +3233,7 @@ function init() {
     pruneWebSessions();
     if (!document.hidden && document.body.dataset.tab === "queues") refreshRooms();
   }, 45000);
+  setInterval(() => { if (room?.token && !room.ended && !document.hidden) snapshot(room); }, 15 * 60000);
   setInterval(updateTimers, 15000);
   setInterval(updateRoomClocks, 1000);
 }

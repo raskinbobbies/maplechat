@@ -45,6 +45,12 @@ MapleStory Classic only renders basic ASCII and Korean Hangul, so players type C
 - Gemini features require age 18+ and paid service in the EEA, UK and Switzerland. Never submit personal, confidential or sensitive information to the free tier. Review [Google’s Gemini API terms](https://ai.google.dev/gemini-api/terms) before use.
 - Optional IGN verification sends full window frames to MapleLounge for analysis with a server-managed key. Your Gemini key is never sent to MapleLounge. See the [Privacy Policy](public/privacy.html) for storage, retention and deletion and the [Terms](public/terms.html) for eligibility.
 
+## Personal tools
+
+- A room manager can choose **Manage → Save layout**, then select the layout under **New Queue → Map**. The browser keeps up to 20 named layouts with map, platform labels and pin coordinates. Players, channel, notes and credentials stay out of the layout.
+- While waiting, choose **Alert when next** for a reminder when you are first for an eligible platform and the player expects to leave within 10 minutes. Keep the tab open. Alerts can be delayed in a suspended tab. An actual offer is still required.
+- Under **Buddies & Guild → Backup & restore**, download a private JSON file or merge one into your list. Only names, tags and zone IDs are exported. Restore and live guild sync preview conflicts, keep personal assignments by default and support Undo. Identical names can belong to different people in different worlds.
+
 ## Local development
 
 ```bash
@@ -65,8 +71,15 @@ npm test
 
 The main branch deploys via GitHub Actions. For a fresh Pages project, create a D1 database, apply [the schema](migrations/0001_insights.sql), bind it as `INSIGHTS` and set `DEV_PASSWORD` as a production secret before deploying. Use separate resources for preview deployments. Keep secrets out of static assets and source control.
 
-The dashboard uses eight-hour sessions. Sign out to revoke the current session. When rotating a compromised password, also clear the `dev_sessions` table. Usage totals are best-effort browser reports and exclude activity performed entirely in Discord. Each browser stores only a UTC date for the daily browser estimate.
+The dashboard uses eight-hour sessions. Signing out revokes the current session. Rotating the password invalidates sessions on the next deployment. Remove old deployments that can still access production data. Usage totals are best-effort browser reports and exclude activity performed entirely in Discord. Each browser stores only a UTC date for the daily browser estimate.
 
 ## Disclaimer
 
 Independent fan tool, not affiliated with or endorsed by Nexon.
+
+### Developer access rollout
+
+1. Create a [Cloudflare Access self-hosted application](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/self-hosted-public-app/) covering `maplelounge.app/dev` and its subpaths. Keep the public tools, feedback and usage endpoints outside Access. Allow a single exact owner email, restrict the login method to the configured Google identity provider, and require [independent MFA](https://developers.cloudflare.com/cloudflare-one/access-controls/policies/mfa-requirements/) for this app. Remove overlapping bypass and broad allow rules.
+2. Set Pages production secrets `OWNER_EMAIL`, `ACCESS_ISSUER` (the team URL, for example `https://your-team.cloudflareaccess.com` without a trailing slash) and `ACCESS_AUD` (the Access application audience). Keep the separate `DEV_PASSWORD` secret. Never set `LOCAL_DEV` on Pages. Without the identity configuration, the production dashboard returns 404 even with the correct password.
+3. Before rollout, verify that an unauthenticated visit goes to Access and that a different identity is denied. Protect or retire existing deployment aliases with production D1 bindings. After rollout verify the owner can complete MFA, sign in with the dashboard password, view the inbox and sign out. Check that direct dashboard requests on Pages aliases return 404. Verify public feedback still works signed out.
+4. The daily cleanup workflow uses the repository Cloudflare credentials and requires D1 Edit permission for the production account. Check the first run and configure failure notifications. The application also removes expired feedback on submission and inbox reads. The usage endpoint accepts up to 600 events per network per ten-minute window. Monitor D1 write volume and configure Cloudflare usage notifications for the account.

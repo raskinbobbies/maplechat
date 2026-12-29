@@ -706,12 +706,12 @@ for (const slug of ["pd3", "dv2", "sleepy3", "sleepy4", "tomb", "custom"]) {
   });
 }
 
-test("Manage has only channel, leadership and end actions, no room switcher", t => {
+test("Manage offers channel, layout, leadership and end actions, no room switcher", t => {
   mockDocument(t);
   const header = roomHeader({ state: { source: "web", leaderId: "lead" }, canManage: true });
   assert.deepEqual(descendants(header, "summary").map(s => s.children[0]), ["Manage"]);
   assert.deepEqual(descendants(descendants(header, ".menu")[0], "button").map(b => b.children[0]),
-    ["Edit Channel", "Pass Leader", "Step down", "Close Map"]);
+    ["Edit Channel", "Save layout", "Pass Leader", "Step down", "Close Map"]);
 });
 
 test("only whole channels 1 through 40 are valid", () => {
@@ -1819,7 +1819,7 @@ test("map history shows local ranges, durations, safe avatars and outcomes in de
   const rows = descendants(panel, ".history-row");
   const column = selector => rows.map(row => row.querySelector(selector).children[0]);
   assert.deepEqual(column("strong"), ["Skyze", "Ash", "Fern", "Elm", "Maple", "Pine", "Oak"]);
-  assert.deepEqual(column(".history-reason"), ["Left", "Replaced", "Swapped", "Swapped", "Waitlisted", "Moved", "Removed"]);
+  assert.deepEqual(column(".history-reason"), ["Left", "Replaced", "Swapped", "Swapped", "Queued", "Moved", "Removed"]);
   assert.deepEqual(column(".history-duration"), ["45m", "1h 33m", "1h 18m", "1h 18m", "42m", "<1m", "<1m"]);
   assert.deepEqual(column(".history-range").slice(0, 2), ["Fri 11:40 PM – Sat 12:25 AM", "9:12 PM – 10:45 PM"]);
   assert.equal(rows[0].querySelector(".verified-badge").children[0], "✓");
@@ -1852,7 +1852,7 @@ test("unrelated room updates keep history rows and scroll position, then closing
 test("Reopen Map uses the Leader session and verified proof, then restores live controls and Your Queues", async t => {
   const sockets = [];
   const { view, state, current, api, requests, socket, now } = pendingRoom(t, "web", {
-    WebSocket: class { constructor(url) { sockets.push(url); } },
+    WebSocket: class { constructor(url) { sockets.push(url); } close() {} },
   });
   api.adopt({ ...leaf, verified: true, verifiedToken: "proof" });
   api.storage.set("ml_room_session_party", JSON.stringify({ token: current.token, savedAt: now }));
@@ -1885,6 +1885,7 @@ test("Reopen Map uses the Leader session and verified proof, then restores live 
   assert.equal(JSON.parse(api.storage.get("ml_recent_rooms"))[0].code, "party");
   assert.equal(sockets.length, 1);
   assert.match(sockets[0], /\/api\/web\/rooms\/party\/ws$/);
+  clearTimeout(current.handshake);
 });
 
 test("a viewer on a closed link follows remote reopens over both live and retried sockets", t => {
@@ -3766,7 +3767,7 @@ test("Pass Leader includes guests and up to eight distinct recent map IGNs, pref
   assert.deepEqual(descendants(dialog, "h3").map(h => h.children[0]), ["In This Room"]);
   assert.deepEqual(descendants(dialog, ".pass-player").map(b => [b.children[1].children[0], b.querySelector("small").children[0]]),
     [["Oak", "Spot 1 · Top"], ["Birch", "Offer 2 · Mid"], ["LEAF", "Spot 4 · Bottom"],
-      ["Pine", "Waitlist #1"], ["Elm", "Waitlist #2"]]);
+      ["Pine", "Queue #1"], ["Elm", "Queue #2"]]);
   state.recentPlayers.push({ id: "old", ign: "Fir", name: "Discord" }, { name: "FIR" }, { name: "Ivy" },
     ...Array.from({ length: 7 }, (_, i) => ({ ign: "Maple" + i })));
   for (const index of [4, 5, 6]) {

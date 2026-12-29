@@ -348,6 +348,15 @@ async function journeys(origin, api) {
     await expectRoster([leader], ["", "", "", ""], "Leader did not leave Top");
     await shows(leader.locator(".room-head summary", { hasText: "Manage" }), "Leader lost management");
     ok("Leader seated on Top, opened the Mini HUD, left Top and kept Leader controls");
+    await leader.locator(".room-head summary").click();
+    await button(leader.locator(".room-head"), "Save layout").click();
+    await dialog(leader).locator("input").fill("Shaft group");
+    await confirm(leader);
+    await gone(dialog(leader).locator("form"), "Save layout did not finish");
+    const stored = await leader.evaluate(() => JSON.parse(localStorage.ml_queue_layouts));
+    assert.equal(stored[0].spots.length, 4);
+    assert.deepEqual(Object.keys(stored[0].spots[0]).sort(), ["label", "x", "y"]);
+    ok("Saved only the four platform labels and positions");
   });
 
   await step("Queuer1 joins by link, turns on alerts and queues for Top", async ok => {
@@ -532,6 +541,78 @@ async function journeys(origin, api) {
       await gone(page.locator("#e2e-pip"), "Mini HUD stayed open");
     }
     ok("Close Map: all four browsers show the closed state and their open HUDs closed");
+  });
+
+  await step("Reuse a layout in a fresh queue, then recover from a socket outage", async ok => {
+    await leader.goto(origin);
+    await button(leader, "New Queue").click();
+    await dialog(leader).locator("select").first().selectOption({ label: "Saved · Shaft group" });
+    await dialog(leader).locator("input[type=number]").fill("8");
+    await confirm(leader);
+    await live(leader);
+    await expectRoster([leader], ["", "", "", ""], "layout reused old players");
+    await shows(leader.locator(".room-head .meta", { hasText: "Ch. 8" }), "channel was not set");
+    ok("Reused saved platforms without occupants or channel");
+    await leader.addInitScript(() => {
+      window.realSocket = window.WebSocket;
+      window.WebSocket = class { constructor() { throw new Error("Offline"); } };
+    });
+    await leader.reload();
+    await shows(leader.locator("#queueConnection", { hasText: "checking every 12s" }), "HTTP fallback unavailable");
+    await leader.evaluate(() => { window.WebSocket = window.realSocket; window.dispatchEvent(new Event("online")); });
+    await live(leader);
+    ok("Fallback and immediate reconnect succeeded");
+  });
+
+  await step("Mobile feedback, cross-tab clearing and buddy restore", async ok => {
+    const page = await openPlayer("Mobile", origin, api);
+    await page.setViewportSize({ width: 375, height: 800 });
+    await page.addInitScript(() => Object.defineProperty(navigator, "mediaDevices", { value: {} }));
+    await page.evaluate(() => {
+      localStorage.mc_translator_clock_friends_v1 = JSON.stringify([{ name: "Leaf", zoneId: "jp", tag: "RL" }]);
+      localStorage.mc_translator_api_key_v1 = "test-only";
+      localStorage.mc_translator_reply_history_v1 = JSON.stringify([{ pasteText: "example", targetLang: "fr" }]);
+    });
+    await page.reload();
+    await page.click("[data-tool=chat]");
+    await shows(page.locator("#emptyImageBtn"), "no Image Translate shortcut");
+    assert.equal(await page.isVisible("#emptyWatchBtn"), false);
+    const second = await page.context().newPage();
+    await second.goto(origin);
+    await second.evaluate(() => {
+      localStorage.removeItem("mc_translator_api_key_v1");
+      localStorage.removeItem("mc_translator_reply_history_v1");
+    });
+    await page.waitForFunction(() => document.getElementById("clearKeyBtn").classList.contains("hidden")
+      && !document.getElementById("replyHistoryList").childElementCount);
+    await second.close();
+    ok("Unsupported capture hidden, key and reply removals propagated");
+    await page.click("[data-tool=buddies]");
+    await page.click("#buddyBackupBtn");
+    const friends = [{ name: "Leaf", zoneId: "uk" }, { name: "Alice", zoneId: "jp" }];
+    await page.locator("#restoreBuddies").setInputFiles({ name: "buddies.json", mimeType: "application/json",
+      buffer: Buffer.from(JSON.stringify({ format: "maplelounge-buddies", version: 1, friends })) });
+    await shows(page.locator("#backupInfo", { hasText: "1 conflicting" }), "missing conflict preview");
+    await page.click("#backupApply");
+    const list = () => page.evaluate(() => JSON.parse(localStorage.mc_translator_clock_friends_v1));
+    assert.deepEqual(await list(), [{ name: "Leaf", zoneId: "jp", tag: "RL" }, friends[1]]);
+    await page.click("#friendRestore");
+    assert.equal((await list()).length, 1);
+    ok("Personal assignment kept and Undo restored the list");
+    await page.route("**/api/feedback", route => route.fulfill({ status: route.request().postData().includes("fail") ? 503 : 201 }));
+    await page.click("#headerFeedback");
+    await page.fill("#feedbackForm textarea", "fail");
+    await page.click("#feedbackForm button");
+    await page.waitForFunction(() => document.activeElement.name === "message");
+    await page.fill("#feedbackForm textarea", "retry");
+    await page.click("#feedbackForm button");
+    await page.click("#feedbackAnother");
+    assert.equal(await page.inputValue("#feedbackForm textarea"), "");
+    await page.keyboard.press("Escape");
+    await page.click("#openGuideBtn");
+    await page.click("[data-section=guideChat]");
+    assert.equal(await page.evaluate(() => document.activeElement.id), "guideChat");
+    ok("Feedback retry, Send another and Guide jump succeeded");
   });
 
   assert.deepStrictEqual(pageErrors, [], "browsers reported script or CSP errors");

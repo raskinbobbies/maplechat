@@ -36,7 +36,7 @@ function guidePage(t) {
     const elements = {};
     function element() {
       return Object.assign(new EventTarget(), {
-        dataset: {}, children: [], style: { setProperty() {} }, classList: { toggle() {} },
+        dataset: {}, children: [], style: { setProperty() {} }, classList: { toggle() {}, contains() { return false; } },
         append(...children) {
           this.children.push(...children);
           for (const child of children) if (child.id) elements[child.id] = child;
@@ -282,7 +282,7 @@ test("queue previews show the same handoff and explain how to claim a spot or le
   assert.match(instructions, /Mini HUD.*Leaving in~/);
   assert.match(instructions, /pre-offer.*Replacing a seated player removes them from the party/);
   assert.match(instructions, /Manage → Pass Leader.*IGN.*8 recent players/);
-  assert.match(instructions, /AFK.*seated player.*Claim Leader.*60-second check/);
+  assert.match(instructions, /AFK.*seated player.*Claim Leader.*3-minute check/);
   assert.match(instructions, /data-guide="discord".*Add Discord Bot &amp; Sync guide/);
 });
 
