@@ -13,7 +13,7 @@ a { color: #aa3811; text-decoration: none; font-weight: 600; }
 a:hover { text-decoration: underline; }
 button, input, nav a { font: inherit; border-radius: 9px; padding: 8px 14px; border: 1px solid #dfd6ca; background: #fffefa; }
 button, nav a { font-size: 14px; font-weight: 600; cursor: pointer; color: inherit; }
-button:hover, nav a:hover { background: #ffebdb; text-decoration: none; }
+button:hover, nav a:not([aria-current]):hover { background: #ffebdb; text-decoration: none; }
 .login button, nav [aria-current] { background: #b43d12; color: white; border-color: #b43d12; }
 header + div, #inbox { margin: 28px 0 12px; }
 .panel { padding: 22px; background: #fffefa; border: 1px solid #e7ddcf; border-radius: 16px; box-shadow: 0 3px 10px #50391406; }
@@ -40,3 +40,11 @@ article, p.panel { margin: 14px 0; }
   nav { gap: 6px; }
   nav a { padding-inline: 10px; }
 }
+
+summary { cursor: pointer; padding: 10px 0; color: #98340e; }
+article form { display: flex; gap: 16px; flex-wrap: wrap; align-items: start; }
+table { width: 100%; font-size: 14px; text-align: right; }
+th:first-child { text-align: left; }
+td, th { padding: 6px 0; border-bottom: 1px solid #e7ddcf; }
+:focus-visible { outline: 3px solid #853510; outline-offset: 3px; }
+@media (max-width: 640px) { input { font-size: 16px; } }

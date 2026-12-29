@@ -1048,7 +1048,7 @@ body:not(.pip-mode) .ms-empty {
 .ms-add-friend:hover { color: #ffd8c7; }
 
 @media (hover: hover) {
-  .ms-add-friend { opacity: 0; }
+  .ms-add-friend { opacity: .75; }
   .ms-line.clickable .ms-add-friend { margin-right: 50px; }
   .ms-line:is(:hover, :focus-within) .ms-add-friend { opacity: 1; }
 }
@@ -3772,7 +3772,7 @@ body.legal {
 
 #headerFeedback { background: transparent; border: 0; box-shadow: none; color: var(--muted); }
 #headerFeedback:hover { color: var(--accent); background: var(--accent-soft); }
-@media (max-width: 1080px) { #headerFeedback { display: none; } }
+@media (max-width: 1080px) { #headerFeedback { font-size: 0; gap: 0; width: 32px; height: 32px; padding: 6px; } }
 #openFeedbackBtn, #feedbackForm a { color: var(--accent); font-weight: 700; }
 #feedbackModal { width: min(490px, calc(100vw - 28px)); }
 #feedbackForm:not([hidden]), #feedbackForm label { display: grid; gap: 14px; }
@@ -3785,7 +3785,7 @@ body.legal {
 }
 #feedbackForm textarea:focus-visible { outline: 2px solid var(--accent); }
 #feedbackForm p { margin: 0; color: var(--muted); font-size: 13px; }
-#feedbackForm button {
+#feedbackDone button, #feedbackForm button {
   background: var(--accent); color: white; font: inherit; font-weight: 700;
   padding: 10px 14px; border-radius: 9px; border: none; cursor: pointer;
 }
@@ -3794,3 +3794,44 @@ body.legal {
 #feedbackStatus:empty { margin: 0; }
 #feedbackForm[hidden] + #feedbackStatus { color: var(--live); }
 @media (max-width: 420px) { .feedback-fields { grid-template-columns: 1fr; } }
+
+/* Controls shared by the main tools, settings and feedback. */
+:where(button, a, input, textarea, select, summary, [tabindex]):focus-visible {
+  outline: 3px solid #bf501f;
+  outline-offset: 3px;
+}
+.ms-chat-shell :focus-visible, button.ms-lang-pill:focus-visible { outline: 2px solid #ffdc9f; outline-offset: 2px; }
+button.ms-lang-pill { cursor: pointer; }
+#emptyImageBtn[hidden], #emptyReplyBtn[hidden], .no-capture :is(#emptyWatchBtn, #emptyScanBtn, #scannerForm,
+#captureBtn, #quickGuideDetails, #continueWatch, #guideChat ~ .guide-detail, #pipBtn) { display: none !important; }
+.no-capture #screenshotBtn { background: var(--accent); color: white; }
+#feedbackDone:not([hidden]), #backupFiles:not([hidden]), #backupPreview:not([hidden]) {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 12px;
+}
+#backupFiles label, #backupPreview label { width: 100%; }
+#restoreBuddies { display: block; margin-top: 8px; max-width: 100%; }
+#backupChanges { width: 100%; max-height: 30vh; overflow: auto; padding-inline-start: 1.5em; overflow-wrap: anywhere; }
+#backupChanges:empty { display: none; }
+#backupInfo { line-height: 1.5; }
+#guideChat { scroll-margin-block: 14px; }
+dialog .modal-head .modal-close, #guideModal #closeGuideBtn {
+  display: inline-flex; align-items: center; justify-content: center;
+  flex: none; width: 34px; height: 34px; padding: 0; border-radius: 9px;
+  background: var(--bg); border: 1px solid var(--border); color: var(--muted);
+}
+dialog .modal-head .modal-close:hover, #guideModal #closeGuideBtn:hover { background: var(--accent-soft); color: var(--accent); }
+@media (max-width: 720px) {
+  body :is(input:not([type=checkbox],[type=radio]), select, textarea) { font-size: 16px !important; }
+  #headerFeedback svg { width: 17px; height: 17px; }
+  #queueProfile:not(:has(.avatar)) { font-size: 12px; padding-inline: 7px; }
+}
+@media (max-width: 460px) {
+  .topbar .brand-mark { display: none; }
+  .topbar .brand { gap: 2px; }
+  .topbar .profile-actions { gap: 3px; }
+}
+
+@media (max-width: 360px) {
+  .topbar .profile-actions #openGuideBtn { font-size: 0; width: 32px; gap: 0; padding: 5px; }
+  #queueProfile:not(:has(.avatar)) { font-size: 11px; padding-inline: 4px; }
+}

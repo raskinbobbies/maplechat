@@ -19,7 +19,7 @@ export const TOUR_STEPS = [
   },
   {
     tool: "queues", target: "#queueView", title: "Turn Alerts & Discord Sync",
-    copy: "Pick spots on the minimap. Turn on 🔔 Notify me for a desktop alert and chime. Click Sync to Discord and copy the 6-letter room code. In Discord, click Sync Web Room on the Party Launcher card or type /map attach, then paste the code.",
+    copy: "Inside a room, pick spots on the minimap. Turn on 🔔 Notify me for a desktop alert and chime. Click Sync to Discord and copy the 6-letter room code. In Discord, click Sync Web Room on the Party Launcher card or type /map attach, then paste the code.",
     tip: "Link your IGN with /map verify → Sync ✓ to Website or Open in Web. Open in Web still opens the room after the 5-minute sync pass expires.",
   },
   {
@@ -48,7 +48,7 @@ export const ROOM_TOUR_STEPS = [
   },
   {
     targets: [".quick", ".spot-join-btn", ".roster"],
-    title: "Joining & Waitlist",
+    title: "Joining the Queue",
     copy: "Join the queue for any spot or pick specific platforms from the bar or under any spot. Set an optional training time, and use + Leaving in~ once seated.",
     tip: "When you get an offer, click ✓ Claim Spot within 5 minutes.",
   },
@@ -275,7 +275,13 @@ export function initGuide() {
   };
   modal.onclick = event => {
     const button = event.target.closest("[data-guide]");
-    if (button) openGuide(button.dataset.guide);
+    if (!button) return;
+    openGuide(button.dataset.guide);
+    if (button.dataset.section) {
+      const heading = byId(button.dataset.section);
+      heading.focus({ preventScroll: true });
+      heading.scrollIntoView({ block: "start" });
+    }
   };
   byId("closeGuideBtn").onclick = () => modal.close();
   byId("guideApiKeyBtn").onclick = () => {
@@ -342,6 +348,7 @@ function startTour(onComplete, steps = TOUR_STEPS, { focusFallback } = {}) {
       }
       return fallbackTarget();
     }
+    if (step.target === "#captureBtn" && document.body.classList.contains("no-capture")) return byId("screenshotBtn");
     const element = document.querySelector(step.target);
     if (!element) return fallbackTarget();
     if (step.target === "#queueView") return element.querySelector(".presets") || element;
@@ -436,9 +443,12 @@ function startTour(onComplete, steps = TOUR_STEPS, { focusFallback } = {}) {
       return dot;
     }));
     byId("tourTitle").textContent = step.title;
-    byId("tourCopy").textContent = step.copy;
+    const limited = document.body.classList.contains("no-capture");
+    const mobileTip = limited && step.target === "#captureBtn" ? "Choose Image Translate to upload a screenshot, or use the reply bar to translate your message."
+      : limited && step.target === "#clockImportBtn" ? "Find a guild on ClassicRank by name and world, or restore a buddy backup." : "";
+    byId("tourCopy").textContent = mobileTip || step.copy;
     example.hidden = isRoomTour || step.target !== "#queueView" || !document.querySelector("#queueView .lobby");
-    byId("tourTip").textContent = step.tip;
+    byId("tourTip").textContent = mobileTip ? "Live window scanning requires a supported desktop browser." : step.tip;
     back.disabled = i === 0;
     guide.hidden = !last;
     next.textContent = last ? "Finish Tour" : "Next →";

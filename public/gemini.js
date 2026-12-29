@@ -395,6 +395,7 @@ export async function verifyGeminiKey(rawKey, { signal } = {}) {
 
   const url = `${GEMINI_BASE}/${encodeURIComponent(GEMINI_MODEL)}`;
   try {
+    globalThis.dispatchEvent?.(new Event("ml:gemini-attempt"));
     const res = await fetch(url, {
       method: "GET",
       headers: { "x-goog-api-key": apiKey },
@@ -493,6 +494,7 @@ async function fetchGeminiJson({ apiKey, payload, signal, onRequest, retryDelayM
       await waitForRetry(delay, signal);
       signal.throwIfAborted();
     }
+    globalThis.dispatchEvent?.(new Event("ml:gemini-attempt"));
     const res = await fetch(`${GEMINI_BASE}/${encodeURIComponent(model)}:generateContent`, {
       method: "POST",
       headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },

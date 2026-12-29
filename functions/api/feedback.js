@@ -1,12 +1,15 @@
-import { allowed, categories, configured, respond, readBody, tools } from "../../server/insights.js";
+import { safeHandler, allowed, categories, configured, respond, readBody, tools } from "../../server/insights.js";
 
-export async function onRequest({ request, env }) {
+export const onRequest = safeHandler(handle);
+
+async function handle({ request, env }) {
   if (request.method !== "POST") return respond(405);
   if (!configured(env)) return respond(503);
   let body;
   try {
     body = JSON.parse(await readBody(request, "application/json", 8192));
   } catch { return respond(400); }
+  if (typeof body?.message === "string") body.message = body.message.replace(/\r\n?/g, "\n");
   if (!body || typeof body.tool !== "string" || typeof body.category !== "string" ||
       !Object.hasOwn({ ...tools, general: true }, body.tool) || !Object.hasOwn(categories, body.category) ||
       typeof body.message !== "string" || !body.message.trim() || body.message.length > 1500 ||

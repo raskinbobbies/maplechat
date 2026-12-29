@@ -1,5 +1,7 @@
 // Optimistic queue edits: preview clicks on the latest snapshot, then send them in order.
 
+import { serverNow } from "./queue-time.js";
+
 export const instantActions = new Set(["set_eta", "set_pref", "seat_move", "move_to_queue", "reorder_queue", "remove", "edit_ch"]);
 
 export function offerKey({ index, pendingOffer: { user, offeredAt, expiresAt } }) {
@@ -188,7 +190,7 @@ export function createOptimisticEngine({
     if (getRoom() !== current || current.state.status !== "active") return;
     current.serverState ??= current.state;
     const pending = current.pendingEdits ??= [];
-    const edit = { name, fields, now: Date.now(), userId: me(current), owner: activeCharacterKey() };
+    const edit = { name, fields, now: serverNow(), userId: me(current), owner: activeCharacterKey() };
     if (name === "claim" || (name === "leave" && fields.scope === "offer")) {
       const spot = name === "claim" ? current.state.spots[fields.spotIndex] : myOffer(current);
       if (!spot?.pendingOffer) return notify(roomChanged);

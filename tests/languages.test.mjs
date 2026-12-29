@@ -322,7 +322,7 @@ test("map redraw guide is linked from contributor entry points", () => {
 
 test("Site cleanliness: static-only public/ with no test files or test UI", () => {
   const files = fs.readdirSync(PUBLIC_DIR);
-  assert.deepEqual(files.sort(), ["_headers", "app.js", "buddy-reconcile.js", "dev.css", "feedback.js", "gemini.js", "guide.css", "guide.js", "index.html", "privacy.html", "queue-dnd.js", "queue-hud.js", "queue-optimistic.js", "queue-profiles.js", "queue-schematics.js", "queue.css", "queue.js", "styles.css", "terms.html", "world-map-layout.js", "world-map.webp"]);
+  assert.deepEqual(files.sort(), ["_headers", "app.js", "buddy-reconcile.js", "dev.css", "feedback.js", "gemini.js", "guide.css", "guide.js", "index.html", "privacy.html", "queue-dnd.js", "queue-hud.js", "queue-layouts.js", "queue-optimistic.js", "queue-profiles.js", "queue-schematics.js", "queue-time.js", "queue.css", "queue.js", "styles.css", "terms.html", "world-map-layout.js", "world-map.webp"]);
   for (const file of files) assert.ok(fs.lstatSync(path.join(PUBLIC_DIR, file)).isFile(), file);
   assert.doesNotMatch(HTML, /<[^>]+\s(?:style|on[a-z]+)\s*=/i);
   assert.doesNotMatch(HTML, /test-sets|TEST_SETS|Test Sets/i);
@@ -880,7 +880,7 @@ function importerFixture(overrides = {}) {
     APP_JS.match(/function frameDiff[\s\S]*?(?=function initWorldClock)/)[0],
     "const buddyImporter = initBuddyImporter(); ({ importer: buddyImporter, submitFriend })",
   ].join("\n"), {
-    window: { confirm: () => true }, matchMedia: () => ({ matches: false }), document, state, AbortController, AbortSignal,
+    confirmChange: (_title, _text, _label, accept) => accept(), window: {}, matchMedia: () => ({ matches: false }), document, state, AbortController, AbortSignal,
     el: { video, buddyImportPanel: panel, apiKeyInput: control("apiKeyInput"), friendName: control("friendName"), friendZone: control("friendZone"),
       friendTag: control("friendTag"), friendDialog: { close() {} },
       unsortedZoneSelect: control("unsortedZoneSelect"), unsortedMove: control("unsortedMove") },
@@ -1155,7 +1155,7 @@ test("Import keeps saved zones on blank rows, preserves or updates tags and sugg
 test("Importer protects pending rows and saves edited tags including deliberate clears", async () => {
   const prompts = [];
   const { record, calls, control, nodes, state, stored, panel } = importerFixture({
-    window: { confirm(text) { prompts.push(text); return false; } },
+    confirmChange(_title, text) { prompts.push(text); },
   });
   state.clockFriends = [{ name: "Oak", tag: "Original", zoneId: "" }];
   record.click();
@@ -3508,8 +3508,8 @@ test("Pinning the latest translation shows one quick reply and unpinning restore
   list.ownerDocument = { createElement: element, createDocumentFragment: element, defaultView: {} };
   const shell = { replyHistoryList: list, quickReplies: quick, replyOutputRow: element(), clearRepliesBtn: element() };
   const state = { replyHistory: [{ pasteText: "wait a sec", pinned: true, latest: true }] };
-  const render = runInNewContext(APP_JS.match(/function renderReplyHistory[\s\S]*?\n\}/)[0] + "\nrenderReplyHistory",
-    { state, getAllShells: () => [shell], saveReplyHistory() {}, pinToBottomIfSticky() {} });
+  const render = runInNewContext(APP_JS.match(/function sameReply[\s\S]*?\n\}/)[0] + "\n" + APP_JS.match(/function renderReplyHistory[\s\S]*?\n\}/)[0] + "\nrenderReplyHistory",
+    { state, getAllShells: () => [shell], changeReplies(edit) { edit(state.replyHistory); render(); }, pinToBottomIfSticky() {} });
   render();
   assert.equal(quick.children[0].textContent, "Quick replies");
   assert.equal(quick.children[1].children[0].textContent, "wait a sec");
@@ -4476,7 +4476,7 @@ test("Map filter chip summarizes groups and searches, preserves List filters and
   }
   assert.ok(chip.hidden);
   needsZone.click();
-  checkChip("Needs a zone");
+  checkChip("Unsorted");
   assert.equal(el.unsortedFriends.children.length, 1);
   chip.click();
   assert.ok(chip.hidden);
@@ -4522,7 +4522,7 @@ test("Live presets count all friends and separate guilds, Buddy Lists and untagg
   const friends = [{ name: "One", zoneId: "utc" }, { name: "Two", zoneId: "", tag: "bl" }];
   assert.ok(friendsMapFixture([]).el.clockTagFilter.hidden);
   assert.deepEqual(friendsMapFixture(friends).el.clockTagFilter.children.map(b => b.textContent),
-    ["All (2)", "Needs a zone (1)", "bl (1)", "Untagged (1)"]);
+    ["All (2)", "Unsorted (1)", "bl (1)", "Untagged (1)"]);
   const guild = { name: "Ivy", zoneId: "uk", tag: "Guild: Delulu" };
   const single = friendsMapFixture([guild]).el.clockTagFilter;
   assert.equal(single.hidden, false);
@@ -4532,7 +4532,7 @@ test("Live presets count all friends and separate guilds, Buddy Lists and untagg
     { name: "Five", zoneId: "br", tag: "bl" }, { name: "Six", zoneId: "br", tag: "bl" },
   ]);
   const pills = el.clockTagFilter.children;
-  assert.deepEqual(pills.map(p => p.textContent), ["All (7)", "Needs a zone (1)", "Guilds (2)", "Guild (1)", "Guild: Delulu (1)",
+  assert.deepEqual(pills.map(p => p.textContent), ["All (7)", "Unsorted (1)", "Guilds (2)", "Guild (1)", "Guild: Delulu (1)",
     "Buddy Lists (4)", "bl (3)", "sg (1)", "Untagged (1)"]);
   assert.equal(pills[0]["aria-pressed"], "true");
   pills[2].click();
@@ -5075,7 +5075,11 @@ test("Live guild lifecycle enforces read-only storage, guards cross-tab sync, an
     renderWorldClocks() {},
     refreshClockFriends() {},
     syncMapExport() {},
-    showFriendConfirmation(msg) { confirmations.push(msg); },
+    previewBuddies(incoming, live) {
+      assert.equal(live, ctx.state.liveGuild);
+      assert.equal(incoming[0].name, "MapleHero");
+      confirmations.push("preview");
+    },
     fetch: async () => ({
       ok: true,
       async json() {
@@ -5116,18 +5120,20 @@ test("Live guild lifecycle enforces read-only storage, guards cross-tab sync, an
   assert.equal(ctx.state.classicRankWorld, "windia");
   assert.deepEqual(JSON.parse(JSON.stringify(ctx.state.clockIds)), ["sea-east"]);
 
-  // Sync to My Buddies: merges into personal storage, restores Zenith world, calls showFriendConfirmation
+  // Opening a preview must not silently switch worlds or change personal storage.
   listeners.get("liveGuildSync:click")();
+  assert.equal(ctx.state.classicRankWorld, "windia");
+  assert.deepEqual(confirmations, ["preview"]);
+  listeners.get("liveGuildExit:click")();
   assert.equal(ctx.state.liveGuild, null);
   assert.equal(ctx.state.classicRankWorld, "zenith");
   assert.equal(dismissUndoCalls, 1);
   assert.equal(replacedUrl, "/");
   assert.equal(confirmations.length, 1);
-  assert.match(confirmations[0], /Synced 1 Delulu member to your buddies/);
+  assert.equal(ctx.state.clockView, "list");
   const savedAfterSync = JSON.parse(storage.get("mc_translator_clock_friends_v1"));
   assert.deepEqual(savedAfterSync, [
     { name: "PersonalPal", zoneId: "uk", tag: "RL" },
-    { name: "MapleHero", zoneId: "sea-east", tag: "Guild: Delulu" },
   ]);
 });
 
@@ -7299,7 +7305,7 @@ test("Gemini eligibility requires explicit confirmation even with a previously s
   const state = { customApiKey: "old", keyVerifyGen: 0 };
   const saved = new Map([["key", state.customApiKey]]);
   assert.ok(APP_JS.includes('geminiEligibility: "ml_gemini_eligibility_ok"'));
-  const env = { el, state, STORAGE_KEYS: { apiKey: "key", geminiEligibility: "ml_gemini_eligibility_ok" }, setKeyFeedback(message) { el.feedback = message; }, setStatus() {}, updateKeyBadge() {}, updateControlsUI() {},
+  const env = { el, state, AbortController, AbortSignal, cancelKeyWork() {}, STORAGE_KEYS: { apiKey: "key", geminiEligibility: "ml_gemini_eligibility_ok" }, setKeyFeedback(message) { el.feedback = message; }, setStatus() {}, updateKeyBadge() {}, updateControlsUI() {},
     verifyGeminiKey(key) { calls.push(["verify", key]); return { ok: true }; },
     safeStorageSet(key, value) { calls.push([key, value]); saved.set(key, value); }, safeStorageGet(key) { return saved.get(key); } };
   const save = runInNewContext(code + "saveAndVerifyKey", env);
@@ -7327,7 +7333,7 @@ test("local deletion confirms, removes only MapleLounge keys in both stores and 
   const sessionStorage = Object.assign(Object.create(storage), { ml_queue_token_test: "signed", mc_translator_quick_guide_v1: "1", other: 1 });
   let confirmed = false, reloaded = false;
   const code = APP_JS.slice(APP_JS.indexOf("function clearLocalData()"), APP_JS.indexOf('document.getElementById("clearLocalDataBtn")'));
-  const clear = runInNewContext(code + "clearLocalData", { localStorage, sessionStorage, window: { confirm: () => confirmed },
+  const clear = runInNewContext(code + "clearLocalData", { localStorage, sessionStorage, confirmChange: (_title, _text, _label, accept) => { if (confirmed) accept(); },
     history: { replaceState(_, __, path) { assert.equal(path, "/"); } }, location: { pathname: "/", reload() { reloaded = true; } } });
   clear();
   assert.equal(reloaded, false);
@@ -7343,4 +7349,34 @@ test("screen capture is throttled to 10-15 fps and the preview redraws at 100ms 
   assert.doesNotMatch(APP_JS, /frameRate: \{ ideal: 30, max: 60 \}/);
   assert.match(APP_JS, /const previewIntervalMs = state\.draftCrop \? 33 : 100;/);
   assert.match(APP_JS, /if \(now - lastPreviewDraw >= previewIntervalMs\) \{/);
+});
+
+test("buddy backups keep only allowed data and conflicts preserve existing assignments by default", () => {
+  const { parseBuddyBackup, buddyBackup, planBuddyMerge } = buddyReconcile;
+  const original = [{ name: "Leaf", zoneId: "jp", tag: "Local" }];
+  const incoming = [{ name: "LEAF", zoneId: "uk", tag: "Guild" }, { name: "Sprout", zoneId: "" }];
+  const data = buddyBackup(incoming.map(x => ({ ...x, key: "secret", token: "secret", chat: "secret" })));
+  assert.doesNotMatch(data, /secret/);
+  assert.deepEqual(parseBuddyBackup(data, [{ id: "uk" }]), incoming);
+  assert.throws(() => parseBuddyBackup(data, []));
+  assert.throws(() => parseBuddyBackup(buddyBackup([incoming[1], incoming[1]]), []));
+  const plan = planBuddyMerge(original, incoming);
+  assert.equal(plan.conflicts.length, 1);
+  assert.deepEqual(plan.friends, [...original, incoming[1]]);
+  assert.deepEqual([...plan.changed.keys()], ["sprout"]);
+  assert.deepEqual(planBuddyMerge(original, incoming, true).friends[0], { name: "Leaf", zoneId: "uk", tag: "Guild" });
+  assert.equal(original[0].zoneId, "jp");
+});
+
+test("blocked storage preserves the previous buddy list and reports the failed save", () => {
+  const state = { clockFriends: [], clockIds: [] };
+  const alerts = [];
+  const save = runInNewContext(APP_JS.match(/function saveClockFriends[\s\S]*?\n\}/)[0] + "\nsaveClockFriends", {
+    state, STORAGE_KEYS: { clockFriends: "friends" }, normalizeClockFriends: items => items,
+    safeStorageSet: () => false, window: { alert: text => alerts.push(text) },
+  });
+  assert.equal(save([{name:"Leaf",zoneId:"uk"}], ["uk"]), false);
+  assert.deepEqual(state.clockFriends, []);
+  assert.deepEqual(state.clockIds, []);
+  assert.match(alerts[0], /could not be saved/);
 });

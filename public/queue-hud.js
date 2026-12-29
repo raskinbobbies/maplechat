@@ -1,3 +1,4 @@
+import { serverNow } from "./queue-time.js";
 // Queue turn alerts, leader notifications and the Document Picture-in-Picture Mini HUD.
 import { isOpen, spotQueue } from "./queue-dnd.js";
 import { offerKey } from "./queue-optimistic.js";
@@ -33,8 +34,16 @@ export function expiryApplies(spot, alert) {
   return spot && !spot.pendingOffer && spot.occupant?.id === alert.occupantId;
 }
 
-export const leavingSoon = (spot, now = Date.now()) => spot.occupant && spot.leavingAt != null && spot.leavingAt - now <= 15 * 60000;
+export const leavingSoon = (spot, now = serverNow()) => spot.occupant && spot.leavingAt != null && spot.leavingAt - now <= 15 * 60000;
 export const hudSpot = spot => `${spot.index + 1} · ${spot.label}`;
+
+export function upcomingSpot(state, id, now = serverNow()) {
+  if (!id || state.status !== "active" || state.spots.some(s => s.pendingOffer?.user.id === id)) return null;
+  return state.spots.filter(s => s.occupant && s.occupant.id !== id && !s.pendingOffer &&
+    s.leavingAt > now && s.leavingAt <= now + 10 * 60000 &&
+    spotQueue(state.queue, s.index)[0]?.user.id === id)
+    .sort((a, b) => a.leavingAt - b.leavingAt)[0] || null;
+}
 
 export function createHudController({
   getRoom, read, save, alertsKey = "ml_queue_alerts",
@@ -99,11 +108,11 @@ export function createHudController({
     const { spot } = event;
     const offer = event.type === "offer";
     const expires = offer && spot.pendingOffer.expiresAt;
-    if (alerts === "off" || (offer && expires <= Date.now())) return;
+    if (alerts === "off" || (offer && expires <= serverNow())) return;
     const title = offer ? `Your turn! ${spot.label}` : `Seated at ${spot.label}`;
     activeTurn = { originalTitle: document.title, index: spot.index, offer };
     document.title = `🔔 ${title} — MapleLounge`;
-    if (expires) activeTurn.timer = setTimeout(clearTurnAlert, expires - Date.now());
+    if (expires) activeTurn.timer = setTimeout(clearTurnAlert, expires - serverNow());
     if (!alreadyChimed) chime();
     if (window.Notification?.permission !== "granted") return;
     try {
@@ -119,7 +128,54 @@ export function createHudController({
     } catch { /* Some mobile browsers only support service worker notifications. */ }
   }
 
+  const earlyKey = "ml_queue_early_alerts";
+  let early = read(earlyKey) === "on";
+
+  function checkEarly(current) {
+    if (!early || alerts === "off" || current.ended || !myEntry(current) ||
+        !["Live", "Polling"].includes(current.status) || Date.now() - current.freshAt > 60000) return;
+    const state = current.serverState || current.state;
+    const spot = upcomingSpot(state, me(current));
+    if (!spot) return;
+    const key = [state.roomId, spot.index, spot.leavingAt].join("/");
+    if (!firstAlert(current, "next/" + key)) return;
+    const recent = (read("ml_queue_early_seen") || "").split(",");
+    if (recent.includes(key)) return;
+    save("ml_queue_early_seen", [key, ...recent].slice(0, 30).join(","));
+    const title = "You’re next for " + spot.label;
+    const minutes = Math.ceil((spot.leavingAt - serverNow()) / 60000);
+    const body = `${displayName(spot.occupant)} expects to leave in ${minutes} min. Wait for an offer.`;
+    notify(title + ". " + body);
+    chime();
+    if (window.Notification?.permission === "granted") {
+      try {
+        const n = new window.Notification(title + " — " + state.mapName, { body, tag: "ml-next-" + state.roomId });
+        n.onclick = () => { window.focus(); n.close(); };
+      } catch { /* In-room notice and chime still work. */ }
+    }
+  }
+
+  function updateEarlyButton(toggle) {
+    if (!toggle) return;
+    toggle.textContent = early ? (alerts === "off" ? "Next alert paused" : "Next alert on") : "Alert when next";
+    toggle.title = "Alert me when I’m first in line and a player expects to leave within 10 minutes.";
+    toggle.setAttribute("aria-pressed", String(early));
+  }
+
+  function toggleEarly(event) {
+    early = !early;
+    save(earlyKey, early ? "on" : "off");
+    if (early) unlockBell();
+    updateEarlyButton(event.currentTarget);
+    if (early && alerts === "off") notify("Turn on queue alerts to hear early alerts.");
+    else if (early && getRoom()) checkEarly(getRoom());
+  }
+
   function syncAlertsFromStorage(key = null) {
+    if (key === null || key === earlyKey) {
+      early = read(earlyKey) === "on";
+      updateEarlyButton(document.querySelector(".next-alerts"));
+    }
     if (key !== null && key !== alertsKey) return;
     alerts = read(alertsKey);
     if (alerts === "off") clearTurnAlert();
@@ -129,6 +185,7 @@ export function createHudController({
   function updateAlertButton() {
     const room = getRoom();
     if (room?.hud) updateHudMute(room.hud);
+    updateEarlyButton(document.querySelector(".next-alerts"));
     const toggle = document.querySelector("#queueView .turn-alerts");
     if (!toggle) return;
     const permission = window.Notification?.permission;
@@ -302,13 +359,16 @@ export function createHudController({
       const focus = hud.el("button", "", "↗");
       focus.onclick = () => window.focus();
       focus.setAttribute("aria-label", focus.title = "Open room");
+      hud.connection = hud.el("div", "hud-connection");
+      hud.connection.setAttribute("role", "status");
+      if (current.status !== "Live") hud.connection.textContent = "Waiting for live updates…";
       hud.notice = hud.el("div", "hud-notice");
       hud.notice.setAttribute("role", "status");
       const notice = byId("queueNotice");
       if (notice && !notice.hidden) hud.notice.textContent = notice.textContent;
       hud.list = hud.el("div", "hud-list");
       const head = hud.el("div", "hud-head", hud.title, hud.pill, hud.mute, focus);
-      doc.body.append(hud.el("div", "queue-hud", head, hud.notice, hud.list));
+      doc.body.append(hud.el("div", "queue-hud", head, hud.connection, hud.notice, hud.list));
       document.querySelector(".hud-toggle")?.setAttribute("aria-pressed", "true");
       if (current.canManage) observeLeaderHud(current);
       renderHud(current);
@@ -384,7 +444,7 @@ export function createHudController({
     const { hud, state, expiredOffers } = current;
     const { spots, queue, pendingLeaderClaim } = state;
     if (pendingLeaderClaim) {
-      const seconds = Math.max(0, Math.ceil((pendingLeaderClaim.expiresAt - Date.now()) / 1000));
+      const seconds = Math.max(0, Math.ceil((pendingLeaderClaim.expiresAt - serverNow()) / 1000));
       line(`keep:${pendingLeaderClaim.expiresAt}`, "hud-keep", `${displayName(pendingLeaderClaim.requester)} wants to lead`,
         "", `✋ Keep Leader (${formatShortTimer(seconds)})`, () => keepLeader(current, pendingLeaderClaim), undefined,
         pendingLeaderClaim.requester);
@@ -561,7 +621,7 @@ export function createHudController({
     } else {
       const claim = state.pendingLeaderClaim;
       if (claim) {
-        const seconds = Math.max(0, Math.ceil((claim.expiresAt - Date.now()) / 1000));
+        const seconds = Math.max(0, Math.ceil((claim.expiresAt - serverNow()) / 1000));
         const own = isOwnLeaderClaim(current, claim);
         line(`claim-wait:${claim.expiresAt}:${own ? 1 : 0}`, "hud-pending",
           `⏳ ${displayName(claim.requester)} requested Leadership`,
@@ -603,7 +663,7 @@ export function createHudController({
   }
 
   return {
-    syncAlertsFromStorage, unlockBellIfActive, unlockBell, clearTurnAlert, updateTurnAlert, updateAlertButton, toggleAlerts,
+    checkEarly, toggleEarly, updateEarlyButton, syncAlertsFromStorage, unlockBellIfActive, unlockBell, clearTurnAlert, updateTurnAlert, updateAlertButton, toggleAlerts,
     observeLeaderHud, clearExpiredOffers, updateLeaderAlerts, closeHud, toggleHud, renderHud,
     offerNext, keepLeader, claimOffer, dismissExpiry, offerPlayer,
   };

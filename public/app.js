@@ -6,6 +6,7 @@ import {
   partySlots, mapLayout, mapPinSize, seenFirst, arrangeParty,
 } from "./world-map-layout.js";
 import {
+  buddyBackup, parseBuddyBackup, planBuddyMerge,
   MAX_CLOCK_FRIENDS, cleanFriendName, cleanFriendText, padSocialBox, socialNameStrip, freezeSocialFrame,
   encodeSocialCrop, checkIgnSuspect, chooseSocialSpelling, reconcileSocialPage, planGuildImport,
 } from "./buddy-reconcile.js";
@@ -30,7 +31,8 @@ function safeStorageGet(key, fallback = "") {
 function safeStorageSet(key, val) {
   try {
     localStorage.setItem(key, val);
-  } catch {}
+    return true;
+  } catch { return false; }
 }
 
 function safeStorageRemove(key) {
@@ -424,7 +426,7 @@ function loadReplyHistory() {
 
 function saveReplyHistory() {
   state.replyHistory = normalizeReplyHistory(state.replyHistory);
-  safeStorageSet(STORAGE_KEYS.replyHistory, JSON.stringify(state.replyHistory));
+  state.repliesLocalOnly = safeStorageSet(STORAGE_KEYS.replyHistory, JSON.stringify(state.replyHistory)) === false;
 }
 
 function loadClockIds() {
@@ -568,16 +570,18 @@ function getDailyUsage() {
           date: today,
           scans: Number(parsed.scans) || 0,
           replies: Number(parsed.replies) || 0,
+          attempts: Number(parsed.attempts) || 0,
         };
       }
     }
   } catch {}
-  return { date: today, scans: 0, replies: 0 };
+  return { date: today, scans: 0, replies: 0, attempts: 0 };
 }
 
 function recordDailyUsage(kind) {
   const usage = getDailyUsage();
-  if (kind === "reply") usage.replies++;
+  if (kind === "attempt") usage.attempts++;
+  else if (kind === "reply") usage.replies++;
   else usage.scans++;
   safeStorageSet(STORAGE_KEYS.dailyUsage, JSON.stringify(usage));
   return usage;
@@ -743,9 +747,9 @@ function updateControlsUI() {
     if (s.liveStatePill) {
       s.liveStatePill.className = `live-state-pill ${visualState}${state.inFlight ? " busy" : ""}`;
       // Hide redundant state pill in compact PiP header when connected (mode switch + top bar show state)
-      s.liveStatePill.classList.toggle("hidden", Boolean(s.isPip && watching));
+      s.liveStatePill.classList.toggle("hidden", Boolean(s.isPip && watching && !state.fullScreenShare));
       const lbl = s.liveStatePill.querySelector(".pill-label");
-      if (lbl) lbl.textContent = pillText;
+      if (lbl) lbl.textContent = watching && state.fullScreenShare ? "FULL SCREEN · " + pillText : pillText;
     }
     s.pipCaptureBtn.classList.toggle("hidden", watching);
     s.pipScanOnceBtn.classList.toggle("hidden", !ready);
@@ -796,12 +800,14 @@ function updateControlsUI() {
 
 function updateQuotaUI(usage = getDailyUsage()) {
   const dailyTotal = usage.scans + usage.replies;
-  const metricsTooltip = `Today (resets midnight PT): ${usage.scans} scan${usage.scans === 1 ? "" : "s"}, ${usage.replies} repl${usage.replies === 1 ? "y" : "ies"} · This session: ${state.scanCount} scan${state.scanCount === 1 ? "" : "s"}`;
+  const metricsTooltip = `Local estimate · ${usage.attempts || 0} Gemini requests attempted (includes retries and key checks). Completed today (resets midnight PT): ${usage.scans} scan${usage.scans === 1 ? "" : "s"}, ${usage.replies} repl${usage.replies === 1 ? "y" : "ies"} · This session: ${state.scanCount} scan${state.scanCount === 1 ? "" : "s"}`;
   for (const s of getAllShells()) {
-    s.metricsText.textContent = `${dailyTotal} today`;
+    s.metricsText.textContent = `${dailyTotal} completed · ${usage.attempts || 0} attempts`;
     s.metricsText.title = metricsTooltip;
   }
 }
+
+window.addEventListener("ml:gemini-attempt", () => updateQuotaUI(recordDailyUsage("attempt")));
 
 function initChatThemes() {
   const grid = document.getElementById("chatThemes");
@@ -845,6 +851,7 @@ function openSettingsTab(tabName) {
     const active = btn.dataset.dtab === tabName;
     btn.classList.toggle("active", active);
     btn.setAttribute("aria-selected", String(active));
+    btn.tabIndex = active ? 0 : -1;
   });
   el.settingsDrawer.querySelectorAll(".drawer-pane").forEach((pane) => {
     pane.classList.toggle("hidden", pane.id !== `pane-${tabName}`);
@@ -924,6 +931,12 @@ async function startCapture(evt, signal) {
     return;
   }
 
+  if (surface === "monitor" && !callerWin.confirm("You selected your entire screen. Other apps, messages and notifications over the game may be sent to Gemini during scans, including automatic scans. Share only the game window for privacy. Continue sharing the entire screen?")) {
+    stream.getTracks().forEach(t => t.stop());
+    failed("Choose the MapleStory window to continue.", true);
+    return;
+  }
+
   const hadPriorSource = Boolean(state.staticImage);
   stopCapture();
   state.staticImage = null;
@@ -935,6 +948,8 @@ async function startCapture(evt, signal) {
     resetAutoReplyLanguage();
   }
   state.stream = stream;
+  state.fullScreenShare = surface === "monitor";
+  if (el.sharingStop) el.sharingStop.title = state.fullScreenShare ? "Entire screen shared. Stop sharing" : "Stop sharing window";
   state.streamOwnerWin = callerWin;
   state.lastDiffSnap = null;
 
@@ -1012,6 +1027,7 @@ function stopCapture() {
   }
   state.streamOwnerWin = null;
   el.video.srcObject = null;
+  state.fullScreenShare = false;
   if (wasSharing) notifyCapture();
   buddyImporter.syncCapture();
   clearLivePreview();
@@ -1510,6 +1526,7 @@ function initScreenshot() {
         return;
       }
       recordImageScan();
+      globalThis.dispatchEvent?.(new Event("ml:image"));
       messages = data.messages;
       strip.checked = messages.length > 0;
       render();
@@ -1570,6 +1587,7 @@ function initScreenshot() {
   });
   modal.querySelector(".modal-close").addEventListener("click", () => modal.close());
   modal.addEventListener("close", reset);
+  window.addEventListener("ml:keychange", () => { reset(); modal.close(); });
   el.retakeScreenshot.addEventListener("click", () => loadImage());
   document.getElementById("chooseScreenshot").addEventListener("click", () => file.click());
   file.addEventListener("change", () => {
@@ -2054,7 +2072,11 @@ function renderChatInto(shellRefs, visible) {
 
       const transLine = doc.createElement("span");
       transLine.className = "ms-translation-line";
-      const pill = doc.createElement("span");
+      const pill = doc.createElement(normLang ? "button" : "span");
+      if (normLang) {
+        pill.type = "button";
+        pill.setAttribute("aria-label", "Reply in " + normLang);
+      }
       pill.className = "ms-lang-pill";
       pill.textContent = m.lang || "TR";
       transLine.appendChild(pill);
@@ -2074,9 +2096,7 @@ function renderChatInto(shellRefs, visible) {
       // Compact view (when Original is hidden): translated line only with sender/timestamp
       const compactLine = doc.createElement("span");
       compactLine.className = "ms-translation-compact";
-      const compactPill = doc.createElement("span");
-      compactPill.className = "ms-lang-pill";
-      compactPill.textContent = m.lang || "TR";
+      const compactPill = pill.cloneNode(true);
       compactLine.appendChild(compactPill);
       appendSenderPrefix(compactLine, doc, ts, m.sender, ch);
       compactLine.appendChild(doc.createTextNode(m.translation));
@@ -2227,6 +2247,25 @@ function initCropDragging() {
   const MIN_W = 0.05;
   const MIN_H = 0.03;
   let drag = null; // { mode: "draw" | "move" | "resize", handle, start, origin }
+
+  el.previewWrap.addEventListener("keydown", event => {
+    if (drag || !["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.key)) return;
+    event.preventDefault();
+    const dx = event.key === "ArrowRight" ? .005 : event.key === "ArrowLeft" ? -.005 : 0;
+    const dy = event.key === "ArrowDown" ? .005 : event.key === "ArrowUp" ? -.005 : 0;
+    let { x0, y0, x1, y1 } = getActiveCrop();
+    if (event.shiftKey) {
+      x1 = Math.min(1, Math.max(x0 + MIN_W, x1 + dx));
+      y1 = Math.min(1, Math.max(y0 + MIN_H, y1 + dy));
+    } else {
+      const x = Math.max(-x0, Math.min(1 - x1, dx));
+      const y = Math.max(-y0, Math.min(1 - y1, dy));
+      x0 += x; x1 += x; y0 += y; y1 += y;
+    }
+    state.crop = { x0, y0, x1, y1 };
+    state.tempCrop = state.lastDiffSnap = null;
+    saveCrop();
+  });
 
   function pointToFrac(evt) {
     const rect = el.previewCanvas.getBoundingClientRect();
@@ -2532,6 +2571,7 @@ function resetChatMessages() {
 }
 
 function handleClearChat() {
+  cancelChatScan();
   for (const key of state.seenIndex.keys()) {
     state.dismissedKeys.add(key);
   }
@@ -2584,9 +2624,27 @@ el.drawerBtn.addEventListener("click", () => {
   }
 });
 
+function confirmChange(title, message, action, accept) {
+  const dialog = document.getElementById("confirmChange");
+  if (dialog.open) return;
+  dialog.querySelector("h2").textContent = title;
+  dialog.querySelector("p").textContent = message;
+  dialog.querySelector("[value=accept]").textContent = action;
+  dialog.returnValue = "";
+  dialog.onclose = () => {
+    dialog.onclose = null;
+    if (dialog.returnValue === "accept") accept();
+  };
+  dialog.showModal();
+}
+
 function clearLocalData() {
-  if (!window.confirm("Clear all MapleLounge data in this browser and this tab? This removes keys, replies, buddies, settings and room access. It won’t release IGN claims or delete Discord data.")) return;
+  confirmChange("Clear local data?", "This removes keys, replies, buddies, saved layouts, settings and room access across open tabs in this browser. It won’t release IGN claims or delete Discord data.", "Clear all local data", resetSite);
+}
+
+function resetSite() {
   try {
+    localStorage.setItem?.("ml_reset", "1");
     for (const storage of [localStorage, sessionStorage]) {
       for (const key of Object.keys(storage)) {
         if (key.startsWith("mc_translator_") || key.startsWith("ml_")) storage.removeItem(key);
@@ -2645,7 +2703,22 @@ el.reopenIntroBtn.addEventListener("click", () => {
   document.getElementById("aboutModal").showModal();
 });
 
-el.settingsDrawer.querySelectorAll(".drawer-tab").forEach((btn) => {
+document.getElementById("clearSiteData").addEventListener("click", clearLocalData);
+el.settingsDrawer.querySelectorAll(".drawer-tab").forEach((btn, index, tabs) => {
+  const pane = document.getElementById("pane-" + btn.dataset.dtab);
+  btn.id = "settings-" + btn.dataset.dtab;
+  btn.tabIndex = btn.classList.contains("active") ? 0 : -1;
+  btn.setAttribute("aria-controls", pane.id);
+  pane.setAttribute("role", "tabpanel");
+  pane.setAttribute("aria-labelledby", btn.id);
+  btn.addEventListener("keydown", event => {
+    const dest = { ArrowRight: (index + 1) % tabs.length, ArrowLeft: (index + tabs.length - 1) % tabs.length, Home: 0, End: tabs.length - 1 };
+    if (!Object.hasOwn(dest, event.key)) return;
+    event.preventDefault();
+    const target = tabs[dest[event.key]];
+    openSettingsTab(target.dataset.dtab);
+    target.focus();
+  });
   btn.addEventListener("click", () => openSettingsTab(btn.dataset.dtab));
 });
 
@@ -2698,7 +2771,10 @@ el.testImageInput.addEventListener("change", () => {
   const img = new Image();
   img.onload = () => {
     URL.revokeObjectURL(objUrl);
-    if (state.stream && !window.confirm("Loading this crop test image will stop live sharing and clear the chat log. Continue?")) return;
+    if (state.stream) confirmChange("Load test image?", "This stops sharing and clears the chat log.", "Load image", load);
+    else load();
+  };
+  function load() {
     stopCapture();
     state.tempCrop = null;
     state.dismissedKeys.clear();
@@ -2709,7 +2785,7 @@ el.testImageInput.addEventListener("change", () => {
     drawPreviewFrame();
     renderLivePreview();
     setStatus(`Loaded screenshot (${img.naturalWidth}x${img.naturalHeight}) — click Scan Chat`, false, true);
-  };
+  }
   img.onerror = () => {
     URL.revokeObjectURL(objUrl);
     setStatus("Could not load that image file.", true);
@@ -2763,12 +2839,14 @@ async function saveAndVerifyKey() {
     return;
   }
   const verifyGen = ++state.keyVerifyGen;
+  state.keyCheck?.abort();
+  state.keyCheck = new AbortController();
   el.saveKeyBtn.disabled = true;
   el.saveKeyBtn.textContent = "Verifying…";
   setKeyFeedback("Checking key with Google Gemini…");
 
   try {
-    const data = await verifyGeminiKey(candidate);
+    const data = await verifyGeminiKey(candidate, { signal: AbortSignal.any([state.keyCheck.signal, AbortSignal.timeout(15000)]) });
     if (verifyGen !== state.keyVerifyGen) return;
     if (!el.geminiEligibilityChk.checked) {
       setKeyFeedback("Key not saved. Confirm Gemini eligibility first.", "error");
@@ -2780,6 +2858,7 @@ async function saveAndVerifyKey() {
     }
 
     if (!state.customApiKey) el.quickGuideDetails.open = false;
+    if (state.customApiKey && state.customApiKey !== candidate) cancelKeyWork();
     state.customApiKey = candidate;
     resetApiKeyInput();
     safeStorageSet(STORAGE_KEYS.apiKey, candidate);
@@ -2791,7 +2870,7 @@ async function saveAndVerifyKey() {
       return;
     }
     setKeyFeedback("Verified & saved in your browser!", "ok");
-    if (el.settingsDrawer.open && document.body.dataset.tab === "chat" && !hasSource()) el.continueWatch.classList.remove("hidden");
+    if (!state.noCapture && el.settingsDrawer.open && document.body.dataset.tab === "chat" && !hasSource()) el.continueWatch.classList.remove("hidden");
     setStatus("Your Gemini key is active");
   } catch (err) {
     if (verifyGen !== state.keyVerifyGen) return;
@@ -2812,6 +2891,7 @@ el.saveKeyBtn.addEventListener("click", saveAndVerifyKey);
 el.apiKeyInput.addEventListener("input", () => {
   el.continueWatch.classList.add("hidden");
   state.keyVerifyGen++;
+  state.keyCheck?.abort();
   el.saveKeyBtn.disabled = false;
   el.saveKeyBtn.textContent = "Save & Verify";
 });
@@ -2819,19 +2899,55 @@ el.apiKeyInput.addEventListener("keydown", (evt) => {
   if (evt.key === "Enter") saveAndVerifyKey();
 });
 
-el.clearKeyBtn.addEventListener("click", () => {
+function cancelKeyWork() {
+  state.keyCheck?.abort();
+  cancelChatScan();
+  cancelReplyInFlight();
+  buddyImporter.cancel();
+  if (state.live) setCaptureMode("manual");
+  window.dispatchEvent(new Event("ml:keychange"));
+}
+
+function switchKey(key) {
   state.keyVerifyGen++;
+  cancelKeyWork();
   el.saveKeyBtn.disabled = false;
   el.saveKeyBtn.textContent = "Save & Verify";
-  state.customApiKey = "";
+  state.customApiKey = key;
+  el.continueWatch.classList.add("hidden");
   resetApiKeyInput();
-  safeStorageRemove(STORAGE_KEYS.apiKey);
-  safeStorageRemove(STORAGE_KEYS.geminiEligibility);
-  el.geminiEligibilityChk.checked = false;
-  if (state.live) setCaptureMode("manual");
+  el.geminiEligibilityChk.checked = !!key && safeStorageGet(STORAGE_KEYS.geminiEligibility) === "1";
   updateKeyBadge();
   updateControlsUI();
-  setKeyFeedback("Key removed.");
+  setKeyFeedback(key ? "Key updated in another tab." : "Key removed.");
+}
+
+el.clearKeyBtn.addEventListener("click", () => {
+  safeStorageRemove(STORAGE_KEYS.apiKey);
+  safeStorageRemove(STORAGE_KEYS.geminiEligibility);
+  switchKey("");
+  if (safeStorageGet(STORAGE_KEYS.apiKey)) setKeyFeedback("Couldn’t remove the saved key. Clear site data in browser settings.", "error");
+});
+
+window.addEventListener("storage", ({ key, newValue }) => {
+  if (key === null || (key === "ml_reset" && newValue)) {
+    cancelKeyWork();
+    stopCapture();
+    try {
+      for (const name of Object.keys(sessionStorage)) {
+        if (/^(mc_translator_|ml_)/.test(name)) sessionStorage.removeItem(name);
+      }
+    } catch { /* Browser storage is unavailable. */ }
+    location.replace(location.pathname);
+    return;
+  }
+  if (key === STORAGE_KEYS.apiKey) switchKey(safeStorageGet(key, ""));
+  if (key === STORAGE_KEYS.replyHistory) {
+    state.repliesLocalOnly = false;
+    state.replyHistory = loadReplyHistory();
+    if (!state.replyHistory.some(item => !item.pinned)) cancelReplyInFlight();
+    renderReplyHistory();
+  }
 });
 
 // --- Reply Translator (synced across main page & floating PiP overlay) ---
@@ -2849,12 +2965,27 @@ function cancelReplyInFlight() {
   }
 }
 
+// Serialize read-modify-write across tabs. The callback always sees the newest pins and deletions.
+function changeReplies(edit) {
+  const commit = () => {
+    if (!state.repliesLocalOnly) state.replyHistory = loadReplyHistory();
+    if (edit(state.replyHistory) !== false) saveReplyHistory();
+    renderReplyHistory();
+  };
+  return navigator.locks ? navigator.locks.request("ml_replies", commit) : commit();
+}
+
 function clearAllReplies() {
   cancelReplyInFlight();
-  const hasUnpinned = state.replyHistory.some((item) => !item.pinned);
-  state.replyHistory = hasUnpinned ? state.replyHistory.filter((item) => item.pinned) : [];
-  saveReplyHistory();
-  renderReplyHistory();
+  const keepPins = state.replyHistory.some(item => !item.pinned);
+  const known = state.replyHistory.filter(item => !keepPins || !item.pinned);
+  return changeReplies(items => {
+    state.replyHistory = items.filter(item => (keepPins && item.pinned) || !known.some(old => sameReply(old, item)));
+  });
+}
+
+function sameReply(a, b) {
+  return a.pasteText === b.pasteText && a.targetLang === b.targetLang;
 }
 
 function renderReplyHistory() {
@@ -2863,13 +2994,15 @@ function renderReplyHistory() {
   const recent = state.replyHistory.filter((item) => !item.pinned && item !== latest);
 
   function togglePin(item) {
-    if (!item.pinned && pinned.length >= MAX_PINNED_REPLIES) {
-      setStatus(`Up to ${MAX_PINNED_REPLIES} pinned replies allowed`, false, true);
-      return;
-    }
-    item.pinned = !item.pinned;
-    saveReplyHistory();
-    renderReplyHistory();
+    changeReplies(items => {
+      const current = items.find(entry => sameReply(entry, item));
+      if (!current || current.pinned !== item.pinned) return false;
+      if (!current.pinned && items.filter(entry => entry.pinned).length >= MAX_PINNED_REPLIES) {
+        setStatus(`Up to ${MAX_PINNED_REPLIES} pinned replies allowed`, false, true);
+        return false;
+      }
+      current.pinned = !current.pinned;
+    });
   }
 
   for (const s of getAllShells()) {
@@ -2968,9 +3101,9 @@ function renderReplyHistory() {
       delBtn.setAttribute("aria-label", "Remove saved reply");
       delBtn.textContent = "×";
       delBtn.addEventListener("click", () => {
-        state.replyHistory = state.replyHistory.filter((entry) => entry !== item);
-        saveReplyHistory();
-        renderReplyHistory();
+        changeReplies(items => {
+          state.replyHistory = items.filter(entry => !sameReply(entry, item));
+        });
       });
       actions.appendChild(delBtn);
 
@@ -3071,25 +3204,13 @@ async function translateReply(evt) {
         ? `→ ${targetLang} · ${data.nativeText}`
         : `→ ${targetLang}`;
 
-    const existing = state.replyHistory.find(
-      (item) => item.pasteText === data.pasteText && item.targetLang === targetLang
-    );
-    const newItem = {
-      pasteText: data.pasteText,
-      nativeLabel,
-      targetLang,
-      sourceText: text,
-      pinned: Boolean(existing?.pinned),
-      latest: true,
-    };
-    state.replyHistory = [
-      newItem,
-      ...state.replyHistory.filter(
-        (item) => !(item.pasteText === data.pasteText && item.targetLang === targetLang)
-      ),
-    ];
-    saveReplyHistory();
-    renderReplyHistory();
+    await changeReplies(items => {
+      if (reqGen !== state.replyGen) return false;
+      const reply = { pasteText: data.pasteText, nativeLabel, targetLang, sourceText: text, latest: true };
+      reply.pinned = Boolean(items.find(item => sameReply(item, reply))?.pinned);
+      state.replyHistory = [reply, ...items.filter(item => !sameReply(item, reply))];
+    });
+    if (reqGen !== state.replyGen) return;
 
     // Save draft for ArrowUp recall and clear input across both shells
     state.lastReplyDraft = text;
@@ -3399,14 +3520,19 @@ function setClassicRankWorld(world, persist = true) {
   if (persist) safeStorageSet(STORAGE_KEYS.classicRankWorld, state.classicRankWorld);
 }
 
-function saveClockFriends(friends, assignedZones = []) {
-  if (state.liveGuild) return;
+function saveClockFriends(friends, assignedZones = [], syncing = null) {
+  if (state.liveGuild && state.liveGuild !== syncing) return false;
+  const saved = normalizeClockFriends(friends);
+  if (safeStorageSet(STORAGE_KEYS.clockFriends, JSON.stringify(saved)) === false) {
+    window.alert("Buddies could not be saved. Allow site storage or free some space, then try again. Your previous list is unchanged.");
+    return false;
+  }
+  if (syncing) exitLiveGuildView();
   const ids = new Set([...state.clockIds, ...assignedZones.filter(Boolean)]);
   if (ids.size > state.clockIds.length && state.clockIds.length < MAX_CLOCK_ZONES) {
     state.clockIds = [...ids].slice(0, MAX_CLOCK_ZONES);
     saveClockIds();
   }
-  const saved = normalizeClockFriends(friends);
   if (state.clockTagFilter && assignedZones.length) {
     // Reveal newly placed friends without clearing the filter for unrelated edits.
     const previous = new Map(state.clockFriends.map(friend => [friend.name.toLowerCase(), friend.zoneId]));
@@ -3414,10 +3540,10 @@ function saveClockFriends(friends, assignedZones = []) {
       && !matchesClockTag(friend.tag, state.clockTagFilter))) state.clockTagFilter = "";
   }
   state.clockFriends = saved;
-  safeStorageSet(STORAGE_KEYS.clockFriends, JSON.stringify(state.clockFriends));
   el.worldClockBar?.dispatchEvent?.(new Event("buddieschange"));
   renderWorldClocks({ refreshFriends: true });
   buddyImporter.refreshFriends({ zonesOnly: true });
+  return true;
 }
 
 function submitFriend(event) {
@@ -3431,7 +3557,7 @@ function submitFriend(event) {
   const friends = existing
     ? state.clockFriends.map(friend => friend === existing ? { name, zoneId, tag } : friend)
     : [...state.clockFriends, { name, zoneId, tag }];
-  saveClockFriends(friends, [zoneId]);
+  if (saveClockFriends(friends, [zoneId]) === false) return;
   if (!existing) globalThis.dispatchEvent?.(new Event("ml:buddy"));
   el.friendDialog.close();
 }
@@ -3662,7 +3788,7 @@ function removeFriends(removed) {
   if (state.liveGuild || !removed.length) return;
   const deleting = new Set(removed);
   state.directory?.offerUndo(removed);
-  saveClockFriends(state.clockFriends.filter(friend => !deleting.has(friend)));
+  if (saveClockFriends(state.clockFriends.filter(friend => !deleting.has(friend))) === false) state.directory?.dismissUndo();
 }
 
 function guildEmblem(url) {
@@ -3888,7 +4014,7 @@ function initDirectory() {
 
   function render(friends, clocks, now, refresh) {
     const zones = new Map(clocks.map(clock => [clock.id, clock]));
-    const label = friend => zones.get(friend.zoneId)?.label || "Needs a zone";
+    const label = friend => zones.get(friend.zoneId)?.label || "Unsorted";
     const minutes = friend => friend.zoneId
       ? (Math.floor(now.getTime() / 60000) + zones.get(friend.zoneId).offset + 1440) % 1440 : 1440;
     const byRegion = (a, b) => Number(!a.zoneId) - Number(!b.zoneId) || compare(label(a), label(b));
@@ -3916,7 +4042,8 @@ function initDirectory() {
         children.push(row);
       }
       rows.replaceChildren(...children);
-      if (!list.length) rows.textContent = state.clockFriends.length ? "No members match these filters." : "";
+      if (!list.length) rows.textContent = state.clockFriends.length ? "No members match these filters."
+        : state.liveGuild ? "No members to show. Check the live roster above." : "Add a friend, import a guild or restore a buddy backup.";
       refreshSeen();
     }
     for (const { friend, zone } of mounted) {
@@ -3935,8 +4062,9 @@ function initDirectory() {
   function changeSelected(changes) {
     if (state.liveGuild || !selected.size) return;
     const friends = state.clockFriends.map(friend => selected.has(key(friend)) ? { ...friend, ...changes } : friend);
+    const prior = [...selected];
     selected.clear();
-    saveClockFriends(friends, changes.zoneId ? [changes.zoneId] : []);
+    if (saveClockFriends(friends, changes.zoneId ? [changes.zoneId] : []) === false) prior.forEach(name => selected.add(name));
   }
 
   let imported;
@@ -3948,10 +4076,10 @@ function initDirectory() {
     toast.hidden = true;
   }
 
-  function offerImportUndo(previous, changed) {
+  function offerImportUndo(previous, changed, label = "guildmates") {
     dismissUndo();
     imported = { previous: new Map(previous.map(friend => [key(friend), friend])), changed };
-    byId("friendRemoved").textContent = "Imported " + changed.size + " guildmates";
+    byId("friendRemoved").textContent = "Imported " + changed.size + " " + label;
     toast.hidden = false;
     undoTimer = setTimeout(dismissUndo, 8000);
   }
@@ -3975,8 +4103,7 @@ function initDirectory() {
         if (!update || friend.tag !== update.tag || friend.zoneId !== update.zoneId) return [friend];
         return previous.get(key(friend)) || [];
       });
-      dismissUndo();
-      saveClockFriends(friends);
+      if (saveClockFriends(friends) !== false) dismissUndo();
       return;
     }
     // Preserve later edits, including names re-added from another tab.
@@ -3988,8 +4115,7 @@ function initDirectory() {
     }
     const rank = friend => originalOrder.get(key(friend)) ?? MAX_CLOCK_FRIENDS;
     const friends = [...state.clockFriends, ...restore].sort((a, b) => rank(a) - rank(b));
-    dismissUndo();
-    saveClockFriends(friends);
+    if (saveClockFriends(friends) !== false) dismissUndo();
   });
   byId("clockAddBtn").addEventListener("click", () => openFriendDialog(""));
   el.pinnedClocks.addEventListener("toggle", () => renderWorldClocks({ refreshFriends: true }));
@@ -4179,7 +4305,7 @@ function initUnsorted() {
     if (!zoneId || state.draggedClock) return;
     const label = el.unsortedZoneSelect.selectedOptions[0].textContent;
     const moving = new Set(getClockView().friends.filter(friend => !friend.zoneId));
-    saveClockFriends(state.clockFriends.map(friend => moving.has(friend) ? { ...friend, zoneId } : friend), [zoneId]);
+    if (saveClockFriends(state.clockFriends.map(friend => moving.has(friend) ? { ...friend, zoneId } : friend), [zoneId]) === false) return;
     resetUnsortedMove();
     showFriendConfirmation(`Moved ${moving.size} to ${label}.`);
     (el.clockUnsorted.hidden ? el.clockFriendSearch : el.unsortedZoneSelect).focus();
@@ -4277,7 +4403,7 @@ function matchesClockTag(tag, key) {
 
 function clockTagLabel(key) {
   if (!key) return "All";
-  if (key === "unsorted") return "Needs a zone";
+  if (key === "unsorted") return "Unsorted";
   if (key === "guilds") return "Guilds";
   if (key === "buddies") return "Buddy Lists";
   if (key === "untagged") return "Untagged";
@@ -4801,7 +4927,10 @@ function placeMapFriend(id) {
   if (!active || active.zoneId) return cancelMapPlacement();
   state.placingFriend = null;
   if (state.mapRegion !== id) selectMapRegion(null);
-  saveClockFriends(state.clockFriends.map(friend => friend === active ? { ...friend, zoneId: id } : friend), [id]);
+  if (saveClockFriends(state.clockFriends.map(friend => friend === active ? { ...friend, zoneId: id } : friend), [id]) === false) {
+    state.placingFriend = active.name;
+    return;
+  }
   const { button, party } = mapRegions.get(id);
   const arrival = [...party.children].find(child => child.dataset.name === active.name);
   (arrival || party.lastElementChild)?.classList.add("placed");
@@ -5998,8 +6127,8 @@ function initGuildLookup(close) {
     const previous = state.clockFriends;
     const { friends, changed } = planGuildImport(guild, active.checked, previous);
     if (!changed.size) return;
+    if (saveClockFriends(friends) === false) return;
     state.guilds.remember(world, [...changed.keys()], () => guild);
-    saveClockFriends(friends);
     state.directory.offerImportUndo(previous, changed);
     close();
   });
@@ -6904,20 +7033,20 @@ function initBuddyImporter() {
     summarize();
   });
   function focusPrimaryAction() {
-    const action = canScanWindow() ? record : placeholder;
+    const action = state.noCapture ? document.getElementById("guildName") : canScanWindow() ? record : placeholder;
     action.focus({ preventScroll: true });
   }
-  function confirmDiscard() {
-    return !rows.size || window.confirm(`Discard ${rows.size} captured player${rows.size === 1 ? "" : "s"} and your edits? Saved friends won’t change.`);
+  function confirmDiscard(accept) {
+    if (!rows.size) return accept();
+    confirmChange("Discard captured players?", `Discard ${rows.size} captured player${rows.size === 1 ? "" : "s"} and your edits? Saved friends won’t change.`, "Discard", accept);
   }
-  panel.querySelector("#buddyClear").addEventListener("click", () => {
-    if (!confirmDiscard()) return;
+  panel.querySelector("#buddyClear").addEventListener("click", () => confirmDiscard(() => {
     bulk.value = "";
     clearRows();
     focusPrimaryAction();
-  });
+  }));
   function discardAndClose() {
-    if (confirmDiscard()) closeImporter();
+    confirmDiscard(closeImporter);
   }
   panel.querySelector("#buddyCloseBtn").addEventListener("click", discardAndClose);
   cancel.addEventListener("click", discardAndClose);
@@ -6959,11 +7088,11 @@ function initBuddyImporter() {
       updates.delete(key);
       return update || friend;
     });
-    saveClockFriends([...merged, ...updates.values()], assignedZones);
+    if (saveClockFriends([...merged, ...updates.values()], assignedZones) === false) return;
     closeImporter();
     const unsorted = friends.length - assignedZones.length;
     showFriendConfirmation(`Imported ${friends.length} friend${friends.length === 1 ? "" : "s"}`
-      + (unsorted ? ` (${unsorted} unsorted — assign anytime in Needs a zone).` : " to World Clock."));
+      + (unsorted ? ` (${unsorted} unsorted — assign anytime in Unsorted).` : " to Buddies & Guild."));
   });
   opener.addEventListener("click", () => {
     hideFriendHover();
@@ -6998,7 +7127,8 @@ function initBuddyImporter() {
     summarize();
     checkCompletion();
   }
-  return { syncCapture, refreshFriends, isRecording: () => !!recording };
+  return { syncCapture, refreshFriends, isRecording: () => !!recording,
+    cancel: () => { stopRecording("Key changed. Scanning stopped."); controller?.abort(); } };
 }
 
 function refreshClockFriends() {
@@ -7098,7 +7228,7 @@ function updateLiveGuildBanner() {
   if (live.loading && !live.loaded) {
     el.liveGuildMeta.textContent = "Loading live roster from Discord…";
   } else if (live.error) {
-    el.liveGuildMeta.textContent = live.error;
+    el.liveGuildMeta.textContent = live.error + (live.loaded ? " Showing the last loaded roster." : " Or switch back to My Buddies.");
   } else {
     const count = live.friends.length;
     const parts = [`${count} ${count === 1 ? "member" : "members"} synced from Discord`];
@@ -7157,6 +7287,7 @@ function exitLiveGuildView({ restorePersonal = true } = {}) {
   clearInterval(state.liveGuildTimerId);
   state.liveGuildTimerId = null;
   state.liveGuild = null;
+  setClockView(loadClockView(), true);
   delete el.worldClockBar.dataset.liveGuild;
   state.directory?.dismissUndo?.();
   state.clockIds = loadClockIds();
@@ -7172,6 +7303,96 @@ function exitLiveGuildView({ restorePersonal = true } = {}) {
   updateLiveGuildBanner();
   el.worldClockBar?.dispatchEvent?.(new Event("buddieschange"));
   renderWorldClocks({ refreshFriends: true });
+}
+
+function previewBuddies(incoming, live = null) {
+  const byId = id => document.getElementById(id);
+  const modal = byId("buddyBackupModal");
+  const file = byId("restoreBuddies");
+  const info = byId("backupInfo");
+  const preview = byId("backupPreview");
+  const replace = byId("backupReplace");
+  const apply = byId("backupApply");
+  const original = loadClockFriends();
+  const world = normalizeClassicRankWorld(safeStorageGet(STORAGE_KEYS.classicRankWorld));
+  const snapshot = JSON.stringify(original);
+  const guild = live && mergeLiveGuildIntoPersonal(incoming, original, live.name);
+  const candidates = guild ? guild.friends : incoming;
+  byId("backupTitle").textContent = live ? "Sync " + live.name + " to My Buddies" : "Buddy backup & restore";
+  byId("backupFiles").hidden = !!live;
+  byId("downloadBuddies").disabled = !original.length;
+  preview.hidden = !incoming;
+  file.value = "";
+  info.textContent = "";
+  replace.checked = false;
+  if (!modal.open) modal.showModal();
+  if (!incoming) return;
+  const describe = item => [WORLD_CLOCK_ZONES.find(z => z.id === item.zoneId)?.label || item.zoneId || "Unsorted", item.tag].filter(Boolean).join(" · ");
+  const refresh = () => {
+    const plan = planBuddyMerge(original, candidates, replace.checked);
+    const skipped = guild?.skipped ?? plan.skipped;
+    const worldNote = live && world !== state.classicRankWorld
+      ? `Different worlds (${state.classicRankWorld} → ${world}). Matching names may be different people. ` : "";
+    info.textContent = worldNote + `${plan.added} new · ${plan.conflicts.length} conflicting · ${skipped} over limit. ` +
+      (replace.checked ? "Incoming assignments will replace the ones shown." : "Your existing assignments will be kept.");
+    replace.parentElement.hidden = !plan.conflicts.length;
+    byId("backupChanges").replaceChildren(...plan.conflicts.map(({ old, next }) => {
+      const li = document.createElement("li");
+      li.textContent = old.name + " · " + describe(old) + " → " + describe(next);
+      return li;
+    }));
+    apply.disabled = !plan.changed.size;
+    apply.textContent = plan.changed.size ? "Apply " + plan.changed.size + (plan.changed.size === 1 ? " change" : " changes") : "No changes";
+    return plan;
+  };
+  replace.onchange = refresh;
+  refresh();
+  apply.onclick = () => {
+    if (JSON.stringify(loadClockFriends()) !== snapshot || live !== state.liveGuild ||
+        world !== normalizeClassicRankWorld(safeStorageGet(STORAGE_KEYS.classicRankWorld))) {
+      info.textContent = "Your buddies or world changed. Reopen the preview for the latest list.";
+      preview.hidden = true;
+      return;
+    }
+    const { friends, changed } = refresh();
+    if (!changed.size) return;
+    if (saveClockFriends(friends, [...changed.values()].map(friend => friend.zoneId), live) === false) return;
+    modal.close();
+    state.directory.offerImportUndo(original, changed, "buddies");
+    showFriendConfirmation(`Updated ${changed.size} ${changed.size === 1 ? "buddy" : "buddies"}.`);
+  };
+}
+
+function initBuddyBackup() {
+  const byId = id => document.getElementById(id);
+  const modal = byId("buddyBackupModal");
+  const file = byId("restoreBuddies");
+  byId("buddyBackupBtn").onclick = () => previewBuddies(null);
+  byId("downloadBuddies").onclick = () => {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([buddyBackup(loadClockFriends())], { type: "application/json" }));
+    a.download = "maplelounge-buddies-" + new Date().toISOString().slice(0, 10) + ".json";
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+  };
+  file.onchange = async () => {
+    const selected = file.files[0];
+    if (!selected) return;
+    byId("backupPreview").hidden = true;
+    try {
+      if (selected.size > 512 * 1024) throw new Error("Choose a backup smaller than 512 KB.");
+      const text = await selected.text();
+      if (modal.open && file.files[0] === selected) previewBuddies(parseBuddyBackup(text, WORLD_CLOCK_ZONES));
+    } catch (error) {
+      byId("backupInfo").textContent = error instanceof SyntaxError ? "Invalid JSON backup." : error.message;
+      file.value = "";
+    }
+  };
+  modal.addEventListener("close", () => {
+    file.value = "";
+    byId("backupChanges").replaceChildren();
+    byId("backupApply").onclick = byId("backupReplace").onchange = null;
+  });
 }
 
 function initLiveGuildClock() {
@@ -7198,13 +7419,7 @@ function initLiveGuildClock() {
   el.liveGuildSync?.addEventListener("click", () => {
     const live = state.liveGuild;
     if (!live?.friends.length) return;
-    const personal = loadClockFriends();
-    const { friends, assignedZones, synced, skipped } = mergeLiveGuildIntoPersonal(live.friends, personal, live.name);
-    const guildName = live.name;
-    exitLiveGuildView({ restorePersonal: false });
-    saveClockFriends(friends, assignedZones);
-    const skippedNote = skipped ? ` (${skipped} skipped at ${MAX_CLOCK_FRIENDS}-buddy limit)` : "";
-    showFriendConfirmation(`Synced ${synced} ${guildName} ${synced === 1 ? "member" : "members"} to your buddies${skippedNote}.`);
+    previewBuddies(live.friends, live);
   });
   state.liveGuildTimerId = setInterval(() => {
     if (!document.hidden && state.liveGuild && document.body.dataset.tab === "buddies") {
@@ -7218,6 +7433,7 @@ function initWorldClock() {
   initFriendsMap();
   initMapExport();
   state.directory = initDirectory();
+  initBuddyBackup();
   initClockReorder();
   initClockSearch();
   initUnsorted();
@@ -7305,6 +7521,21 @@ document.addEventListener("visibilitychange", () => {
     }
   }
 });
+
+// Feature detection also covers desktop browsers where screen capture is unavailable.
+state.noCapture = !navigator.mediaDevices?.getDisplayMedia;
+if (state.noCapture) {
+  document.body.classList.add("no-capture");
+  const image = document.getElementById("emptyImageBtn");
+  const reply = document.getElementById("emptyReplyBtn");
+  image.hidden = reply.hidden = false;
+  image.onclick = () => document.getElementById("screenshotBtn").click();
+  reply.onclick = () => el.replyInput.focus();
+  document.querySelector(".buddy-heading span").textContent = "Find a guild on ClassicRank by name and world. No key required.";
+  document.getElementById("clockImportBtn").title = "Look up a guild by name on ClassicRank";
+  document.querySelector("#guide-overview .guide-note p").textContent = "Use Image Translate, the reply bar or ClassicRank guild import on this device.";
+  document.querySelector("#guide-overview .guide-note h3").textContent = "Tools without window capture";
+}
 
 // Init
 if (!("documentPictureInPicture" in window)) {

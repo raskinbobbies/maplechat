@@ -71,7 +71,7 @@
             <svg width="28" height="28" fill="currentColor"><use href="#ml-leaf"/></svg>
           </span>
           <h1>MapleLounge</h1>
-          <button id="headerFeedback" type="button" class="ml" aria-haspopup="dialog" aria-controls="feedbackModal">
+          <button id="headerFeedback" aria-label="Feedback" title="Feedback" type="button" class="ml" aria-haspopup="dialog" aria-controls="feedbackModal">
             <svg aria-hidden="true"><use href="#ml-chat"/></svg>Feedback
           </button>
         </div>
@@ -85,7 +85,7 @@
           <button id="openGuideBtn" class="ml" type="button" aria-haspopup="dialog" aria-controls="guideModal">
             <svg aria-hidden="true"><use href="#ml-ask"/></svg>Guide
           </button>
-          <button type="button" class="ml ml-profile" id="queueProfile">Link IGN</button>
+          <button type="button" class="ml ml-profile" id="queueProfile">Link Character</button>
         </div>
       </header>
 
@@ -322,6 +322,8 @@
               <div class="chat-setup desktop-only">
                 <h2>Set up Chat Translator</h2>
                 <button type="button" id="emptyAddKeyBtn"><span>1</span>Add Gemini Key</button>
+                <button type="button" id="emptyImageBtn" hidden><span>2</span>Image Translate</button>
+                <button type="button" id="emptyReplyBtn" hidden><span>3</span>Translate a reply</button>
                 <button type="button" id="emptyWatchBtn"><span>2</span>Watch MapleStory Window</button>
                 <button type="button" id="emptyScanBtn"><span>3</span>Scan Chat</button>
               </div>
@@ -331,7 +333,7 @@
           <!-- Two-way Reply Translator -->
           <div id="quickReplies" class="ms-pins hidden" role="group" aria-label="Quick replies"></div>
           <div class="ms-reply-bar">
-            <select id="replyLangSelect" class="ms-reply-lang" title="Reply language (Auto follows incoming chat)">
+            <select id="replyLangSelect" aria-label="Reply language" class="ms-reply-lang" title="Reply language (Auto follows incoming chat)">
               <option value="AUTO">Auto</option>
               <option value="EN">EN (English)</option>
               <option value="ZH-Pinyin">ZH (Pinyin)</option>
@@ -356,7 +358,7 @@
               <option value="RU">RU (Roman)</option>
             </select>
             <input
-              id="replyInput"
+              id="replyInput" aria-label="Message to translate"
               class="ms-reply-input"
               type="text"
               placeholder="Type your reply… (Enter to translate)"
@@ -378,7 +380,7 @@
           </div>
         </section>
 
-        <section class="world-clock-bar" id="worldClockBar" data-view="map" aria-label="World Clock">
+        <section class="world-clock-bar" id="worldClockBar" data-view="map" aria-label="Buddies &amp; Guild">
           <div class="world-clock-head">
             <div>
               <h2>Buddies &amp; Guild</h2>
@@ -386,11 +388,12 @@
             </div>
             <div class="world-clock-actions">
               <button id="clockAddBtn" class="btn btn-secondary btn-sm" type="button" aria-haspopup="dialog" aria-controls="friendDialog">+ Add Friend</button>
+              <button id="buddyBackupBtn" type="button" class="btn btn-secondary btn-sm" aria-haspopup="dialog" aria-controls="buddyBackupModal">Backup &amp; restore</button>
               <button id="clockImportBtn" class="btn btn-primary btn-sm" type="button" title="Look up a guild by name on ClassicRank or scan a Buddy or Guild list" aria-expanded="false" aria-controls="buddyImportPanel">Import Buddies / Guild</button>
             </div>
           </div>
           <div class="directory-tools">
-            <div class="map-segment" role="group" aria-label="World Clock view">
+            <div class="map-segment" role="group" aria-label="Buddies &amp; Guild view">
               <button type="button" data-clock-view="map" aria-pressed="true">Map</button>
               <button type="button" data-clock-view="list" aria-pressed="false">List</button>
             </div>
@@ -621,7 +624,7 @@
             <div id="directoryBulk" role="group" aria-label="Bulk actions" hidden>
               <button id="directoryClear" type="button" aria-label="Clear selection">×</button>
               <strong id="directorySelected" aria-live="polite"></strong>
-              <select id="directoryRegion" aria-label="Set region"><option value="" disabled selected>Set region ▾</option><option value="unsorted">Needs a zone</option></select>
+              <select id="directoryRegion" aria-label="Set region"><option value="" disabled selected>Set region ▾</option><option value="unsorted">Unsorted</option></select>
               <button id="directoryGroup" type="button" aria-haspopup="dialog">Set group ▾</button>
               <button id="directoryRemove" type="button">Remove</button>
             </div>
@@ -694,7 +697,7 @@
                 <svg class="globe" width="24" height="24" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" fill="none" aria-hidden="true">
                  <circle cx="11" cy="11" r="9.5"/><ellipse cx="11" cy="11" rx="4.2" ry="9.5"/><path d="M1.5 11h19"/><circle cx="17" cy="17" r="6.8" fill="var(--surface)" stroke="none"/><circle cx="17" cy="17" r="5.35" fill="var(--surface)"/><path d="M17 14.2v3l2 1"/>
                 </svg>
-                <h2 id="clockMapTitle">Customize World Clock</h2>
+                <h2 id="clockMapTitle">Customize Buddies &amp; Guild</h2>
                 <span id="clockCount" role="status"></span>
               </div>
               <div class="map-row map-actions">
@@ -743,6 +746,26 @@
               <button class="btn btn-primary">Done</button>
             </footer>
           </form>
+        </dialog>
+
+        <dialog class="settings-modal" id="buddyBackupModal" aria-labelledby="backupTitle">
+          <div class="modal-head">
+            <h2 class="modal-title" id="backupTitle">Buddy backup &amp; restore</h2>
+            <form method="dialog"><button class="modal-close" aria-label="Close backup">×</button></form>
+          </div>
+          <div class="drawer-pane">
+            <section id="backupFiles">
+              <p>Save names, tags and time zones to a private JSON file. Keep it somewhere safe. Restoring merges buddies into your list.</p>
+              <button class="btn btn-secondary" id="downloadBuddies" type="button">Download backup</button>
+              <label>Restore from file <input id="restoreBuddies" type="file" accept=".json,application/json"></label>
+            </section>
+            <p id="backupInfo" role="status"></p>
+            <section id="backupPreview" hidden>
+              <ul id="backupChanges"></ul>
+              <label><input type="checkbox" id="backupReplace"> Replace my conflicting assignments</label>
+              <button type="button" class="btn btn-primary" id="backupApply">Apply changes</button>
+            </section>
+          </div>
         </dialog>
 
         <dialog id="friendDialog" class="settings-modal" aria-labelledby="friendTitle">
@@ -795,7 +818,7 @@
         <!-- Settings Popup Modal (does not shift page content) -->
         <dialog class="settings-modal" id="settingsDrawer" aria-label="Settings">
           <div class="modal-head">
-            <div class="drawer-tabs" role="tablist">
+            <div class="drawer-tabs" role="tablist" aria-label="Chat settings">
               <button class="drawer-tab active" data-dtab="general" role="tab" aria-selected="true" type="button">
                 General
               </button>
@@ -852,7 +875,7 @@
             </div>
             <div class="local-data">
               <button id="clearLocalDataBtn" class="btn btn-danger-ghost btn-sm" type="button">Clear all local data</button>
-              <span class="hint">Use Unverify in Your Character first to release an IGN claim.</span>
+              <span class="hint">Use Unverify in Your Characters first to release an IGN claim.</span>
             </div>
           </div>
 
@@ -877,7 +900,8 @@
               <button id="cropFullBtn" type="button" aria-pressed="false">Full screen</button>
             </div>
             <div class="crop-stage">
-              <div class="preview-wrap" id="previewWrap">
+              <p class="hint" id="cropKeyboard">Use arrow keys to move the crop. Hold Shift to resize.</p>
+              <div class="preview-wrap" id="previewWrap" tabindex="0" role="group" aria-label="Chat crop" aria-describedby="cropKeyboard">
                 <canvas id="previewCanvas" width="640" height="360"></canvas>
                 <div class="crop-rect" id="cropRect">
                   <span class="crop-handle ch-nw" data-handle="nw"></span>
@@ -1020,6 +1044,14 @@
           </div>
         </footer>
 
+        <dialog class="settings-modal" id="confirmChange" aria-labelledby="confirmTitle" aria-describedby="confirmInfo">
+          <div class="modal-head"><h2 id="confirmTitle" class="modal-title"></h2></div>
+          <form method="dialog" class="drawer-pane">
+            <p id="confirmInfo"></p>
+            <button value="cancel" class="btn btn-secondary" autofocus>Cancel</button>
+            <button value="accept" class="btn btn-danger-ghost"></button>
+          </form>
+        </dialog>
         <dialog class="settings-modal" id="feedbackModal" aria-labelledby="feedbackTitle">
           <div class="modal-head">
             <h2 class="modal-title" id="feedbackTitle">Send feedback</h2>
@@ -1051,6 +1083,10 @@
               <button type="submit">Send feedback</button>
             </form>
             <p id="feedbackStatus" role="status"></p>
+            <form method="dialog" hidden id="feedbackDone">
+              <button>Done</button>
+              <button type="button" id="feedbackAnother">Send another</button>
+            </form>
           </div>
         </dialog>
 
@@ -1086,12 +1122,13 @@
               <li><strong>Gemini eligibility.</strong> You must be 18+. This app requires paid Gemini service in the EEA, UK and Switzerland. Google may use free-tier submissions for product improvement and human review. Never submit personal, confidential or sensitive data on the free tier. Read <a href="https://ai.google.dev/gemini-api/terms" target="_blank" rel="noopener noreferrer">Google’s terms</a>.</li>
               <li><strong>Map Queues and Discord.</strong> Cloudflare hosts MapleLounge. Durable Objects store room and player IDs internally, along with room activity, Discord profiles linked via <code>/map ign</code> and verified IGN claims that expire after 1 year. Web visitors see opaque per-room IDs, names, timers and preferences. Closed rooms are automatically purged after 24 hours. Keep personal sign-in links private.</li>
               <li>Discord’s <strong>Open in Web</strong> uses a personal 24-hour room token. It and <strong>Sync ✓ to Website</strong> can also carry a separate signed 5-minute verification token. Its readable payload includes your Discord ID, IGN and world. We clear the URL <code>#</code> fragment credentials immediately on load. Keep these links private.</li>
-              <li><strong>Optional IGN verification.</strong> ClassicRank’s in-game Scanner checks your whisper. Your browser player ID, IGN and world go to MapleLounge and ClassicRank. No screenshots, screen sharing or Gemini key are needed. Discord’s <code>/map ign</code> can auto-verify characters already verified on ClassicRank. Use <strong>Unverify</strong> in Your Character to release your claim before clearing data.</li>
+              <li><strong>Optional IGN verification.</strong> ClassicRank’s in-game Scanner checks your whisper. Your browser player ID, IGN and world go to MapleLounge and ClassicRank. No screenshots, screen sharing or Gemini key are needed. Discord’s <code>/map ign</code> can auto-verify characters already verified on ClassicRank. Use <strong>Unverify</strong> in Your Characters to release your claim before clearing data.</li>
               <li><strong>ClassicRank.</strong> Buddies &amp; Guild and Map Queues request avatars from ClassicRank by IGN and world or photo ID. With avatars enabled, saved IGNs and world are also used to look up guilds. Disable Show ClassicRank avatars in Customize to stop automatic buddy lookups. Guild imports and linked characters may display ClassicRank emblems. Queue character lookups still use the ClassicRank API through MapleLounge.</li>
-              <li><strong>Browser storage.</strong> <code>localStorage</code> keeps your Gemini API key, eligibility confirmation, crop box, languages, last 8 unpinned and up to 6 pinned replies, display and scan settings, daily counts, buddies, guild, tags, time zones, world clock and avatar settings, player ID, character, verification passes, recent rooms, web-room session tokens (up to 24 hours), queue alerts, active tab and tour flag. <code>sessionStorage</code> keeps Discord sign-in tokens and Quick Guide state in this tab.</li>
+              <li><strong>Browser storage.</strong> <code>localStorage</code> keeps your Gemini API key, eligibility confirmation, crop box, languages, last 8 unpinned and up to 6 pinned replies, display and scan settings, daily counts, buddies, guild, tags, time zones, world clock and avatar settings, player ID, character, verification passes, recent rooms, web-room session tokens (up to 24 hours), queue alerts, saved map layouts, active tab and tour flag. <code>sessionStorage</code> keeps Discord sign-in tokens and Quick Guide state in this tab.</li>
               <li><strong>Google Fonts.</strong> The app requests styles from <code>fonts.googleapis.com</code> and fonts from <code>fonts.gstatic.com</code>.</li>
-              <li><strong>Data deletion.</strong> In Chat Translator, choose Settings → General → <strong>Clear all local data</strong>. Run <code>/map deletedata</code> in each Discord server where you linked an IGN. It deletes your bot profile in that server and releases Discord ownership of your IGN. Use <strong>Unverify</strong> separately in each synced browser. See the <a href="/privacy.html">Privacy Policy</a> and <a href="/terms.html">Terms</a>.</li>
+              <li><strong>Data deletion.</strong> Clear local data below to reset this browser. Run <code>/map deletedata</code> in each Discord server where you linked an IGN. It deletes your bot profile in that server and releases Discord ownership of your IGN. Use <strong>Unverify</strong> separately in each synced browser. See the <a href="/privacy.html">Privacy Policy</a> and <a href="/terms.html">Terms</a>.</li>
             </ul>
+            <button type="button" id="clearSiteData" class="btn btn-danger-ghost">Clear all local data</button>
           </div>
         </dialog>
       </main>
@@ -1125,7 +1162,7 @@
               </span>
               <span><strong>Buddies &amp; Guild</strong>Check who’s awake across 30 regions and import ClassicRank guilds or buddy lists.</span>
             </button>
-            <button type="button" data-guide="buddies">
+            <button type="button" data-guide="buddies" data-section="guideChat">
               <span class="guide-art guide-chat" aria-hidden="true">
                 <span class="line"><b>Haru · KO</b><span>Manual</span></span>
                 <span lang="ko">파티 자리 있나요?</span>Is there a party spot?
@@ -1173,7 +1210,8 @@
                 <li>Turn on <b>🔔 Notify me</b> and allow browser alerts. When you get an offer, you’ll hear a chime and see the tab title change. Click <b>✓ Claim Spot</b> within <b>5 minutes</b>.</li>
                 <li>Pop out the <b>Mini HUD</b> to watch your turn while you grind. Once seated, use <b>+ Leaving in~</b> to tell the next player when you’ll finish.</li>
               </ol>
-              <p>If the leader goes AFK, a seated player can click <b>Claim Leader</b>. If nobody’s seated, anyone in the queue can ask. You take over if the leader doesn’t respond to the 60-second check.</p>
+              <p>Leaders can choose <b>Manage → Save layout</b> to reuse a map in New Queue. As a waiter, select <b>Alert when next</b> to hear when you’re first for a platform with 10 minutes or less left. Wait for an offer before taking the spot.</p>
+              <p>If the leader goes AFK, a seated player can click <b>Claim Leader</b>. If nobody’s seated, anyone in the queue can ask. You take over if the leader doesn’t respond to the 3-minute check.</p>
             </section>
             <section class="panel">
               <h3><svg aria-hidden="true"><use href="#ml-royal"/></svg>Party Leaders</h3>
@@ -1253,10 +1291,12 @@
                 <li>Click <b>Import Buddies / Guild</b> to find a guild by name and world on <b>ClassicRank</b> (no API key or screen share). Or share your MapleStory window and scroll through your Buddy or Guild list for up to 15 live scans.</li>
               </ol>
             </div>
+            <p>Use <b>Backup &amp; restore</b> to transfer names, tags and time zones privately between browsers. Review conflicts before applying changes.</p>
             <p>Open <b>List</b> to search the Directory and change regions or groups in bulk. You have <b>8 seconds</b> to click <b>Undo</b>.</p>
           </section>
           <section class="panel">
-            <h3><svg aria-hidden="true"><use href="#ml-chat"/></svg>Chat Translator</h3>
+            <h3 id="guideChat" tabindex="-1"><svg aria-hidden="true"><use href="#ml-chat"/></svg>Chat Translator</h3>
+            <p>Choose <b>Image Translate</b> for a screenshot or type a message in the reply bar. Live chat capture requires a supported desktop browser.</p>
             <div class="guide-detail">
               <span class="guide-art guide-chat" aria-hidden="true">
                 <span class="line"><b>Haru · KO</b><span>Manual</span></span>
