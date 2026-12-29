@@ -224,8 +224,8 @@ function instrument(api) {
 const pageErrors = [];
 const players = [];
 
-async function openPlayer(label, origin, api) {
-  const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+async function openPlayer(label, origin, api, timezoneId = "UTC") {
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, timezoneId });
   context.setDefaultTimeout(10000);
   await context.addInitScript(instrument, api);
   // Offline and deterministic: only the two local servers are reachable.
@@ -334,7 +334,7 @@ async function journeys(origin, api) {
   let leader, q1, q2, q3, code;
 
   await step("Leader links an IGN and starts a Rotting Shaft II queue", async ok => {
-    leader = await openPlayer("Leader", origin, api);
+    leader = await openPlayer("Leader", origin, api, "Asia/Singapore");
     await linkCharacter(leader, "E2ELeader");
     code = await createRoom(leader, "Rotting Shaft II");
     await expectRoster([leader], ["", "", "", ""], "new room should start with 4 open spots");
@@ -622,6 +622,32 @@ async function journeys(origin, api) {
       await gone(page.locator("#e2e-pip"), "Mini HUD stayed open");
     }
     ok("Close Map: all four browsers show the closed state and their open HUDs closed");
+  });
+
+  await step("Map History follows the viewer's time zone on desktop and mobile", async ok => {
+    const panel = page => page.locator(".map-history");
+    const range = page => panel(page).locator(".history-range").first().textContent();
+    assert.match(await panel(leader).locator(".history-zone").textContent(), /Singapore \(UTC\+8\)/);
+    assert.match(await panel(q1).locator(".history-zone").textContent(), /· UTC(?:\+0)?$/);
+    assert.notEqual(await range(leader), await range(q1));
+    assert.deepEqual(await panel(leader).locator(".history-duration").allTextContents(),
+      await panel(q1).locator(".history-duration").allTextContents());
+    assert.deepEqual(await panel(leader).getByRole("columnheader").allTextContents(),
+      ["Player", "Platform", "Time range", "Duration", "Reason"]);
+    const sticky = await panel(leader).locator(".history-list").evaluate(list => {
+      list.scrollTop = list.scrollHeight;
+      return list.scrollTop > 0 && Math.abs(list.querySelector("th").getBoundingClientRect().top -
+        list.getBoundingClientRect().top) < 2;
+    });
+    assert.ok(sticky, "history header scrolled out of view");
+    const original = await range(q1);
+    for (const width of [720, 375, 320]) {
+      await q1.setViewportSize({ width, height: 800 });
+      assert.equal(await range(q1), original);
+      assert.ok(await panel(q1).locator(".history-list").evaluate(list => list.scrollWidth <= list.clientWidth),
+        `history overflows at ${width}px`);
+    }
+    ok("Singapore and UTC viewers see different clock times, identical durations, and no horizontal scrolling");
   });
 
   await step("Reuse a layout in a fresh queue, then recover from a socket outage", async ok => {
