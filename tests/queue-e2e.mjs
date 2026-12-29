@@ -466,10 +466,34 @@ async function journeys(origin, api) {
     for (const page of [leader, q1]) await gone(page.locator(".roster .spot-note"), "note leaked into roster");
     ok("Spot note reached the queuer on the minimap only");
 
+    await button(leader, "Queue player for Bot").click();
+    await dialog(leader).getByPlaceholder("Character name").fill("E2EGuest");
+    const duration = dialog(leader).getByLabel("Training duration (optional)");
+    await duration.selectOption("90");
+    await button(dialog(leader), "Look Up & Add").click();
+    await expectRoster([leader, q1], ["E2EQueuer1", "E2EQueuer3", "", "|E2EGuest"], "guest not waiting");
+    await shows(q1.locator(".wait .train-pill", { hasText: "~1h 30m" }), "guest duration missing");
+    await button(leader, "Training duration for E2EGuest").click();
+    await button(dialog(leader), "~2h").click();
+    await shows(q1.locator(".wait .train-pill", { hasText: "~2h" }), "edited guest duration missing");
+    await button(leader, "Seat E2EGuest at Bot").click();
+    await expectRoster([leader, q1], ["E2EQueuer1", "E2EQueuer3", "", "E2EGuest"], "guest not seated");
+    await eventually("guest timer missing", () => spot(q1, 3).locator("[data-leaving]").textContent(), "leaving in 2h");
+    await button(leader, "Remove · E2EGuest").click();
+    await confirm(leader);
+    await expectRoster([leader, q1], ["E2EQueuer1", "E2EQueuer3", "", ""], "guest not removed");
+    ok("Queued guest's duration started at seating");
+
     await button(spot(leader, 3), "Add Player").click();
     await dialog(leader).getByPlaceholder("Character name").fill("E2EGuest");
+    await duration.selectOption("custom");
+    await dialog(leader).getByLabel("Custom duration").fill("13h");
+    await button(dialog(leader), "Look Up & Add").click();
+    await shows(dialog(leader).getByRole("alert").filter({ hasText: "1m to 12h" }), "invalid duration accepted");
+    await dialog(leader).getByLabel("Custom duration").fill("45m");
     await button(dialog(leader), "Look Up & Add").click();
     await expectRoster([leader, q1], ["E2EQueuer1", "E2EQueuer3", "", "E2EGuest"], "guest not added");
+    await eventually("direct seat timer missing", () => spot(q1, 3).locator("[data-leaving]").textContent(), "leaving in 45m");
     await button(leader, "Remove · E2EGuest").click();
     await confirm(leader);
     await expectRoster([leader, q1], ["E2EQueuer1", "E2EQueuer3", "", ""], "guest not removed");
