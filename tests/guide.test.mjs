@@ -283,7 +283,7 @@ test("queue previews show the same handoff and explain how to claim a spot or le
   assert.match(instructions, /Mini HUD.*Leaving in~/);
   assert.match(instructions, /pre-offer.*Replacing a seated player removes them from the party/);
   assert.match(instructions, /Manage → Pass Leader.*IGN.*8 recent players/);
-  assert.match(instructions, /AFK.*seated player.*Claim Leader.*3-minute check/);
+  assert.match(instructions, /AFK.*seated player.*Request Leadership.*3-minute check/);
   assert.match(instructions, /data-guide="discord".*Add Discord Bot &amp; Sync guide/);
 });
 
@@ -398,18 +398,18 @@ test("guide and privacy policy explain separate Scanner whispers and Discord aut
 
 test("buildRoomTourSteps tailors steps by Leader role and skips hidden or missing targets", () => {
   assert.ok(ROOM_TOUR_STEPS.length >= 4 && ROOM_TOUR_STEPS.length <= 6);
-  const allTargets = new Set([".minimap", ".quick", ".roster", ".buddy-strip", ".hud-toggle", ".sync-button"]);
+  const allTargets = new Set([".minimap", ".quick", ".roster", ".buddy-strip", ".hud-toggle", ".copy"]);
   const present = selector => allTargets.has(selector) ? { hidden: false } : null;
 
   const leaderSteps = buildRoomTourSteps({ canManage: true, query: present });
   assert.equal(leaderSteps.length, 6);
   assert.deepEqual(leaderSteps.map(step => step.target),
-    [".minimap", ".quick", ".roster", ".buddy-strip", ".hud-toggle", ".sync-button"]);
+    [".minimap", ".quick", ".roster", ".buddy-strip", ".hud-toggle", ".copy"]);
 
   const playerSteps = buildRoomTourSteps({ canManage: false, query: present });
   assert.equal(playerSteps.length, 4);
   assert.ok(playerSteps.every(step => !step.leaderOnly));
-  assert.deepEqual(playerSteps.map(step => step.target), [".minimap", ".quick", ".hud-toggle", ".sync-button"]);
+  assert.deepEqual(playerSteps.map(step => step.target), [".minimap", ".quick", ".hud-toggle", ".copy"]);
 
   // Hidden buddy strip and missing PiP/Sync fall back or skip cleanly.
   const fallbackMap = {

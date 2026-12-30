@@ -465,7 +465,7 @@ export function createHudController({
         const detail = spot.pendingOffer ? `${timing} · → ${displayName(spot.pendingOffer.user)}` : timing;
         line(`spot:${spot.index}:${first?.user.id ?? ""}`, soon ? "hud-soon" : "hud-active",
           `${spot.index + 1} · ${displayName(spot.occupant)}`, detail,
-          first ? "Offer #1" : undefined, first && (() => offerNext(current, spot, first.user.id)), undefined,
+          first ? `Offer to ${displayName(first.user)}` : undefined, first && (() => offerNext(current, spot, first.user.id)), undefined,
           spot.occupant);
       } else if (spot.pendingOffer) {
         line(`spot:${spot.index}:offer`, "hud-pending",
@@ -475,14 +475,14 @@ export function createHudController({
         const first = spotQueue(queue, spot.index)[0];
         line(`fill:${spot.index}:${first?.user.id ?? ""}`, first ? "hud-fill" : "hud-open",
           `${hudSpot(spot)} · ${first ? `Open · #1 ${displayName(first.user)}` : "Open"}`, "",
-          first ? "Offer #1" : undefined, first && (() => offerNext(current, spot, first.user.id)), undefined,
+          first ? `${guest(first.user) && !spots.some(s => s.occupant?.id === first.user.id) ? "Seat" : "Offer to"} ${displayName(first.user)}` : undefined, first && (() => offerNext(current, spot, first.user.id)), undefined,
           first?.user ?? null);
       }
     }
     // Show the full queue (#1, #2, ...) and let the Leader offer any waiting player to an eligible spot.
     const next = queue[0];
     const prefs = next?.preferredSpots?.map(i => spots[i]?.label).filter(Boolean).join(", ") || "Any";
-    line(`queue:${hud.join}`, hud.join ? "hud-pulse hud-queue-head" : "hud-queue-head", `Queue (${queue.length})` +
+    line(`queue:${hud.join}`, hud.join ? "hud-pulse hud-queue-head" : "hud-queue-head", `Overall queue (${queue.length})` +
       (next ? ` · #1 ${displayName(next.user)} · ${prefs}` : ""));
     if (hud.offerUserId && !queue.some(entry => entry.user.id === hud.offerUserId)) hud.offerUserId = null;
     queue.forEach((entry, idx) => {
@@ -605,16 +605,17 @@ export function createHudController({
 
     hud.title.textContent = hud.title.title = `Ch. ${state.ch} · ${state.mapName}`;
     hud.pill.textContent = offer ? "🔔 Your turn!" : !canManage && !mine && waiting
-      ? `#${queue.indexOf(waiting) + 1} in queue` : `${spots.filter(s => s.occupant).length}/${spots.length}`;
+      ? `#${queue.indexOf(waiting) + 1} overall` : `${spots.filter(s => s.occupant).length}/${spots.length}`;
     if (offer) {
       const remaining = countdown(offer.expiresAt, true);
       line(`claim:${offered.index}:${offer.offeredAt}`, "hud-claim", "", "", `✓ Claim ${offered.label} (${remaining})`,
         () => claimOffer(current, offered),
         () => runAction(current, "leave", { scope: "offer" }, () => sameOffer(myOffer(current), offered)));
     }
-    if (mine && waiting) {
-      const targets = waiting.preferredSpots?.map(i => spots[i]?.label).join(", ") || "Any other";
-      line("personal-queue", "", `#${queue.indexOf(waiting) + 1} in queue · ${targets}`);
+    if (waiting) {
+      const ranks = spots.filter(s => s.occupant?.id !== waiting.user.id && spotQueue(queue, s.index).includes(waiting))
+        .map(s => `${s.label} #${spotQueue(queue, s.index).indexOf(waiting) + 1}`);
+      line("personal-queue", "", ranks.join(" · "));
     }
     if (canManage) {
       renderLeaderHud(current, line, picker);

@@ -1,8 +1,8 @@
 import { cleanLayout, loadLayouts } from "./queue-layouts.js";
 import { serverNow, syncClock } from "./queue-time.js";
 import { createDndHandlers, isOpen, spotQueue } from "./queue-dnd.js";
-import { createHudController, expiryApplies, hudSpot, leavingSoon, sameOffer } from "./queue-hud.js";
-import { createOptimisticEngine, instantActions, normalizePreferences } from "./queue-optimistic.js";
+import { createHudController, expiryApplies, hudSpot, leavingSoon, newSeat, sameOffer } from "./queue-hud.js";
+import { createOptimisticEngine, instantActions } from "./queue-optimistic.js";
 import { createProfileController, json, spriteKey, validIgn, validPass, verifiedBadge } from "./queue-profiles.js";
 import { blueprints, el, icon, mapThumbnail, place, schematic, span, zoneBands } from "./queue-schematics.js";
 export { dragAutoScrollDelta, dropAction, queueReorderPlan, queueSpotDropPlan, spotQueue } from "./queue-dnd.js";
@@ -486,7 +486,7 @@ function lobby() {
     code.removeAttribute("aria-invalid");
     error.textContent = "";
   };
-  const go = el("button", "", "Join");
+  const go = el("button", "", "Open Room");
   const join = el("form", "join-link", el("label", "code-field", icon("link"), code),
     go, span("divider"), button("New Queue", () => newQueue(), "orange", "plus"));
   join.onsubmit = async event => {
@@ -516,7 +516,7 @@ function lobby() {
         error.textContent = err.message;
       } finally {
         go.disabled = code.readOnly = false;
-        go.textContent = "Join";
+        go.textContent = "Open Room";
       }
       renderListings();
     } else error.textContent = "Enter a room code or a maplelounge.app room link.";
@@ -1086,6 +1086,18 @@ function applyState(current, state, response, identityChanged = false, settled =
       (current.userId && current.userId === state.leaderId) ||
       (refreshIdentity && current.canManage && matchesCurrentLeader(state, profile)));
   }
+  const id = me(current);
+  if (!id || state.status !== "active" || myEntry(current) || myOffer(current) ||
+      (previous && newSeat(previous, state, id))) {
+    current.missedSpot = null;
+  } else if (previous && state.revision === previous.revision + 1) {
+    const prior = previous.spots.find(s => s.pendingOffer?.user.id === id);
+    if (prior && state.updatedAt >= prior.pendingOffer.expiresAt && state.spots[prior.index]?.label === prior.label) {
+      current.missedSpot = prior.index;
+    }
+  }
+  // Never carry a previous Any selection into a new join.
+  if (myEntry(current) && current.selected?.length === 0) current.selected = null;
   const expired = closedRoomExpired(state);
   if (expired) current.canManage = false;
   if (!current.canManage || state.status !== "active") clearManagerControls(current);
@@ -1297,7 +1309,7 @@ function recentAddCandidates(state, limit = 5) {
   return [...away, ...inRoom].slice(0, limit);
 }
 
-function addGuest(current, initial = "", spotIndex = null, preferredSpots = []) {
+function addGuest(current, initial = "", spotIndex = null, preferredSpots = null) {
   const { spots, world } = current.state;
   const name = ignInput(initial);
   const recent = recentAddCandidates(current.state, 5);
@@ -1343,7 +1355,7 @@ function addGuest(current, initial = "", spotIndex = null, preferredSpots = []) 
     ignExtras.push(datalist, picker);
   }
   const destination = select([["queue", "Queue"], ...spots.filter(isOpen).map(s => [s.index, `${s.index + 1} · ${s.label}`])], spotIndex ?? "queue");
-  const prefs = div("stack", "Spot preference", preferences(spots, preferredSpots, value => { preferredSpots = value; }));
+  const prefs = div("stack", "Spot preference", preferences(spots, preferredSpots, value => { preferredSpots = value; }, null, true));
   destination.onchange = () => { prefs.hidden = destination.value !== "queue"; };
   destination.onchange();
   const duration = select([
@@ -1364,6 +1376,7 @@ function addGuest(current, initial = "", spotIndex = null, preferredSpots = []) 
   submit(form, "Look Up & Add", async () => {
     const ign = name.value.trim();
     if (!validIgn.test(ign)) throw new Error("IGN must be 2–13 letters or numbers.");
+    if (destination.value === "queue" && !preferredSpots) throw new Error("Choose a platform or Any.");
     const trainMinutes = parseEtaInput(duration.value === "custom" ? custom.value : duration.value);
     if (duration.value && !trainMinutes) throw new Error("Enter a training duration from 1m to 12h, or choose Not sure.");
     let character = { ign, photoUrl: null, level: null };
@@ -1385,6 +1398,19 @@ function addGuest(current, initial = "", spotIndex = null, preferredSpots = []) 
   });
 }
 
+function queueTargets(current, user, from) {
+  const choices = current.state.spots.filter(s => s !== from);
+  if (!choices.length) return null;
+  const change = spot => {
+    byId("queueDialog").close();
+    return run(current, "move_to_queue", { targetUserId: user.id, preferredSpots: spot ? [spot.index] : [],
+      ...(from ? { keepSeat: true } : { queueOnly: true }) });
+  };
+  return div("queue-targets", el("p", "meta", from ? "Queue elsewhere and keep seat" : "Change queued platform"),
+    div("prefs", button(from ? "Any other" : "Any", () => change(null)),
+      ...choices.map(spot => button(spot.label, () => change(spot)))));
+}
+
 function chooseMove(current, user, expectedFromSpot, extra = null) {
   const targetUserId = user.id;
   const options = div("prefs");
@@ -1403,6 +1429,8 @@ function chooseMove(current, user, expectedFromSpot, extra = null) {
     run(current, "move_to_queue", { targetUserId });
   }));
   const form = modal(`Move ${displayName(user)}`, el("p", "", "Choose a spot to move or swap."), options);
+  const queue = queueTargets(current, user, current.state.spots[expectedFromSpot]);
+  if (queue) form.append(queue);
   if (extra) form.append(extra);
   if (!current.managerOnly && !matchesCurrentLeader(current.state, user)) {
     form.append(button("Pass Leader", () => confirmAction(current, "Pass Leader",
@@ -1617,6 +1645,7 @@ function leavingEta(current, spot) {
 function movableRow(current, row, user, choose, expectedFromSpot = null, extra = null) {
   makeDraggable(current, row, extra ? { user, expectedFromSpot, ...extra } : { user, expectedFromSpot });
   row.tabIndex = 0;
+  row.classList.add("can-move");
   row.onclick = event => {
     if (!row.classList.contains("dragging") && !event.target.closest("button")) choose();
   };
@@ -1633,7 +1662,7 @@ function offerControls(current, spot) {
   // A claim while the confirmation dialog is open must not turn Cancel into Remove.
   const stillOffered = () => sameOffer(current.state.spots[spotIndex], spot);
   const cancel = button("Cancel", () => confirmAction(current, "Cancel Offer",
-    `Cancel the offer for ${displayName(user)} on ${spot.label}?`,
+    `Cancel the offer for ${displayName(user)} on ${spot.label}? They won’t return to the waitlist.`,
     "remove", { targetUserId: user.id, scope: "offer" }, stillOffered), "small danger");
   cancel.setAttribute("aria-label", `Cancel Offer · ${displayName(user)}`);
   const seat = button(occupant ? "Seat" : "Seat Now", () => {
@@ -1674,16 +1703,22 @@ function spotCard(current, spot) {
   } else {
     card.classList.add("open");
     const canAdd = current.canManage && current.state.status === "active";
-    const open = button("Open Spot", () => canAdd ? addGuest(current, "", spotIndex) : selectSpot(spotIndex), "bare open-info");
+    const join = !canAdd && !myEntry(current) && !myOffer(current) && !otherDevicePlace(current) &&
+      current.state.status === "active" && mySpot(current)?.index !== spot.index;
+    const open = button(canAdd ? "Add Player" : join ? "Open · Join queue" : "Open Spot",
+      () => canAdd ? addGuest(current, "", spotIndex) : queueForSpot(current, spot), "bare open-info");
     open.prepend(span("dot"));
-    open.disabled = !canAdd && !canSelectSpot(current);
-    open.setAttribute("aria-label", canAdd ? `Add player to ${spot.label}` : `Queue for ${spot.label}`);
+    open.disabled = !canAdd && !join;
+    open.setAttribute("aria-label", canAdd ? `Add player to ${spot.label}` :
+      join ? `Join queue for ${spot.label}` : `${spot.label} open`);
     if (!open.disabled) card.onclick = event => {
       if (!event.target.closest("button")) open.click();
     };
-    if (canAdd) card.title = `Click to add a player to ${spot.label}`;
     card.append(open);
-    if (current.canManage) card.append(addPlayerButton(current, spotIndex));
+    if (canAdd && !current.managerOnly && me(current) && !mySpot(current) && !myOffer(current) &&
+        !myEntry(current) && !spotQueue(current.state.queue, spotIndex).length) {
+      card.append(button("Seat myself", () => run(current, "seat_self", { spotIndex }), "small push"));
+    }
   }
   return card;
 }
@@ -1694,8 +1729,9 @@ function waiterActions(current, user, spot, inDialog = false) {
   const tools = div("tools");
   const from = current.state.spots.find(s => s.occupant?.id === user.id);
   if (!spot.pendingOffer) {
-    for (const [action, label] of [["fill", "Offer"], ["seat_move", "Seat"]]) {
+    for (const [action, label] of [["fill", "Offer"], ["seat_move", "Seat now"]]) {
       if (action === "seat_move" && spot.occupant) continue;
+      if (action === "fill" && guest(user) && !spot.occupant && !from) continue;
       const control = button(label, () => {
         if (inDialog) byId("queueDialog").close();
         run(current, action, { spotIndex: spot.index, targetUserId: user.id }, null, from?.index);
@@ -1721,11 +1757,11 @@ function formatTrainDuration(minutes) {
   return mins === 0 ? `~${hours}h` : `~${hours}h ${mins}m`;
 }
 
-function chooseTrainDuration(current, afterJoin = false, guestEntry = null) {
+function chooseTrainDuration(current, guestEntry = null) {
   const entry = guestEntry || myEntry(current);
   if (room !== current || current.state.status !== "active" || !entry) return;
   const dialog = byId("queueDialog");
-  if (!dialog || (afterJoin && dialog.open)) return;
+  if (!dialog) return;
   function set(minutes) {
     dialog.close();
     if (room !== current || current.state.status !== "active") return;
@@ -1766,20 +1802,10 @@ function chooseTrainDuration(current, afterJoin = false, guestEntry = null) {
   }
 }
 
-async function joinAndPromptTrain(current, joinPromise) {
-  const ok = await joinPromise;
-  if (ok !== true) return ok;
-  const entry = myEntry(current);
-  if (room === current && current.state.status === "active" && entry && !entry.trainMinutes) {
-    chooseTrainDuration(current, true);
-  }
-  return ok;
-}
-
 function trainDurationButton(current, waiting) {
   if (!waiting) return null;
   const label = waiting.trainMinutes ? `⏰ ${formatTrainDuration(waiting.trainMinutes)}` : "⏰ Train time";
-  const btn = button(label, () => chooseTrainDuration(current, false), "small train-btn");
+  const btn = button(label, () => chooseTrainDuration(current), "small train-btn");
   btn.title = waiting.trainMinutes ? "Change or clear your planned training time" : "Set how long you plan to train (optional)";
   return btn;
 }
@@ -1825,7 +1851,7 @@ function waiter(current, spot, entry, rank) {
   }
   if (current.canManage && guest(user)) {
     const duration = button(formatTrainDuration(entry.trainMinutes) || "+ Train time",
-      () => chooseTrainDuration(current, false, entry), "pill train-pill");
+      () => chooseTrainDuration(current, entry), "pill train-pill");
     duration.setAttribute("aria-label", `Training duration for ${displayName(user)}`);
     info.append(duration);
   } else if (entry.trainMinutes) {
@@ -1844,10 +1870,11 @@ function waiter(current, spot, entry, rank) {
   if (from) {
     row.title = "Drag to reorder or move/swap, or click to choose a spot";
     movableRow(current, row, user, () => chooseMove(current, user, from.index, waiterReorderRow(current, spot, user)), from.index, queueMeta);
-  } else if (targets.length || spotQueue(current.state.queue, spot.index).length > 1) {
+  } else {
     row.title = "Drag to reorder in queue or move to a spot, or click to choose one. If the spot is occupied, the replaced player leaves the party.";
     movableRow(current, row, user, () => {
       const form = modal(`Place ${displayName(user)}`);
+      form.append(queueTargets(current, user));
       const reorder = waiterReorderRow(current, spot, user);
       if (reorder) form.append(reorder);
       for (const target of targets) {
@@ -1862,7 +1889,7 @@ function waiter(current, spot, entry, rank) {
         }
       }
     }, null, queueMeta);
-  } else makeDraggable(current, row, { user, ...queueMeta });
+  }
   waiterDropTarget(current, row, spot, entry);
   row.append(waiterActions(current, user, spot));
   return row;
@@ -1933,70 +1960,49 @@ function spotNote(current, spot) {
   return line;
 }
 
+function queueForSpot(current, spot) {
+  unlockBell();
+  const send = () => {
+    if (room !== current || current.state.status !== "active" || otherDevicePlace(current) ||
+        myOffer(current) || mySpot(current)?.index === spot.index || myEntry(current)) return;
+    return run(current, "join", { preferredSpots: [spot.index] });
+  };
+  const profile = profiles.active;
+  if (profile ? profile.world === current.state.world : current.userId) return send();
+  profiles.linkProfile(current.state.world, send);
+}
+
 function joinSpotRow(current, spot) {
-  const { state } = current;
-  if (state.status === "closed") return null;
+  if (current.state.status === "closed") return null;
   const items = [];
-  if (state.status === "active" && !otherDevicePlace(current) && !myOffer(current)) {
-    const seated = mySpot(current);
-    const waiting = myEntry(current);
-    const eligible = seated?.index !== spot.index &&
-      !(waiting && (!waiting.preferredSpots?.length || waiting.preferredSpots.includes(spot.index)));
-    if (eligible) {
-      const label = waiting ? "+ Also queue here" : "+ Join queue";
-      const btn = button(label, () => {
-        unlockBell();
-        const send = () => {
-          if (room !== current || current.state.status !== "active" || otherDevicePlace(current) || myOffer(current)) return;
-          const nowSeated = mySpot(current);
-          if (nowSeated?.index === spot.index) return;
-          const nowWaiting = myEntry(current);
-          if (nowWaiting) {
-            if (!nowWaiting.preferredSpots?.length || nowWaiting.preferredSpots.includes(spot.index)) return;
-            const total = nowSeated ? current.state.spots.length - 1 : current.state.spots.length;
-            const next = [...new Set([...nowWaiting.preferredSpots, spot.index])].sort((a, b) => a - b);
-            return run(current, "set_pref", { preferredSpots: next.length >= total ? [] : next });
-          }
-          return joinAndPromptTrain(current, run(current, "join", { preferredSpots: [spot.index] }));
-        };
-        const profile = profiles.active;
-        if (profile ? profile.world === state.world : current.userId) return send();
-        profiles.linkProfile(state.world, send);
-      }, "bare spot-join-btn");
-      btn.setAttribute("aria-label", waiting ? `Also queue for ${spot.label}` : `Join queue for ${spot.label}`);
-      btn.title = waiting ? `Add ${spot.label} to your queued spots` : `Queue for ${spot.label}`;
-      items.push(btn);
-    }
+  if (current.state.status === "active" && (!isOpen(spot) || current.canManage) && !otherDevicePlace(current) &&
+      !myOffer(current) && !myEntry(current) && mySpot(current)?.index !== spot.index) {
+    const join = button("+ Join queue", () => queueForSpot(current, spot), "bare spot-join-btn");
+    join.setAttribute("aria-label", `Join queue for ${spot.label}`);
+    items.push(join);
   }
-  if (current.canManage) {
-    items.push(queueButton(current, spot));
-  }
-  if (state.status === "active" && state.discordLinked && !spot.pendingOffer) {
-    const until = spot.coverRequestedAt != null ? spot.coverRequestedAt + COVER_COOLDOWN_MS : 0;
-    const cooling = until > serverNow();
-    const coverBtn = button(
-      cooling ? `Cover sent (${formatShortTimer(Math.ceil((until - serverNow()) / 1000))})` : "Request cover",
-      () => {
-        const send = async () => {
-          if (room !== current || current.state.status !== "active") return;
-          const ok = await run(current, "request_cover", { spotIndex: spot.index });
-          if (ok && room === current) notify(`Pinged Discord for cover on ${spot.label}.`);
-        };
-        const profile = profiles.active;
-        if (profile ? profile.world === state.world : current.userId) return send();
-        profiles.linkProfile(state.world, send);
-      },
-      "bare spot-cover-btn"
-    );
-    coverBtn.setAttribute("aria-label", `Request Discord cover for ${spot.label}`);
-    coverBtn.title = `Ping the linked Discord thread asking for cover on ${spot.label}`;
-    if (cooling) {
-      coverBtn.disabled = true;
-      coverBtn.dataset.coverUntil = String(until);
-    }
-    items.push(coverBtn);
-  }
+  if (current.canManage) items.push(queueButton(current, spot));
   return items.length ? div("spot-join-row", ...items) : null;
+}
+
+function requestCover(current) {
+  const form = modal("Request Cover", el("p", "", "Select a platform. You’ll confirm before pinging @here in Discord."));
+  for (const spot of current.state.spots) {
+    const remaining = (spot.coverRequestedAt ?? 0) + COVER_COOLDOWN_MS - serverNow();
+    const why = spot.pendingOffer ? "Offer pending" : remaining > 0
+      ? `Sent · ${formatShortTimer(Math.ceil(remaining / 1000))} left` : "";
+    const pick = button([spot.label, why].filter(Boolean).join(" · "), () => {
+      const confirm = () => confirmAction(current, "Ping @here",
+        `Ask for cover on ${spot.label} in the linked Discord thread?`, "request_cover",
+        { spotIndex: spot.index }, () => room === current && current.state.spots[spot.index]?.label === spot.label &&
+          !current.state.spots[spot.index].pendingOffer);
+      const profile = profiles.active;
+      if (profile ? profile.world === current.state.world : current.userId) return confirm();
+      profiles.linkProfile(current.state.world, confirm);
+    });
+    pick.disabled = Boolean(why);
+    form.append(pick);
+  }
 }
 
 function spotGroup(current, spot) {
@@ -2011,7 +2017,7 @@ function spotGroup(current, spot) {
     group.append(strip);
   }
   dropTarget(current, group, spot);
-  const queue = spotQueue(current.state.queue, spot.index);
+  const queue = platformWaiters(current.state.queue, spot);
   if (queue.length) {
     const list = el("ol", "spot-queue", ...queue.map((entry, i) => waiter(current, spot, entry, i + 1)));
     list.setAttribute("aria-label", `${spot.label} queue`);
@@ -2088,8 +2094,8 @@ function seatedQueue(current, bar, spot, waiting) {
     : button("Pick a spot", () => {
       if (current.otherPrefs === null || mySpot(current)?.index !== spot.index) return notify(roomChanged);
       unlockBell();
-      return joinAndPromptTrain(current, runAction(current, "join", { preferredSpots: current.otherPrefs },
-        () => mySpot(current)?.index === spot.index && !myEntry(current) && !myOffer(current)));
+      return runAction(current, "join", { preferredSpots: current.otherPrefs },
+        () => mySpot(current)?.index === spot.index && !myEntry(current) && !myOffer(current));
     }, "orange");
   syncOtherJoin(initial);
   bar.append(div("line other-spots", chips, trainDurationButton(current, waiting), control));
@@ -2105,18 +2111,16 @@ function quickBar(current) {
   const bar = div("quick", el("h3", "", heading));
   bar.dataset.key = "quick";
   const showAlerts = current.canManage || (!remote && (spot || !offered));
-  const alertsBtn = showAlerts ? button("", toggleAlerts, "small turn-alerts") : null;
-  if (waiting && !remote && !offered) {
-    const toggle = button("", toggleEarly, "small next-alerts");
-    updateEarlyButton(toggle);
-    bar.append(toggle);
-  }
+  const alerts = button("", toggleAlerts, "small turn-alerts");
+  const early = waiting && !remote && !offered ? button("", toggleEarly, "small next-alerts") : null;
+  if (early) updateEarlyButton(early);
+  const alertsBtn = showAlerts ? (early ? menu("Alerts", alerts, early) : alerts) : null;
   if (remote) {
     if (alertsBtn) bar.append(alertsBtn);
     const { spot, rank, seated } = remote;
     if (spot) bar.append(seated ? "Seated on" : "Offered", spotPill(spot.index, spot.label));
-    else bar.append(`Waiting #${rank}`);
-    const label = seated ? "Leave spot" : "Leave";
+    else bar.append(`Waiting #${rank} overall`);
+    const label = seated ? "Leave spot" : spot ? "Decline Offer" : "Leave";
     const hint = `Give up ${profiles.active.ign}’s place on the other device?`;
     bar.append(span("meta", "(another device)"),
       button(label, () => confirmAction(current, label, hint, "leave",
@@ -2142,7 +2146,7 @@ function quickBar(current) {
     const claim = button("✓ Claim Spot", () => claimOffer(current, offered), "orange");
     claim.setAttribute("aria-label", "✓ Claim Spot");
     claim.append(offerClock(offered.pendingOffer.expiresAt));
-    const label = spot ? "Decline" : "Leave";
+    const label = "Decline Offer";
     const decline = button(label, () => confirmAction(current, label, `Decline the offer for ${offered.label}?`,
       "leave", { scope: "offer" }, () => sameOffer(myOffer(current), offered)), "bare");
     bar.append(div("line personal-offer", spot && span("meta", "Offered"), spotPill(offered.index, offered.label), claim, decline));
@@ -2157,7 +2161,7 @@ function quickBar(current) {
     const send = () => {
       // Linking a character can reveal an existing place before the join resumes.
       if (!otherDevicePlace(current) && current.selected !== null) {
-        return joinAndPromptTrain(current, run(current, "join", { preferredSpots: current.selected }));
+        return run(current, "join", { preferredSpots: current.selected });
       }
     };
     const profile = profiles.active;
@@ -2369,7 +2373,7 @@ function startLeadershipClaim(current) {
 
 function requestLeadership(current) {
   const { state } = current;
-  const form = modal("Claim Leader", el("p", "",
+  const form = modal("Request Leadership", el("p", "",
     `Request Leadership from ${leaderName(state) || "the Leader"}? If they don't respond within 3 minutes, Leadership transfers to you.`));
   submit(form, "Request Leadership", () => {
     if (!sameLeader(state, current.state) || !canRequestLeadership(current) ||
@@ -2391,7 +2395,7 @@ function formatShortTimer(seconds) {
 function updateClaimButton(control, until) {
   const seconds = Math.ceil((until - serverNow()) / 1000);
   control.disabled = seconds > 0;
-  control.textContent = control.disabled ? `👑 Claim Leader in ${formatShortTimer(seconds)}` : "👑 Claim Leader";
+  control.textContent = control.disabled ? `Request in ${formatShortTimer(seconds)}` : "Request Leadership (3 min)";
 }
 
 function updateClaimBanner(banner, claim) {
@@ -2415,18 +2419,6 @@ async function updateRoomClocks() {
   const now = serverNow();
   for (const item of document.querySelectorAll("#queueHub [data-expires]")) {
     item.textContent = countdown(Number(item.dataset.expires));
-  }
-  for (const btn of document.querySelectorAll("#queueHub [data-cover-until]")) {
-    if (!btn.dataset?.coverUntil) continue;
-    const remaining = Number(btn.dataset.coverUntil) - now;
-    if (remaining > 0) {
-      btn.textContent = `Cover sent (${formatShortTimer(Math.ceil(remaining / 1000))})`;
-      btn.disabled = true;
-    } else {
-      delete btn.dataset.coverUntil;
-      btn.textContent = "Request cover";
-      btn.disabled = false;
-    }
   }
   if (room?.state?.status === "closed" && (room.canManage || room.socket || room.retry) && closedRoomExpired(room.state)) {
     disconnect(room);
@@ -2457,7 +2449,7 @@ function menu(title, ...items) {
   const details = el("details", "menu", el("summary", "", title, " ▾"), div("panel", ...items));
   details.dataset.key = title;
   details.onclick = event => {
-    if (event.target.closest("button")) details.open = false;
+    if (event.target.closest("button") && !details.closest(".quick")) details.open = false;
   };
   return details;
 }
@@ -2528,23 +2520,27 @@ export function roomHeader(current) {
   const live = span("");
   live.id = "queueConnection";
   const { label, canSync } = roomSyncStatus(state, me(current));
-  const copy = button(span("", "Code: ", el("b", "", code)), () => copyLink(code), "small copy", "copy");
+  const copy = button(span("", "Copy Link · ", el("b", "", code)), () => copyLink(code), "small copy", "copy");
   copy.title = "Copy room link";
   const header = div("room-head", button("Lobby", () => navigate(null), "bare", "left"),
     div("title", el("h2", "", state.mapName), span("meta", `Ch. ${state.ch} · ${state.world}`)),
-    span(`sync ${canSync ? "web" : ""}`, icon(canSync ? "globe" : "discord"), label, live), copy,
-    canSync ? button("Sync to Discord", () => syncDiscord(code), "small sync-button", "discord") : null);
+    span(`sync ${canSync ? "web" : ""}`, icon(canSync ? "globe" : "discord"), label, live), copy);
   header.dataset.key = "header";
   if (typeof window !== "undefined" && "documentPictureInPicture" in window) {
     const toggle = button("Mini HUD", () => toggleHud(current), "small hud-toggle");
     toggle.setAttribute("aria-pressed", String(Boolean(current.hud)));
     header.append(toggle);
   }
+  const more = [];
+  if (canSync) more.push(button("Sync to Discord", () => syncDiscord(code), "small sync-button", "discord"));
+  if (state.status === "active" && state.discordLinked) {
+    more.push(button("Request Cover", () => requestCover(current), "bare"));
+  }
   if (state.status === "active") {
     const tour = button("? Tour", event => document.dispatchEvent(
       new CustomEvent("startmlroomtour", { detail: { canManage, trigger: event?.currentTarget ?? tour } })), "small room-tour");
     tour.title = "Interactive tour of this room";
-    header.append(tour);
+    more.push(tour);
   }
   if (state.status === "active" && !state.leaderId) {
     header.append(button("👑 Claim Leader", () => {
@@ -2552,14 +2548,15 @@ export function roomHeader(current) {
       return startLeadershipClaim(current);
     }, "small claim-leader"));
   } else if (state.leaderId && canRequestLeadership(current)) {
-    const claim = button("👑 Claim Leader", () => startLeadershipClaim(current), "small claim-leader");
+    const claim = button("Request Leadership (3 min)", () => startLeadershipClaim(current), "small claim-leader");
     if (state.leaderClaimCooldownUntil) updateClaimButton(claim, state.leaderClaimCooldownUntil);
-    header.append(claim);
+    more.push(claim);
   }
   if (state.status === "active" && !canManage) {
-    header.append(button("Enter Manager Code", () => managerDialog(current), "small manager-enter"));
+    more.push(button("Enter Manager Code", () => managerDialog(current), "small manager-enter"));
   }
-  if (canManage) header.append(menu(current.managerOnly ? "Manager" : "Manage",
+  if (!canManage && more.length) header.append(menu("More", ...more));
+  if (canManage) header.append(menu(current.managerOnly ? "Manager" : "Manage", ...more,
     button("Edit Channel", () => editChannel(current), "bare"),
     button("Save layout", () => saveLayout(current), "bare"),
     button(current.managerOnly ? "Manager access" : "Share Manager Code", () => managerDialog(current), "bare"),
@@ -2571,22 +2568,24 @@ export function roomHeader(current) {
       ? button("Step down", () => confirmAction(current, "Step down",
         "Give up your Leader controls for this map?", "step_down_leader"), "bare") : null,
     !current.managerOnly ? button("Close Map", () => confirmAction(current, "Close Map", "Close this queue for everyone?", "close"), "bare danger") : null));
+  const missed = state.spots?.[current.missedSpot];
+  if (missed && state.status === "active" && !myEntry(current) && !myOffer(current) && mySpot(current) !== missed) {
+    header.append(div("expired-offer", span("", `Offer expired · ${missed.label}`),
+      button("Rejoin at back", () => queueForSpot(current, missed)),
+      button("Dismiss", () => { current.missedSpot = null; renderRoom(current); }, "bare")));
+  }
   if (state.pendingLeaderClaim) header.append(claimBanner(current));
   if (canManage) for (const [index, alert] of current.expiredOffers ?? []) {
     const spot = state.spots[index];
     if (!expiryApplies(spot, alert)) continue;
     const first = (isOpen(spot) || leavingSoon(spot)) && spotQueue(state.queue, index)[0];
     const banner = div("expired-offer", span("", `⏰ ${alert.message}`));
-    if (first) banner.append(button(`Offer #1 · ${displayName(first.user)}`,
+    if (first) banner.append(button(`Offer to ${displayName(first.user)}`,
       () => offerNext(current, spot, first.user.id), "green"));
     banner.append(button("Dismiss", () => dismissExpiry(current, index, alert), "bare"));
     header.append(banner);
   }
   return header;
-}
-
-function addPlayerButton(current, spotIndex) {
-  return button("Add Player", () => addGuest(current, "", spotIndex), "bare push", "plus");
 }
 
 export function roomRoster(current, roster, history = completedStints(current.state.spotHistory)) {
@@ -3070,15 +3069,13 @@ export function minimapPin(current, spot) {
   return pin;
 }
 
+function platformWaiters(queue, spot) {
+  return spotQueue(queue, spot.index).filter(entry => !spot.occupant || entry.user.id !== spot.occupant.id);
+}
+
 function mapWaiters({ spots, queue = [] }) {
-  const any = [], targeted = spots.map(() => []);
-  queue.forEach(({ user, preferredSpots }, i) => {
-    const waiter = { user, rank: i + 1 };
-    const prefs = normalizePreferences(preferredSpots, spots.length);
-    if (!prefs.length) any.push(waiter);
-    else for (const index of prefs) targeted[index].push(waiter);
-  });
-  return { any, targeted };
+  return spots.map(spot => platformWaiters(queue, spot)
+    .map(({ user }, i) => ({ user, rank: i + 1 })));
 }
 
 function waiterChips(waiters, world, limit) {
@@ -3092,16 +3089,11 @@ function waiterChips(waiters, world, limit) {
   return chips;
 }
 
-function queueDock({ spots, queue = [], world, status }, any, limit) {
+function queueDock({ spots, queue = [], status }) {
   const active = spots.filter(spot => spot.occupant).length;
   const available = status !== "closed" && active < spots.length;
-  const count = span(`dock-count${available ? " available" : ""}`, `${active} / ${spots.length} active`);
-  if (any.length) {
-    return div("queue-dock", span("dock-any", "Any spot"), ...waiterChips(any, world, limit), count);
-  }
-  return div("queue-dock",
-    span("dock-empty", queue.length ? "Waiters queued for specific spots above" : "No one waiting"),
-    count);
+  return div("queue-dock", span("dock-empty", queue.length ? `${queue.length} waiting · ranks by platform` : "No one waiting"),
+    span(`dock-count${available ? " available" : ""}`, `${active} / ${spots.length} active`));
 }
 
 function minimap(current) {
@@ -3116,7 +3108,7 @@ function minimap(current) {
   const floorPortal = plan?.portals.find(([, y]) => y === floorY);
   const shaft = Boolean(bounds);
   const tall = aspect < 0.6;
-  const { any, targeted } = mapWaiters(state);
+  const targeted = mapWaiters(state);
   mapObserver?.disconnect();
   const map = div("minimap");
   map.style.setProperty("--aspect", aspect);
@@ -3162,18 +3154,9 @@ function minimap(current) {
   const space = shaft ? bandHeights.reduce((sum, h) => sum + h, 0) / (bounds[1] - bounds[0])
     : rowsNeeded * (40 + pinGap) + strips * (tall ? 7 : 52);
   map.style.setProperty("--pin-space", `${Math.ceil(space)}px`);
-  let dockLimit = 5;
-  let dock = queueDock(state, any, dockLimit);
-  const cavern = div(`cavern${tall ? " shaft" : ""}`, icon("hills"), map, dock);
+  const cavern = div(`cavern${tall ? " shaft" : ""}`, icon("hills"), map, queueDock(state));
   cavern.dataset.map = state.mapSlug;
   function position() {
-    const limit = cavern.clientWidth < 340 ? 3 : 5;
-    if (limit !== dockLimit && any.length > 3) {
-      dockLimit = limit;
-      const next = queueDock(state, any, limit);
-      dock.replaceWith(next);
-      dock = next;
-    }
     platforms.forEach((platform, i) => place(platform, spots[i]));
     // Tall maps can use the empty margins beside the artwork for waiter chips.
     const inset = tall ? (cavern.clientWidth - map.clientWidth) / 2 - 7 : 0;
@@ -3368,13 +3351,13 @@ function init() {
   });
   document.addEventListener("click", event => {
     unlockBellIfActive();
-    for (const menu of document.querySelectorAll(".room-head details[open]")) {
+    for (const menu of document.querySelectorAll("#queueView .menu[open]")) {
       if (!menu.contains(event.target)) menu.open = false;
     }
   });
   document.addEventListener("keydown", event => {
     if (event.key !== "Escape") return;
-    for (const menu of document.querySelectorAll(".room-head details[open]")) {
+    for (const menu of document.querySelectorAll("#queueView .menu[open]")) {
       menu.open = false;
       menu.querySelector("summary").focus();
     }
