@@ -623,47 +623,35 @@ function waiterLabels(node) {
   });
 }
 
-test("targeted map waiters keep overall FIFO rank on each preferred pin and overflow separately", t => {
+test("map waiters keep platform-specific FIFO rank on each preferred pin and overflow separately", t => {
   const { spots } = editingMap(t, "rotting2");
   const queue = [[], [0, 2, 0], [2], [0], [0, 2], [0]].map((preferredSpots, i) =>
     ({ user: { ign: "Leaf" + i }, preferredSpots }));
   for (const mapSlug of ["rotting2", "dv2"]) {
     const card = mapCard({ state: { mapSlug, spots, queue, world: "Windia" }, canManage: true });
     const groups = descendants(card, ".pin-group");
-    assert.equal(groups.length, 2);
-    for (const [i, group] of groups.entries()) {
+    assert.equal(groups.length, spots.length);
+    for (const [i, group] of [groups[0], groups[2]].entries()) {
       const [pin, chips] = group.children;
       assert.equal(pin["aria-label"], i ? "3 · Lower · Open" : "1 · Top · Open");
       assert.equal(typeof pin.onpointerdown, "function");
       assert.equal(typeof pin.ondrop, "function");
       assert.equal(pin.querySelector(".map-waiter"), null);
-      assert.deepEqual(waiterLabels(chips), ["#2 Leaf1", i ? "#3 Leaf2" : "#4 Leaf3"]);
-      assert.deepEqual(chips.querySelector(".waiter-more").children, [i ? "+1" : "+2"]);
+      assert.deepEqual(waiterLabels(chips), ["#1 Leaf0", "#2 Leaf1"]);
+      assert.deepEqual(chips.querySelector(".waiter-more").children, [i ? "+2" : "+3"]);
     }
-    assert.deepEqual(waiterLabels(card.querySelector(".queue-dock")), ["#1 Leaf0"]);
+    assert.deepEqual(waiterLabels(groups[1]), ["#1 Leaf0"]);
   }
 });
 
-test("the ANY dock includes missing, empty and all-spot preferences and updates overflow on resize", t => {
+test("Any waiters rank independently on each platform, once per platform", t => {
   const { spots } = editingMap(t, "tomb");
   const queue = [[1], [], [3, 1, 2, 0], undefined, [], [], [], []].map((preferredSpots, i) =>
-    ({ user: { ign: "Pine" + i }, preferredSpots }));
-  let resize;
-  globalThis.ResizeObserver = class {
-    constructor(callback) { resize = callback; }
-    observe() {}
-    disconnect() {}
-  };
+    ({ user: { id: "id" + i, ign: "Pine" + i }, preferredSpots }));
   const card = mapCard({ state: { mapSlug: "tomb", world: "Windia", spots, queue } });
-  const cavern = card.querySelector(".cavern");
-  assert.deepEqual(waiterLabels(cavern.querySelector(".minimap")), ["#1 Pine0"]);
-  for (const [width, limit] of [[375, 5], [250, 3], [410, 5]]) {
-    cavern.clientWidth = width;
-    resize();
-    const dock = cavern.children.at(-1);
-    assert.deepEqual(dock.querySelector(".dock-any").children, ["Any spot"]);
-    assert.deepEqual(waiterLabels(dock), ["#2 Pine1", "#3 Pine2", "#4 Pine3", "#5 Pine4", "#6 Pine5"].slice(0, limit));
-    assert.deepEqual(dock.querySelector(".waiter-more").children, [`+${7 - limit}`]);
+  for (const [index, group] of descendants(card, ".pin-group").entries()) {
+    assert.deepEqual(waiterLabels(group), index === 1 ? ["#1 Pine0", "#2 Pine1"] : ["#1 Pine1", "#2 Pine2"]);
+    assert.deepEqual(group.querySelector(".waiter-more").children, [index === 1 ? "+6" : "+5"]);
   }
 });
 
@@ -675,7 +663,7 @@ test("the dock distinguishes an empty queue from spot waiters and counts only se
   assert.equal(dock().querySelector(".dock-any"), null);
   state.queue.push({ user, preferredSpots: [1] });
   spots[0].occupant = user;
-  assert.deepEqual(dock().querySelector(".dock-empty").children, ["Waiters queued for specific spots above"]);
+  assert.deepEqual(dock().querySelector(".dock-empty").children, ["1 waiting · ranks by platform"]);
   assert.deepEqual(dock().querySelector(".available").children, ["1 / 4 active"]);
   state.status = "closed";
   assert.equal(dock().querySelector(".available"), null);
@@ -729,8 +717,8 @@ test("Manage offers channel, layout, leadership and end actions, no room switche
   mockDocument(t);
   const header = roomHeader({ state: { source: "web", leaderId: "lead" }, canManage: true });
   assert.deepEqual(descendants(header, "summary").map(s => s.children[0]), ["Manage"]);
-  assert.deepEqual(descendants(descendants(header, ".menu")[0], "button").map(b => b.children[0]),
-    ["Edit Channel", "Save layout", "Share Manager Code", "Pass Leader", "Step down", "Close Map"]);
+  assert.deepEqual(descendants(descendants(header, ".menu")[0], "button").map(b => b.children.at(-1)),
+    ["Sync to Discord", "Edit Channel", "Save layout", "Share Manager Code", "Pass Leader", "Step down", "Close Map"]);
 });
 
 test("only whole channels 1 through 40 are valid", () => {
@@ -888,7 +876,7 @@ test("the roster places all matching rows under each platform and counts flexibl
   const queue = [[0], [0, 1], [], [1], [1], [1]].map((preferredSpots, i) =>
     ({ user: { id: String(i), ign: "Buddy" + i }, preferredSpots, joinedAt: 123 }));
   for (const canManage of [true, false]) {
-    const roster = roomRoster({ state: { spots, queue, source: "web" }, canManage });
+    const roster = roomRoster({ state: { spots, queue, source: "web", status: "active" }, canManage });
     const [heading] = descendants(roster, "h3");
     assert.equal(descendants(roster, "h3").length, canManage ? 2 : 1);
     if (canManage) assert.equal(roster.querySelector(".buddy-strip").hidden, true);
@@ -922,7 +910,7 @@ test("the roster places all matching rows under each platform and counts flexibl
         if (canManage) assert.match(actions.at(-1)["aria-label"], /^Remove · Buddy/);
         if (canManage && !spots[index].pendingOffer) {
           const name = descendants(row, "strong")[0].children[0];
-          assert.deepEqual(actions.slice(0, -1).map(b => b.children[0]), index ? ["Offer", "Seat"] : ["Offer"]);
+          assert.deepEqual(actions.slice(0, -1).map(b => b.children[0]), index ? ["Offer", "Seat now"] : ["Offer"]);
           assert.equal(actions[0]["aria-label"], `Offer ${spots[index].label} to ${name}`);
           if (index === 1) assert.equal(actions[1]["aria-label"], `Seat ${name} at Upper`);
         }
@@ -991,7 +979,7 @@ for (const [mapSlug, aspect, points] of [
     for (const width of [397, 335]) for (const target of points.keys()) {
       const height = Math.round(width / aspect);
       const spots = points.map(([x, y], index) => ({ x, y, index, label: "Spot " + index, occupant: user }));
-      const state = { mapSlug, spots, queue: [{ user, preferredSpots: [target] }] };
+      const state = { mapSlug, spots, queue: [{ user: { id: "waiter", ign: "Fern" }, preferredSpots: [target] }] };
       const map = mapCard({ state, canManage: true }).querySelector(".minimap");
       Object.assign(map, { clientWidth: width, clientHeight: height });
       const pins = descendants(map, ".pin");
@@ -1276,7 +1264,7 @@ test("leader HUD keeps live controls mounted, chimes once per ETA and new waiter
   const first = { user: { id: "oak", ign: "Oak" }, preferredSpots: [0] };
   update({ queue: [first], pendingLeaderClaim: claim });
   assert.ok(body().querySelector(".hud-pulse"));
-  assert.match(text(), /Queue \(1\) · #1 Oak · Upper/);
+  assert.match(text(), /Overall queue \(1\) · #1 Oak · Upper/);
   assert.equal(control("Offer #1"), undefined);
   assert.equal(sounds.length, 1);
   const keep = control("Keep Leader (45s)");
@@ -1373,7 +1361,7 @@ test("Leader HUD offers the first eligible waiter at 15 minutes and hides the ac
   clock.time += 1000;
   win.tick();
   const offer = soon().querySelector("button");
-  assert.equal(offer.textContent, "Offer #1");
+  assert.equal(offer.textContent, "Offer to Oak");
   await offer.onclick();
   assert.deepEqual(calls, [{ action: "fill", spotIndex: 0, targetUserId: "oak" }]);
   update({ queue: queue.slice(0, 1) });
@@ -1415,7 +1403,7 @@ test("a seated waiter sees rank, targets and a live claim for the other spot in 
   await open();
   const oak = { id: "oak", ign: "Oak" };
   update({ queue: [{ user: oak }, { user, preferredSpots: [1] }] });
-  assert.match(text(), /#2 in queue · Lower/);
+  assert.match(text(), /Lower #2/);
   assert.match(text(), /Upper.*Seated 5m/);
   const offer = who => ({ user: who, offeredAt: clock.time, expiresAt: clock.time + 300000 });
   const old = { ...top, pendingOffer: offer(oak) };
@@ -1623,8 +1611,8 @@ test("delayed HUD actions recheck the eligible waiter, leadership request and pe
     assert.match(body().querySelector(".hud-notice").textContent, /room changed/);
   }
   const claim = { requester: user, expiresAt: clock.time + 45000, requestedAt: clock.time };
-  update({ queue: [{ user: { id: "oak" } }], pendingLeaderClaim: claim });
-  await stale("Offer #1", { queue: [{ user: { id: "elm" } }] });
+  update({ queue: [{ user: { id: "oak", ign: "Oak" } }], pendingLeaderClaim: claim });
+  await stale("Offer to Oak", { queue: [{ user: { id: "elm" } }] });
   await stale("Keep Leader", { pendingLeaderClaim: { ...claim, requester: { id: "ash", ign: "Ash" } } });
   api.applyState(current, current.state, { canManage: false });
   const pendingOffer = { user: { id: "lead" }, offeredAt: clock.time, expiresAt: clock.time + 300000 };
@@ -1683,11 +1671,11 @@ test("waiter HUD tracks rank, Any and specific seats, then offers a live five-mi
   const oak = { id: "oak", ign: "Oak" };
   update({ queue: [{ user }, { user: oak }] });
   const win = await open();
-  assert.match(text(), /#2 in queue.*Upper · Leaf leaving in 16m.*Lower · Open/);
+  assert.match(text(), /#2 overall.*Upper · Leaf leaving in 16m.*Lower · Open/);
   update({ queue: [{ user: oak, preferredSpots: [0] }] });
   clock.time += 1000;
   win.tick();
-  assert.match(text(), /#1 in queue.*Upper · Leaf leaving in 15m/);
+  assert.match(text(), /#1 overall.*Upper · Leaf leaving in 15m/);
   assert.doesNotMatch(text(), /Lower/);
   const pendingOffer = { user: oak, offeredAt: clock.time, expiresAt: clock.time + 300000 };
   const list = win.document.body.querySelector(".hud-list");
@@ -2144,7 +2132,7 @@ for (const occupied of [false, true]) {
       assert.ok(descendants(bar, "button").some(b => b.children.includes("Leave spot")));
       assert.equal(bar.querySelector(".orange")["aria-label"], "✓ Claim Spot");
       const cancel = descendants(view, "button").find(b => b["aria-label"] === "Cancel Offer · Leaf");
-      const decline = descendants(bar, "button").find(b => b.children.includes("Decline"));
+      const decline = descendants(bar, "button").find(b => b.children.includes("Decline Offer"));
       (i ? decline : cancel).onclick();
       const done = submit();
       const { actor, ...fields } = requests[i].body;
@@ -3384,7 +3372,7 @@ test("verified places on another device replace Join Queue with a confirmed Leav
     [{ occupant: remote }, "Seated on"],
     [{ occupant: { id: "oak", ign: "Oak" }, pendingOffer: { user: remote, expiresAt: Date.now() + 30000 } }, "Offered"],
     [{ pendingOffer: { user: remote, expiresAt: Date.now() + 30000 } }, "Offered"],
-    [{}, "Waiting #2"],
+    [{}, "Waiting #2 overall"],
   ]) {
     state.spots = [{ index: 0, label: "Top", ...place }, open];
     state.queue = place.occupant || place.pendingOffer ? [] : [{ user: { id: "oak", ign: "Oak" } }, { user: remote }];
@@ -3393,7 +3381,7 @@ test("verified places on another device replace Join Queue with a confirmed Leav
     assert.deepEqual(bar.querySelector(".meta").children, ["(another device)"]);
     if (!state.queue.length) assert.deepEqual(bar.querySelector(".pill").children, ["Top"]);
     const buttons = descendants(bar, "button");
-    assert.deepEqual(buttons.map(b => b.children[0]), [place.occupant === remote ? "Leave spot" : "Leave"]);
+    assert.deepEqual(buttons.map(b => b.children[0]), [place.occupant === remote ? "Leave spot" : place.pendingOffer ? "Decline Offer" : "Leave"]);
     const before = calls.length;
     buttons[0].onclick();
     assert.equal(calls.length, before);
@@ -3407,7 +3395,7 @@ test("verified places on another device replace Join Queue with a confirmed Leav
   }
   current.userId = remote.id;
   assert.ok(api.quickBar(current).querySelector(".pref"));
-  assert.equal(api.roomRoster(current).querySelector(".open-info").disabled, false);
+  assert.equal(api.roomRoster(current).querySelector(".open-info").disabled, true); // edit via chips
 });
 
 test("only verified IGNs in the same world suppress joining, including after profile linking", t => {
@@ -5163,7 +5151,22 @@ test("Mini HUD shows a ticking pending leadership countdown and Cancel button to
   assert.deepEqual(calls.at(-1), { action: "cancel_leader_claim" });
 });
 
-test("each eligible platform shows a Join queue button underneath that joins or adds that spot", async t => {
+test("a missed offer offers explicit rejoin for that platform without silently enrolling", async t => {
+  const { current, state, view, now, socket, requests } = pendingRoom(t);
+  current.userId = "waiting";
+  current.canManage = false;
+  const open = { index: 1, label: "Bot", occupant: null };
+  const offered = { ...open, pendingOffer: { user: { id: "waiting", ign: "Ash" }, offeredAt: now - 300000, expiresAt: now } };
+  socket({ ...state, revision: 2, spots: [state.spots[0], offered] });
+  socket({ ...state, revision: 3, updatedAt: now, spots: [state.spots[0], open] });
+  assert.equal(requests.length, 0);
+  descendants(view, "button").find(b => b.children.includes("Rejoin at back")).onclick();
+  await settle();
+  assert.equal(requests[0].body.action, "join");
+  assert.deepEqual([...requests[0].body.preferredSpots], [1]);
+});
+
+test("one join action per platform and no duplicated controls after joining", async t => {
   const { view, current, state, requests, socket } = pendingRoom(t);
   current.userId = "guest_viewer";
   current.canManage = false;
@@ -5182,7 +5185,8 @@ test("each eligible platform shows a Join queue button underneath that joins or 
   };
   socket(active);
   const joinButtons = descendants(view, ".spot-join-btn");
-  assert.equal(joinButtons.length, 2);
+  assert.equal(joinButtons.length, 1);
+  assert.equal(descendants(view, ".open-info")[0]["aria-label"], "Join queue for Bot");
   assert.equal(joinButtons[0].children[0], "+ Join queue");
   joinButtons[0].onclick();
   await settle();
@@ -5193,11 +5197,8 @@ test("each eligible platform shows a Join queue button underneath that joins or 
     userId: "guest_viewer",
   });
   await settle();
-  // Spot 0 now hides the button; spot 1 offers "+ Also queue here"
-  const after = descendants(view, ".spot-join-btn");
-  assert.equal(after.length, 1);
-  assert.equal(after[0].children[0], "+ Also queue here");
-  assert.equal(after[0]["aria-label"], "Also queue for Bot");
+  assert.equal(descendants(view, ".spot-join-btn").length, 0);
+  assert.ok(descendants(view, ".pref").length >= 3);
 });
 
 test("World Map docks Unsorted and Region Roster to the right sidebar on wide screens", () => {
@@ -5256,7 +5257,7 @@ test("layout scales smoothly for wide screens while keeping mobile full-width", 
   assert.match(queueCss, /@media \(max-width: 719px\)[\s\S]*?body\[data-tab\] \.app-shell\s*\{[^}]*max-width:\s*100%/);
 });
 
-test("joining queue opens an optional training time pop-up, sets trainMinutes, and renders on waitlist rows", async t => {
+test("joining queue leaves training time inline until clicked, sets trainMinutes, and renders on waitlist rows", async t => {
   const { view, dialog, current, state, requests, socket } = pendingRoom(t);
   current.userId = "guest_viewer";
   current.canManage = false;
@@ -5292,7 +5293,8 @@ test("joining queue opens an optional training time pop-up, sets trainMinutes, a
   });
   await joining;
   await settle();
-  // Pop-up opens automatically after joining
+  assert.ok(!dialog.open);
+  descendants(view, ".train-btn")[0].onclick();
   assert.equal(dialog.open, true);
   assert.equal(descendants(dialog, "h2")[0].children[0], "How long do you want to train?");
   const twoHr = descendants(dialog, "button").find(b => b.children.includes("~2h"));
@@ -5623,8 +5625,7 @@ test("council audit regressions: set_pref coalescing, reorder_queue echo, seated
   });
 
   // 1. Mixed-field set_pref burst behind an in-flight request merges preferredSpots + trainMinutes
-  const joinBtns = descendants(view, ".spot-join-btn");
-  joinBtns[0].onclick(); // in-flight set_pref (preferredSpots: [0, 1])
+  descendants(view, ".pref")[2].onclick(); // in-flight set_pref (preferredSpots: [0, 1])
   const trainBtn = descendants(view, ".train-btn")[0];
   trainBtn.onclick();
   click("~2h");
@@ -5632,7 +5633,7 @@ test("council audit regressions: set_pref coalescing, reorder_queue echo, seated
   assert.equal(current.pendingEdits.length, 2);
   assert.equal(current.pendingEdits[1].fields.trainMinutes, 120);
   // Push a preferredSpots edit (spot 2) while trainMinutes is queued unsent
-  descendants(view, ".spot-join-btn")[0].onclick();
+  descendants(view, ".pref")[3].onclick();
   assert.equal(current.pendingEdits.length, 2);
   assert.equal(current.pendingEdits[1].fields.trainMinutes, 120);
   assert.ok(Array.isArray(current.pendingEdits[1].fields.preferredSpots));
@@ -5903,7 +5904,7 @@ test("roomHeader shows ? Tour on active rooms and dispatches startmlroomtour wit
   assert.equal(closed.querySelector(".room-tour"), null);
 });
 
-test("Request cover button appears on Discord-linked lanes, honors 5m cooldown, and Add Player surfaces up to 5 recent IGNs", async t => {
+test("Request cover confirms one platform on linked rooms, honors 5m cooldown, and Add Player surfaces up to 5 recent IGNs", async t => {
   const { api, view, dialog, state, socket, requests } = pendingRoom(t);
   api.mount([]);
   const now = Date.now();
@@ -5932,16 +5933,18 @@ test("Request cover button appears on Discord-linked lanes, honors 5m cooldown, 
 
   // Discord-linked room shows Request cover on spots without a pending offer and disables cooled-down spots
   socket({ ...base, revision: 3, discordLinked: true });
-  const coverBtns = descendants(view, ".spot-cover-btn");
-  assert.equal(coverBtns.length, 2); // spots 0 and 1; spot 2 has a pending offer
-  assert.equal(coverBtns[0].disabled, true);
-  assert.match(coverBtns[0].children.join(""), /Cover sent \(4m/);
-  assert.ok(!coverBtns[1].disabled);
-  assert.equal(coverBtns[1].children.join(""), "Request cover");
-
-  // Clicking Request cover sends request_cover for that spot
+  const covers = descendants(view, "button").filter(b => b.children.includes("Request Cover"));
+  assert.equal(covers.length, 1);
+  covers[0].onclick();
+  const picks = descendants(dialog, "button");
+  assert.equal(picks.find(b => b.children.join("").includes("Top")).disabled, true);
+  assert.equal(picks.find(b => b.children.join("").includes("Bot")).disabled, true);
   const reqBefore = requests.length;
-  const sending = coverBtns[1].onclick();
+  picks.find(b => b.children.includes("Mid")).onclick();
+  assert.equal(requests.length, reqBefore);
+  assert.ok(descendants(dialog, "button").some(b => b.children.includes("Ping @here")));
+  const sending = descendants(dialog, "form")[0].onsubmit({ preventDefault() {} });
+  await settle();
   assert.equal(requests.length, reqBefore + 1);
   assert.equal(requests[reqBefore].body.action, "request_cover");
   assert.equal(requests[reqBefore].body.spotIndex, 1);

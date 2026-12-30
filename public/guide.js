@@ -14,12 +14,12 @@ export const TOUR_STEPS = [
   },
   {
     tool: "queues", target: "#queueHub", title: "Private Party Queues",
-    copy: "Pick a Classic World map to start a private queue. To join friends, paste their 6-letter room code or link and click Join.",
+    copy: "Pick a Classic World map to start a private queue. To join friends, paste their 6-letter room code or link and click Open Room.",
     tip: "Anyone with the link or code can open the room. Share it only with your party.",
   },
   {
     tool: "queues", target: "#queueView", title: "Turn Alerts & Discord Sync",
-    copy: "Inside a room, pick spots on the minimap. Turn on 🔔 Notify me for a desktop alert and chime. Click Sync to Discord and copy the 6-letter room code. In Discord, click Sync Web Room on the Party Launcher card or type /map attach, then paste the code.",
+    copy: "Inside a room, pick spots on the minimap. Turn on 🔔 Notify me for a desktop alert and chime. Open Sync to Discord in the room menu and copy the 6-letter room code. In Discord, click Sync Web Room on the Party Launcher card or type /map attach, then paste the code.",
     tip: "Link your IGN with /map verify → Sync ✓ to Website or Open in Web. Open in Web still opens the room after the 5-minute sync pass expires.",
   },
   {
@@ -43,13 +43,13 @@ export const ROOM_TOUR_STEPS = [
   {
     targets: [".minimap", ".roster"],
     title: "Minimap & Spots",
-    copy: "See who’s training on each platform and check leaving times. Click an open spot to join or add a player, or click a filled pin to jump to that spot.",
+    copy: "See who’s training on each platform and check leaving times. Pick open pins to select platforms, or click a filled pin to jump to that spot. Leaders can add players on open pins.",
     tip: "Waiters queued for specific spots appear right under their matching pins.",
   },
   {
     targets: [".quick", ".spot-join-btn", ".roster"],
     title: "Joining the Queue",
-    copy: "Join the queue for any spot or pick specific platforms from the bar or under any spot. Set an optional training time, and use + Leaving in~ once seated.",
+    copy: "Choose Any or specific platforms in the bar, or join directly from a platform. Set an optional training time, and use + Leaving in~ once seated.",
     tip: "When you get an offer, click ✓ Claim Spot within 5 minutes.",
   },
   {
@@ -67,15 +67,15 @@ export const ROOM_TOUR_STEPS = [
     tip: "Import your buddy or guild list on the Buddies & Guild World Map first.",
   },
   {
-    targets: [".hud-toggle", ".turn-alerts"],
+    targets: [".hud-toggle", ".quick .menu summary", ".turn-alerts"],
     title: "Alerts & Mini HUD",
     copy: "Turn on 🔔 Notify me for chimes and desktop alerts when your turn arrives. Click Mini HUD to pop out a compact overlay while playing.",
     tip: "Mini HUD works in browsers with Document Picture-in-Picture (Chrome, Edge, or Brave).",
   },
   {
-    targets: [".sync-button", ".copy", ".room-head"],
+    targets: [".copy", ".room-head"],
     title: "Discord Sync & Room Link",
-    copy: "Copy the 6-letter room link to invite your party, or click Sync to Discord so your Discord queue card and web room stay live together.",
+    copy: "Use Copy Link to invite your party, or choose Sync to Discord from the room menu so your Discord queue card and web room stay live together.",
     tip: "Anyone with the link or code can open this room. Share it only with your party.",
   },
 ];

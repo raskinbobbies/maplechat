@@ -313,7 +313,7 @@ async function enterRoom(origin, api, label, ign, code, notify = false) {
 async function joinQueue(page, choice) {
   if (choice) await button(quick(page), choice).click();
   await quick(page).locator("button.push").click();
-  await button(dialog(page), "Skip / Not sure").click();
+  await shows(quick(page).locator(".train-btn"), "inline train time missing");
   await eventually("training-time dialog did not close", () => dialog(page).evaluate(node => !node.open));
 }
 
@@ -339,8 +339,9 @@ async function journeys(origin, api) {
     code = await createRoom(leader, "Rotting Shaft II");
     await expectRoster([leader], ["", "", "", ""], "new room should start with 4 open spots");
     ok(`room ${code} is Live with 4 open spots`);
-    await joinQueue(leader, "1 Top");
-    await button(leader, "Seat E2ELeader at Top").click();
+    assert.equal(await button(quick(leader), "Any").getAttribute("aria-pressed"), "false");
+    assert.equal(await button(quick(leader), "Pick a spot").isDisabled(), true);
+    await button(spot(leader, 0), "Seat myself").click();
     await expectRoster([leader], ["E2ELeader", "", "", ""], "Leader not seated");
     await openHud(leader);
     await button(quick(leader), "Leave spot").click();
@@ -362,17 +363,24 @@ async function journeys(origin, api) {
   await step("Queuer1 joins by link, turns on alerts and queues for Top", async ok => {
     q1 = await enterRoom(origin, api, "Queuer1", "E2EQueuer1", code, true);
     const before = await chimes(leader);
-    await joinQueue(q1, "1 Top");
+    await q1.setViewportSize({ width: 390, height: 844 });
+    await button(spot(q1, 0), "Join queue for Top").click();
+    await shows(quick(q1).locator(".train-btn"), "inline time unavailable on mobile");
+    assert.equal(await dialog(q1).isVisible(), false);
+    await quick(q1).locator(".menu summary").click();
+    await shows(quick(q1).locator(".next-alerts"), "early alert control missing");
+    await q1.keyboard.press("Escape");
+    await q1.setViewportSize({ width: 1320, height: 880 });
     await expectRoster([q1, leader], ["|E2EQueuer1", "", "", ""], "waiter missing from Top");
     await shows(spot(q1, 0).locator("..").locator(".rank", { hasText: "#1" }), "Queuer1 is not #1");
     ok("both browsers show E2EQueuer1 as #1 for Top over the live socket");
-    await shows(hud(leader).locator(".hud-row", { hasText: "Queue (1) · #1 E2EQueuer1 · Top" }), "Leader HUD queue row");
+    await shows(hud(leader).locator(".hud-row", { hasText: "Overall queue (1) · #1 E2EQueuer1 · Top" }), "Leader HUD queue row");
     await shows(hud(leader).locator(".hud-pulse"), "Leader HUD did not pulse");
     await chimedSince(leader, before, "Leader did not chime on join");
     ok("Leader HUD shows the new waiter, pulses and chimes");
     await openHud(q1);
-    await shows(hud(q1).locator(".hud-pill", { hasText: "#1 in queue" }), "Queuer HUD rank");
-    ok("Queuer1's Mini HUD shows #1 in queue");
+    await shows(hud(q1).locator(".hud-pill", { hasText: "#1 overall" }), "Queuer HUD rank");
+    ok("Queuer1's Mini HUD shows #1 overall");
   });
 
   await step("Leader offers Top; Queuer1 is alerted and claims it", async ok => {
@@ -411,11 +419,11 @@ async function journeys(origin, api) {
     await joinQueue(q2, "2 Upper");
     await expectRoster([leader], ["E2EQueuer1", "|E2EQueuer2", "", ""], "Queuer2 not waiting");
     await openHud(q2);
-    await hud(leader).locator(".hud-fill").getByRole("button", { name: "Offer #1" }).click();
+    await hud(leader).locator(".hud-fill").getByRole("button", { name: "Offer to E2EQueuer2" }).click();
     await hud(q2).getByRole("button", { name: /^✓ Claim Upper/ }).click();
     const seated = ["E2EQueuer1", "E2EQueuer2", "", ""];
     await expectRoster([leader, q1, q2], seated, "HUD offer/claim failed");
-    ok("Leader HUD “Offer #1” and Queuer HUD “✓ Claim” seated E2EQueuer2 on Upper");
+    ok("Leader HUD “Offer to E2EQueuer2” and Queuer HUD “✓ Claim” seated E2EQueuer2 on Upper");
 
     await spot(leader, 0).locator(".player strong").click();
     await button(dialog(leader), "Upper · E2EQueuer2").click();
@@ -484,7 +492,7 @@ async function journeys(origin, api) {
     await expectRoster([leader, q1], ["E2EQueuer1", "E2EQueuer3", "", ""], "guest not removed");
     ok("Queued guest's duration started at seating");
 
-    await button(spot(leader, 3), "Add Player").click();
+    await button(spot(leader, 3), "Add player to Bot").click();
     await dialog(leader).getByPlaceholder("Character name").fill("E2EGuest");
     await duration.selectOption("custom");
     await dialog(leader).getByLabel("Custom duration").fill("13h");
@@ -513,6 +521,7 @@ async function journeys(origin, api) {
     };
     const secret = await openCode();
     await button(dialog(leader), "Close").click();
+    await manager.locator(".room-head summary").click();
     await button(manager, "Enter Manager Code").click();
     const field = dialog(manager).getByLabel("Manager Code", { exact: true });
     await field.fill(code);
@@ -536,6 +545,7 @@ async function journeys(origin, api) {
     assert.equal(await openCode(), secret);
     await button(leader, "Replace code").click();
     await confirm(leader);
+    await manager.locator(".room-head summary", { hasText: "More" }).click();
     await shows(button(manager, "Enter Manager Code"), "rotating code did not revoke other browser");
     await shows(dialog(leader).getByLabel("Private code"), "replacement code missing");
     assert.notEqual(await dialog(leader).getByLabel("Private code").inputValue(), secret);
@@ -551,7 +561,8 @@ async function journeys(origin, api) {
   await step("Leadership request: withdraw, request again, Leader keeps", async ok => {
     const banner = page => page.locator(".leader-claim");
     const request = async () => {
-      await button(q1.locator(".room-head"), "👑 Claim Leader").click();
+      await q1.locator(".room-head summary").click();
+      await button(q1.locator(".room-head"), "Request Leadership (3 min)").click();
       await button(dialog(q1), "Request Leadership").click();
       await shows(banner(leader).filter({ hasText: "E2EQueuer1 requested Leadership" }), "Leader got no challenge");
       await shows(hud(leader).locator(".hud-keep", { hasText: "E2EQueuer1 wants to lead" }), "no HUD challenge");
@@ -568,7 +579,10 @@ async function journeys(origin, api) {
       await shows(page.locator(".leader-bar .leader", { hasText: "Leader: E2ELeader" }), "Leader changed");
     }
     await gone(hud(leader).locator(".hud-keep"), "HUD challenge lingered");
-    await shows(q1.getByRole("button", { name: /^👑 Claim Leader in (\d+m(?: \d+s)?|\d+s)$/, disabled: true }), "no cooldown");
+    await q1.locator(".room-head summary").click();
+    await shows(q1.getByRole("button", { name: /^Request in (\d+m(?: \d+s)?|\d+s)$/, disabled: true }), "no cooldown");
+    await q1.keyboard.press("Escape");
+    await gone(button(q1, "? Tour"), "Escape did not dismiss More");
     ok("“✋ Keep Leader” cleared it on both sides, Leader kept, requester on cooldown");
   });
 

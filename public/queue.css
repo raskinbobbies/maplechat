@@ -626,15 +626,6 @@ button.ml-profile { border-radius: 99px; gap: 6px; background: var(--bg); overfl
 .ml .spot-join-row .queue-add:is(:hover,:focus-visible) {
   color: var(--accent-hover); background: var(--accent-soft); border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
 }
-.ml .spot-cover-btn {
-  min-height: 26px; padding: 2px 9px; font-size: 11.5px; font-weight: 600;
-  color: var(--muted); background: transparent; border: 1px solid var(--border); border-radius: 99px;
-  box-shadow: none;
-}
-.ml .spot-cover-btn:is(:hover,:focus-visible):not(:disabled) {
-  color: var(--accent-hover); background: var(--accent-soft); border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
-}
-.ml .spot-cover-btn:disabled { opacity: .65; cursor: default; }
 .ml .recent-igns {
   display: flex; align-items: center; flex-wrap: wrap; gap: 5px; margin-top: -4px;
 }
@@ -1062,4 +1053,10 @@ dialog.ml:has(.characters) { width: min(470px, 94%); }
   .profile-actions:has(#sharingStop:not(.hidden)) .ml-profile .ign {
     position: absolute; clip-path: inset(50%); width: 1px; height: 1px;
   }
+}
+
+.ml .can-move .tools::before { content: "↔"; color: var(--muted); font-size: 16px; align-self: center; }
+@media (max-width: 719px) {
+  .ml .quick .menu .panel { top: auto; bottom: calc(100% + 6px); right: auto; left: 50%; transform: translateX(-50%); }
+  .ml .can-move .tools::before { content: "Move"; font-size: 11px; }
 }

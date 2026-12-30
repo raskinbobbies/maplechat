@@ -419,6 +419,7 @@ function hudRoom(t) {
     byId: () => null, avatarSrc: () => null, displayName: user => user.ign, me: c => c.userId,
     mySpot: c => c.state.spots.find(s => s.occupant?.id === c.userId),
     myOffer: c => c.state.spots.find(s => s.pendingOffer?.user.id === c.userId),
+    guest: u => u.id.startsWith("guest_"),
     myEntry: c => c.state.queue.find(e => e.user.id === c.userId),
     isOwnLeaderClaim: (c, claim) => claim.requester.id === c.userId,
     elapsed: () => "1m", countdown: () => "30s", formatShortTimer: () => "3m",
