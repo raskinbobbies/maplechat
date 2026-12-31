@@ -305,13 +305,25 @@ test("private lookups request only valid saved codes and skip empty lookups", ()
     { code: "bad,extra", status: "active" }, { code: "room3", status: "closed" },
     { code: "gone", status: "active", expiresAt: 100 }, null,
   ]), 100);
-  assert.equal(recentPath(saved), "/rooms?codes=party1,dc_ab-2");
-  assert.equal(recentPath(saved, "party1"), "/rooms?codes=dc_ab-2");
+  assert.equal(recentPath(saved), "/rooms?codes=party1,dc_ab-2&includeClosed=1");
+  assert.equal(recentPath(saved, "party1"), "/rooms?codes=dc_ab-2&includeClosed=1");
   assert.equal(recentPath(saved.slice(0, 1), "party1"), null);
   for (const value of [null, "{}", "[oops", "[]"]) assert.equal(recentPath(recentRooms(value)), null);
 });
 
-test("live refresh preserves local order, updates counts and prunes missing, expired and closed queues", () => {
+test("six recently closed boards cannot displace active queues and are ordered by closure", () => {
+  const entries = Array.from({ length: 7 }, (_, i) => [
+    { code: "room" + i, status: "closed", expiresAt: 200 + i },
+    { code: "live" + i, status: "active" },
+  ]).flat();
+  const saved = recentRooms(JSON.stringify(entries), 100);
+  assert.deepEqual(saved.map(r => r.code), [
+    "live0", "live1", "live2", "live3", "live4", "live5",
+    "room6", "room5", "room4", "room3", "room2", "room1",
+  ]);
+});
+
+test("live refresh preserves local order, updates counts and prunes missing or expired queues", () => {
   const saved = ["dc1234", "lost", "ended", "expired", "web88"].map(code => ({ code, status: "active" }));
   const result = refreshedRooms(saved, [
     { code: "web88", status: "active", activeCount: 3, spotCount: 4, queueCount: 2, doName: "internal" },
@@ -1702,18 +1714,24 @@ test("seated HUD shows personal time and only the first waiter for this spot", a
   assert.match(text(), /#1 Elm waiting/);
 });
 
-test("Your Queues drops closed listings without discarding potential manager credentials", async t => {
+test("Your Queues rechecks stale saved codes and keeps recoverable rooms and manager credentials", async t => {
   mockDocument(t);
   document.getElementById = () => null;
-  const api = liveRoom(null, async () => ({ rooms: [
-    { code: "party", status: "closed", expiresAt: Date.now() + 60000 },
-    { code: "gone", status: "closed", expiresAt: 1 },
-  ] }));
-  api.storage.set("ml_recent_rooms", JSON.stringify(["party", "gone"].map(code => ({ code, status: "active" }))));
+  const deadline = Date.now() + 60000;
+  const api = liveRoom(null, async path => {
+    assert.equal(path, "/rooms?codes=party,gone&includeClosed=1");
+    return { rooms: [
+      { code: "party", status: "closed", expiresAt: deadline, roomId: "private" },
+      { code: "gone", status: "closed", expiresAt: 1 },
+    ] };
+  });
+  api.storage.set("ml_recent_rooms", JSON.stringify(["party", "gone"].map(code => ({ code, status: "active", expiresAt: 1 }))));
   api.session.set("ml_queue_token_party", "leader");
   api.session.set("ml_queue_token_gone", "expired");
   await api.refreshRooms();
-  assert.deepEqual(JSON.parse(api.storage.get("ml_recent_rooms")), []);
+  const saved = api.storage.get("ml_recent_rooms");
+  assert.deepEqual(JSON.parse(saved), [{ code: "party", status: "closed", expiresAt: deadline }]);
+  assert.deepEqual(recentRooms(saved, deadline), []);
   assert.equal(api.session.get("ml_queue_token_party"), "leader");
   assert.equal(api.session.has("ml_queue_token_gone"), false);
 });
@@ -3157,7 +3175,7 @@ for (const operation of ["join", "adopt_guest"]) {
     mockDocument(t);
     const list = document.createElement("div");
     list.querySelectorAll = selector => descendants(list, selector);
-    document.getElementById = () => list;
+    document.getElementById = id => id === "recentClosedQueues" ? null : list;
     for (const outcome of ["saved", "dismissed", "replaced"]) {
       const { api, current, finish } = pendingEntry(operation);
       api.switchRoom(null);

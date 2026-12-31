@@ -112,6 +112,8 @@ button.ml-profile { border-radius: 99px; gap: 6px; background: var(--bg); overfl
 .ml .listing strong { font-size: 16px; font-weight: 760; letter-spacing: -.035em; }
 .ml .meta, .ml .filled, .ml .waiting { color: var(--muted); font-size: 12px; font-weight: 530; }
 .ml .listing .meta { margin-top: 7px; gap: 5px; }
+.ml .queue-lifetime { margin-top: 9px; }
+.ml .listing .reopen-deadline { grid-column: span 2; margin: 0; white-space: normal; }
 .ml .listing .globe { color: #3679ae; }
 .ml .filled b { color: var(--text); font-size: 13px; }
 .ml .track { display: flex; gap: 3px; width: 70px; max-width: 100%; margin-top: 7px; }

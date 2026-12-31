@@ -664,6 +664,28 @@ async function journeys(origin, api) {
     ok("Singapore and UTC viewers see different clock times, identical durations, and no horizontal scrolling");
   });
 
+  await step("Recover a closed board from the lobby", async ok => {
+    await button(q1, "Back to lobby").click();
+    const mobile = q1.locator("#recentClosedQueues .listing", { hasText: "Rotting Shaft II" });
+    await shows(mobile, "member missing closed board");
+    assert.ok(await mobile.evaluate(row => row.scrollWidth <= row.clientWidth), "closed row overflows on mobile");
+    await mobile.click();
+    await shows(q1.locator(".panel", { hasText: "Party leader or mod only" }), "missing recovery permissions");
+    await gone(button(q1, "Reopen Map"), "member can reopen a board");
+    await button(leader, "Back to lobby").click();
+    const listing = leader.locator("#recentClosedQueues .listing", { hasText: "Rotting Shaft II" });
+    await shows(listing.locator(".reopen-deadline", { hasText: "Reopen until" }), "missing local deadline");
+    await leader.reload();
+    await listing.click();
+    await button(leader, "Reopen Map").click();
+    await live(leader);
+    await shows(leader.locator(".map-history"), "history lost on reopen");
+    await button(leader.locator(".room-head"), "Lobby").click();
+    await shows(leader.locator("#recentQueues .listing", { hasText: "Rotting Shaft II" }), "missing live listing");
+    assert.equal(await listing.count(), 0);
+    ok("The saved board survives a reload, keeps history and returns to Your Queues");
+  });
+
   await step("Reuse a layout in a fresh queue, then recover from a socket outage", async ok => {
     await leader.goto(origin);
     await button(leader, "New Queue").click();
