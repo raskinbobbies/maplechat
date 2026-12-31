@@ -346,16 +346,29 @@ function renderBuddies() {
   if (room?.state) renderRoom(room);
 }
 
-export function recentRooms(value, now = serverNow()) {
+// Keep six of each so a closed board never pushes a live one out of the lobby.
+function limitRecents(entries) {
+  const active = entries.filter(r => r.status === "active").slice(0, 6);
+  const closed = entries.filter(r => r.status === "closed").sort((a, b) => b.expiresAt - a.expiresAt).slice(0, 6);
+  return [...active, ...closed];
+}
+
+function visibleRecent(entry, now) {
+  if (entry?.status === "closed") return Number.isFinite(entry.expiresAt) && entry.expiresAt > now;
+  return entry?.status === "active" && (entry.expiresAt == null || entry.expiresAt > now);
+}
+
+export function recentRooms(value, now = serverNow(), recheck = false) {
   const entries = json(value);
   if (!Array.isArray(entries)) return [];
   const unique = new Map();
   for (const entry of entries) {
-    if (entry?.status !== "active" || typeof entry.code !== "string"
-      || !/^[a-z0-9_-]{4,24}$/.test(entry.code) || unique.has(entry.code) || entry.expiresAt <= now) continue;
+    if (typeof entry?.code !== "string" || !/^[a-z0-9_-]{4,24}$/.test(entry.code) || unique.has(entry.code)) continue;
+    // A cached deadline may have passed while another player extended or reopened the board.
+    if (recheck ? !["active", "closed"].includes(entry.status) : !visibleRecent(entry, now)) continue;
     unique.set(entry.code, entry);
   }
-  return [...unique.values()].slice(0, 6);
+  return limitRecents([...unique.values()]);
 }
 
 // Keep the browser's order and allowlist. Never cache server routing data or credentials.
@@ -363,39 +376,51 @@ export function refreshedRooms(saved, results, now = serverNow()) {
   const matches = new Map(results.map(entry => [entry.code, entry]));
   return saved.flatMap(({ code }) => {
     const entry = matches.get(code);
-    if (entry?.status !== "active" || entry.expiresAt <= now) return [];
+    if (!visibleRecent(entry, now)) return [];
     const { mapName, mapSlug, ch, world, source, status, activeCount, spotCount, queueCount, expiresAt } = entry;
     return [{ code, mapName, mapSlug, ch, world, source, status, activeCount, spotCount, queueCount, expiresAt }];
   });
 }
 
-const recents = () => recentRooms(read(recentKey));
+const recents = (recheck = false) => recentRooms(read(recentKey), serverNow(), recheck);
 
 export function recentPath(saved, currentCode) {
   const codes = saved.map(entry => entry.code).filter(code => code !== currentCode);
-  return codes.length ? `/rooms?codes=${codes.join(",")}` : null;
+  return codes.length ? `/rooms?codes=${codes.join(",")}&includeClosed=1` : null;
 }
 
 // Auto-closed rooms can still carry the old active deadline. Retention starts at close.
+function reopenDeadline(state) {
+  return Number.isFinite(state.updatedAt) ? state.updatedAt + 24 * 60 * 60 * 1000 : state.expiresAt;
+}
+
 function closedRoomExpired(state) {
-  const deadline = Number.isFinite(state.updatedAt) ? state.updatedAt + 24 * 60 * 60 * 1000 : state.expiresAt;
-  return state.status === "closed" && deadline <= serverNow();
+  return state.status === "closed" && reopenDeadline(state) <= serverNow();
+}
+
+function deadlineLabel(deadline) {
+  const time = new Intl.DateTimeFormat(undefined, {
+    month: "short", day: "numeric", hour: "numeric", minute: "2-digit",
+  }).format(deadline);
+  return `Reopen until ${time}`;
 }
 
 function remember({ code, state, canManage }) {
-  if (!state || (state.status === "closed" && !canManage)) forgetRoomSession(code);
-  const entries = recents().filter(item => item.code !== code);
-  if (state?.status === "active") {
+  const closed = state?.status === "closed";
+  if (!state || (closed && (!canManage || closedRoomExpired(state)))) forgetRoomSession(code);
+  const entries = recents(true).filter(item => item.code !== code);
+  const expiresAt = closed ? reopenDeadline(state) : state?.expiresAt;
+  if (state?.status === "active" || (closed && Number.isFinite(expiresAt) && expiresAt > serverNow())) {
     const { mapName, mapSlug, ch, world, source, status, spots, queue } = state;
-    entries.unshift({ code, mapName, mapSlug, ch, world, source, status,
+    entries.unshift({ code, mapName, mapSlug, ch, world, source, status, expiresAt,
       activeCount: spots.filter(s => s.occupant).length, spotCount: spots.length, queueCount: queue.length });
   }
-  save(recentKey, JSON.stringify(entries.slice(0, 6)));
+  save(recentKey, JSON.stringify(limitRecents(entries)));
 }
 
 async function refreshRooms() {
   const id = ++refreshId;
-  const saved = recents();
+  const saved = recents(true);
   // The open room has a fresher WebSocket feed than the lookup endpoint.
   const path = recentPath(saved, room?.code);
   try {
@@ -408,10 +433,10 @@ async function refreshRooms() {
         forgetRoomSession(code);
       }
     }
-    const entries = recents().flatMap(entry => {
+    const entries = limitRecents(recents(true).flatMap(entry => {
       if (entry.code === room?.code || !saved.some(item => item.code === entry.code)) return [entry];
       return refreshed.filter(item => item.code === entry.code);
-    });
+    }));
     if (read(recentKey) !== JSON.stringify(entries)) save(recentKey, JSON.stringify(entries));
     recentError = "";
   } catch (err) {
@@ -432,37 +457,49 @@ function renderListings() {
   const entries = recents();
   list.replaceChildren();
   if (recentError) list.append(div("loading", recentError, button("Retry", refreshRooms)));
+  renderRoomRows(list, entries.filter(r => r.status === "active"), focused, false);
+  if (!list.childElementCount) list.append(el("p", "loading", "No active queues yet — open a party link above or start a private queue below."));
+  const closed = byId("recentClosedQueues");
+  if (!closed) return;
+  closed.replaceChildren();
+  const recoverable = entries.filter(r => r.status === "closed");
+  closed.parentElement.hidden = !recoverable.length;
+  renderRoomRows(closed, recoverable, focused, true);
+}
+
+function renderRoomRows(list, entries, focused, closed) {
+  const section = closed ? "Recently Closed" : "Your Queues";
   for (const [index, entry] of entries.entries()) {
     const { code, mapSlug, mapName, ch, world, source, activeCount, spotCount, queueCount } = entry;
     const web = source === "web";
     const details = span("description", el("strong", "", mapName),
       span("meta", `Ch. ${ch} · ${world} ·`, icon(web ? "globe" : "discord"), web ? "Web" : "Discord"));
     const filled = span("filled");
-    if (spotCount > 0 && spotCount <= 8) {
+    if (!closed && spotCount > 0 && spotCount <= 8) {
       const track = span("track");
       for (let i = 0; i < spotCount; i++) track.append(el("i", i < activeCount ? "on" : ""));
       filled.append(span("", el("b", "", `${activeCount}/${spotCount}`), " filled"), track);
     }
     const row = button(thumbnail(mapSlug), () => navigate({ code }), "listing");
     row.dataset.code = code;
-    row.append(details, filled, span("waiting flex", queueCount == null ? "" : `${queueCount} waiting`),
+    if (closed) row.append(details, span("meta reopen-deadline", deadlineLabel(entry.expiresAt)), span("go flex", "View", icon("right")));
+    else row.append(details, filled, span("waiting flex", queueCount == null ? "" : `${queueCount} waiting`),
       span("go flex", "Open", icon("right")));
     const dismiss = button(icon("cross"), () => {
       remember({ code });
       renderListings();
       const remaining = list.querySelectorAll(".dismiss");
-      const next = remaining[Math.min(index, remaining.length - 1)] ?? list;
-      if (next === list) list.tabIndex = -1;
+      const next = remaining[Math.min(index, remaining.length - 1)] ?? byId("recentQueues");
+      if (!remaining.length) next.tabIndex = -1;
       next.focus();
     }, "bare dismiss");
     dismiss.dataset.dismiss = code;
-    dismiss.title = "Remove from Your Queues (clears saved session)";
-    dismiss.setAttribute("aria-label", `Remove ${mapName} (Ch. ${ch} · ${world}) from Your Queues`);
+    dismiss.title = `Remove from ${section} (clears saved session)`;
+    dismiss.setAttribute("aria-label", `Remove ${mapName} (Ch. ${ch} · ${world}) from ${section}`);
     list.append(div("listing-row", row, dismiss));
     if (focused?.code === code) row.focus({ preventScroll: true });
     if (focused?.dismiss === code) dismiss.focus({ preventScroll: true });
   }
-  if (!list.childElementCount) list.append(el("p", "loading", "No active queues yet — open a party link above or start a private queue below."));
 }
 
 export function discordSyncHint() {
@@ -509,8 +546,8 @@ function lobby() {
         const data = await fetchRoom(route);
         if (!join.isConnected || document.body.dataset.tab !== "queues") return;
         if (data.state.status === "active" || (data.state.status === "closed" && data.canManage)) return navigate(route, data);
-        remember({ code: route.code });
-        error.textContent = "This queue has closed. Ask your party for a new link.";
+        remember({ code: route.code, state: data.state });
+        error.textContent = "This queue has closed. Ask the party leader or a mod to reopen it.";
       } catch (err) {
         if (err.status === 404 || err.status === 410) remember({ code: route.code });
         error.textContent = err.message;
@@ -525,8 +562,14 @@ function lobby() {
   };
   const list = div("panel listings");
   list.id = "recentQueues";
+  const closed = div("panel listings");
+  closed.id = "recentClosedQueues";
+  const recovery = div("recovery", el("h2", "start", "Recently Closed"),
+    div("meta", "The party leader or a mod can reopen a queue for 24 hours. Times are local."), closed);
+  recovery.hidden = true;
   byId("queueView").replaceChildren(div("lobby",
     div("line", el("h2", "flex", span("dot"), "Your Queues"), join), error, list,
+    div("meta queue-lifetime", "Queues close after 7 days of inactivity."), recovery,
     discordSyncHint(),
     div("line start", el("h2", "", "Start a queue"), button("Custom map…", () => newQueue("custom"), "bare", "edit")),
     presetCards()));
@@ -1214,7 +1257,7 @@ async function action(current, action, fields = {}, optimistic = false, validate
   const persist = !entering || savedSession === read(webSessionPrefix + current.code);
   if (room !== current) {
     if (optimistic) return applyState(current, data.state, data, false, true);
-    if (!entering || !data.sessionToken || !persist || !recents().some(r => r.code === current.code)) return;
+    if (!entering || !data.sessionToken || !persist || !recents().some(r => r.code === current.code && r.status === "active")) return;
     if (room?.code !== current.code || !room.state) return saveRoomSession(current.code, data.sessionToken);
     // A reopened view can use the same response, but only for the same unsigned, active room.
     if (room.token || room.state.status !== "active" || room.state.roomId !== data.state.roomId) return;
@@ -2742,7 +2785,12 @@ function renderRoom(current) {
   const history = mapHistory(current);
   if (state.status !== "active") {
     const panel = div("panel loading", `${state.mapName} · Queue closed`);
-    if (state.status === "closed" && canManage) {
+    const deadline = reopenDeadline(state);
+    if (state.status === "closed" && Number.isFinite(deadline)) {
+      panel.append(div("meta", deadline <= serverNow() ? "The 24-hour reopening window has ended."
+        : deadlineLabel(deadline) + (canManage ? "" : " · Party leader or mod only")));
+    }
+    if (state.status === "closed" && canManage && !closedRoomExpired(state)) {
       const reopen = button("Reopen Map", async () => {
         if (current.reopening) return;
         current.reopening = reopen.disabled = true;
