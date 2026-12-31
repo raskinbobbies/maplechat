@@ -1456,23 +1456,45 @@ function queueTargets(current, user, from) {
 
 function chooseMove(current, user, expectedFromSpot, extra = null) {
   const targetUserId = user.id;
-  const options = div("prefs");
-  const reserved = current.state.spots[expectedFromSpot]?.pendingOffer;
+  const from = current.state.spots[expectedFromSpot];
+  const options = div("move-spots");
   for (const spot of current.state.spots) {
-    if (spot.pendingOffer || spot.occupant?.id === targetUserId || (reserved && spot.occupant)) continue;
-    const label = `${spot.label} · ${spot.occupant ? displayName(spot.occupant) : "Open"}`;
-    const expectedOccupantId = spot.occupant?.id ?? null;
-    options.append(button(label, () => {
-      byId("queueDialog").close();
-      run(current, "seat_move", { targetUserId, spotIndex: spot.index }, expectedOccupantId, expectedFromSpot);
-    }));
+    if (spot.pendingOffer || spot.occupant?.id === targetUserId) continue;
+    const occupant = spot.occupant;
+    const name = occupant ? displayName(occupant) : "Open";
+    const expectedOccupantId = occupant?.id ?? null;
+    const spotIndex = spot.index;
+    const row = div("move-spot", div("move-target", el("strong", "", spot.label), span("meta", name)));
+    if (!occupant || !from?.pendingOffer) {
+      const move = button(occupant ? "Swap" : "Move", () => {
+        byId("queueDialog").close();
+        run(current, "seat_move", { targetUserId, spotIndex }, expectedOccupantId, expectedFromSpot);
+      });
+      move.setAttribute("aria-label", occupant ? `Swap with ${name} on ${spot.label}` : `Move to ${spot.label}`);
+      row.append(move);
+    }
+    if (occupant && from) {
+      const replace = button("Replace", () => {
+        const valid = () => current.canManage && current.state.spots[expectedFromSpot]?.occupant?.id === targetUserId &&
+          current.state.spots[spotIndex]?.occupant?.id === expectedOccupantId && !current.state.spots[spotIndex].pendingOffer;
+        const waiting = current.state.queue.some(q => q.user.id === expectedOccupantId);
+        const offered = current.state.spots.some(s => s.pendingOffer?.user.id === expectedOccupantId);
+        const outcome = waiting ? "keeps their place on the waitlist" : offered ? "keeps their pending offer" : "leaves the party";
+        confirmAction(current, `Replace ${name}`,
+          `${displayName(user)} moves from ${from.label} to ${spot.label}. ${name} ${outcome}. ${from.label} ${from.pendingOffer ? "stays reserved" : "opens up"}.`,
+          "seat_replace", { targetUserId, spotIndex, expectedFromSpot, expectedOccupantId }, valid);
+      }, "danger");
+      replace.setAttribute("aria-label", `Replace ${name} on ${spot.label}`);
+      row.append(replace);
+    }
+    options.append(row);
   }
-  options.append(button("Move to waitlist", () => {
+  const waitlist = button("Move to waitlist", () => {
     byId("queueDialog").close();
     run(current, "move_to_queue", { targetUserId });
-  }));
-  const form = modal(`Move ${displayName(user)}`, el("p", "", "Choose a spot to move or swap."), options);
-  const queue = queueTargets(current, user, current.state.spots[expectedFromSpot]);
+  });
+  const form = modal(`Move ${displayName(user)}`, options, waitlist);
+  const queue = queueTargets(current, user, from);
   if (queue) form.append(queue);
   if (extra) form.append(extra);
   if (!current.managerOnly && !matchesCurrentLeader(current.state, user)) {
@@ -1735,7 +1757,7 @@ function spotCard(current, spot) {
       div("seat-times", leavingEta(current, spot), timer(spot.seatedAt))));
     if (current.canManage) {
       movableRow(current, card, occupant, () => chooseMove(current, occupant, spotIndex), spotIndex);
-      card.title = "Drag to move or swap, or click to choose a spot";
+      card.title = "Drag to move or swap, or click to move, swap or replace";
       card.append(div("tools", removeButton(current, occupant)));
     }
   } else if (pendingOffer) {

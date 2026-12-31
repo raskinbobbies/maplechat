@@ -426,7 +426,7 @@ async function journeys(origin, api) {
     ok("Leader HUD “Offer to E2EQueuer2” and Queuer HUD “✓ Claim” seated E2EQueuer2 on Upper");
 
     await spot(leader, 0).locator(".player strong").click();
-    await button(dialog(leader), "Upper · E2EQueuer2").click();
+    await button(dialog(leader), "Swap with E2EQueuer2 on Upper").click();
     await expectRoster([leader, q1, q2], ["E2EQueuer2", "E2EQueuer1", "", ""], "swap failed");
     await eventually("ETA did not follow its player", () => spot(q1, 1).locator("[data-leaving]").textContent(),
       "leaving in 15m");
@@ -487,10 +487,17 @@ async function journeys(origin, api) {
     await button(leader, "Seat E2EGuest at Bot").click();
     await expectRoster([leader, q1], ["E2EQueuer1", "E2EQueuer3", "", "E2EGuest"], "guest not seated");
     await eventually("guest timer missing", () => spot(q1, 3).locator("[data-leaving]").textContent(), "leaving in 2h");
-    await button(leader, "Remove · E2EGuest").click();
-    await confirm(leader);
-    await expectRoster([leader, q1], ["E2EQueuer1", "E2EQueuer3", "", ""], "guest not removed");
     ok("Queued guest's duration started at seating");
+    await spot(leader, 0).locator(".player strong").click();
+    await button(dialog(leader), "Replace E2EGuest on Bot").click();
+    await expectRoster([leader, q1], ["E2EQueuer1", "E2EQueuer3", "", "E2EGuest"], "replacement before confirmation");
+    await confirm(leader);
+    await expectRoster([leader, q1], ["", "E2EQueuer3", "", "E2EQueuer1"], "seated replacement failed");
+    await eventually("replacement lost the mover's ETA", () => spot(q1, 3).locator("[data-leaving]").textContent(), "leaving in 15m");
+    await spot(leader, 3).locator(".player strong").click();
+    await button(dialog(leader), "Move to Top").click();
+    await expectRoster([leader, q1], ["E2EQueuer1", "E2EQueuer3", "", ""], "move back failed");
+    ok("Seated replacement vacated Top, preserved the mover's ETA and synced across browsers");
 
     await button(spot(leader, 3), "Add player to Bot").click();
     await dialog(leader).getByPlaceholder("Character name").fill("E2EGuest");

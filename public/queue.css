@@ -801,6 +801,13 @@ dialog.ml { width: min(390px,92%); }
 dialog.ml .modal-title { font-size: 16px; }
 dialog.ml .modal-close { min-height: 30px; padding: 0; border: 0; box-shadow: none; background: transparent; color: var(--muted); }
 dialog.ml form { padding: 18px; overflow: auto; }
+.ml .move-spots:empty { display: none; }
+.ml .move-spot { display: flex; gap: 7px; align-items: center; padding-block: 8px; }
+.ml .move-spot:first-child { padding-top: 0; }
+.ml .move-spot:last-child { padding-bottom: 0; }
+.ml .move-spot + .move-spot { border-top: 1px solid var(--border); }
+.ml .move-target { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.ml .move-spot button { flex: none; padding-inline: 9px; }
 dialog.ml:has(.pass-leader) { width: min(480px,94%); }
 .ml .pass-ign { display: flex; gap: 8px; }
 .ml .pass-ign input { flex: 1; font-size: 16px; min-height: 40px; }

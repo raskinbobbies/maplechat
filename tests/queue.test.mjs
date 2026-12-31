@@ -2587,6 +2587,37 @@ test("a verified Discord manager can preview a swap and channel edit without a p
   assert.equal(current.token, null);
 });
 
+test("a seated replacement requires confirmation and sends both expected seats", async t => {
+  const { cards, click, dialog, submit, requests, state, seats } = pendingRoom(t);
+  const top = cards()[0];
+  top.onclick({ target: top });
+  const controls = descendants(dialog, "button");
+  assert.ok(controls.some(b => b["aria-label"] === "Swap with Oak on Bot"));
+  assert.ok(controls.some(b => b["aria-label"] === "Replace Oak on Bot"));
+  click("Replace");
+  assert.equal(requests.length, 0);
+  assert.match(dialog.querySelector("p").children[0], /Pine moves from Top to Bot\. Oak leaves the party\. Top opens up/);
+  const pending = submit();
+  const { action, targetUserId, spotIndex, expectedFromSpot, expectedOccupantId } = requests[0].body;
+  assert.deepEqual([action, targetUserId, spotIndex, expectedFromSpot, expectedOccupantId], ["seat_replace", "pine", 1, 0, "oak"]);
+  requests[0].resolve({ state: { ...state, revision: 2, spots: [
+    { ...state.spots[0], occupant: null }, { ...state.spots[1], occupant: state.spots[0].occupant },
+  ] }, canManage: true });
+  await pending;
+  assert.deepEqual(seats(), [undefined, "Pine"]);
+});
+
+test("replacement confirmation refuses a new occupant from a live update", async t => {
+  const { cards, click, dialog, submit, requests, state, socket } = pendingRoom(t, "discord");
+  const top = cards()[0];
+  top.onclick({ target: top });
+  click("Replace");
+  socket({ ...state, revision: 2, spots: [state.spots[0], { ...state.spots[1], occupant: { id: "ash", ign: "Ash" } }] });
+  await submit();
+  assert.equal(requests.length, 0);
+  assert.match(dialog.querySelector(".error").textContent, /room changed/);
+});
+
 test("a queued replacement never displaces an unexpected player when a preceding swap fails", async t => {
   const { api, requests, view, click, seats, waiters } = pendingRoom(t);
   view.querySelector(".spot").ondragstart({ dataTransfer: { setData() {} } });
@@ -2628,7 +2659,7 @@ test("a stale Move dialog cannot turn a swap into a replacement after seating ro
   top.onclick({ target: top });
   requests[0].reject(new Error("Seat failed"));
   await settle();
-  click("Bot · Oak");
+  click("Swap");
   assert.equal(requests.length, 1);
   assert.deepEqual(seats(), ["Pine", "Oak"]);
   assert.deepEqual(waiters(), [["Leaf"], []]);
