@@ -116,6 +116,7 @@ export function syncQueueDropZones(current, source) {
     const spot = current.state?.spots?.[Number(zone.dataset.queueSpot)];
     const plan = spot ? queueSpotDropPlan(source, spot, current.state) : null;
     zone.hidden = !plan || Boolean(plan.dismiss);
+    if (!zone.hidden) zone.textContent = queueSpotDropHint(plan, spot, current.state.spots[source.expectedFromSpot]);
   }
 }
 
@@ -126,11 +127,19 @@ export function clearDropHighlights() {
   }
 }
 
-function queueSpotDropHint(plan, spot) {
-  if (plan.action === "add_guest") return `Queue for ${spot.index + 1} · ${spot.label}`;
-  return plan.keepSeat
-    ? `Queue for ${spot.index + 1} · ${spot.label} (keep seat)`
-    : `Move to ${spot.index + 1} · ${spot.label} queue`;
+function queueSpotDropHint(plan, spot, from) {
+  if (plan.queueOnly) return `Move to ${spot.label} queue`;
+  return `Queue for ${spot.label}` + (plan.keepSeat ? ` · Keep ${from?.label || "seat"}` : "");
+}
+
+// Keep the native drag image above the pointer so it doesn't cover the drop target.
+function setPlayerDragImage(transfer, name) {
+  if (!transfer.setDragImage) return;
+  const preview = el("div", "queue-drag-preview", el("span", "", name));
+  preview.setAttribute("aria-hidden", "true");
+  document.body.append(preview);
+  transfer.setDragImage(preview, 12, preview.offsetHeight - 1);
+  setTimeout(() => preview.remove(), 0);
 }
 
 export function createDndHandlers({
@@ -233,7 +242,6 @@ export function createDndHandlers({
       event.preventDefault();
       clearDropHighlights();
       row.classList.add("over-spot-queue");
-      row.dataset.dropHint = queueSpotDropHint(movePlan, spot);
     };
     row.ondragenter = onOver;
     row.ondragover = onOver;
@@ -283,7 +291,6 @@ export function createDndHandlers({
       event.preventDefault();
       clearDropHighlights();
       node.classList.add("over-spot-queue");
-      node.dataset.dropHint = queueSpotDropHint(plan, spot);
     };
     node.ondragenter = onOver;
     node.ondragover = onOver;
@@ -306,7 +313,7 @@ export function createDndHandlers({
   }
 
   function spotQueueDropZone(current, spot) {
-    const zone = el("div", "spot-queue-drop", `↓ Drop here to queue for ${spot.label}`);
+    const zone = el("div", "spot-queue-drop");
     zone.dataset.queueSpot = String(spot.index);
     queueDropArea(current, zone, spot, () => queueSpotDropPlan(current.drag, spot, current.state));
     return zone;
@@ -349,7 +356,9 @@ export function createDndHandlers({
       }
       current.drag = source;
       event.dataTransfer.effectAllowed = source.buddy ? "copy" : "move";
-      event.dataTransfer.setData("text/plain", displayName(source.buddy || source.user));
+      const name = displayName(source.buddy || source.user);
+      event.dataTransfer.setData("text/plain", name);
+      setPlayerDragImage(event.dataTransfer, name);
       node.classList.add("dragging");
       const showQueueZones = Boolean(source.buddy || source.fromQueue || source.expectedFromSpot != null);
       setDragging(true, false);

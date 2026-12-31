@@ -197,6 +197,11 @@ test("drag page state toggles, hides useless drop zones and clears every highlig
   assert.deepEqual(["is-dragging", "is-dragging-waiter"].map(view.classList.contains), [true, true]);
   syncQueueDropZones({ state: roomState() }, { user: ann, fromQueue: true, queueSpotIndex: 0 });
   assert.deepEqual(zones.map(zone => zone.hidden), [true, false]);
+  assert.equal(zones[1].textContent, "Move to Mid queue");
+  syncQueueDropZones({ state: roomState() }, { user: lead, expectedFromSpot: 0 });
+  assert.equal(zones[1].textContent, "Queue for Mid · Keep Top");
+  syncQueueDropZones({ state: roomState() }, { buddy: { name: "Ash" } });
+  assert.equal(zones[1].textContent, "Queue for Mid");
   clearDropHighlights();
   for (const zone of zones) {
     assert.equal(zone.classList.contains("over-spot-queue"), false);
@@ -228,7 +233,7 @@ test("every drop target ends the drag before it runs the drop", t => {
   room.waiterDropTarget(current, midRow, mid, current.state.queue[1]);
   drag(annDrag);
   fire(midRow, "dragover");
-  assert.equal(midRow.dataset.dropHint, "Move to 2 · Mid queue");
+  assert.ok(midRow.classList.contains("over-spot-queue"));
   assert.deepEqual(fire(midRow, "drop"), ["prevent", "stop"]);
   assertTornDown(midRow);
   const queued = [current, "move_to_queue", { targetUserId: "ann", preferredSpots: [1], queueOnly: true }];
