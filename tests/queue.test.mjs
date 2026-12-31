@@ -2607,6 +2607,71 @@ test("a seated replacement requires confirmation and sends both expected seats",
   assert.deepEqual(seats(), [undefined, "Pine"]);
 });
 
+test("a full roster accepts a new IGN on the selected seat without an intermediate removal", async t => {
+  const { cards, click, dialog, submit, requests, state, seats } = pendingRoom(t);
+  const top = cards()[0];
+  top.onclick({ target: top });
+  click("Replace Pine with a new player");
+  assert.equal(dialog.querySelector("h2").children[0], "Replace Pine");
+  assert.equal(descendants(dialog, "select").length, 1);
+  assert.match(dialog.querySelector("p").children[0], /takes Top/);
+  dialog.querySelector("input").value = "fresh";
+  dialog.querySelector("select").value = "90";
+  dialog.querySelector("form").isConnected = true;
+  const saving = submit();
+  requests[0].resolve({ character: { ign: "Fresh", level: 63, photoUrl: null } });
+  await settle();
+  const { action, spotIndex, guest, trainMinutes, expectedOccupantId } = requests[1].body;
+  assert.deepEqual([action, spotIndex, guest.ign, guest.level, trainMinutes, expectedOccupantId],
+    ["replace_guest", 0, "Fresh", 63, 90, "pine"]);
+  assert.deepEqual(seats(), ["Pine", "Oak"]);
+  requests[1].reject(new Error("Already queued"));
+  await saving;
+  assert.equal(requests.length, 2);
+  assert.deepEqual(seats(), ["Pine", "Oak"]);
+  assert.equal(dialog.querySelector(".error").textContent, "Already queued");
+  assert.equal(state.spots[0].occupant.id, "pine");
+});
+
+test("failed lookup needs explicit consent to replace with a typed IGN", async t => {
+  const { cards, click, dialog, submit, requests, state, seats } = pendingRoom(t);
+  const top = cards()[0];
+  top.onclick({ target: top });
+  click("Replace Pine with a new player");
+  dialog.querySelector("input").value = "Fresh";
+  dialog.querySelector("form").isConnected = true;
+  const saving = submit();
+  requests[0].reject(new Error("Offline"));
+  await saving;
+  assert.equal(requests.length, 1);
+  assert.deepEqual(seats(), ["Pine", "Oak"]);
+  assert.equal(dialog.querySelector("h2").children[0], "Replace with Fresh");
+  const confirmed = submit();
+  assert.equal(requests[1].body.action, "replace_guest");
+  assert.equal(requests[1].body.guest.ign, "Fresh");
+  requests[1].resolve({ state: { ...state, revision: 2, spots: [
+    { ...state.spots[0], occupant: { id: "guest_fresh", ign: "Fresh" } }, state.spots[1],
+  ] }, canManage: true });
+  await confirmed;
+  assert.deepEqual(seats(), ["Fresh", "Oak"]);
+});
+
+test("a roster change during new IGN lookup stops the replacement", async t => {
+  const { cards, click, dialog, submit, requests, state, socket, seats } = pendingRoom(t);
+  const top = cards()[0];
+  top.onclick({ target: top });
+  click("Replace Pine with a new player");
+  dialog.querySelector("input").value = "Fresh";
+  dialog.querySelector("form").isConnected = true;
+  const saving = submit();
+  socket({ ...state, revision: 2, spots: [{ ...state.spots[0], occupant: { id: "ash", ign: "Ash" } }, state.spots[1]] });
+  requests[0].resolve({ character: { ign: "Fresh" } });
+  await saving;
+  assert.equal(requests.length, 1);
+  assert.deepEqual(seats(), ["Ash", "Oak"]);
+  assert.match(dialog.querySelector(".error").textContent, /room changed/);
+});
+
 test("replacement confirmation refuses a new occupant from a live update", async t => {
   const { cards, click, dialog, submit, requests, state, socket } = pendingRoom(t, "discord");
   const top = cards()[0];
