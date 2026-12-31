@@ -509,7 +509,16 @@ async function journeys(origin, api) {
     await button(dialog(leader), "Look Up & Add").click();
     await expectRoster([leader, q1], ["E2EQueuer1", "E2EQueuer3", "", "E2EGuest"], "guest not added");
     await eventually("direct seat timer missing", () => spot(q1, 3).locator("[data-leaving]").textContent(), "leaving in 45m");
-    await button(leader, "Remove · E2EGuest").click();
+    await spot(leader, 3).locator(".player strong").click();
+    await button(dialog(leader), "Replace E2EGuest with a new player").click();
+    await gone(dialog(leader).getByLabel("Add to"), "replacement should be locked to the original spot");
+    await dialog(leader).getByPlaceholder("Character name").fill("FreshPlayer");
+    await duration.selectOption("90");
+    await button(dialog(leader), "Look Up & Replace").click();
+    await expectRoster([leader, q1, q3], ["E2EQueuer1", "E2EQueuer3", "", "FreshPlayer"], "new IGN didn't replace E2EGuest");
+    await eventually("new player did not get a fresh timer", () => spot(q1, 3).locator("[data-leaving]").textContent(), "leaving in 1h 30m");
+    ok("Move replaced the selected player with a new IGN on the same spot across three browsers");
+    await button(leader, "Remove · FreshPlayer").click();
     await confirm(leader);
     await expectRoster([leader, q1], ["E2EQueuer1", "E2EQueuer3", "", ""], "guest not removed");
     ok("Add Player seated a guest and Remove took them out");

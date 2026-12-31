@@ -1322,7 +1322,7 @@ function editChannel(current) {
   submit(form, "Save Channel", () => submitAction(current, "edit_ch", { newCh: channelNumber(ch.value) }));
 }
 
-function recentAddCandidates(state, limit = 5) {
+function recentAddCandidates(state, limit = 5, awayOnly = false) {
   const active = new Set();
   for (const s of state.spots || []) {
     if (s.occupant) active.add(displayName(s.occupant).toLowerCase());
@@ -1349,13 +1349,26 @@ function recentAddCandidates(state, limit = 5) {
   for (let i = history.length - 1; i >= 0; i--) {
     push(history[i]?.ign, history[i]?.maplePhotoUrl);
   }
-  return [...away, ...inRoom].slice(0, limit);
+  return (awayOnly ? away : [...away, ...inRoom]).slice(0, limit);
 }
 
-function addGuest(current, initial = "", spotIndex = null, preferredSpots = null) {
+function replacementOutcome(state, user) {
+  const name = displayName(user);
+  if (state.queue.some(q => q.user.id === user.id)) return `${name} keeps their place on the waitlist.`;
+  if (state.spots.some(s => s.pendingOffer?.user.id === user.id)) return `${name} keeps their pending offer.`;
+  return `${name} leaves the party.`;
+}
+
+function addGuest(current, initial = "", spotIndex = null, preferredSpots = null, replacing = null) {
   const { spots, world } = current.state;
   const name = ignInput(initial);
-  const recent = recentAddCandidates(current.state, 5);
+  const recent = recentAddCandidates(current.state, 5, Boolean(replacing));
+  const stillSeated = () => current.canManage && current.state.spots[spotIndex]?.occupant?.id === replacing.id &&
+    !current.state.spots[spotIndex].pendingOffer;
+  if (replacing && !stillSeated()) {
+    byId("queueDialog").close();
+    return notify(roomChanged);
+  }
   const ignExtras = [];
   if (recent.length) {
     const listId = "recentIgnList";
@@ -1397,10 +1410,15 @@ function addGuest(current, initial = "", spotIndex = null, preferredSpots = null
     syncSelected();
     ignExtras.push(datalist, picker);
   }
-  const destination = select([["queue", "Queue"], ...spots.filter(isOpen).map(s => [s.index, `${s.index + 1} · ${s.label}`])], spotIndex ?? "queue");
-  const prefs = div("stack", "Spot preference", preferences(spots, preferredSpots, value => { preferredSpots = value; }, null, true));
-  destination.onchange = () => { prefs.hidden = destination.value !== "queue"; };
-  destination.onchange();
+  const placement = [];
+  let destination;
+  if (!replacing) {
+    destination = select([["queue", "Queue"], ...spots.filter(isOpen).map(s => [s.index, `${s.index + 1} · ${s.label}`])], spotIndex ?? "queue");
+    const prefs = div("stack", "Spot preference", preferences(spots, preferredSpots, value => { preferredSpots = value; }, null, true));
+    destination.onchange = () => { prefs.hidden = destination.value !== "queue"; };
+    destination.onchange();
+    placement.push(field("Add to", destination), prefs);
+  }
   const duration = select([
     ["", "Not sure"],
     ...trainDurationPresets.map(minutes => [minutes, formatTrainDuration(minutes).slice(1)]),
@@ -1413,32 +1431,46 @@ function addGuest(current, initial = "", spotIndex = null, preferredSpots = null
     customField.hidden = duration.value !== "custom";
     if (!customField.hidden) custom.focus();
   };
-  const form = modal("Add Player", field(`ClassicRank IGN · ${world}`, name), ...ignExtras,
-    field("Add to", destination), prefs, field("Training duration (optional)", duration), customField,
+  const form = modal(replacing ? `Replace ${displayName(replacing)}` : "Add Player",
+    replacing && el("p", "", `The new player takes ${spots[spotIndex].label}. ${replacementOutcome(current.state, replacing)}`),
+    field(`ClassicRank IGN · ${world}`, name), ...ignExtras, ...placement,
+    field("Training duration (optional)", duration), customField,
     el("p", "meta", "The timer starts when the player gets a spot."));
-  submit(form, "Look Up & Add", async () => {
+  submit(form, replacing ? "Look Up & Replace" : "Look Up & Add", async () => {
     const ign = name.value.trim();
     if (!validIgn.test(ign)) throw new Error("IGN must be 2–13 letters or numbers.");
-    if (destination.value === "queue" && !preferredSpots) throw new Error("Choose a platform or Any.");
+    if (replacing && !stillSeated()) throw new Error(roomChanged);
+    if (destination?.value === "queue" && !preferredSpots) throw new Error("Choose a platform or Any.");
     const trainMinutes = parseEtaInput(duration.value === "custom" ? custom.value : duration.value);
     if (duration.value && !trainMinutes) throw new Error("Enter a training duration from 1m to 12h, or choose Not sure.");
-    let character = { ign, photoUrl: null, level: null };
+    let character;
     try {
       const res = await lookup(ign, world);
       if (res?.character?.ign) character = res.character;
-    } catch { /* Allow adding in-game players even if ClassicRank hasn't indexed them yet. */ }
+    } catch { /* Unindexed characters can still be added by IGN. */ }
     if (!form.isConnected || !byId("queueDialog").open) return;
-    const sent = await action(current, "add_guest", {
+    if (name.value.trim() !== ign) throw new Error("The IGN changed. Please try again.");
+    const fields = {
       ...(trainMinutes ? { trainMinutes } : {}),
       guest: {
-        ign: character.ign,
-        maplePhotoUrl: character.photoUrl,
-        ...(Number.isInteger(character.level) && character.level > 0 ? { level: character.level } : {}),
+        ign: character?.ign || ign,
+        maplePhotoUrl: character?.photoUrl ?? null,
+        ...(Number.isInteger(character?.level) && character.level > 0 ? { level: character.level } : {}),
       },
-      ...(destination.value === "queue" ? { spotIndex: null, preferredSpots } : { spotIndex: Number(destination.value) }),
-    });
+      ...(replacing ? { spotIndex, expectedOccupantId: replacing.id }
+        : destination.value === "queue" ? { spotIndex: null, preferredSpots } : { spotIndex: Number(destination.value) }),
+    };
+    if (replacing && !character) {
+      if (!stillSeated()) throw new Error(roomChanged);
+      confirmAction(current, `Replace with ${ign}`,
+        `Couldn’t look up ${ign} in ${world} on ClassicRank. Replace ${displayName(replacing)} on ${spots[spotIndex].label} using the typed IGN anyway?`,
+        "replace_guest", fields, stillSeated);
+      return false;
+    }
+    const sent = await action(current, replacing ? "replace_guest" : "add_guest", fields, false, replacing ? stillSeated : undefined);
     if (sent === false) throw new Error(roomChanged);
   });
+  if (replacing) name.focus();
 }
 
 function queueTargets(current, user, from) {
@@ -1477,11 +1509,8 @@ function chooseMove(current, user, expectedFromSpot, extra = null) {
       const replace = button("Replace", () => {
         const valid = () => current.canManage && current.state.spots[expectedFromSpot]?.occupant?.id === targetUserId &&
           current.state.spots[spotIndex]?.occupant?.id === expectedOccupantId && !current.state.spots[spotIndex].pendingOffer;
-        const waiting = current.state.queue.some(q => q.user.id === expectedOccupantId);
-        const offered = current.state.spots.some(s => s.pendingOffer?.user.id === expectedOccupantId);
-        const outcome = waiting ? "keeps their place on the waitlist" : offered ? "keeps their pending offer" : "leaves the party";
         confirmAction(current, `Replace ${name}`,
-          `${displayName(user)} moves from ${from.label} to ${spot.label}. ${name} ${outcome}. ${from.label} ${from.pendingOffer ? "stays reserved" : "opens up"}.`,
+          `${displayName(user)} moves from ${from.label} to ${spot.label}. ${replacementOutcome(current.state, occupant)} ${from.label} ${from.pendingOffer ? "stays reserved" : "opens up"}.`,
           "seat_replace", { targetUserId, spotIndex, expectedFromSpot, expectedOccupantId }, valid);
       }, "danger");
       replace.setAttribute("aria-label", `Replace ${name} on ${spot.label}`);
@@ -1493,7 +1522,12 @@ function chooseMove(current, user, expectedFromSpot, extra = null) {
     byId("queueDialog").close();
     run(current, "move_to_queue", { targetUserId });
   });
-  const form = modal(`Move ${displayName(user)}`, options, waitlist);
+  const newPlayer = button(`Replace ${displayName(user)} with a new player`,
+    () => addGuest(current, "", expectedFromSpot, null, user));
+  newPlayer.disabled = Boolean(from?.pendingOffer);
+  const form = modal(`Move ${displayName(user)}`, newPlayer,
+    from?.pendingOffer && el("p", "meta", "Cancel the pending offer before replacing this player."),
+    options, waitlist);
   const queue = queueTargets(current, user, from);
   if (queue) form.append(queue);
   if (extra) form.append(extra);
