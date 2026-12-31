@@ -540,12 +540,11 @@ button.ml-profile { border-radius: 99px; gap: 6px; background: var(--bg); overfl
 }
 .ml .eta-soon { background: #ffe3b7; border-color: #efb45c; color: #883d05; }
 .ml .eta-due { background: #f8e6e0; border-color: #ebc7bc; color: #934533; }
-.ml .spot :is(.eta-add,.queue-add) {
+.ml .spot .eta-add {
   background: transparent; border-color: transparent; color: #756b61; font-weight: 500; font-size: 11.5px;
   transition: color .15s, background .15s, border-color .15s;
 }
-.ml .spot:is(:hover,:focus-within) :is(.eta-add,.queue-add) { color: var(--text); }
-.ml .spot .queue-add:is(:hover,:focus-visible) { color: var(--accent-hover); background: var(--accent-soft); }
+.ml .spot:is(:hover,:focus-within) .eta-add { color: var(--text); }
 .ml .seat-times .eta-btn:is(:hover,:focus-visible) { background: #f9ebd4; border-color: var(--accent); color: var(--accent-hover); }
 .ml .eta-btn.eta-soon:is(:hover,:focus-visible) { background: #ffd89c; color: #883d05; }
 .ml .eta-btn.eta-due:is(:hover,:focus-visible) { background: #f5d8cf; color: #934533; }
@@ -569,32 +568,30 @@ button.ml-profile { border-radius: 99px; gap: 6px; background: var(--bg); overfl
 .ml .handoff .tools { margin-left: auto; }
 .ml .quick.claim .expires { color: inherit; font-weight: 500; }
 .ml .spot:focus, .ml .wait:focus-visible { outline: 2px solid var(--deep); }
-:where(#queueView.is-dragging) .spot-group {
-  border-radius: 10px; padding-inline: 6px; margin-inline: -6px;
-  outline: 1.5px dashed color-mix(in srgb, var(--zone) 45%, var(--border-strong));
-  outline-offset: -1px;
-  transition: background .12s, outline-color .12s, box-shadow .12s;
+.queue-drag-preview {
+  position: fixed; top: 0; left: -10000px; pointer-events: none; padding-bottom: 12px;
 }
-.ml .spot-group:is(.over,.over-queue) {
-  position: relative; z-index: 2; border-radius: 10px; padding-inline: 6px; margin-inline: -6px;
+.queue-drag-preview span {
+  display: block; padding: 5px 10px; max-width: 180px; border-radius: 8px;
+  background: var(--text); color: white; font: 700 13px/1.4 "DM Sans", "Segoe UI", sans-serif;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
-.ml .spot-group:is(.over,.over-queue) .spot { background: transparent; }
-.ml .spot-group.over {
-  background: #dff5e8; outline: 2.5px solid #168057;
-  box-shadow: inset 4px 0 0 #168057, 0 0 0 4px #16805724;
+.ml #queueView.is-dragging .spot-group button { pointer-events: none; }
+.ml #queueView.is-dragging :is(.spot,.wait).dragging {
+  outline: none; background: var(--surface-subtle); border-radius: 8px;
 }
-.ml .spot-group.over-queue {
-  background: #ffeed9; outline: 2.5px solid #cf6b19;
-  box-shadow: inset 4px 0 0 #cf6b19, 0 0 0 4px #cf6b1924;
+.ml .spot-group:is(.over,.over-queue) { position: relative; }
+.ml .spot-group.over { --drop-ink: #116945; --drop-bg: #e6f7ed; }
+.ml .spot-group.over-queue { --drop-ink: #93410d; --drop-bg: #ffeed9; }
+.ml .spot-group:is(.over,.over-queue) > .spot {
+  background: var(--drop-bg); border-radius: 8px; outline: 1px solid var(--drop-ink);
 }
 .ml .spot-group:is(.over,.over-queue)[data-drop-hint]::after {
   content: attr(data-drop-hint);
-  position: absolute; top: -10px; right: 8px; z-index: 5; pointer-events: none;
-  padding: 2px 9px; border-radius: 99px; font-size: 11px; font-weight: 760; line-height: 1.35;
-  color: #fff; box-shadow: 0 2px 8px #00000028; white-space: nowrap;
+  position: absolute; top: -5px; right: 8px; z-index: 5; pointer-events: none;
+  padding: 2px 9px; border-radius: 6px; font-size: 11px; font-weight: 700; line-height: 1.35;
+  color: #fff; background: var(--drop-ink); max-width: 85%;
 }
-.ml .spot-group.over[data-drop-hint]::after { background: #168057; }
-.ml .spot-group.over-queue[data-drop-hint]::after { background: #cf6b19; }
 .ml .pin.over {
   outline: 3px solid #4ef09c; outline-offset: 2px;
   box-shadow: 0 0 0 6px #4ef09c44, 0 4px 12px #00000066;
@@ -622,7 +619,7 @@ button.ml-profile { border-radius: 99px; gap: 6px; background: var(--bg); overfl
 .ml .spot-join-btn:hover { background: var(--pale); border-color: var(--zone); color: var(--deep); }
 .ml .spot-join-row .queue-add {
   min-height: 26px; padding: 2px 9px; font-size: 11.5px; font-weight: 600;
-  color: var(--muted); background: transparent; border: 1px solid var(--border); border-radius: 99px;
+  color: var(--muted); background: transparent; border-radius: 99px;
   box-shadow: none;
 }
 .ml .spot-join-row .queue-add:is(:hover,:focus-visible) {
@@ -669,26 +666,19 @@ button.ml-profile { border-radius: 99px; gap: 6px; background: var(--bg); overfl
 }
 .ml .wait.reorder-before[data-drop-hint]::after { top: -10px; }
 .ml .wait.reorder-after[data-drop-hint]::after { bottom: -10px; }
+/* Replace the join controls in place so the roster stays still during a drag. */
 .ml .spot-queue-drop {
-  display: none;
-  margin: 3px 0 4px 12px; padding: 5px 10px; border-radius: 8px;
-  border: 1.5px dashed color-mix(in srgb, var(--zone) 55%, var(--border-strong));
-  background: color-mix(in srgb, var(--pale) 40%, transparent);
-  color: var(--deep); font-size: 11.5px; font-weight: 650;
-  transition: background .12s, border-color .12s, box-shadow .12s;
+  display: none; margin: 2px 0 4px 12px; min-height: 26px; padding: 4px 12px;
+  background: color-mix(in srgb, var(--pale) 50%, transparent);
+  border-left: 2px solid var(--zone); border-radius: 0 7px 7px 0;
+  color: var(--deep); font-size: 12px; font-weight: 650; line-height: 18px;
 }
+.ml .spot-queue-drop::before { content: "↳"; margin-right: 7px; }
 .ml #queueView.is-dragging-waiter .spot-queue-drop { display: block; }
-.ml :is(.wait,.spot-queue,.spot-queue-drop).over-spot-queue {
-  position: relative;
-  background: #e6f4ff; border-color: #2563eb; color: #1d4ed8;
-  outline: 2px solid #2563eb; border-radius: 8px;
-  box-shadow: 0 0 0 3px #2563eb22;
-}
-.ml :is(.wait,.spot-queue,.spot-queue-drop).over-spot-queue[data-drop-hint]::after {
-  content: attr(data-drop-hint);
-  position: absolute; top: -10px; right: 6px; z-index: 6; pointer-events: none;
-  padding: 1px 8px; border-radius: 99px; font-size: 10.5px; font-weight: 760; line-height: 1.35;
-  color: #fff; background: #2563eb; box-shadow: 0 2px 6px #00000028; white-space: nowrap;
+.ml .is-dragging-waiter .spot-queue-drop:not([hidden]) + .spot-join-row { display: none; }
+.ml .is-dragging-waiter .spot-queue-drop[hidden] + .spot-join-row { visibility: hidden; }
+.ml .spot-group:has(.over-spot-queue) .spot-queue-drop {
+  background: var(--pale); border-color: var(--deep); box-shadow: inset 0 0 0 1px var(--deep);
 }
 .ml .wait .time { font-size: 11.5px; }
 .ml .tools { gap: 4px; flex: none; }
@@ -696,18 +686,17 @@ button.ml-profile { border-radius: 99px; gap: 6px; background: var(--bg); overfl
 .ml .tools .bare.danger { color: var(--muted); }
 .ml .tools .danger:is(:hover,:focus-visible) { color: var(--danger); background: var(--accent-soft); }
 @media (hover: hover) {
-  .ml :where(.spot,.wait):hover { background: rgba(191, 67, 23, 0.03); border-radius: 8px; }
-  .ml :is(.spot,.wait) :is(.eta-add,.queue-add,.bare.danger) {
+  .ml :where(#queueView:not(.is-dragging)) :where(.spot,.wait):hover { background: rgba(191, 67, 23, 0.03); border-radius: 8px; }
+  .ml :is(.spot,.wait) :is(.eta-add,.bare.danger) {
     opacity: .7; transition: opacity .14s, color .14s, background .14s, border-color .14s;
   }
-  .ml :is(.spot,.wait):is(:hover,:focus-within) :is(.eta-add,.queue-add,.bare.danger) { opacity: 1; }
+  .ml :is(.spot,.wait):is(:hover,:focus-within) :is(.eta-add,.bare.danger) { opacity: 1; }
 }
 @container (max-width: 500px) {
   .ml .spot:has(.seat-info) { --spot-gap: 4px; --name-inset: 30px; }
   .ml .seat-info .player { font-size: 13px; gap: 4px; }
   .ml .seat-info .avatar { width: 26px; height: 26px; }
   .ml .seat-times .eta { padding-inline: 5px; font-size: 11px; }
-  .ml .spot .queue-add { gap: 2px; padding-inline: 2px; }
 }
 @container (max-width: 405px) {
   .ml .spot:has(.seat-info) {
@@ -719,9 +708,6 @@ button.ml-profile { border-radius: 99px; gap: 6px; background: var(--bg); overfl
   .ml .seat-times { grid-column: 2 / -1; padding-left: var(--name-inset); gap: 6px; flex-wrap: wrap; }
   .ml .seat-times .time { margin: 0; }
   .ml .spot:has(.seat-info) .tools { grid-column: 3; grid-row: 1; }
-}
-@container (max-width: 335px) {
-  .ml .tools .queue-label { display: none; }
 }
 .ml .tools .small { min-height: 28px; padding-inline: 8px; white-space: nowrap; }
 @container (width > 470px) {
@@ -801,13 +787,52 @@ dialog.ml { width: min(390px,92%); }
 dialog.ml .modal-title { font-size: 16px; }
 dialog.ml .modal-close { min-height: 30px; padding: 0; border: 0; box-shadow: none; background: transparent; color: var(--muted); }
 dialog.ml form { padding: 18px; overflow: auto; }
-.ml .move-spots:empty { display: none; }
-.ml .move-spot { display: flex; gap: 7px; align-items: center; padding-block: 8px; }
+
+dialog.ml:has(.move-player) { width: min(420px, 94%); }
+dialog.ml:has(.move-player) .modal-title:focus { outline: none; }
+.ml .move-heading { display: flex; align-items: center; gap: 9px; }
+.ml .move-name { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 9px; }
+.ml .move-heading .pill { letter-spacing: normal; line-height: 1.35; }
+dialog.ml form.move-player { gap: 16px; padding: 16px; }
+.ml .move-player h3 { font-size: 13px; min-height: 0; margin: 0 0 8px; }
+.ml .move-player .new-player {
+  background: var(--accent-soft); color: var(--accent); border-color: #f0cbb8;
+  min-height: 42px; padding-block: 7px; gap: 9px; text-align: left; text-wrap: balance;
+}
+.ml .new-player .right { margin-left: auto; }
+.ml .new-player:hover:not(:disabled) { border-color: var(--accent); background: #ffe5d8; }
+.ml .move-spot { display: flex; gap: 9px; align-items: center; padding-block: 8px; }
 .ml .move-spot:first-child { padding-top: 0; }
 .ml .move-spot:last-child { padding-bottom: 0; }
 .ml .move-spot + .move-spot { border-top: 1px solid var(--border); }
-.ml .move-target { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-.ml .move-spot button { flex: none; padding-inline: 9px; }
+.ml .move-target { flex: 1; min-width: 0; }
+.ml .move-target .available { color: var(--live); }
+.ml .move-spot button { flex: none; padding-inline: 9px; min-height: 36px; }
+.ml .move-spot .danger:hover { background: #fff0ea; color: #962d1a; }
+.ml .move-player .queue-targets { border-top: 1px solid var(--border); padding-top: 14px; }
+.ml .move-player .queue-targets button { flex: 1 0 auto; max-width: 100%; padding: 6px 9px; }
+.ml .move-player .queue-targets button:not(:first-child)::before {
+  content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--zone); flex: none;
+}
+.ml .move-footer { display: flex; gap: 8px; }
+.ml .move-footer button {
+  flex: 1 1 auto; display: grid; grid-template-columns: auto auto; gap: 1px 7px;
+  padding: 7px; text-align: left;
+}
+.ml .move-footer svg { color: var(--muted); }
+.ml .move-footer .royal { color: #a36113; }
+.ml .move-detail { grid-column: 2; font-size: 11.5px; color: var(--muted); font-weight: 500; }
+@media (pointer: coarse) {
+  .ml .move-player button { min-height: 44px; }
+}
+@media (max-width: 380px) {
+  dialog.ml form.move-player { padding: 12px; gap: 12px; }
+  .ml .move-spot { gap: 5px; }
+  .ml .move-spot button { padding-inline: 6px; }
+  .ml .move-spot .move-action svg { display: none; }
+  .ml .move-player .queue-targets button { flex-basis: calc(50% - 3px); }
+  .ml .move-footer { flex-wrap: wrap; }
+}
 dialog.ml:has(.pass-leader) { width: min(480px,94%); }
 .ml .pass-ign { display: flex; gap: 8px; }
 .ml .pass-ign input { flex: 1; font-size: 16px; min-height: 40px; }
@@ -1064,8 +1089,10 @@ dialog.ml:has(.characters) { width: min(470px, 94%); }
   }
 }
 
-.ml .can-move .tools::before { content: "↔"; color: var(--muted); font-size: 16px; align-self: center; }
+.ml .can-move .grip { width: 15px; height: 18px; stroke-width: 3.5; color: var(--muted); opacity: .65; }
+.ml .can-move:is(:hover,:focus-visible,.dragging) .grip { opacity: 1; color: var(--deep); }
 @media (max-width: 719px) {
   .ml .quick .menu .panel { top: auto; bottom: calc(100% + 6px); right: auto; left: 50%; transform: translateX(-50%); }
-  .ml .can-move .tools::before { content: "Move"; font-size: 11px; }
+  .ml .can-move .grip { display: none; }
+  .ml .can-move .tools::before { content: "Move"; color: var(--muted); font-size: 11px; }
 }

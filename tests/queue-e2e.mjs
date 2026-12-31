@@ -426,12 +426,36 @@ async function journeys(origin, api) {
     ok("Leader HUD “Offer to E2EQueuer2” and Queuer HUD “✓ Claim” seated E2EQueuer2 on Upper");
 
     await spot(leader, 0).locator(".player strong").click();
+    const moveDialog = dialog(leader);
+    assert.equal(await moveDialog.locator("h2:focus").count(), 1);
+    await leader.keyboard.press("Tab");
+    assert.equal(await moveDialog.locator(".modal-close:focus-visible").count(), 1);
+    const viewport = leader.viewportSize();
+    await leader.setViewportSize({ width: 320, height: 568 });
+    assert.ok(await moveDialog.evaluate(el => [el, el.querySelector("form")].every(
+      node => node.scrollWidth <= node.clientWidth)), "Move dialog overflowed on a narrow phone");
+    await leader.setViewportSize(viewport);
     await button(dialog(leader), "Swap with E2EQueuer2 on Upper").click();
     await expectRoster([leader, q1, q2], ["E2EQueuer2", "E2EQueuer1", "", ""], "swap failed");
     await eventually("ETA did not follow its player", () => spot(q1, 1).locator("[data-leaving]").textContent(),
       "leaving in 15m");
     ok("Swap (click to move): the players traded platforms, neither was removed, the ETA followed");
-    await spot(leader, 1).locator(".player strong").dragTo(spot(leader, 0));
+    const topGroup = leader.locator(".spot-group.color-0");
+    const strip = topGroup.locator(".spot-queue-drop");
+    const joinRow = topGroup.locator(".spot-join-row");
+    const beforeDrag = await topGroup.boundingBox();
+    await spot(leader, 1).locator(".player strong").hover();
+    await leader.mouse.down();
+    await spot(leader, 0).hover();
+    await shows(strip, "queue drop target missing");
+    await strip.hover();
+    await shows(topGroup.locator(".spot-queue-drop.over-spot-queue"), "queue target didn't highlight");
+    assert.equal(await strip.textContent(), "Queue for Top · Keep Upper");
+    assert.equal(await joinRow.isVisible(), false);
+    assert.equal((await topGroup.boundingBox()).height, beforeDrag.height, "drag shifted the roster");
+    await spot(leader, 0).hover();
+    await leader.mouse.up();
+    await shows(joinRow, "queue controls didn't return after drop");
     await expectRoster([leader, q1, q2], seated, "drag swap failed");
     ok("Swap (drag and drop) traded them back");
 

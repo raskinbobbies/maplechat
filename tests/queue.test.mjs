@@ -2587,6 +2587,23 @@ test("a verified Discord manager can preview a swap and channel edit without a p
   assert.equal(current.token, null);
 });
 
+test("Move separates queueing with the current seat from giving it up", async t => {
+  const { cards, click, dialog, current, requests, seats } = pendingRoom(t);
+  const top = cards()[0];
+  top.onclick({ target: top });
+  assert.equal(dialog.querySelector(".move-heading").querySelector(".pill").children[0], "1 · Top");
+  assert.equal(dialog.querySelector(".move-detail").children[0], "Give up Top");
+  const targets = dialog.querySelector(".queue-targets");
+  assert.equal(targets["aria-label"], "Keep Top and queue for");
+  assert.deepEqual(descendants(targets, "button").map(b => b.children[0]), ["Any other", "Bot"]);
+  click("Bot");
+  const { action, targetUserId, preferredSpots, keepSeat } = requests[0].body;
+  assert.deepEqual([action, targetUserId, [...preferredSpots], keepSeat], ["move_to_queue", "pine", [1], true]);
+  assert.deepEqual(seats(), ["Pine", "Oak"]);
+  requests[0].resolve({ state: { ...current.state, revision: 2 }, canManage: true });
+  await current.editDrain;
+});
+
 test("a seated replacement requires confirmation and sends both expected seats", async t => {
   const { cards, click, dialog, submit, requests, state, seats } = pendingRoom(t);
   const top = cards()[0];
@@ -5555,7 +5572,7 @@ test("dragging a waiter into another spot's queue drop zone moves them to that s
   zones[1].ondragover({ stopPropagation() {}, preventDefault() { prevented = true; } });
   assert.equal(prevented, true);
   assert.equal(zones[1].classList.contains("over-spot-queue"), true);
-  assert.equal(zones[1].dataset.dropHint, "Move to 2 · Bot queue");
+  assert.equal(zones[1].dataset.dropHint, undefined, "no floating label over the queue strip");
   zones[1].ondrop({ stopPropagation() {}, preventDefault() {} });
   assert.equal(actions.length, 1);
   assert.equal(actions[0].action, "move_to_queue");
@@ -5563,7 +5580,7 @@ test("dragging a waiter into another spot's queue drop zone moves them to that s
   assert.deepEqual([...actions[0].preferredSpots], [1]);
 });
 
-test("+ Queue renders next to + Join queue in .spot-join-row instead of widening seated .spot .tools", t => {
+test("Queue player sits next to Join queue instead of widening seated .spot .tools", t => {
   const { view, current, state, socket } = pendingRoom(t);
   current.userId = "p_lead";
   current.canManage = true;
@@ -5583,8 +5600,8 @@ test("+ Queue renders next to + Join queue in .spot-join-row instead of widening
   const joinRow = descendants(view, ".spot-join-row")[0];
   assert.equal(descendants(card, ".queue-add").length, 0);
   assert.equal(descendants(joinRow, ".spot-join-btn").length, 1);
-  assert.equal(descendants(joinRow, ".queue-add").length, 1);
-  // Open spots also show + Queue next to + Join queue so leaders can add waiters even when open
+  assert.ok(descendants(joinRow, ".queue-add")[0].children.includes("Queue player"));
+  // Open spots also show Queue player next to Join queue so leaders can add waiters even when open
   socket({
     ...state,
     revision: 5,
@@ -5638,7 +5655,7 @@ test("dragging a seated player into another spot's queue drop zone queues them w
   current.drag = { user: lead, expectedFromSpot: 0 };
   zones[1].ondragover({ stopPropagation() {}, preventDefault() { prevented = true; } });
   assert.equal(prevented, true);
-  assert.equal(zones[1].dataset.dropHint, "Queue for 2 · Bot (keep seat)");
+  assert.ok(zones[1].classList.contains("over-spot-queue"));
   zones[1].ondrop({ stopPropagation() {}, preventDefault() {} });
   assert.equal(actions.length, 1);
   assert.equal(actions[0].action, "move_to_queue");
@@ -5693,7 +5710,7 @@ test("dragging a buddy or seated player onto a spot queue drop zone or list queu
   current.drag = { buddy: { name: "Dante" } };
   zones[1].ondragover({ stopPropagation() {}, preventDefault() { prevented = true; } });
   assert.equal(prevented, true);
-  assert.equal(zones[1].dataset.dropHint, "Queue for 2 · Bot");
+  assert.ok(zones[1].classList.contains("over-spot-queue"));
   zones[1].ondrop({ stopPropagation() {}, preventDefault() {} });
   assert.equal(actions.length, 1);
   assert.equal(actions[0].action, "add_guest");
@@ -5706,7 +5723,7 @@ test("dragging a buddy or seated player onto a spot queue drop zone or list queu
   prevented = false;
   lists[0].ondragover({ target: lists[0], stopPropagation() {}, preventDefault() { prevented = true; } });
   assert.equal(prevented, true);
-  assert.equal(lists[0].dataset.dropHint, "Queue for 2 · Bot (keep seat)");
+  assert.ok(lists[0].classList.contains("over-spot-queue"));
   lists[0].ondrop({ target: lists[0], stopPropagation() {}, preventDefault() {} });
   assert.equal(actions.length, 2);
   assert.equal(actions[1].action, "move_to_queue");
@@ -6065,7 +6082,7 @@ test("Request cover confirms one platform on linked rooms, honors 5m cooldown, a
   requests[reqBefore].resolve({ ok: true, state: { ...base, revision: 4, discordLinked: true } });
   await sending;
 
-  // Clicking "+ Queue" opens Add Player modal with up to 5 recent IGNs in datalist + clickable pills
+  // Clicking "Queue player" opens Add Player modal with up to 5 recent IGNs in datalist + clickable pills
   descendants(view, ".queue-add")[0].onclick();
   assert.equal(dialog.open, true);
   const ignField = descendants(dialog, "input")[0];
