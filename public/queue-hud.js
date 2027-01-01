@@ -430,15 +430,15 @@ export function createHudController({
   }
 
   function hudAvatar(hud, user, world) {
-    const name = user.ign || user.name;
-    const frame = hud.el("span", "hud-avatar", name?.[0]?.toUpperCase() || "?");
     const src = avatarSrc(user, world);
-    if (!src) return frame;
+    if (!src) return null;
+    const frame = hud.el("span", "hud-avatar");
+    frame.hidden = true;
     const image = hud.el("img");
     image.alt = "";
-    image.loading = "lazy";
     image.draggable = false;
-    image.onerror = () => image.remove();
+    image.onload = () => { frame.hidden = false; };
+    image.onerror = () => frame.remove();
     image.src = src;
     frame.append(image);
     return frame;
@@ -577,7 +577,7 @@ export function createHudController({
         }
         if (who) {
           row.avatar = hudAvatar(hud, who, state.world);
-          row.node.insertBefore(row.avatar, row.name);
+          if (row.avatar) row.node.insertBefore(row.avatar, row.name);
         }
       }
       if (row.name.textContent !== text) row.name.textContent = text;
