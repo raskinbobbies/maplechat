@@ -85,10 +85,13 @@ function etaCountdown(leavingAt, now = serverNow()) {
   return { duration, urgency: remaining < 0 ? "eta-due" : minutes <= 10 ? "eta-soon" : "" };
 }
 
+// Share the browser's clock format and time zone across the roster, HUD and history.
+const localTime = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
+
 export function etaStatus(leavingAt, now) {
   const { duration, urgency } = etaCountdown(leavingAt, now);
   if (urgency === "eta-due") return { label: duration ? `${duration} over` : "due now", urgency };
-  return { label: `leaving in ${duration}`, urgency };
+  return { label: `Leaving ${localTime.format(leavingAt)} · ${duration} left`, urgency };
 }
 
 export function parseBuddies(value) {
@@ -1566,11 +1569,20 @@ const {
   run, displayName, flushRoomRender, modal, button, submit, roomChanged, availabilityLabel,
 });
 
+function updateDuration(item, now) {
+  const since = Number(item.dataset.since);
+  const duration = now - since < 60000 ? "<1m" : formatTrainDuration(Math.floor((now - since) / 60000)).slice(1);
+  item.textContent = `${duration} ${item.dataset.kind}`;
+}
+
 function timer(start, waiting = false) {
   const time = span("time");
-  time.textContent = elapsed(start);
-  if (!waiting) time.title = `Seated for ${time.textContent}`;
-  if (start != null) time.dataset.since = start;
+  if (validTime(start)) {
+    time.dataset.since = start;
+    time.dataset.kind = waiting ? "waiting" : "seated";
+    time.title = `${waiting ? "Queued" : "Seated"} at ${localTime.format(start)}`;
+    updateDuration(time, serverNow());
+  }
   return time;
 }
 
@@ -1598,8 +1610,7 @@ function updateUrgency(item, urgency) {
 function updateTimers() {
   const now = serverNow();
   for (const item of document.querySelectorAll("#queueHub [data-since]")) {
-    item.textContent = elapsed(Number(item.dataset.since), now);
-    if (item.title) item.title = `Seated for ${item.textContent}`;
+    updateDuration(item, now);
   }
   for (const item of document.querySelectorAll("#queueHub [data-available-at]")) {
     item.textContent = availabilityLabel(Number(item.dataset.availableAt), now);
@@ -1770,7 +1781,6 @@ function movableRow(current, row, user, choose, expectedFromSpot = null, extra =
   makeDraggable(current, row, extra ? { user, expectedFromSpot, ...extra } : { user, expectedFromSpot });
   row.tabIndex = 0;
   row.classList.add("can-move");
-  row.querySelector(".player").prepend(icon("grip"));
   row.onclick = event => {
     if (!row.classList.contains("dragging") && !event.target.closest("button")) choose();
   };
@@ -1893,12 +1903,10 @@ export function nextStartTime(value, now = serverNow()) {
   throw new Error("That local time doesn’t exist on this date. Choose another time.");
 }
 
-const startClock = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
-
 function availabilityLabel(at, now = serverNow()) {
   if (at <= now) return "Ready now";
   const tomorrow = new Date(at).toDateString() !== new Date(now).toDateString();
-  return `From ${startClock.format(at)}${tomorrow ? " tomorrow" : ""}`;
+  return `Starts ${localTime.format(at)}${tomorrow ? " tomorrow" : ""}`;
 }
 
 function startTimeField(label, initial) {
@@ -2076,13 +2084,13 @@ function waiter(current, spot, entry, rank) {
     info.append(badge);
   }
   if (current.canManage && guest(user)) {
-    const duration = button(formatTrainDuration(entry.trainMinutes) || "+ Train time",
+    const duration = button(entry.trainMinutes ? `${formatTrainDuration(entry.trainMinutes)} training` : "+ Train time",
       () => chooseTrainDuration(current, entry), "pill train-pill");
     duration.setAttribute("aria-label", `Training duration for ${displayName(user)}`);
     info.append(duration);
   } else if (entry.trainMinutes) {
     const dur = formatTrainDuration(entry.trainMinutes);
-    const pill = span("pill train-pill", dur);
+    const pill = span("pill train-pill", `${dur} training`);
     pill.title = `Plans to train for ${dur}`;
     info.append(pill);
   }
@@ -2847,7 +2855,7 @@ export function roomRoster(current, roster, history = completedStints(current.st
     const pill = span("ml-next-opening");
     pill.dataset.nextOpening = String(leavingAt);
     pill.dataset.spotLabel = hudSpot(spot);
-    pill.title = validTime(leavingAt) ? `Around ${historyTime.format(leavingAt)} · ${pill.dataset.spotLabel}` : pill.dataset.spotLabel;
+    pill.title = validTime(leavingAt) ? `Around ${localTime.format(leavingAt)} · ${pill.dataset.spotLabel}` : pill.dataset.spotLabel;
     updateNextOpening(pill);
     heading.append(pill);
   }
@@ -2889,15 +2897,14 @@ const historyReasons = {
   left: "Left", removed: "Removed", replaced: "Replaced", moved: "Moved",
   swapped: "Swapped", vacated: "Queued", closed: "Closed",
 };
-const historyTime = new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit" });
-const historyDay = new Intl.DateTimeFormat("en-US", { weekday: "short" });
-const historyDetail = new Intl.DateTimeFormat("en-US", {
+const historyDay = new Intl.DateTimeFormat(undefined, { weekday: "short" });
+const historyDetail = new Intl.DateTimeFormat(undefined, {
   month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit", timeZoneName: "shortOffset",
 });
 const historyColumns = ["Player", "Platform", "Time range", "Duration", "Reason"];
 
 function historyZone() {
-  const zone = historyTime.resolvedOptions().timeZone;
+  const zone = localTime.resolvedOptions().timeZone;
   const city = zone?.includes("/") && !zone.startsWith("Etc/") ? zone.split("/").pop().replaceAll("_", " ") : "";
   const offset = historyDetail.formatToParts().find(part => part.type === "timeZoneName")?.value.replace("GMT", "UTC");
   return city && offset ? `${city} (${offset})` : offset || zone;
@@ -2906,7 +2913,7 @@ function historyZone() {
 function historyRow(entry, world) {
   const { spotIndex, spotLabel, startedAt, endedAt } = entry;
   const overnight = new Date(startedAt).toDateString() !== new Date(endedAt).toDateString();
-  const time = at => (overnight ? historyDay.format(at) + " " : "") + historyTime.format(at);
+  const time = at => (overnight ? historyDay.format(at) + " " : "") + localTime.format(at);
   const duration = endedAt - startedAt < 60000 ? "<1m" : elapsed(startedAt, endedAt);
   const range = el("td", "history-range", `${time(startedAt)} – ${time(endedAt)}`);
   range.title = `${historyDetail.format(startedAt)} – ${historyDetail.format(endedAt)}`;

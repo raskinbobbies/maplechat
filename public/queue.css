@@ -419,6 +419,7 @@ button.ml-profile { border-radius: 99px; gap: 6px; background: var(--bg); overfl
 }
 .hud-name { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .hud-note { font-size: 11px; color: #c1c9d7; flex-shrink: 1; max-width: 38%; overflow: hidden; text-overflow: ellipsis; }
+.hud-row:not(.hud-waiter) .hud-note { max-width: 48%; white-space: normal; text-align: right; }
 .hud-row :empty { display: none; }
 .hud-soon { background: #382f26; border-color: #6a5034; }
 .hud-soon, .hud-soon .hud-note { color: #ffd18a; }
@@ -522,8 +523,8 @@ button.ml-profile { border-radius: 99px; gap: 6px; background: var(--bg); overfl
 .ml .time { margin-left: auto; color: var(--muted); font-size: 12px; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .ml .seat-info, .ml .seat-times { display: flex; align-items: center; gap: var(--spot-gap); }
 .ml .seat-info { flex: 1; min-width: 0; }
-.ml .seat-times { flex: 1 0 auto; }
-.ml .seat-times .eta { white-space: nowrap; }
+.ml .seat-times { flex: 1 1 auto; flex-wrap: wrap; row-gap: 3px; }
+.ml .seat-times .eta { white-space: normal; max-width: 100%; }
 /* Long names can force a wrap before the phone breakpoint. Hang the avatar outside the text column. */
 @container (width > 405px) {
   .ml .seat-info { flex-wrap: wrap; row-gap: 2px; padding-left: var(--name-inset,39px); }
@@ -647,7 +648,7 @@ button.ml-profile { border-radius: 99px; gap: 6px; background: var(--bg); overfl
 .ml .wait { padding-block: 2px; min-height: 33px; color: var(--muted); }
 .ml .rank { min-width: 25px; font-size: 12px; font-weight: 680; text-align: center; font-variant-numeric: tabular-nums; }
 .ml .wait:first-child .rank { color: var(--deep); background: var(--pale); border-radius: 6px; padding-block: 2px; font-weight: 800; }
-.ml .wait-info { display: flex; flex-wrap: wrap; align-items: center; gap: 1px 7px; flex: 1; min-width: 0; }
+.ml .wait-info { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 7px; flex: 1; min-width: 0; }
 .ml .wait .player { color: var(--text); font-size: 12.5px; }
 .ml .wait strong { font-weight: 600; }
 .ml .wait .avatar { width: 23px; height: 23px; }
@@ -722,7 +723,12 @@ button.ml-profile { border-radius: 99px; gap: 6px; background: var(--bg); overfl
   .ml .roster .push { font-size: 12px; padding-inline: 2px; }
   .ml .spot-queue { padding-left: 6px; }
   .ml .tools .small { padding-inline: 6px; }
-  .ml .wait-info { column-gap: 5px; }
+  .ml .wait { flex-wrap: wrap; align-items: flex-start; }
+  .ml .wait-info { column-gap: 5px; flex-basis: calc(100% - 36px); }
+  .ml .wait .rank { margin-top: 3px; }
+  .ml .wait .player { order: -2; }
+  .ml .wait .time { order: -1; }
+  .ml .wait .tools { margin-left: auto; }
   .ml .handoff .expires::before { content: none; }
   .ml .handoff .expires { flex-basis: 100%; }
   .ml .spot.pending { flex-wrap: wrap; }
@@ -1101,10 +1107,7 @@ dialog.ml:has(.characters) { width: min(470px, 94%); }
   }
 }
 
-.ml .can-move .grip { width: 15px; height: 18px; stroke-width: 3.5; color: var(--muted); opacity: .65; }
-.ml .can-move:is(:hover,:focus-visible,.dragging) .grip { opacity: 1; color: var(--deep); }
 @media (max-width: 719px) {
   .ml .quick .menu .panel { top: auto; bottom: calc(100% + 6px); right: auto; left: 50%; transform: translateX(-50%); }
-  .ml .can-move .grip { display: none; }
   .ml .can-move .tools::before { content: "Move"; color: var(--muted); font-size: 11px; }
 }

@@ -225,7 +225,7 @@ const pageErrors = [];
 const players = [];
 
 async function openPlayer(label, origin, api, timezoneId = "UTC") {
-  const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, timezoneId });
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, timezoneId, locale: timezoneId === "UTC" ? "en-GB" : "en-US" });
   context.setDefaultTimeout(10000);
   await context.addInitScript(instrument, api);
   // Offline and deterministic: only the two local servers are reachable.
@@ -262,6 +262,14 @@ const confirm = page => dialog(page).locator("button[type=submit]").click();
 const hud = page => page.frameLocator("#e2e-pip").locator(".queue-hud");
 const quick = page => page.locator("#queueView .quick");
 const spot = (page, index) => page.locator(`#queueSpot${index}`);
+async function checkDeparture(page, index, duration) {
+  const eta = spot(page, index).locator("[data-leaving]");
+  await eventually("local departure and remaining duration", () => eta.evaluate((node, left) => {
+    const clock = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
+    const expected = `Leaving ${clock.format(Number(node.dataset.leaving))} · ${left} left`;
+    return node.textContent === expected ? true : node.textContent;
+  }, duration));
+}
 const chimes = page => page.evaluate(() => window.__chimes);
 const notes = page => page.evaluate(() => window.__notes);
 const chimedSince = (page, before, message) => eventually(message, async () => (await chimes(page)) > before);
@@ -381,6 +389,11 @@ async function journeys(origin, api) {
     const startAt = Number(await startPill.getAttribute("data-available-at"));
     assert.ok(Math.abs(startAt - Date.now() - 30 * 60000) < 60000);
     assert.equal(await q1.locator(".wait .start-pill").getAttribute("data-available-at"), String(startAt));
+    assert.notEqual(await startPill.textContent(), await q1.locator(".wait .start-pill").textContent());
+    await shows(leader.locator(".wait .time", { hasText: "waiting" }), "waiting duration label missing");
+    const row = leader.locator(".wait").first();
+    assert.equal(await row.evaluate(el => getComputedStyle(el).cursor), "grab");
+    assert.equal(await row.locator(".grip").count(), 0);
     await gone(hud(leader).locator(".hud-fill"), "not-yet-ready player offered automatically");
     await button(quick(q1), "Start time").click();
     await button(dialog(q1), "Clear start time").click();
@@ -418,12 +431,21 @@ async function journeys(origin, api) {
     await button(spot(q1, 0), "Set when leaving Top").click();
     await button(dialog(q1), "15m").click();
     for (const page of [q1, leader]) {
-      await eventually("countdown missing", () => spot(page, 0).locator("[data-leaving]").textContent(), "leaving in 15m");
+      await checkDeparture(page, 0, "15m");
+      await shows(spot(page, 0).locator(".time", { hasText: "seated" }), "seated duration missing");
     }
-    ok("both browsers show “leaving in 15m” on Top");
+    assert.notEqual(await spot(leader, 0).locator(".eta").textContent(), await spot(q1, 0).locator(".eta").textContent());
+    assert.equal(await spot(leader, 0).evaluate(el => getComputedStyle(el).cursor), "grab");
+    assert.equal(await spot(leader, 0).locator(".grip").count(), 0);
+    for (const width of [320, 390, 720]) {
+      await q1.setViewportSize({ width, height: 844 });
+      assert.ok(await spot(q1, 0).evaluate(el => el.scrollWidth <= el.clientWidth), `seat overflow at ${width}px`);
+    }
+    await q1.setViewportSize({ width: 1320, height: 880 });
+    ok("Singapore and UTC show the same remaining minutes and different local departures");
     await shows(hud(leader).locator(".hud-soon", { hasText: "1 · E2EQueuer1" }), "Leader HUD Leaving Soon");
     await chimedSince(leader, before, "Leader did not chime for Leaving Soon");
-    await shows(hud(q1).locator(".hud-row", { hasText: "leaving in 15m" }), "Queuer HUD ETA");
+    await shows(hud(q1).locator(".hud-row", { hasText: "15m left" }), "Queuer HUD ETA");
     ok("Leader HUD flags Leaving Soon with a chime; Queuer1's HUD shows its countdown");
   });
 
@@ -450,8 +472,7 @@ async function journeys(origin, api) {
     await leader.setViewportSize(viewport);
     await button(dialog(leader), "Swap with E2EQueuer2 on Upper").click();
     await expectRoster([leader, q1, q2], ["E2EQueuer2", "E2EQueuer1", "", ""], "swap failed");
-    await eventually("ETA did not follow its player", () => spot(q1, 1).locator("[data-leaving]").textContent(),
-      "leaving in 15m");
+    await checkDeparture(q1, 1, "15m");
     ok("Swap (click to move): the players traded platforms, neither was removed, the ETA followed");
     const topGroup = leader.locator(".spot-group.color-0");
     const strip = topGroup.locator(".spot-queue-drop");
@@ -525,6 +546,15 @@ async function journeys(origin, api) {
     const guestStart = button(leader, "Start time for E2EGuest");
     await shows(guestStart, "guest start missing");
     assert.ok(Math.abs(Number(await guestStart.getAttribute("data-available-at")) - Date.now() - 45 * 60000) < 70000);
+    const originalSize = leader.viewportSize();
+    for (const width of [390, 320]) {
+      await leader.setViewportSize({ width, height: 800 });
+      assert.ok(await leader.locator(".wait").evaluate(el => el.scrollWidth <= el.clientWidth &&
+        el.querySelector("strong").getClientRects().length === 1 &&
+        el.querySelector("strong").offsetHeight <= el.querySelector(".avatar").offsetHeight),
+      `guest details crowded the name at ${width}px`);
+    }
+    await leader.setViewportSize(originalSize);
     await guestStart.click();
     await button(dialog(leader), "Clear start time").click();
     await gone(q1.locator(".wait .start-pill"), "guest start didn't clear");
@@ -533,14 +563,14 @@ async function journeys(origin, api) {
     await shows(q1.locator(".wait .train-pill", { hasText: "~2h" }), "edited guest duration missing");
     await button(leader, "Seat E2EGuest at Bot").click();
     await expectRoster([leader, q1], ["E2EQueuer1", "E2EQueuer3", "", "E2EGuest"], "guest not seated");
-    await eventually("guest timer missing", () => spot(q1, 3).locator("[data-leaving]").textContent(), "leaving in 2h");
+    await checkDeparture(q1, 3, "2h");
     ok("Queued guest's duration started at seating");
     await spot(leader, 0).locator(".player strong").click();
     await button(dialog(leader), "Replace E2EGuest on Bot").click();
     await expectRoster([leader, q1], ["E2EQueuer1", "E2EQueuer3", "", "E2EGuest"], "replacement before confirmation");
     await confirm(leader);
     await expectRoster([leader, q1], ["", "E2EQueuer3", "", "E2EQueuer1"], "seated replacement failed");
-    await eventually("replacement lost the mover's ETA", () => spot(q1, 3).locator("[data-leaving]").textContent(), "leaving in 15m");
+    await checkDeparture(q1, 3, "15m");
     await spot(leader, 3).locator(".player strong").click();
     await button(dialog(leader), "Move to Top").click();
     await expectRoster([leader, q1], ["E2EQueuer1", "E2EQueuer3", "", ""], "move back failed");
@@ -555,7 +585,7 @@ async function journeys(origin, api) {
     await dialog(leader).getByLabel("Custom duration").fill("45m");
     await button(dialog(leader), "Look Up & Add").click();
     await expectRoster([leader, q1], ["E2EQueuer1", "E2EQueuer3", "", "E2EGuest"], "guest not added");
-    await eventually("direct seat timer missing", () => spot(q1, 3).locator("[data-leaving]").textContent(), "leaving in 45m");
+    await checkDeparture(q1, 3, "45m");
     await spot(leader, 3).locator(".player strong").click();
     await button(dialog(leader), "Replace E2EGuest with a new player").click();
     await gone(dialog(leader).getByLabel("Add to"), "replacement should be locked to the original spot");
@@ -563,7 +593,7 @@ async function journeys(origin, api) {
     await duration.selectOption("90");
     await button(dialog(leader), "Look Up & Replace").click();
     await expectRoster([leader, q1, q3], ["E2EQueuer1", "E2EQueuer3", "", "FreshPlayer"], "new IGN didn't replace E2EGuest");
-    await eventually("new player did not get a fresh timer", () => spot(q1, 3).locator("[data-leaving]").textContent(), "leaving in 1h 30m");
+    await checkDeparture(q1, 3, "1h 30m");
     ok("Move replaced the selected player with a new IGN on the same spot across three browsers");
     await button(leader, "Remove · FreshPlayer").click();
     await confirm(leader);
