@@ -3374,7 +3374,8 @@ function minimap(current) {
   const pins = spots.map((spot, i) => {
     const pin = minimapPin(current, spot);
     const marker = targeted[i].length ? div("pin-group", pin,
-      div(`pin-waiters color-${spot.index}`, span("waiters-tag", "QUEUE"), ...waiterChips(targeted[i], state.world, 2))) : pin;
+      div(`pin-waiters color-${spot.index}`, span("waiters-tag", "QUEUE"),
+        div("waiter-row", ...waiterChips(targeted[i], state.world, 2)))) : pin;
     if (compact(i)) pin.classList.add("compact-pin");
     if (canManage) dragPin(current, pin, map, spot, position, marker);
     return marker;
@@ -3399,16 +3400,19 @@ function minimap(current) {
   map.append(...pins);
   // Crowded shaft bands without waiters can fit their label and pin side by side.
   const hasNote = i => canManage || Boolean(spots[i].note?.trim());
+  const headerHeight = i => compact(i) ? 5 : hasNote(i) ? 65 : 42;
+  // At the largest avatar size, the queue heading and player row take 64px together.
+  const queueHeight = 64;
   const bandHeights = shaft ? spots.map((_, i) => {
+    if (targeted[i].length) return headerHeight(i) + queueHeight + 4;
     if (hasNote(i)) return compact(i) ? 58 : 118;
     return compact(i) ? 54 : 96;
   }) : [];
-  // Reserve the tallest possible column before observing the map. A 47px strip
-  // adds 7px beside a 40px pin or 52px underneath it, including the gap.
+  // Tall maps put the queue beside the pin. Other maps stack it below with a 5px gap.
   const rowsNeeded = tall ? spots.length : Math.ceil(spots.length / 2);
   const strips = Math.min(rowsNeeded, targeted.filter(list => list.length).length);
   const space = shaft ? bandHeights.reduce((sum, h) => sum + h, 0) / (bounds[1] - bounds[0])
-    : rowsNeeded * (40 + pinGap) + strips * (tall ? 7 : 52);
+    : rowsNeeded * (40 + pinGap) + strips * (tall ? queueHeight - 40 : queueHeight + 5);
   map.style.setProperty("--pin-space", `${Math.ceil(space)}px`);
   const cavern = div(`cavern${tall ? " shaft" : ""}`, icon("hills"), map, queueDock(state));
   cavern.dataset.map = state.mapSlug;
@@ -3429,7 +3433,7 @@ function minimap(current) {
         zones[i].style.bottom = `${(1 - end) * 100}%`;
         if (map.clientWidth) {
           const half = pins[i].offsetHeight / 2;
-          const header = compact(i) ? 5 : hasNote(i) ? 65 : 42;
+          const header = headerHeight(i);
           const left = compact(i) ? Math.max(hasNote(i) ? 82 : 0, zones[i].firstElementChild.offsetWidth) + 10 : 0;
           const y = Math.max(start * map.clientHeight + header + half,
             Math.min(spots[i].y * map.clientHeight, end * map.clientHeight - half - 4));
