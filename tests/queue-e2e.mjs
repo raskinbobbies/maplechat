@@ -550,6 +550,19 @@ async function journeys(origin, api) {
     for (const page of [leader, q1]) await gone(page.locator(".roster .spot-note"), "note leaked into roster");
     ok("Spot note reached the queuer on the minimap only");
 
+    await button(leader, "Queue player for Top").click();
+    await dialog(leader).getByPlaceholder("Character name").fill("E2EGuest");
+    await button(dialog(leader), "Look Up & Add").click();
+    await button(leader, "Offer Top to E2EGuest").click();
+    for (const page of [leader, q1]) {
+      await shows(page.locator(".handoff .expires", { hasText: "No expiry" }), "manual guest offer has a timer");
+      await shows(spot(page, 0).locator(".player", { hasText: "E2EQueuer1" }), "guest displaced the occupant early");
+    }
+    await button(leader, "Cancel Offer · E2EGuest").click();
+    await confirm(leader);
+    await gone(q1.locator(".handoff"), "guest offer did not clear");
+    ok("Guest offer had no timer and cancellation kept the current player seated");
+
     await button(leader, "Queue player for Bot").click();
     await dialog(leader).getByPlaceholder("Character name").fill("E2EGuest");
     const duration = dialog(leader).getByLabel("Training duration (optional)");

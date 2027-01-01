@@ -1387,6 +1387,21 @@ test("Leader HUD offers the first eligible waiter at 15 minutes and hides the ac
   assert.equal(soon().querySelector("button"), null);
 });
 
+test("a manual guest handoff stays untimed in the roster and Mini HUD after the seat opens", async t => {
+  const { open, clock, update, top, bot, current, api, text } = hudRoom(t);
+  const win = await open();
+  const pendingOffer = { user: { id: "guest_oak", ign: "Oak" }, offeredAt: clock.time, expiresAt: null };
+  update({ spots: [{ ...top, pendingOffer }, bot] });
+  const strip = api.roomRoster(current).querySelector(".handoff");
+  assert.equal(strip.querySelector(".expires").children[0], "No expiry");
+  assert.equal(strip.querySelector(".expires").dataset.expires, undefined);
+  clock.time += 900000;
+  update({ spots: [{ ...top, occupant: null, pendingOffer }, bot] });
+  win.tick();
+  assert.match(text(), /Oak.*No expiry/);
+  assert.doesNotMatch(text(), /expired|NaN|0m 0s/);
+});
+
 test("a pre-offer counts down for its recipient in Your Spot, the handoff strip and the Mini HUD", async t => {
   const { open, clock, update, top, bot, current, api, control, calls, text } = hudRoom(t, "oak");
   const win = await open();
