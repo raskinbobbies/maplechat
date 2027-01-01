@@ -364,6 +364,8 @@ async function journeys(origin, api) {
     q1 = await enterRoom(origin, api, "Queuer1", "E2EQueuer1", code, true);
     const before = await chimes(leader);
     await q1.setViewportSize({ width: 390, height: 844 });
+    await button(quick(q1), "Start time").click();
+    await button(dialog(q1), "In 30m").click();
     await button(spot(q1, 0), "Join queue for Top").click();
     await shows(quick(q1).locator(".train-btn"), "inline time unavailable on mobile");
     assert.equal(await dialog(q1).isVisible(), false);
@@ -374,6 +376,17 @@ async function journeys(origin, api) {
     await expectRoster([q1, leader], ["|E2EQueuer1", "", "", ""], "waiter missing from Top");
     await shows(spot(q1, 0).locator("..").locator(".rank", { hasText: "#1" }), "Queuer1 is not #1");
     ok("both browsers show E2EQueuer1 as #1 for Top over the live socket");
+    const startPill = leader.locator(".wait .start-pill");
+    await shows(startPill, "leader didn't receive the selected start time");
+    const startAt = Number(await startPill.getAttribute("data-available-at"));
+    assert.ok(Math.abs(startAt - Date.now() - 30 * 60000) < 60000);
+    assert.equal(await q1.locator(".wait .start-pill").getAttribute("data-available-at"), String(startAt));
+    await gone(hud(leader).locator(".hud-fill"), "not-yet-ready player offered automatically");
+    await button(quick(q1), "Start time").click();
+    await button(dialog(q1), "Clear start time").click();
+    await gone(startPill, "start time didn't clear on the leader's roster");
+    await shows(hud(leader).locator(".hud-fill"), "clearing start time didn't restore eligibility");
+    ok("Start time kept the player's place and delayed Offer Next until cleared");
     await shows(hud(leader).locator(".hud-row", { hasText: "Overall queue (1) · #1 E2EQueuer1 · Top" }), "Leader HUD queue row");
     await shows(hud(leader).locator(".hud-pulse"), "Leader HUD did not pulse");
     await chimedSince(leader, before, "Leader did not chime on join");
@@ -502,9 +515,19 @@ async function journeys(origin, api) {
     await dialog(leader).getByPlaceholder("Character name").fill("E2EGuest");
     const duration = dialog(leader).getByLabel("Training duration (optional)");
     await duration.selectOption("90");
+    const localStart = new Date(Date.now() + 45 * 60000).toLocaleTimeString("en-GB", {
+      timeZone: "Asia/Singapore", hour: "2-digit", minute: "2-digit"
+    });
+    await dialog(leader).getByLabel("When can they start? (optional)").fill(localStart);
     await button(dialog(leader), "Look Up & Add").click();
     await expectRoster([leader, q1], ["E2EQueuer1", "E2EQueuer3", "", "|E2EGuest"], "guest not waiting");
     await shows(q1.locator(".wait .train-pill", { hasText: "~1h 30m" }), "guest duration missing");
+    const guestStart = button(leader, "Start time for E2EGuest");
+    await shows(guestStart, "guest start missing");
+    assert.ok(Math.abs(Number(await guestStart.getAttribute("data-available-at")) - Date.now() - 45 * 60000) < 70000);
+    await guestStart.click();
+    await button(dialog(leader), "Clear start time").click();
+    await gone(q1.locator(".wait .start-pill"), "guest start didn't clear");
     await button(leader, "Training duration for E2EGuest").click();
     await button(dialog(leader), "~2h").click();
     await shows(q1.locator(".wait .train-pill", { hasText: "~2h" }), "edited guest duration missing");

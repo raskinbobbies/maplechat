@@ -677,6 +677,18 @@ test("early turn alerts require first place, an eligible spot and an upcoming de
   assert.equal(upcomingSpot(room, "me", now), null);
 });
 
+test("odd round-trip times produce integer timestamps for preset starts", async t => {
+  const { serverNow, syncClock } = await import("../public/queue-time.js?odd");
+  let now = 1000;
+  t.mock.method(Date, "now", () => now);
+  t.mock.method(globalThis, "fetch", async () => {
+    now += 11;
+    return Response.json({ now: 1005 });
+  });
+  await syncClock();
+  assert.ok(Number.isSafeInteger(serverNow() + 900000));
+});
+
 test("deadline clock corrects a fast device and retains the estimate when offline", async t => {
   const { serverNow, syncClock } = await import("../public/queue-time.js?test");
   const correct = Date.now() - 600000;

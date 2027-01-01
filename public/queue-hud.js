@@ -37,18 +37,23 @@ export function expiryApplies(spot, alert) {
 export const leavingSoon = (spot, now = serverNow()) => spot.occupant && spot.leavingAt != null && spot.leavingAt - now <= 15 * 60000;
 export const hudSpot = spot => `${spot.index + 1} · ${spot.label}`;
 
+export function nextReady(queue, spot, now = serverNow()) {
+  return spotQueue(queue, spot.index).find(entry => entry.user.id !== spot.occupant?.id &&
+    (!entry.availableAt || entry.availableAt <= now));
+}
+
 export function upcomingSpot(state, id, now = serverNow()) {
   if (!id || state.status !== "active" || state.spots.some(s => s.pendingOffer?.user.id === id)) return null;
   return state.spots.filter(s => s.occupant && s.occupant.id !== id && !s.pendingOffer &&
     s.leavingAt > now && s.leavingAt <= now + 10 * 60000 &&
-    spotQueue(state.queue, s.index)[0]?.user.id === id)
+    nextReady(state.queue, s, now)?.user.id === id)
     .sort((a, b) => a.leavingAt - b.leavingAt)[0] || null;
 }
 
 export function createHudController({
   getRoom, read, save, alertsKey = "ml_queue_alerts",
   me, mySpot, myEntry, myOffer, displayName, guest, isOwnLeaderClaim,
-  formatShortTimer, formatTrainDuration, etaStatus, elapsed, countdown,
+  formatShortTimer, formatTrainDuration, availabilityLabel, etaStatus, elapsed, countdown,
   run, runAction, renderRoom, notify, byId, avatarSrc,
 }) {
   let alerts = read(alertsKey);
@@ -385,13 +390,12 @@ export function createHudController({
 
   function offerNext(current, spot, expectedId) {
     const { index } = spot;
-    // Occupied spots require a named waiter. On open spots the server resolves #1.
-    const fields = { spotIndex: index };
-    if (spot.occupant) fields.targetUserId = expectedId;
+    // Reject stale next-player buttons if availability changed in flight.
+    const fields = { spotIndex: index, expectedNext: expectedId, allowOccupied: Boolean(spot.occupant) };
     return runAction(current, "fill", fields, () => {
       const latest = current.state.spots[index];
       return current.canManage && latest && !latest.pendingOffer && latest.occupant?.id === spot.occupant?.id &&
-        (!latest.occupant || leavingSoon(latest)) && spotQueue(current.state.queue, index)[0]?.user.id === expectedId;
+        (!latest.occupant || leavingSoon(latest)) && nextReady(current.state.queue, latest)?.user.id === expectedId;
     });
   }
 
@@ -415,9 +419,9 @@ export function createHudController({
     renderRoom(current);
   }
 
-  function offerPlayer(current, spot, targetUserId) {
+  function offerPlayer(current, spot, targetUserId, early = false) {
     const { index } = spot;
-    return runAction(current, "fill", { spotIndex: index, targetUserId }, () => {
+    return runAction(current, "fill", { spotIndex: index, targetUserId, ...(early ? { allowEarly: true } : {}) }, () => {
       const latest = current.state.spots[index];
       return current.canManage && latest && !latest.pendingOffer &&
         latest.occupant?.id !== targetUserId &&
@@ -460,7 +464,7 @@ export function createHudController({
     for (const spot of spots) {
       if (spot.occupant) {
         const soon = leavingSoon(spot);
-        const first = soon && !spot.pendingOffer ? spotQueue(queue, spot.index)[0] : null;
+        const first = soon && !spot.pendingOffer ? nextReady(queue, spot) : null;
         const timing = spot.leavingAt != null ? etaStatus(spot.leavingAt).label : elapsed(spot.seatedAt);
         const detail = spot.pendingOffer ? `${timing} · → ${displayName(spot.pendingOffer.user)}` : timing;
         line(`spot:${spot.index}:${first?.user.id ?? ""}`, soon ? "hud-soon" : "hud-active",
@@ -472,9 +476,9 @@ export function createHudController({
           `${hudSpot(spot)} · Offered → ${displayName(spot.pendingOffer.user)}`,
           countdown(spot.pendingOffer.expiresAt, true), undefined, undefined, undefined, spot.pendingOffer.user);
       } else {
-        const first = spotQueue(queue, spot.index)[0];
+        const first = nextReady(queue, spot);
         line(`fill:${spot.index}:${first?.user.id ?? ""}`, first ? "hud-fill" : "hud-open",
-          `${hudSpot(spot)} · ${first ? `Open · #1 ${displayName(first.user)}` : "Open"}`, "",
+          `${hudSpot(spot)} · ${first ? `Open · #${spotQueue(queue, spot.index).indexOf(first) + 1} ${displayName(first.user)}` : "Open"}`, "",
           first ? `${guest(first.user) && !spots.some(s => s.occupant?.id === first.user.id) ? "Seat" : "Offer to"} ${displayName(first.user)}` : undefined, first && (() => offerNext(current, spot, first.user.id)), undefined,
           first?.user ?? null);
       }
@@ -488,32 +492,36 @@ export function createHudController({
     queue.forEach((entry, idx) => {
       const uid = entry.user.id;
       const train = entry.trainMinutes ? ` · ${formatTrainDuration(entry.trainMinutes)}` : "";
-      const want = (entry.preferredSpots?.map(i => spots[i]?.label).filter(Boolean).join(", ") || "Any") + train;
+      const later = entry.availableAt > serverNow();
+      const want = (entry.availableAt ? `${availabilityLabel(entry.availableAt)} · ` : "") +
+        (entry.preferredSpots?.map(i => spots[i]?.label).filter(Boolean).join(", ") || "Any") + train;
+      const kind = later ? "hud-waiter hud-later" : "hud-waiter";
+      const offerLabel = later ? "Offer early" : "Offer";
       const eligible = spots.filter(s => !s.pendingOffer && s.occupant?.id !== uid &&
         (!entry.preferredSpots?.length || entry.preferredSpots.includes(s.index)));
       const fallback = eligible.length ? eligible : spots.filter(s => !s.pendingOffer && s.occupant?.id !== uid);
       const expanded = hud.offerUserId === uid;
       if (fallback.length === 1) {
         const target = fallback[0];
-        line(`wait:${uid}:${target.index}`, "hud-waiter", `#${idx + 1} ${displayName(entry.user)}`, want,
-          `Offer ${target.label}`, () => offerPlayer(current, target, uid), undefined, entry.user);
+        line(`wait:${uid}:${target.index}`, kind, `#${idx + 1} ${displayName(entry.user)}`, want,
+          `${offerLabel} ${target.label}`, () => offerPlayer(current, target, uid, later), undefined, entry.user);
       } else if (fallback.length > 1) {
-        line(`wait:${uid}:pick`, "hud-waiter", `#${idx + 1} ${displayName(entry.user)}`, want,
-          expanded ? "Close" : "Offer ▾", () => {
+        line(`wait:${uid}:pick`, kind, `#${idx + 1} ${displayName(entry.user)}`, want,
+          expanded ? "Close" : `${offerLabel} ▾`, () => {
             hud.offerUserId = expanded ? null : uid;
             renderHud(current);
           }, undefined, entry.user);
         if (expanded) {
           picker(`wait-pick:${uid}`, fallback.map(s => ({
-            label: `${s.index + 1} · ${s.label}${isOpen(s) ? "" : " (next)"}`,
+            label: `${later ? "Early · " : ""}${s.index + 1} · ${s.label}${isOpen(s) ? "" : " (next)"}`,
             click: () => {
               hud.offerUserId = null;
-              return offerPlayer(current, s, uid);
+              return offerPlayer(current, s, uid, later);
             },
           })));
         }
       } else {
-        line(`wait:${uid}:none`, "hud-waiter", `#${idx + 1} ${displayName(entry.user)}`, want,
+        line(`wait:${uid}:none`, kind, `#${idx + 1} ${displayName(entry.user)}`, want,
           undefined, undefined, undefined, entry.user);
       }
     });
@@ -574,7 +582,7 @@ export function createHudController({
       }
       if (row.name.textContent !== text) row.name.textContent = text;
       if (row.name.title !== text) row.name.title = text;
-      if (row.note.textContent !== detail) row.note.textContent = detail;
+      if (row.note.textContent !== detail) row.note.textContent = row.note.title = detail;
       if (row.control && row.control.textContent !== label) row.control.textContent = label;
       rows.set(key, row);
       return row.control;
@@ -615,7 +623,7 @@ export function createHudController({
     if (waiting) {
       const ranks = spots.filter(s => s.occupant?.id !== waiting.user.id && spotQueue(queue, s.index).includes(waiting))
         .map(s => `${s.label} #${spotQueue(queue, s.index).indexOf(waiting) + 1}`);
-      line("personal-queue", "", ranks.join(" · "));
+      line("personal-queue", "", ranks.join(" · "), waiting.availableAt ? availabilityLabel(waiting.availableAt) : "");
     }
     if (canManage) {
       renderLeaderHud(current, line, picker);
@@ -640,11 +648,11 @@ export function createHudController({
             undefined, undefined, undefined, spot.occupant ?? spot.pendingOffer?.user ?? null);
         }
       } else if (mine) {
-        const next = spotQueue(queue, mine.index)[0];
+        const next = nextReady(queue, mine);
         line("seat", "", hudSpot(mine), `Seated ${elapsed(mine.seatedAt)}`, undefined, undefined, undefined, mine.occupant);
         if (mine.leavingAt != null) line("eta", leavingSoon(mine) ? "hud-soon" : "", etaStatus(mine.leavingAt).label);
         line("next", "", mine.pendingOffer ? `Next up · ${displayName(mine.pendingOffer.user)}`
-          : next ? `#1 ${displayName(next.user)} waiting` : "No one waiting",
+          : next ? `#${spotQueue(queue, mine.index).indexOf(next) + 1} ${displayName(next.user)} waiting` : spotQueue(queue, mine.index).length ? "No one ready" : "No one waiting",
           "", undefined, undefined, undefined, mine.pendingOffer?.user ?? next?.user ?? null);
       } else {
         const soonest = spots.filter(s => s.occupant && s.leavingAt != null).sort((a, b) => a.leavingAt - b.leavingAt)[0];

@@ -32,7 +32,7 @@ export function previewEdit(state, edit) {
       const offerSpot = state.spots.find(s => s.pendingOffer?.user.id === userId);
       if (!offerSpot?.pendingOffer) return false;
       // Drop obsolete spot preferences if an offer arrived before a coalesced edit was sent.
-      if (!edit.sent && Array.isArray(preferredSpots)) edit.fields = { trainMinutes: fields.trainMinutes };
+      if (!edit.sent && (Array.isArray(preferredSpots) || fields.availableAt !== undefined)) edit.fields = { trainMinutes: fields.trainMinutes };
       const nextTrain = fields.trainMinutes && fields.trainMinutes > 0 ? fields.trainMinutes : null;
       const changed = (offerSpot.pendingOffer.trainMinutes ?? null) !== nextTrain;
       if (changed) {
@@ -57,6 +57,11 @@ export function previewEdit(state, edit) {
         else delete entry.anyOtherSpot;
         changed = true;
       }
+    }
+    if (fields.availableAt !== undefined && (entry.availableAt ?? null) !== fields.availableAt) {
+      if (fields.availableAt) entry.availableAt = fields.availableAt;
+      else delete entry.availableAt;
+      changed = true;
     }
     if (fields.trainMinutes !== undefined) {
       const nextTrain = fields.trainMinutes && fields.trainMinutes > 0 ? fields.trainMinutes : null;
@@ -125,10 +130,12 @@ export function previewEdit(state, edit) {
         if (fields.keepSeat && (!from || offered)) return false;
         const keepSeat = Boolean(fields.keepSeat && from);
         if (from && !keepSeat) Object.assign(from, { occupant: null, seatedAt: null, leavingAt: null });
+        const { availableAt, trainMinutes } = offered?.pendingOffer ?? {};
         if (offered) offered.pendingOffer = null;
         if (waiting < 0) {
           const prefs = Array.isArray(preferredSpots) ? normalizePreferences(preferredSpots, state.spots.length) : [];
-          state.queue.push({ user, joinedAt: now, ...(prefs.length ? { preferredSpots: prefs } : {}) });
+          state.queue.push({ user, joinedAt: now, ...(availableAt ? { availableAt } : {}),
+            ...(trainMinutes ? { trainMinutes } : {}), ...(prefs.length ? { preferredSpots: prefs } : {}) });
         } else if (Array.isArray(preferredSpots)) {
           const entry = state.queue[waiting];
           const rawPrefs = fields.mergePrefs && keepSeat && from

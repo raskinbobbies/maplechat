@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 import {
-  badgeText, codeExpiry, elapsed, etaStatus, nextOpeningSpot, findAdoptableGuest, spotQueue, parseBuddies, parseRoomHash, parseRoomLink,
+  badgeText, codeExpiry, nextStartTime, elapsed, etaStatus, nextOpeningSpot, findAdoptableGuest, spotQueue, parseBuddies, parseRoomHash, parseRoomLink,
   detectTurnAlert, discordSyncHint, dragAutoScrollDelta, dropAction, mapCard, minimapPin, pinPositions, recentPath, recentRooms, refreshedRooms,
   channelNumber, fetchRoom, queueSpotDropPlan, roomHeader, thumbnail, updateRoomSession, roomSyncStatus, roomRoster, togglePreference, zoneBands,
   updatedPasses, verificationState, verifiedTokenFor, withVerification,
@@ -1296,7 +1296,7 @@ test("leader HUD keeps live controls mounted, chimes once per ETA and new waiter
   assert.match(text(), /#2 Elm/);
   const openOffer = body().querySelector(".hud-fill").querySelector("button");
   await openOffer.onclick();
-  assert.deepEqual(calls, [{ action: "cancel_leader_claim" }, { action: "fill", spotIndex: 1 }]);
+  assert.deepEqual(calls, [{ action: "cancel_leader_claim" }, { action: "fill", spotIndex: 1, expectedNext: "elm", allowOccupied: false }]);
   // Offering #2 Elm directly from their queue row expands the spot picker and sends targetUserId
   control("Offer ▾").onclick();
   const pickLower = descendants(body(), ".hud-pick-btn").find(b => b.children[0].includes("Lower"));
@@ -1375,7 +1375,7 @@ test("Leader HUD offers the first eligible waiter at 15 minutes and hides the ac
   const offer = soon().querySelector("button");
   assert.equal(offer.textContent, "Offer to Oak");
   await offer.onclick();
-  assert.deepEqual(calls, [{ action: "fill", spotIndex: 0, targetUserId: "oak" }]);
+  assert.deepEqual(calls, [{ action: "fill", spotIndex: 0, expectedNext: "oak", allowOccupied: true }]);
   update({ queue: queue.slice(0, 1) });
   assert.equal(soon().querySelector("button"), null);
   update({ queue: [{ user: queue[0].user }], spots: [{ ...top,
@@ -1557,7 +1557,7 @@ test("leader expiry alerts work without PiP, deduplicate replays, dismiss, and s
   assert.match(text(), /expired/);
   update({ queue: [{ user: { id: "elm", ign: "Elm" } }] });
   await banner().querySelector(".green").onclick();
-  assert.deepEqual(calls, [{ action: "fill", spotIndex: 1 }]);
+  assert.deepEqual(calls, [{ action: "fill", spotIndex: 1, expectedNext: "elm", allowOccupied: false }]);
   offer(5);
   assert.equal(banner(), null);
   assert.doesNotMatch(text(), /expired/);
@@ -3013,7 +3013,7 @@ function etaRoom(t, overrides = {}) {
   const api = liveRoom(current, async (path, { action, spotIndex, minutes, expectedOccupantId }, token, signal, verified) => {
     calls.push({ path, action, spotIndex, minutes, expectedOccupantId, token, verified });
     return { state: current.state };
-  }, { Date: clock, ResizeObserver: class { observe() {} disconnect() {} } });
+  }, { Date: class extends Date { static now() { return clock.time; } }, ResizeObserver: class { observe() {} disconnect() {} } });
   const cards = () => descendants(api.roomRoster(current), ".spot");
   return { current, spots, calls, dialog, api, cards, now, clock };
 }
@@ -3103,7 +3103,9 @@ test("timer ticks update seated titles and leaving urgency without rendering a n
   assert.equal(time.title, "Seated for 14m");
   assert.equal(eta.dataset.leaving, now + 660000);
   assert.equal(eta.textContent, "leaving in 11m");
+  const start = { dataset: { availableAt: now + 11 * 60000 } };
   document.querySelectorAll = selector => ({
+    "#queueHub [data-available-at]": [start],
     "#queueHub [data-since]": [time], "#queueHub [data-leaving]": [eta], "#queueHub [data-next-opening]": [],
   })[selector];
   for (const [minute, seated, label, soon, due] of [
@@ -3114,6 +3116,7 @@ test("timer ticks update seated titles and leaving urgency without rendering a n
   ]) {
     clock.time = now + minute * 60000;
     api.updateTimers();
+    assert.equal(start.textContent === "Ready now", minute >= 11);
     assert.equal(time.textContent, seated);
     assert.equal(time.title, `Seated for ${seated}`);
     assert.equal(eta.textContent, label);
@@ -5953,12 +5956,38 @@ test("previewEdit applies channel and timer edits without replaying stale echoes
   assert.equal(preview("set_eta", eta, previewState(), { sent: true, previousEta: 99 }).ok, false);
 });
 
+test("local start times choose the next repeated minute and reject skipped minutes", () => {
+  const zone = process.env.TZ;
+  try {
+    process.env.TZ = "America/New_York";
+    const second = Date.parse("2027-11-07T01:10:00-05:00");
+    assert.equal(nextStartTime("01:45", second), second + 35 * 60000);
+    assert.equal(nextStartTime("01:10", Date.parse("2027-11-07T01:55:00-04:00")), second);
+    assert.throws(() => nextStartTime("02:30", Date.parse("2027-03-14T01:59:00-05:00")));
+  } finally {
+    if (zone === undefined) delete process.env.TZ;
+    else process.env.TZ = zone;
+  }
+});
+
+test("local start times use the next clock occurrence, including midnight", () => {
+  const now = new Date(2027, 0, 1, 23, 45, 15).getTime();
+  assert.equal(nextStartTime("", now), null);
+  assert.equal(nextStartTime("23:45", now), null);
+  assert.equal(nextStartTime("00:15", now), new Date(2027, 0, 2, 0, 15).getTime());
+  assert.equal(nextStartTime("23:59", now), new Date(2027, 0, 1, 23, 59).getTime());
+  assert.throws(() => nextStartTime("25:10", now));
+});
+
 test("previewEdit set_pref applies partial fields and rebases onto a pending offer", () => {
   assert.deepEqual(preview("set_pref", { preferredSpots: [2, 1] }).state.queue[0],
     { user: { id: "w" }, preferredSpots: [1, 2], trainMinutes: 30 });
   assert.deepEqual(preview("set_pref", { trainMinutes: 0 }).state.queue[0], { user: { id: "w" }, preferredSpots: [0] });
   assert.equal(preview("set_pref", { preferredSpots: [0] }, previewState(), { sent: true }).ok, false);
-  const offered = preview("set_pref", { preferredSpots: [1], trainMinutes: 90 }, offerState());
+  const timed = preview("set_pref", { availableAt: 90000 }).state;
+  assert.deepEqual(timed.queue[0], { user: { id: "w" }, preferredSpots: [0], trainMinutes: 30, availableAt: 90000 });
+  assert.equal(preview("set_pref", { availableAt: null }, timed).state.queue[0].availableAt, undefined);
+  const offered = preview("set_pref", { preferredSpots: [1], trainMinutes: 90, availableAt: 90000 }, offerState());
   assert.equal(offered.state.spots[2].pendingOffer.trainMinutes, 90);
   assert.deepEqual(offered.edit.fields, { trainMinutes: 90 });
   assert.equal(preview("set_pref", { preferredSpots: [1] }, offerState()).ok, false);
