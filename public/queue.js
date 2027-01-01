@@ -1,7 +1,7 @@
 import { cleanLayout, loadLayouts } from "./queue-layouts.js";
 import { serverNow, syncClock } from "./queue-time.js";
 import { createDndHandlers, isOpen, spotQueue } from "./queue-dnd.js";
-import { createHudController, expiryApplies, hudSpot, leavingSoon, newSeat, sameOffer } from "./queue-hud.js";
+import { createHudController, expiryApplies, nextReady, hudSpot, leavingSoon, newSeat, sameOffer } from "./queue-hud.js";
 import { createOptimisticEngine, instantActions } from "./queue-optimistic.js";
 import { createProfileController, json, spriteKey, validIgn, validPass, verifiedBadge } from "./queue-profiles.js";
 import { blueprints, el, icon, mapThumbnail, place, schematic, span, zoneBands } from "./queue-schematics.js";
@@ -1141,6 +1141,7 @@ function applyState(current, state, response, identityChanged = false, settled =
   }
   // Never carry a previous Any selection into a new join.
   if (myEntry(current) && current.selected?.length === 0) current.selected = null;
+  if (myEntry(current) || myOffer(current) || state.status !== "active") delete current.startDraft;
   const expired = closedRoomExpired(state);
   if (expired) current.canManage = false;
   if (!current.canManage || state.status !== "active") clearManagerControls(current);
@@ -1412,12 +1413,16 @@ function addGuest(current, initial = "", spotIndex = null, preferredSpots = null
   }
   const placement = [];
   let destination;
+  const guestStart = startTimeField("When can they start? (optional)");
   if (!replacing) {
     destination = select([["queue", "Queue"], ...spots.filter(isOpen).map(s => [s.index, `${s.index + 1} · ${s.label}`])], spotIndex ?? "queue");
     const prefs = div("stack", "Spot preference", preferences(spots, preferredSpots, value => { preferredSpots = value; }, null, true));
-    destination.onchange = () => { prefs.hidden = destination.value !== "queue"; };
+    destination.onchange = () => {
+      prefs.hidden = guestStart.node.hidden = destination.value !== "queue";
+      guestStart.input.disabled = prefs.hidden;
+    };
     destination.onchange();
-    placement.push(field("Add to", destination), prefs);
+    placement.push(field("Add to", destination), prefs, guestStart.node);
   }
   const duration = select([
     ["", "Not sure"],
@@ -1441,6 +1446,7 @@ function addGuest(current, initial = "", spotIndex = null, preferredSpots = null
     if (!validIgn.test(ign)) throw new Error("IGN must be 2–13 letters or numbers.");
     if (replacing && !stillSeated()) throw new Error(roomChanged);
     if (destination?.value === "queue" && !preferredSpots) throw new Error("Choose a platform or Any.");
+    if (destination?.value === "queue") guestStart.read(); // Validate before lookup.
     const trainMinutes = parseEtaInput(duration.value === "custom" ? custom.value : duration.value);
     if (duration.value && !trainMinutes) throw new Error("Enter a training duration from 1m to 12h, or choose Not sure.");
     let character;
@@ -1450,7 +1456,9 @@ function addGuest(current, initial = "", spotIndex = null, preferredSpots = null
     } catch { /* Unindexed characters can still be added by IGN. */ }
     if (!form.isConnected || !byId("queueDialog").open) return;
     if (name.value.trim() !== ign) throw new Error("The IGN changed. Please try again.");
+    const availableAt = destination?.value === "queue" ? guestStart.read() : null;
     const fields = {
+      ...(availableAt ? { availableAt } : {}),
       ...(trainMinutes ? { trainMinutes } : {}),
       guest: {
         ign: character?.ign || ign,
@@ -1555,7 +1563,7 @@ const {
   stopDragAutoScroll, makeDraggable, waiterDropTarget, spotQueueDropZone, spotQueueDropTarget, dropTarget,
 } = createDndHandlers({
   getRoom: () => room,
-  run, displayName, flushRoomRender, modal, button, submit, roomChanged,
+  run, displayName, flushRoomRender, modal, button, submit, roomChanged, availabilityLabel,
 });
 
 function timer(start, waiting = false) {
@@ -1592,6 +1600,10 @@ function updateTimers() {
   for (const item of document.querySelectorAll("#queueHub [data-since]")) {
     item.textContent = elapsed(Number(item.dataset.since), now);
     if (item.title) item.title = `Seated for ${item.textContent}`;
+  }
+  for (const item of document.querySelectorAll("#queueHub [data-available-at]")) {
+    item.textContent = availabilityLabel(Number(item.dataset.availableAt), now);
+    item.dataset.ready = String(Number(item.dataset.availableAt) <= now);
   }
   for (const item of document.querySelectorAll("#queueHub [data-leaving]")) updateEta(item, now);
   for (const item of document.querySelectorAll("#queueHub [data-next-opening]")) updateNextOpening(item, now);
@@ -1829,7 +1841,7 @@ function spotCard(current, spot) {
     };
     card.append(open);
     if (canAdd && !current.managerOnly && me(current) && !mySpot(current) && !myOffer(current) &&
-        !myEntry(current) && !spotQueue(current.state.queue, spotIndex).length) {
+        !myEntry(current) && !nextReady(current.state.queue, spot)) {
       card.append(button("Seat myself", () => run(current, "seat_self", { spotIndex }), "small push"));
     }
   }
@@ -1845,18 +1857,119 @@ function waiterActions(current, user, spot, inDialog = false) {
     for (const [action, label] of [["fill", "Offer"], ["seat_move", "Seat now"]]) {
       if (action === "seat_move" && spot.occupant) continue;
       if (action === "fill" && guest(user) && !spot.occupant && !from) continue;
-      const control = button(label, () => {
+      const later = current.state.queue.find(q => q.user.id === user.id)?.availableAt > serverNow();
+      const caption = later ? (action === "fill" ? "Offer early" : "Seat early") : label;
+      const control = button(caption, () => {
         if (inDialog) byId("queueDialog").close();
-        run(current, action, { spotIndex: spot.index, targetUserId: user.id }, null, from?.index);
-      }, action === "fill" ? "small offer" : "small");
+        run(current, action, { spotIndex: spot.index, targetUserId: user.id, ...(later ? { allowEarly: true } : {}) }, null, from?.index);
+      }, action === "fill" && !later ? "small offer" : "small");
       control.setAttribute("aria-label", action === "fill"
-        ? `Offer ${spot.label} to ${displayName(user)}` : `Seat ${displayName(user)} at ${spot.label}`);
+        ? `Offer${later ? " early" : ""} ${spot.label} to ${displayName(user)}` : `Seat${later ? " early" : ""} ${displayName(user)} at ${spot.label}`);
       tools.append(control);
     }
   }
   // A waiter may also gain a seat while the confirmation is open.
   if (!inDialog) tools.append(removeButton(current, user, "queue", Boolean(from)));
   return tools;
+}
+
+// Interpret a wall-clock choice on the viewer's device, then share only the instant.
+export function nextStartTime(value, now = serverNow()) {
+  if (!value) return null;
+  if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(value)) throw new Error("Choose a valid local time.");
+  const [hour, minute] = value.split(":").map(Number);
+  const local = new Date(now);
+  const currentMinute = local.getHours() * 60 + local.getMinutes();
+  const desired = hour * 60 + minute;
+  if (desired === currentMinute) return null;
+  // Search real minutes so the second occurrence of a repeated hour remains selectable.
+  // Stop at the intended day boundary rather than silently rolling a missing hour forward.
+  const today = local.toDateString();
+  for (let time = Math.floor(now / 60000) * 60000 + 60000; time <= now + 25 * 3600000; time += 60000) {
+    local.setTime(time);
+    if (desired > currentMinute && local.toDateString() !== today) break;
+    if (local.getHours() === hour && local.getMinutes() === minute) return time;
+  }
+  throw new Error("That local time doesn’t exist on this date. Choose another time.");
+}
+
+const startClock = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
+
+function availabilityLabel(at, now = serverNow()) {
+  if (at <= now) return "Ready now";
+  const tomorrow = new Date(at).toDateString() !== new Date(now).toDateString();
+  return `From ${startClock.format(at)}${tomorrow ? " tomorrow" : ""}`;
+}
+
+function startTimeField(label, initial) {
+  const clock = input("", { type: "time", required: false });
+  if (initial > serverNow()) {
+    const date = new Date(initial);
+    clock.value = [date.getHours(), date.getMinutes()].map(n => String(n).padStart(2, "0")).join(":");
+  }
+  const hint = span("meta");
+  // Keep the chosen date if the minute rolls over while the dialog is open.
+  let selectedAt = serverNow();
+  const read = () => {
+    const at = initial > selectedAt ? initial : nextStartTime(clock.value, selectedAt);
+    return at > serverNow() ? at : null;
+  };
+  const updateHint = () => {
+    try {
+      const at = read();
+      hint.textContent = at ? `${availabilityLabel(at)} · your local time` : "Your local time · leave blank if ready now";
+    } catch (err) { hint.textContent = err.message; }
+  };
+  clock.oninput = () => {
+    initial = null;
+    selectedAt = serverNow();
+    updateHint();
+  };
+  updateHint();
+  return { node: div("start-field", field(label, clock), hint), input: clock, read };
+}
+
+function joinStart(current) {
+  return current.startDraft > serverNow() ? { availableAt: current.startDraft } : {};
+}
+
+function startTimeButton(current, waiting, forGuest = false) {
+  const at = waiting ? waiting.availableAt : current.startDraft;
+  const control = button(at ? availabilityLabel(at) : "Start time", () => {
+    const dialog = byId("queueDialog");
+    const save = availableAt => {
+      dialog.close();
+      if (room !== current || current.state.status !== "active") return;
+      if (!waiting) {
+        if (myEntry(current) || myOffer(current)) return notify(roomChanged);
+        current.startDraft = availableAt;
+        return renderRoom(current);
+      }
+      const targetUserId = waiting.user.id;
+      const latest = current.state.queue.find(q => q.user.id === targetUserId);
+      if (latest?.joinedAt !== waiting.joinedAt || (forGuest ? !current.canManage : me(current) !== targetUserId)) {
+        return notify(roomChanged);
+      }
+      return forGuest ? run(current, "set_guest_train", { targetUserId, availableAt })
+        : run(current, "set_pref", { availableAt });
+    };
+    const clock = startTimeField("Or choose a time", at);
+    const form = modal(forGuest ? `Start time for ${displayName(waiting.user)}` : "When can you start?",
+      el("p", "meta", forGuest ? "They keep their rank. Offer Next skips them until this time." :
+        "Keep your rank. Offer Next skips you until this time. The leader can still offer you a spot directly."),
+      div("eta-presets train-presets", ...[5, 10, 15, 30, 60, 120].map(minutes =>
+        button(`In ${formatTrainDuration(minutes).slice(1)}`, () => save(Math.round(serverNow() + minutes * 60000))))),
+      clock.node);
+    submit(form, "Save start time", () => save(clock.read()));
+    if (at) form.append(button("Clear start time", () => save(null), "bare"));
+  }, forGuest ? "pill start-pill" : "small start-btn");
+  control.setAttribute("aria-label", forGuest ? `Start time for ${displayName(waiting.user)}` : "Start time");
+  control.title = "When can you start? (optional)";
+  if (at) {
+    control.dataset.availableAt = at;
+    control.dataset.ready = String(at <= serverNow());
+  }
+  return control;
 }
 
 const trainDurationPresets = [30, 60, 90, 120, 180, 240];
@@ -1917,7 +2030,7 @@ function chooseTrainDuration(current, guestEntry = null) {
 
 function trainDurationButton(current, waiting) {
   if (!waiting) return null;
-  const label = waiting.trainMinutes ? `⏰ ${formatTrainDuration(waiting.trainMinutes)}` : "⏰ Train time";
+  const label = waiting.trainMinutes ? `⏰ ${formatTrainDuration(waiting.trainMinutes)}` : "Duration";
   const btn = button(label, () => chooseTrainDuration(current), "small train-btn");
   btn.title = waiting.trainMinutes ? "Change or clear your planned training time" : "Set how long you plan to train (optional)";
   return btn;
@@ -1973,6 +2086,14 @@ function waiter(current, spot, entry, rank) {
     pill.title = `Plans to train for ${dur}`;
     info.append(pill);
   }
+  if (current.canManage && guest(user)) {
+    info.append(startTimeButton(current, entry, true));
+  } else if (entry.availableAt) {
+    const start = span("pill start-pill", availabilityLabel(entry.availableAt));
+    start.dataset.ready = String(entry.availableAt <= serverNow());
+    start.dataset.availableAt = entry.availableAt;
+    info.append(start);
+  }
   info.append(timer(entry.joinedAt, true));
   const row = el("li", "wait", span("rank", `#${rank}`), info);
   row.dataset.key = `wait-${spot.index}-${user.id}`;
@@ -1987,6 +2108,8 @@ function waiter(current, spot, entry, rank) {
     row.title = "Drag to reorder in queue or move to a spot, or click to choose one. If the spot is occupied, the replaced player leaves the party.";
     movableRow(current, row, user, () => {
       const form = modal(`Place ${displayName(user)}`);
+      const later = entry.availableAt > serverNow();
+      if (later) form.append(el("p", "meta", `${availabilityLabel(entry.availableAt)}. Confirm they’re ready before seating early.`));
       form.append(queueTargets(current, user));
       const reorder = waiterReorderRow(current, spot, user);
       if (reorder) form.append(reorder);
@@ -1995,9 +2118,9 @@ function waiter(current, spot, entry, rank) {
           form.append(div("line", target.label, waiterActions(current, user, target, true)));
         } else {
           const expectedOccupantId = target.occupant.id;
-          form.append(button(`${target.label} · Replace ${displayName(target.occupant)} (leaves party)`, () => {
+          form.append(button(`${target.label} · ${later ? "Seat early and replace" : "Replace"} ${displayName(target.occupant)} (leaves party)`, () => {
             byId("queueDialog").close();
-            run(current, "seat_move", { targetUserId: user.id, spotIndex: target.index }, expectedOccupantId);
+            run(current, "seat_move", { targetUserId: user.id, spotIndex: target.index, ...(later ? { allowEarly: true } : {}) }, expectedOccupantId);
           }));
         }
       }
@@ -2078,7 +2201,7 @@ function queueForSpot(current, spot) {
   const send = () => {
     if (room !== current || current.state.status !== "active" || otherDevicePlace(current) ||
         myOffer(current) || mySpot(current)?.index === spot.index || myEntry(current)) return;
-    return run(current, "join", { preferredSpots: [spot.index] });
+    return run(current, "join", { preferredSpots: [spot.index], ...joinStart(current) });
   };
   const profile = profiles.active;
   if (profile ? profile.world === current.state.world : current.userId) return send();
@@ -2152,7 +2275,7 @@ const {
 } = createHudController({
   getRoom: () => room,
   read, save, me, mySpot, myEntry, myOffer, displayName, guest, isOwnLeaderClaim,
-  formatShortTimer, formatTrainDuration, etaStatus, elapsed, countdown, byId, avatarSrc,
+  formatShortTimer, formatTrainDuration, availabilityLabel, etaStatus, elapsed, countdown, byId, avatarSrc,
   run: (...args) => run(...args),
   runAction: (...args) => runAction(...args),
   renderRoom: current => renderRoom(current),
@@ -2165,6 +2288,7 @@ function seatedQueue(current, bar, spot, waiting) {
     if (spots.length < 2) return;
     const toggle = button("Queue another", () => {
       current.otherOpen = !current.otherOpen;
+      delete current.startDraft;
       current.otherPrefs = null;
       renderRoom(current);
     }, "small queue-another");
@@ -2207,11 +2331,11 @@ function seatedQueue(current, bar, spot, waiting) {
     : button("Pick a spot", () => {
       if (current.otherPrefs === null || mySpot(current)?.index !== spot.index) return notify(roomChanged);
       unlockBell();
-      return runAction(current, "join", { preferredSpots: current.otherPrefs },
+      return runAction(current, "join", { preferredSpots: current.otherPrefs, ...joinStart(current) },
         () => mySpot(current)?.index === spot.index && !myEntry(current) && !myOffer(current));
     }, "orange");
   syncOtherJoin(initial);
-  bar.append(div("line other-spots", chips, trainDurationButton(current, waiting), control));
+  bar.append(div("line other-spots", chips, startTimeButton(current, waiting), trainDurationButton(current, waiting), control));
 }
 
 function quickBar(current) {
@@ -2274,7 +2398,7 @@ function quickBar(current) {
     const send = () => {
       // Linking a character can reveal an existing place before the join resumes.
       if (!otherDevicePlace(current) && current.selected !== null) {
-        return run(current, "join", { preferredSpots: current.selected });
+        return run(current, "join", { preferredSpots: current.selected, ...joinStart(current) });
       }
     };
     const profile = profiles.active;
@@ -2304,7 +2428,7 @@ function quickBar(current) {
     label(next);
   }, null, !waiting);
   const trainBtn = trainDurationButton(current, waiting);
-  bar.append(prefs, ...(trainBtn ? [trainBtn] : []), ...(alertsBtn ? [alertsBtn] : []), waiting ? leave : join);
+  bar.append(prefs, startTimeButton(current, waiting), ...(trainBtn ? [trainBtn] : []), ...(alertsBtn ? [alertsBtn] : []), waiting ? leave : join);
   return bar;
 }
 
@@ -2540,6 +2664,11 @@ async function updateRoomClocks() {
     renderRoom(room);
   }
   if (room?.state?.status !== "active" || room.ended) return;
+  if (room.nextAvailability <= now || (room.startDraft && room.startDraft <= now)) {
+    if (room.startDraft <= now) delete room.startDraft;
+    delete room.nextAvailability;
+    renderRoom(room);
+  }
   checkEarly(room);
   const { pendingLeaderClaim: claim, leaderClaimCooldownUntil } = room.state;
   const control = document.querySelector(".claim-leader:disabled");
@@ -2691,7 +2820,7 @@ export function roomHeader(current) {
   if (canManage) for (const [index, alert] of current.expiredOffers ?? []) {
     const spot = state.spots[index];
     if (!expiryApplies(spot, alert)) continue;
-    const first = (isOpen(spot) || leavingSoon(spot)) && spotQueue(state.queue, index)[0];
+    const first = (isOpen(spot) || leavingSoon(spot)) && nextReady(state.queue, spot);
     const banner = div("expired-offer", span("", `⏰ ${alert.message}`));
     if (first) banner.append(button(`Offer to ${displayName(first.user)}`,
       () => offerNext(current, spot, first.user.id), "green"));
@@ -2884,6 +3013,8 @@ function renderRoom(current) {
 }
 
 function renderActiveRoom(current, view, { node: history, entries }) {
+  const now = serverNow();
+  current.nextAvailability = Math.min(...current.state.queue.map(q => q.availableAt > now ? q.availableAt : Infinity));
   const { canManage, status } = current;
   // Identify controls by their platform, player and action across live queue changes.
   const focused = document.activeElement;

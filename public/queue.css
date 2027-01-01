@@ -418,7 +418,7 @@ button.ml-profile { border-radius: 99px; gap: 6px; background: var(--bg); overfl
   image-rendering: pixelated; pointer-events: none;
 }
 .hud-name { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.hud-note { font-size: 11px; color: #c1c9d7; }
+.hud-note { font-size: 11px; color: #c1c9d7; flex-shrink: 1; max-width: 38%; overflow: hidden; text-overflow: ellipsis; }
 .hud-row :empty { display: none; }
 .hud-soon { background: #382f26; border-color: #6a5034; }
 .hud-soon, .hud-soon .hud-note { color: #ffd18a; }
@@ -428,6 +428,8 @@ button.ml-profile { border-radius: 99px; gap: 6px; background: var(--bg); overfl
 .hud-queue-head { background: #20242e; border-color: #3a4152; color: #ffd4a8; padding-block: 2px; font-size: 11px; }
 .hud-waiter { background: #222733; border-color: #353c4d; padding-block: 2px; }
 .hud-waiter button { color: #a3f4d1; border-color: #347a65; background: #193f36; }
+.hud-waiter button { max-width: 44%; overflow: hidden; text-overflow: ellipsis; }
+.hud-later button { color: #ffdaaa; background: #382f26; border-color: #6a5034; }
 .hud-offer-pick { flex-wrap: wrap; gap: 4px; background: #1b202b; border-color: #3e475c; padding: 4px 6px; }
 .hud-pick-btn { font-size: 11px; min-height: 24px; padding: 1px 6px; color: #a3f4d1; border-color: #347a65; background: #193f36; }
 .hud-expired, .hud-keep { color: #ffccc6; background: #442b30; border-color: #99504a; }
@@ -730,11 +732,21 @@ button.ml-profile { border-radius: 99px; gap: 6px; background: var(--bg); overfl
 }
 .ml .quick { margin: 16px 0 18px; padding: 11px 12px; background: #fff1e4; border: 1px solid #f2d6bc; border-radius: 12px; }
 .ml .quick h3 { font-size: 13px; margin: 0 6px 0 0; }
-.ml .quick .train-btn {
+.ml .quick :is(.train-btn,.start-btn) {
   min-height: 30px; padding: 0 10px; border-radius: 30px; font-size: 12px; font-weight: 650;
   background: #fff; border: 1px solid #e7c9aa; color: #765022; box-shadow: none;
 }
-.ml .quick .train-btn:hover { background: #fcf3e3; border-color: var(--accent); color: var(--accent-hover); }
+.ml .quick :is(.train-btn,.start-btn):hover { background: #fcf3e3; border-color: var(--accent); color: var(--accent-hover); }
+.ml .start-field { display: grid; gap: 4px; }
+.ml .start-field input { width: 100%; }
+.ml .wait .start-pill[data-available-at], .ml .quick .start-btn[data-available-at] {
+  background: #eef3ff; color: #325699; border: 1px solid #cddaf4;
+}
+.ml .wait .start-pill[data-ready="true"], .ml .quick .start-btn[data-ready="true"] {
+  background: #e5f4ef; color: #175f4b; border: 1px solid #bcded2;
+}
+.ml .wait button.start-pill { min-height: 24px; box-shadow: none; }
+.ml .wait button.start-pill:hover { border-color: #175f4b; }
 .ml .quick .orange { min-width: 122px; }
 .ml .quick .queue-another { background: transparent; box-shadow: none; }
 .ml .quick .queue-another[aria-expanded="true"] { background: #fff; border-color: #eaa440; }
@@ -1028,7 +1040,7 @@ dialog.ml:has(.characters) { width: min(470px, 94%); }
   }
   .ml .quick .prefs { order: 3; flex-basis: 100%; flex-wrap: nowrap; overflow-x: auto; padding: 2px; }
   .ml .quick .other-spots .prefs { order: 0; }
-  .ml .quick .other-spots button:not(.pref) { margin-left: auto; }
+  .ml .quick .other-spots > button:last-child { margin-left: auto; }
   .ml .quick .pref { flex: none; }
   .ml .desk :is(button,input,.cavern) { scroll-margin-bottom: 110px; }
   .ml .quick:has(p) { position: static; order: 0; margin: 0 0 12px; }

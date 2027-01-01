@@ -11,7 +11,7 @@ export function syncClock() {
       if (!response.ok) return;
       const { now } = await response.json();
       const end = Date.now();
-      if (Number.isSafeInteger(now) && end >= start && end - start < 4000) offset = now - (start + end) / 2;
+      if (Number.isSafeInteger(now) && end >= start && end - start < 4000) offset = Math.round(now - (start + end) / 2);
     } catch { /* Keep the last good estimate when offline. */ }
   })().finally(() => { syncing = null; });
   return syncing;

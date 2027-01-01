@@ -1,5 +1,6 @@
 // Queue drag and drop: what a drop would do, and the handlers that preview and run it.
 
+import { serverNow } from "./queue-time.js";
 import { el } from "./queue-schematics.js";
 
 export const isOpen = spot => !spot.occupant && !spot.pendingOffer;
@@ -143,7 +144,7 @@ function setPlayerDragImage(transfer, name) {
 }
 
 export function createDndHandlers({
-  getRoom, run, displayName, flushRoomRender, modal, button, submit, roomChanged,
+  getRoom, run, displayName, flushRoomRender, modal, button, submit, roomChanged, availabilityLabel,
 }) {
   let stopScroll = () => {};
   const stopDragAutoScroll = () => stopScroll();
@@ -348,9 +349,9 @@ export function createDndHandlers({
     node.draggable = true;
     // Native dragstart can target the draggable row instead of the pressed button.
     let pressedControl = false;
-    node.onpointerdown = event => { pressedControl = Boolean(event.target.closest(".eta-btn, button.train-pill")); };
+    node.onpointerdown = event => { pressedControl = Boolean(event.target.closest(".eta-btn, button.train-pill, button.start-pill")); };
     node.ondragstart = event => {
-      if (pressedControl || event.target?.closest?.("input, .eta-btn, button.train-pill")) {
+      if (pressedControl || event.target?.closest?.("input, .eta-btn, button.train-pill, button.start-pill")) {
         event.preventDefault();
         return;
       }
@@ -444,20 +445,25 @@ export function createDndHandlers({
       if (!drop || !drag) return;
       const { action, fields } = drop;
       const { expectedFromSpot } = drag;
+      const start = current.state.queue?.find(q => q.user.id === fields.targetUserId)?.availableAt;
+      const later = start > serverNow() && expectedFromSpot == null;
+      const warning = later ? `${availabilityLabel(start)}. Confirm they’re ready before continuing. ` : "";
+      if (later && (action === "choose" || action === "seat_move")) fields.allowEarly = true;
       if (action === "choose") {
         const form = modal(`${displayName(drag.user)} · ${spot.label}`);
-        for (const [name, label] of [["fill", "Offer Spot"], ["seat_move", "Seat Now"]]) {
+        if (later) form.append(el("p", "meta", warning));
+        for (const [name, label] of [["fill", later ? "Offer early" : "Offer Spot"], ["seat_move", later ? "Seat early" : "Seat Now"]]) {
           form.append(button(label, () => {
             document.getElementById("queueDialog").close();
             run(current, name, fields, expectedOccupantId, expectedFromSpot);
-          }, name === "fill" ? "green" : ""));
+          }, name === "fill" && !later ? "green" : ""));
         }
       } else if (action === "seat_move" && spot.occupant && expectedFromSpot == null) {
         const form = modal(
           `Replace ${displayName(spot.occupant)}?`,
-          el("p", "", `Replace ${displayName(spot.occupant)} on ${spot.label} with ${displayName(drag.user)}? ${displayName(spot.occupant)} will be removed from this spot.`),
+          el("p", "", `${warning}Replace ${displayName(spot.occupant)} on ${spot.label} with ${displayName(drag.user)}? ${displayName(spot.occupant)} will be removed from this spot.`),
         );
-        submit(form, `Replace ${displayName(spot.occupant)}`, () => {
+        submit(form, `${later ? "Seat early and replace" : "Replace"} ${displayName(spot.occupant)}`, () => {
           if (!current.canManage || current.state.spots[spot.index]?.occupant?.id !== expectedOccupantId) {
             throw new Error(roomChanged);
           }
