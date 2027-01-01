@@ -270,11 +270,14 @@ test("seated and waiting times round down, pad minutes and tolerate clock skew",
   assert.equal(elapsed(now - 3900000, now), "1h 05m");
 });
 
+const viewerTime = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
+const expectedEta = (at, duration) => `Leaving ${viewerTime.format(at)} · ${duration} left`;
+
 test("leaving estimates round up until due and change urgency at exactly ten minutes", () => {
   const now = 100000000;
   for (const [ms, label, urgency] of [
-    [7200000, "leaving in 2h", ""], [4500000, "leaving in 1h 15m", ""], [3600000, "leaving in 1h", ""],
-    [600001, "leaving in 11m", ""], [600000, "leaving in 10m", "eta-soon"], [1, "leaving in 1m", "eta-soon"],
+    [7200000, expectedEta(now + 7200000, "2h"), ""], [4500000, expectedEta(now + 4500000, "1h 15m"), ""], [3600000, expectedEta(now + 3600000, "1h"), ""],
+    [600001, expectedEta(now + 600001, "11m"), ""], [600000, expectedEta(now + 600000, "10m"), "eta-soon"], [1, expectedEta(now + 1, "1m"), "eta-soon"],
     [0, "due now", "eta-due"], [-1, "<1m over", "eta-due"], [-59999, "<1m over", "eta-due"],
     [-60000, "1m over", "eta-due"], [-3599999, "59m over", "eta-due"],
     [-3600000, "1h over", "eta-due"], [-3900000, "1h 5m over", "eta-due"],
@@ -1288,7 +1291,7 @@ test("leader HUD keeps live controls mounted, chimes once per ETA and new waiter
   win.tick();
   update({ ch: 6 });
   assert.equal(control("Keep Leader (44s)"), keep);
-  assert.match(text(), /1 · Leaf leaving in 15m/);
+  assert.match(text(), /1 · Leaf Leaving .+? · 15m left/);
   await keep.onclick();
   update({ queue: [first, { user: { id: "elm", ign: "Elm" } }] });
   // Mini HUD shows both active players, all waiters (#1 Oak and #2 Elm), and lets Leader offer any waiter
@@ -1683,11 +1686,11 @@ test("waiter HUD tracks rank, Any and specific seats, then offers a live five-mi
   const oak = { id: "oak", ign: "Oak" };
   update({ queue: [{ user }, { user: oak }] });
   const win = await open();
-  assert.match(text(), /#2 overall.*Upper · Leaf leaving in 16m.*Lower · Open/);
+  assert.match(text(), /#2 overall.*Upper · Leaf Leaving .+? · 16m left.*Lower · Open/);
   update({ queue: [{ user: oak, preferredSpots: [0] }] });
   clock.time += 1000;
   win.tick();
-  assert.match(text(), /#1 overall.*Upper · Leaf leaving in 15m/);
+  assert.match(text(), /#1 overall.*Upper · Leaf Leaving .+? · 15m left/);
   assert.doesNotMatch(text(), /Lower/);
   const pendingOffer = { user: oak, offeredAt: clock.time, expiresAt: clock.time + 300000 };
   const list = win.document.body.querySelector(".hud-list");
@@ -1709,7 +1712,7 @@ test("waiter HUD tracks rank, Any and specific seats, then offers a live five-mi
 test("seated HUD shows personal time and only the first waiter for this spot", async t => {
   const { open, update, text } = hudRoom(t, user.id);
   await open();
-  assert.match(text(), /1 · Upper Seated 5m leaving in 16m.*No one waiting/);
+  assert.match(text(), /1 · Upper Seated 5m Leaving .+? · 16m left.*No one waiting/);
   update({ queue: [{ user: { id: "oak", ign: "Oak" }, preferredSpots: [1] }, { user: { id: "elm", ign: "Elm" } }] });
   assert.match(text(), /#1 Elm waiting/);
 });
@@ -1869,7 +1872,12 @@ test("map history shows local ranges, durations, safe avatars and outcomes in de
   assert.deepEqual(column("strong"), ["Skyze", "Ash", "Fern", "Elm", "Maple", "Pine", "Oak"]);
   assert.deepEqual(column(".history-reason"), ["Left", "Replaced", "Swapped", "Swapped", "Queued", "Moved", "Removed"]);
   assert.deepEqual(column(".history-duration"), ["45m", "1h 33m", "1h 18m", "1h 18m", "42m", "<1m", "<1m"]);
-  assert.deepEqual(column(".history-range").slice(0, 2), ["Fri 11:40 PM – Sat 12:25 AM", "9:12 PM – 10:45 PM"]);
+  const day = new Intl.DateTimeFormat(undefined, { weekday: "short" });
+  const from = local(23, 40), to = local(24, 25);
+  assert.deepEqual(column(".history-range").slice(0, 2), [
+    `${day.format(from)} ${viewerTime.format(from)} – ${day.format(to)} ${viewerTime.format(to)}`,
+    `${viewerTime.format(local(21, 12))} – ${viewerTime.format(local(22, 45))}`
+  ]);
   assert.equal(rows[0].querySelector(".verified-badge").children[0], "✓");
   assert.equal(rows[1].querySelector(".verified-badge"), null);
   assert.equal(rows[0].querySelector(".color-0").children[0], "1 · Spore/Mye");
@@ -2379,12 +2387,12 @@ test("ETA renders before POST, adopts server time and restores the newest socket
   eta().onclick();
   const saving = click("30m");
   assert.equal(requests[0].body.action, "set_eta");
-  assert.equal(eta().textContent, "leaving in 30m");
+  assert.equal(eta().textContent, expectedEta(now + 30 * 60000, "30m"));
   assert.equal(state.spots[0].leavingAt, undefined);
   const saved = { ...state, revision: 2, spots: [{ ...state.spots[0], leavingAt: now + 1740000 }, state.spots[1]] };
   requests[0].resolve({ state: saved, canManage: true });
   await saving;
-  assert.equal(eta().textContent, "leaving in 29m");
+  assert.equal(eta().textContent, expectedEta(now + 29 * 60000, "29m"));
   eta().onclick();
   const clearing = click("Clear time");
   assert.equal(eta().textContent, "+ Leaving in~");
@@ -2395,7 +2403,7 @@ test("ETA renders before POST, adopts server time and restores the newest socket
   requests[1].reject(new Error("ETA denied"));
   await clearing;
   assert.equal(current.state, latest);
-  assert.equal(eta().textContent, "leaving in 29m");
+  assert.equal(eta().textContent, expectedEta(now + 29 * 60000, "29m"));
   assert.deepEqual(api.notices, ["ETA denied"]);
 });
 
@@ -2522,7 +2530,7 @@ test("a second socket edit supersedes a confirmed ETA even while the original PO
   const saving = click("45m");
   const echo = { ...state, revision: 2, spots: [{ ...state.spots[0], leavingAt: now + 2700000 }, state.spots[1]] };
   socket(echo);
-  assert.equal(eta().textContent, "leaving in 45m");
+  assert.equal(eta().textContent, expectedEta(now + 45 * 60000, "45m"));
   const latest = { ...state, revision: 3 };
   socket(latest);
   assert.equal(eta().textContent, "+ Leaving in~");
@@ -3019,7 +3027,7 @@ function etaRoom(t, overrides = {}) {
 }
 
 test("the ETA control follows the player before seated time, including when unset and on narrow rows", t => {
-  const { cards, dialog, spots } = etaRoom(t, { canManage: true });
+  const { cards, dialog, spots, now } = etaRoom(t, { canManage: true });
   for (const [i, card] of cards().slice(0, 2).entries()) {
     const [player, times] = card.querySelector(".seat-info").children;
     assert.equal(player.className, "player");
@@ -3027,7 +3035,7 @@ test("the ETA control follows the player before seated time, including when unse
     assert.equal(eta, card.querySelector(".eta-btn"));
     assert.equal(duration.dataset.since, spots[i].seatedAt);
     assert.equal(eta.dataset.leaving, spots[i].leavingAt ?? undefined);
-    assert.equal(eta.textContent, i ? "+ Leaving in~" : "leaving in 11m");
+    assert.equal(eta.textContent, i ? "+ Leaving in~" : expectedEta(now + 660000, "11m"));
     eta.onclick();
     assert.equal(dialog.open, true);
     assert.ok(descendants(dialog, ".modal-title")[0].children.includes(`Leaving in~ · ${spots[i].label}`));
@@ -3059,7 +3067,7 @@ test("full roster shows the earliest unoffered opening and clears it on redraw",
   assert.deepEqual(roster.querySelector(".ml-count").children, ["2/2 filled"]);
   assert.equal(roster.querySelector("h3").children[2], pill);
   assert.equal(pill.textContent, "next opening ~5m");
-  const time = new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit" });
+  const time = viewerTime;
   assert.equal(pill.title, `Around ${time.format(spots[1].leavingAt)} · 2 · Mid`);
   const redraw = () => api.roomRoster(current, roster).querySelector(".ml-next-opening");
   spots[1].pendingOffer = offer;
@@ -3100,25 +3108,25 @@ test("timer ticks update seated titles and leaving urgency without rendering a n
   const [card] = cards();
   const [time] = descendants(card, ".time");
   const [eta] = descendants(card, ".eta");
-  assert.equal(time.title, "Seated for 14m");
+  assert.equal(time.title, `Seated at ${viewerTime.format(now - 840000)}`);
   assert.equal(eta.dataset.leaving, now + 660000);
-  assert.equal(eta.textContent, "leaving in 11m");
+  assert.equal(eta.textContent, expectedEta(now + 660000, "11m"));
   const start = { dataset: { availableAt: now + 11 * 60000 } };
   document.querySelectorAll = selector => ({
     "#queueHub [data-available-at]": [start],
     "#queueHub [data-since]": [time], "#queueHub [data-leaving]": [eta], "#queueHub [data-next-opening]": [],
   })[selector];
   for (const [minute, seated, label, soon, due] of [
-    [1, "15m", "leaving in 10m", true, false],
+    [1, "15m", expectedEta(now + 660000, "10m"), true, false],
     [11, "25m", "due now", false, true],
     [17, "31m", "6m over", false, true],
-    [0, "14m", "leaving in 11m", false, false],
+    [0, "14m", expectedEta(now + 660000, "11m"), false, false],
   ]) {
     clock.time = now + minute * 60000;
     api.updateTimers();
     assert.equal(start.textContent === "Ready now", minute >= 11);
-    assert.equal(time.textContent, seated);
-    assert.equal(time.title, `Seated for ${seated}`);
+    assert.equal(time.textContent, `${seated} seated`);
+    assert.equal(time.title, `Seated at ${viewerTime.format(now - 840000)}`);
     assert.equal(eta.textContent, label);
     assert.equal(eta.classList.has("eta-soon"), soon);
     assert.equal(eta.classList.has("eta-due"), due);
@@ -3150,7 +3158,7 @@ test("room redraws keep keyboard focus on the same ETA button as its accessible 
     api.tryRender(current);
     assert.equal(document.activeElement, trigger());
     assert.equal(trigger().title, "Change or clear leave time for Mid");
-    assert.equal(trigger()["aria-label"], `leaving in ${minutes}m — change or clear leave time for Mid`);
+    assert.equal(trigger()["aria-label"], `${expectedEta(spots[1].leavingAt, `${minutes}m`)} — change or clear leave time for Mid`);
   }
   clock.time = spots[1].leavingAt + 7 * 60000;
   api.updateTimers();
@@ -5448,7 +5456,7 @@ test("joining queue leaves training time inline until clicked, sets trainMinutes
   });
   await settle();
   // Waitlist row shows ~2h pill and In Queue bar shows editable ⏰ ~2h button
-  assert.deepEqual(descendants(view, ".train-pill").map(p => p.children[0]), ["~2h"]);
+  assert.deepEqual(descendants(view, ".train-pill").map(p => p.children[0]), ["~2h training"]);
   const editBtn = descendants(view, ".train-btn")[0];
   assert.ok(editBtn);
   assert.equal(editBtn.children[0], "⏰ ~2h");
