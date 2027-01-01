@@ -50,7 +50,7 @@ export const ROOM_TOUR_STEPS = [
     targets: [".quick", ".spot-join-btn", ".roster"],
     title: "Joining the Queue",
     copy: "Choose Any or specific platforms, or join directly from a platform. Start time keeps your rank while Offer Next skips you until you’re ready. Duration sets your leaving timer once seated. Adjust it with + Leaving in~.",
-    tip: "When you get an offer, click ✓ Claim Spot within 5 minutes.",
+    tip: "If you joined yourself, click ✓ Claim Spot within 5 minutes. Offers to manually added guests have no expiry.",
   },
   {
     targets: [".roster", ".spot-group"],

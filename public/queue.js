@@ -1138,7 +1138,8 @@ function applyState(current, state, response, identityChanged = false, settled =
     current.missedSpot = null;
   } else if (previous && state.revision === previous.revision + 1) {
     const prior = previous.spots.find(s => s.pendingOffer?.user.id === id);
-    if (prior && state.updatedAt >= prior.pendingOffer.expiresAt && state.spots[prior.index]?.label === prior.label) {
+    if (prior && Number.isFinite(prior.pendingOffer.expiresAt) && state.updatedAt >= prior.pendingOffer.expiresAt &&
+        state.spots[prior.index]?.label === prior.label) {
       current.missedSpot = prior.index;
     }
   }
@@ -1621,6 +1622,7 @@ function updateTimers() {
 }
 
 function countdown(expiresAt, hud = false) {
+  if (expiresAt === null) return "No expiry";
   const seconds = Math.max(0, Math.ceil((expiresAt - serverNow()) / 1000));
   const minutes = Math.floor(seconds / 60);
   if (hud) return `${minutes}m ${seconds % 60}s`;
@@ -1630,7 +1632,7 @@ function countdown(expiresAt, hud = false) {
 
 function offerClock(expiresAt) {
   const clock = span("expires", countdown(expiresAt));
-  clock.dataset.expires = expiresAt;
+  if (expiresAt !== null) clock.dataset.expires = expiresAt;
   return clock;
 }
 

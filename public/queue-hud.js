@@ -113,7 +113,7 @@ export function createHudController({
     const { spot } = event;
     const offer = event.type === "offer";
     const expires = offer && spot.pendingOffer.expiresAt;
-    if (alerts === "off" || (offer && expires <= serverNow())) return;
+    if (alerts === "off" || (offer && expires !== null && expires <= serverNow())) return;
     const title = offer ? `Your turn! ${spot.label}` : `Seated at ${spot.label}`;
     activeTurn = { originalTitle: document.title, index: spot.index, offer };
     document.title = `🔔 ${title} — MapleLounge`;
@@ -122,7 +122,8 @@ export function createHudController({
     if (window.Notification?.permission !== "granted") return;
     try {
       const notification = new window.Notification(`${title} — ${state.mapName}`, {
-        body: offer ? "Claim your spot within 5 minutes." : "You've been moved into the party!",
+        body: !offer ? "You've been moved into the party!" :
+          expires === null ? "Claim your spot when ready." : "Claim your spot within 5 minutes.",
         tag: `ml-turn-${state.roomId}`, requireInteraction: true,
       });
       activeTurn.notification = notification;
