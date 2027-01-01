@@ -266,7 +266,7 @@ async function checkDeparture(page, index, duration) {
   const eta = spot(page, index).locator("[data-leaving]");
   await eventually("local departure and remaining duration", () => eta.evaluate((node, left) => {
     const clock = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
-    const expected = `Leaving ${clock.format(Number(node.dataset.leaving))} · ${left} left`;
+    const expected = `Leaving ${clock.format(Number(node.dataset.leaving))}\n${left} left`;
     return node.textContent === expected ? true : node.textContent;
   }, duration));
 }
@@ -402,6 +402,7 @@ async function journeys(origin, api) {
     ok("Start time kept the player's place and delayed Offer Next until cleared");
     await shows(hud(leader).locator(".hud-row", { hasText: "Overall queue (1) · #1 E2EQueuer1 · Top" }), "Leader HUD queue row");
     await shows(hud(leader).locator(".hud-pulse"), "Leader HUD did not pulse");
+    await shows(hud(leader).locator(".hud-waiter .hud-avatar img"), "queued player's HUD image hidden");
     await chimedSince(leader, before, "Leader did not chime on join");
     ok("Leader HUD shows the new waiter, pulses and chimes");
     await openHud(q1);
@@ -437,6 +438,23 @@ async function journeys(origin, api) {
     assert.notEqual(await spot(leader, 0).locator(".eta").textContent(), await spot(q1, 0).locator(".eta").textContent());
     assert.equal(await spot(leader, 0).evaluate(el => getComputedStyle(el).cursor), "grab");
     assert.equal(await spot(leader, 0).locator(".grip").count(), 0);
+    await shows(hud(leader).locator(".hud-soon .hud-avatar img"), "seated player's HUD image hidden");
+    assert.ok(await spot(leader, 0).evaluate(el => {
+      const roster = el.closest(".roster").cloneNode(false);
+      roster.style.width = "555px";
+      const group = el.closest(".spot-group").cloneNode(true);
+      roster.append(group);
+      el.closest(".roster").after(roster);
+      try {
+        const pill = group.querySelector(".eta");
+        pill.textContent = "Leaving 10:37 PM\n1h 06m left";
+        group.querySelector(".seat-times .time").textContent = "21h 24m seated";
+        const player = group.querySelector(".seat-info .player").getBoundingClientRect();
+        const box = pill.getBoundingClientRect();
+        return box.left >= player.right && box.top < player.bottom && box.bottom > player.top &&
+          box.height >= 2 * parseFloat(getComputedStyle(pill).lineHeight) && group.scrollWidth <= group.clientWidth;
+      } finally { roster.remove(); }
+    }), "long seated duration displaced the two-line departure pill");
     for (const width of [320, 390, 720]) {
       await q1.setViewportSize({ width, height: 844 });
       assert.ok(await spot(q1, 0).evaluate(el => el.scrollWidth <= el.clientWidth), `seat overflow at ${width}px`);

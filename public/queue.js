@@ -1588,7 +1588,7 @@ function timer(start, waiting = false) {
 
 function updateEta(item, now) {
   const { label, urgency } = etaStatus(Number(item.dataset.leaving), now);
-  item.textContent = label;
+  item.textContent = label.replace(" · ", "\n");
   if (item.dataset.spotLabel != null) {
     item.setAttribute("aria-label", `${label} — change or clear leave time for ${item.dataset.spotLabel}`);
   }

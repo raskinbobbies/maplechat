@@ -272,6 +272,7 @@ test("seated and waiting times round down, pad minutes and tolerate clock skew",
 
 const viewerTime = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
 const expectedEta = (at, duration) => `Leaving ${viewerTime.format(at)} · ${duration} left`;
+const expectedPill = (at, duration) => `Leaving ${viewerTime.format(at)}\n${duration} left`;
 
 test("leaving estimates round up until due and change urgency at exactly ten minutes", () => {
   const now = 100000000;
@@ -2387,12 +2388,12 @@ test("ETA renders before POST, adopts server time and restores the newest socket
   eta().onclick();
   const saving = click("30m");
   assert.equal(requests[0].body.action, "set_eta");
-  assert.equal(eta().textContent, expectedEta(now + 30 * 60000, "30m"));
+  assert.equal(eta().textContent, expectedPill(now + 30 * 60000, "30m"));
   assert.equal(state.spots[0].leavingAt, undefined);
   const saved = { ...state, revision: 2, spots: [{ ...state.spots[0], leavingAt: now + 1740000 }, state.spots[1]] };
   requests[0].resolve({ state: saved, canManage: true });
   await saving;
-  assert.equal(eta().textContent, expectedEta(now + 29 * 60000, "29m"));
+  assert.equal(eta().textContent, expectedPill(now + 29 * 60000, "29m"));
   eta().onclick();
   const clearing = click("Clear time");
   assert.equal(eta().textContent, "+ Leaving in~");
@@ -2403,7 +2404,7 @@ test("ETA renders before POST, adopts server time and restores the newest socket
   requests[1].reject(new Error("ETA denied"));
   await clearing;
   assert.equal(current.state, latest);
-  assert.equal(eta().textContent, expectedEta(now + 29 * 60000, "29m"));
+  assert.equal(eta().textContent, expectedPill(now + 29 * 60000, "29m"));
   assert.deepEqual(api.notices, ["ETA denied"]);
 });
 
@@ -2530,7 +2531,7 @@ test("a second socket edit supersedes a confirmed ETA even while the original PO
   const saving = click("45m");
   const echo = { ...state, revision: 2, spots: [{ ...state.spots[0], leavingAt: now + 2700000 }, state.spots[1]] };
   socket(echo);
-  assert.equal(eta().textContent, expectedEta(now + 45 * 60000, "45m"));
+  assert.equal(eta().textContent, expectedPill(now + 45 * 60000, "45m"));
   const latest = { ...state, revision: 3 };
   socket(latest);
   assert.equal(eta().textContent, "+ Leaving in~");
@@ -3035,7 +3036,7 @@ test("the ETA control follows the player before seated time, including when unse
     assert.equal(eta, card.querySelector(".eta-btn"));
     assert.equal(duration.dataset.since, spots[i].seatedAt);
     assert.equal(eta.dataset.leaving, spots[i].leavingAt ?? undefined);
-    assert.equal(eta.textContent, i ? "+ Leaving in~" : expectedEta(now + 660000, "11m"));
+    assert.equal(eta.textContent, i ? "+ Leaving in~" : expectedPill(now + 660000, "11m"));
     eta.onclick();
     assert.equal(dialog.open, true);
     assert.ok(descendants(dialog, ".modal-title")[0].children.includes(`Leaving in~ · ${spots[i].label}`));
@@ -3110,17 +3111,17 @@ test("timer ticks update seated titles and leaving urgency without rendering a n
   const [eta] = descendants(card, ".eta");
   assert.equal(time.title, `Seated at ${viewerTime.format(now - 840000)}`);
   assert.equal(eta.dataset.leaving, now + 660000);
-  assert.equal(eta.textContent, expectedEta(now + 660000, "11m"));
+  assert.equal(eta.textContent, expectedPill(now + 660000, "11m"));
   const start = { dataset: { availableAt: now + 11 * 60000 } };
   document.querySelectorAll = selector => ({
     "#queueHub [data-available-at]": [start],
     "#queueHub [data-since]": [time], "#queueHub [data-leaving]": [eta], "#queueHub [data-next-opening]": [],
   })[selector];
   for (const [minute, seated, label, soon, due] of [
-    [1, "15m", expectedEta(now + 660000, "10m"), true, false],
+    [1, "15m", expectedPill(now + 660000, "10m"), true, false],
     [11, "25m", "due now", false, true],
     [17, "31m", "6m over", false, true],
-    [0, "14m", expectedEta(now + 660000, "11m"), false, false],
+    [0, "14m", expectedPill(now + 660000, "11m"), false, false],
   ]) {
     clock.time = now + minute * 60000;
     api.updateTimers();
@@ -5270,8 +5271,14 @@ test("Mini HUD renders ClassicRank avatars on player rows and preserves them acr
   assert.ok(imgs.some(img => img.src === `https://classicrank.com/api/avatar/windia/${encodeURIComponent(user.ign || user.name)}`));
   assert.ok(imgs.some(img => img.src === "https://classicrank.com/api/avatar/windia/Oak"));
   const firstAvatar = avatars[0];
+  assert.equal(firstAvatar.hidden, true);
+  assert.deepEqual(firstAvatar.children, [imgs[0]]);
+  imgs[0].onload();
+  assert.equal(firstAvatar.hidden, false);
   update({ ch: 6 });
   assert.equal(descendants(list, ".hud-avatar")[0], firstAvatar);
+  imgs[1].onerror();
+  assert.ok(!descendants(list, ".hud-avatar").includes(avatars[1]));
 });
 
 test("Mini HUD shows a ticking pending leadership countdown and Cancel button to the requester", async t => {
