@@ -330,14 +330,15 @@ button.ml-profile { border-radius: 99px; gap: 6px; background: var(--bg); overfl
   background: #201b2bf5; border: 1px solid #ffffff29; border-radius: 9px;
 }
 .ml .pin-waiters {
-  max-width: 100%; padding: 2px 4px; gap: 3px;
+  flex-direction: column; max-width: 100%; padding: 2px 4px; gap: 2px;
   background: #171322cc; border-style: dashed;
   border-color: color-mix(in srgb,var(--zone) 55%,transparent);
 }
 .ml .waiters-tag {
-  font-size: 8.5px; font-weight: 800; letter-spacing: .05em; text-transform: uppercase;
-  padding: 2px 4px; border-radius: 5px; background: #332c44; color: #cbc3dc; flex: none;
+  font-size: 8.5px; font-weight: 800; line-height: 11px; letter-spacing: .05em;
+  padding: 0 4px; border-radius: 5px; background: #332c44; color: #cbc3dc;
 }
+.ml .waiter-row { display: flex; align-items: center; gap: 3px; max-width: 100%; }
 .ml .pin-waiters .map-waiter { pointer-events: auto; }
 .ml .minimap > .dragging { translate: var(--drag-x) var(--drag-y); z-index: 4; }
 .ml .map-waiter {

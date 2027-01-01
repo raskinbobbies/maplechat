@@ -549,6 +549,13 @@ async function journeys(origin, api) {
     const originalSize = leader.viewportSize();
     for (const width of [390, 320]) {
       await leader.setViewportSize({ width, height: 800 });
+      assert.ok(await leader.locator(".pin-waiters").filter({ hasText: "E2EGuest" }).evaluate(el => {
+        const tag = el.querySelector(".waiters-tag").getBoundingClientRect();
+        const row = el.querySelector(".waiter-row").getBoundingClientRect();
+        const map = el.closest(".minimap").getBoundingClientRect();
+        return tag.bottom <= row.top && Math.abs(tag.left + tag.width / 2 - row.left - row.width / 2) < 1 &&
+          row.bottom <= map.bottom;
+      }), `queue heading or players misplaced at ${width}px`);
       assert.ok(await leader.locator(".wait").evaluate(el => el.scrollWidth <= el.clientWidth &&
         el.querySelector("strong").getClientRects().length === 1 &&
         el.querySelector("strong").offsetHeight <= el.querySelector(".avatar").offsetHeight),
