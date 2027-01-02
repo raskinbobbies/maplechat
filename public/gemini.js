@@ -1,3 +1,4 @@
+import { routeTranslation } from "./translation.js";
 export const GEMINI_MODEL = "gemini-3.5-flash-lite";
 export const GEMINI_FALLBACK_MODELS = ["gemini-3.1-flash-lite"];
 const GEMINI_BASE = "https://generativelanguage.googleapis.com/v1beta/models";
@@ -419,7 +420,7 @@ async function requestImageJson({ apiKey: rawKey, image, signal, fullScreen, pro
       ok: false,
       status: 401,
       code: "NO_API_KEY",
-      error: "Please add your Gemini API key in Settings → API Key & Guide.",
+      error: "Please add your Gemini API key in Settings → Translator & Key.",
     };
   }
 
@@ -546,7 +547,7 @@ function parseGeminiResponse({ ok, status, json: geminiJson, model }, prefix) {
         ok: false,
         status: 401,
         code: "INVALID_KEY",
-        error: "Your Gemini API key is invalid or was revoked. Update it in Settings → API Key & Guide.",
+        error: "Your Gemini API key is invalid or was revoked. Update it in Settings → Translator & Key.",
       };
     }
     if (status === 429) {
@@ -667,16 +668,31 @@ export async function extractBuddyListFromImage({ apiKey, image, signal, cropped
     box: cropped ? null : normalizeSocialBox(result.parsed.box) };
 }
 
-export async function translateChatImage({
-  apiKey: rawKey,
-  image,
-  targetLang: rawTarget = "EN",
-  alsoEnglish: rawAlsoEn = false,
-  includeNotices = false,
-  fullScreen = false,
-  recentLines = [],
-  signal,
-}) {
+// Only these translation fields may cross the site boundary. Gemini credentials
+// stay on the direct-to-Google path, even with a saved key in the same tab.
+async function hostedTranslation(provider, input, signal) {
+  globalThis.dispatchEvent?.(new Event("ml:translation-attempt"));
+  const response = await fetch("/api/translate", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ provider, ...input }), signal, redirect: "error",
+  });
+  const data = await response.json().catch(() => null);
+  if (data?.ok === response.ok) return data;
+  return { ok: false, status: response.status, error: "Translation unavailable. Try again or change provider in Settings." };
+}
+
+export async function translateChatImage(options) {
+  if (options.provider && options.provider !== "cloudflare") return routeTranslation(translateChatImage, options);
+  const {
+    apiKey: rawKey, provider, generate,
+    image,
+    targetLang: rawTarget = "EN",
+    alsoEnglish: rawAlsoEn = false,
+    includeNotices = false,
+    fullScreen = false,
+    recentLines = [],
+    signal,
+  } = options;
   const targetUpper = typeof rawTarget === "string" ? rawTarget.trim().toUpperCase() : "EN";
   const targetLang = USER_LANG_NAMES[targetUpper] ? targetUpper : "EN";
   const alsoEnglish = Boolean(rawAlsoEn) && targetLang !== "EN";
@@ -689,9 +705,13 @@ export async function translateChatImage({
         ? "Read and translate all visible player chat in this full-screen MapleStory Classic screenshot:"
         : "Read and translate all visible lines in this MapleStory Classic chat box image:");
 
-  const result = await requestImageJson({
-    apiKey: rawKey, image, signal, fullScreen, contextText,
-    prompt: buildSystemPrompt(targetLang, alsoEnglish, Boolean(includeNotices), { fullScreen }),
+  if (provider) return hostedTranslation(provider, {
+    kind: "scan", image, targetLang, alsoEnglish, includeNotices, fullScreen,
+    recentLines: lines.map(l => String(l).slice(0, 180)),
+  }, signal);
+  const prompt = buildSystemPrompt(targetLang, alsoEnglish, Boolean(includeNotices), { fullScreen });
+  const result = generate ? await generate(prompt, contextText, image) : await requestImageJson({
+    apiKey: rawKey, image, signal, fullScreen, contextText, prompt,
     responseSchema: buildTranslateResponseSchema(alsoEnglish),
   });
   if (!result.ok) return result;
@@ -737,20 +757,22 @@ export async function translateChatImage({
   };
 }
 
-export async function translateReplyText({
-  apiKey: rawKey,
-  text: rawTextInput,
-  targetLang: rawTarget,
-  recentLines = [],
-  signal,
-}) {
+export async function translateReplyText(options) {
+  if (options.provider && options.provider !== "cloudflare") return routeTranslation(translateReplyText, options);
+  const {
+    apiKey: rawKey, provider, generate,
+    text: rawTextInput,
+    targetLang: rawTarget,
+    recentLines = [],
+    signal,
+  } = options;
   const apiKey = typeof rawKey === "string" ? rawKey.trim() : "";
-  if (!apiKey) {
+  if (!apiKey && !provider && !generate) {
     return {
       ok: false,
       status: 401,
       code: "NO_API_KEY",
-      error: "Please add your Gemini API key in Settings → API Key & Guide.",
+      error: "Please add your Gemini API key in Settings → Translator & Key.",
     };
   }
 
@@ -764,6 +786,9 @@ export async function translateReplyText({
   }
 
   const lines = Array.isArray(recentLines) ? recentLines.slice(-4) : [];
+  if (provider) return hostedTranslation(provider, {
+    kind: "reply", text, targetLang, recentLines: lines.map(l => String(l).slice(0, 160)),
+  }, signal);
   const prompt =
     (lines.length > 0
       ? `<chat_context>\n${lines.map((l) => `- ${String(l).slice(0, 160)}`).join("\n")}\n</chat_context>\n\n`
@@ -781,7 +806,8 @@ export async function translateReplyText({
       thinkingConfig: { thinkingLevel: "minimal" },
     },
   };
-  const result = await fetchGeminiJson({ apiKey, payload, signal, prefix: "Reply" });
+  const result = generate ? await generate(REPLY_SYSTEM_PROMPT, prompt)
+    : await fetchGeminiJson({ apiKey, payload, signal, prefix: "Reply" });
   if (!result.ok) return result;
   const { parsed } = result;
 

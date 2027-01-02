@@ -322,7 +322,7 @@ test("map redraw guide is linked from contributor entry points", () => {
 
 test("Site cleanliness: static-only public/ with no test files or test UI", () => {
   const files = fs.readdirSync(PUBLIC_DIR);
-  assert.deepEqual(files.sort(), ["_headers", "app.js", "buddy-reconcile.js", "dev.css", "feedback.js", "gemini.js", "guide.css", "guide.js", "index.html", "monsters", "privacy.html", "queue-dnd.js", "queue-hud.js", "queue-layouts.js", "queue-monsters.js", "queue-optimistic.js", "queue-profiles.js", "queue-schematics.js", "queue-time.js", "queue.css", "queue.js", "styles.css", "terms.html", "world-map-layout.js", "world-map.webp"]);
+  assert.deepEqual(files.sort(), ["_headers", "app.js", "buddy-reconcile.js", "dev.css", "feedback.js", "gemini.js", "guide.css", "guide.js", "index.html", "monsters", "privacy.html", "queue-dnd.js", "queue-hud.js", "queue-layouts.js", "queue-monsters.js", "queue-optimistic.js", "queue-profiles.js", "queue-schematics.js", "queue-time.js", "queue.css", "queue.js", "styles.css", "terms.html", "translation.js", "world-map-layout.js", "world-map.webp"]);
   for (const file of files) {
     const target = path.join(PUBLIC_DIR, file);
     if (file !== "monsters") assert.ok(fs.lstatSync(target).isFile(), file);
@@ -345,7 +345,7 @@ test("CSP allows ClassicRank only for images and keeps connections limited to Ge
   const directives = csp.split(";").map((directive) => directive.trim());
   assert.ok(directives.includes("style-src 'self' https://fonts.googleapis.com"));
   assert.deepEqual(directives.filter((d) => d.startsWith("connect-src")), [
-    "connect-src 'self' wss://maplelounge.app https://generativelanguage.googleapis.com https://queue.maplelounge.app wss://queue.maplelounge.app https://delulu.maplelounge.app",
+    "connect-src 'self' wss://maplelounge.app https://generativelanguage.googleapis.com https://open.bigmodel.cn https://api.deepseek.com https://dashscope.aliyuncs.com https://queue.maplelounge.app wss://queue.maplelounge.app https://delulu.maplelounge.app",
   ]);
   assert.deepEqual(directives.filter((d) => d.includes("classicrank.com")), [
     "img-src 'self' blob: data: https://classicrank.com",
@@ -520,6 +520,21 @@ test("Zoom keeps presets, corners and full-window crops in bounds", () => {
   }
 });
 
+test("provider setup gives each personal key its own steps and official creation link", () => {
+  const links = {
+    glm: "https://bigmodel.cn/usercenter/proj-mgmt/apikeys",
+    deepseek: "https://platform.deepseek.com/api_keys",
+    qwen: "https://bailian.console.aliyun.com/cn-beijing/model/settings/api-key",
+  };
+  for (const [provider, url] of Object.entries(links)) {
+    const row = HTML.split(`data-personal-key="${provider}"`)[1].split("</div>")[0];
+    assert.ok(row.includes(`href="${url}" target="_blank" rel="noopener noreferrer"`));
+    assert.equal(row.match(/<li>/g).length, 4);
+    assert.match(row, /Use key/);
+    if (provider === "qwen") assert.match(row, /generate-temporary-api-key/);
+  }
+});
+
 test("Settings closes active dialogs and changes only its own drawer panes", () => {
   const pane = id => ({ id, classList: { toggle(_, value) { this.hidden = value; } } });
   const panes = [pane("pane-general"), pane("pane-apikey")];
@@ -537,12 +552,15 @@ test("Settings closes active dialogs and changes only its own drawer panes", () 
     assert.equal(selector, "dialog[open]");
     return dialogs;
   } };
+  let providerChecks = 0;
   const open = runInNewContext(APP_JS.match(/function openSettingsTab[\s\S]*?\n\}/)[0] + "\nopenSettingsTab", {
+    loadChatProviders() { providerChecks++; },
     document, el: { settingsDrawer, drawerBtn: { setAttribute() {} } },
   });
   open("general");
   assert.deepEqual(panes.map(p => p.classList.hidden), [false, true]);
   open("apikey");
+  assert.equal(providerChecks, 1);
   assert.deepEqual(panes.map(p => p.classList.hidden), [true, false]);
   for (const dialog of dialogs) assert.equal(dialog.body.classList.hidden, undefined, dialog.id);
 });

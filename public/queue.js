@@ -1329,7 +1329,7 @@ function editChannel(current) {
   submit(form, "Save Channel", () => submitAction(current, "edit_ch", { newCh: channelNumber(ch.value) }));
 }
 
-function recentAddCandidates(state, limit = 5, awayOnly = false) {
+function recentAddCandidates(state, awayOnly = false) {
   const active = new Set();
   for (const s of state.spots || []) {
     if (s.occupant) active.add(displayName(s.occupant).toLowerCase());
@@ -1356,7 +1356,7 @@ function recentAddCandidates(state, limit = 5, awayOnly = false) {
   for (let i = history.length - 1; i >= 0; i--) {
     push(history[i]?.ign, history[i]?.maplePhotoUrl);
   }
-  return (awayOnly ? away : [...away, ...inRoom]).slice(0, limit);
+  return awayOnly ? away : [...away, ...inRoom];
 }
 
 function replacementOutcome(state, user) {
@@ -1369,7 +1369,7 @@ function replacementOutcome(state, user) {
 function addGuest(current, initial = "", spotIndex = null, preferredSpots = null, replacing = null) {
   const { spots, world } = current.state;
   const name = ignInput(initial);
-  const recent = recentAddCandidates(current.state, 5, Boolean(replacing));
+  const recent = recentAddCandidates(current.state, Boolean(replacing));
   const stillSeated = () => current.canManage && current.state.spots[spotIndex]?.occupant?.id === replacing.id &&
     !current.state.spots[spotIndex].pendingOffer;
   if (replacing && !stillSeated()) {
@@ -1387,7 +1387,9 @@ function addGuest(current, initial = "", spotIndex = null, preferredSpots = null
       opt.value = candidate.ign;
       datalist.append(opt);
     }
-    const picker = div("recent-igns", span("recent-label", "Recent"));
+    const picker = div("recent-igns");
+    picker.setAttribute("role", "group");
+    picker.setAttribute("aria-label", "Recent players");
     const pills = [];
     const syncSelected = () => {
       const val = name.value.trim().toLowerCase();
@@ -1405,6 +1407,7 @@ function addGuest(current, initial = "", spotIndex = null, preferredSpots = null
       pill.setAttribute("aria-pressed", "false");
       if (candidate.maplePhotoUrl) {
         const img = el("img", "recent-avatar");
+        img.loading = "lazy";
         img.src = candidate.maplePhotoUrl;
         img.alt = "";
         pill.append(img);
@@ -1415,7 +1418,7 @@ function addGuest(current, initial = "", spotIndex = null, preferredSpots = null
     }
     name.oninput = syncSelected;
     syncSelected();
-    ignExtras.push(datalist, picker);
+    ignExtras.push(datalist, div("recent-picker", span("recent-label", `Recent players · ${recent.length}`), picker));
   }
   const placement = [];
   let destination;
@@ -1487,26 +1490,70 @@ function addGuest(current, initial = "", spotIndex = null, preferredSpots = null
   if (replacing) name.focus();
 }
 
+function placementRow(current, spot) {
+  const { index, label, occupant, pendingOffer } = spot;
+  const platform = div("move-target", el("strong", "", label), monsterIcons(current.state.mapSlug, spot, false));
+  const portrait = occupant && avatar(occupant, current.state.world);
+  if (portrait) portrait.setAttribute("aria-hidden", "true");
+  const status = occupant
+    ? div("move-occupant", portrait, span("", displayName(occupant)))
+    : span(pendingOffer ? "meta" : "meta available", pendingOffer ? "Reserved" : "Open");
+  return div(`move-spot color-${index}`, span("num", index + 1), platform, status);
+}
+
 function queueTargets(current, user, from) {
   const choices = current.state.spots.filter(s => s !== from);
   if (!choices.length) return null;
-  const change = spot => {
-    byId("queueDialog").close();
-    return run(current, "move_to_queue", { targetUserId: user.id, preferredSpots: spot ? [spot.index] : [],
-      ...(from ? { keepSeat: true } : { queueOnly: true }) });
+  const action = spot => {
+    const control = button("Queue", () => {
+      byId("queueDialog").close();
+      return run(current, "move_to_queue", { targetUserId: user.id, preferredSpots: spot ? [spot.index] : [],
+        ...(from ? { keepSeat: true } : { queueOnly: true }) });
+    });
+    control.setAttribute("aria-label", `Queue for ${spot?.label ?? (from ? "any other platform" : "any platform")}`);
+    return control;
   };
   const label = from ? `Keep ${from.label} and queue for` : "Change queued platform";
-  const targets = div("queue-targets", from ? el("h3", "", label) : el("p", "meta", label),
-    div("prefs", button(from ? "Any other" : "Any", () => change(null)),
-      ...choices.map(spot => button(spot.label, () => change(spot), from ? `color-${spot.index}` : ""))));
+  const targets = div("queue-targets", div("move-spot any-platform", span("num", "∞"),
+    el("strong", "", from ? "Any other platform" : "Any platform"), action(null)));
+  for (const spot of choices) {
+    const row = placementRow(current, spot);
+    row.append(action(spot));
+    targets.append(row);
+  }
   targets.setAttribute("role", "group");
   targets.setAttribute("aria-label", label);
   return targets;
 }
 
+function placementDialog(current, user, from, destinations, extra, seatFirst = false) {
+  const portrait = avatar(user, current.state.world);
+  portrait.setAttribute("aria-hidden", "true");
+  const title = span("move-heading", portrait, span("move-name", span("", `${from ? "Move" : "Place"} ${displayName(user)}`),
+    from && spotPill(from.index, `${from.index + 1} · ${from.label}`)));
+  const queue = queueTargets(current, user, from);
+  const body = div("stack placement-body");
+  const showQueue = waiting => {
+    queueMode.setAttribute("aria-pressed", String(waiting));
+    seatMode.setAttribute("aria-pressed", String(!waiting));
+    body.replaceChildren(...(waiting ? [queue, extra] : destinations).filter(Boolean));
+  };
+  const queueMode = button(from ? "Keep seat & queue" : "Change queue", () => showQueue(true));
+  const seatMode = button(from ? "Move or swap" : "Seat now", () => showQueue(false));
+  const modes = div("placement-modes", ...(from ? [seatMode, queueMode] : [queueMode, seatMode]));
+  modes.setAttribute("role", "group");
+  modes.setAttribute("aria-label", "Placement action");
+  showQueue(Boolean(queue && !from && !seatFirst));
+  const form = modal(title, queue && modes, body);
+  form.classList.add("move-player");
+  const heading = byId("queueDialog").querySelector("h2");
+  heading.tabIndex = -1;
+  heading.focus({ preventScroll: true });
+}
+
 function chooseMove(current, user, expectedFromSpot, extra = null) {
   const targetUserId = user.id;
-  const from = current.state.spots[expectedFromSpot];
+  const from = current.state.spots[expectedFromSpot] ?? current.state.spots.find(s => s.occupant?.id === targetUserId);
   const options = div("move-spots");
   for (const spot of current.state.spots) {
     if (spot.pendingOffer || spot.occupant?.id === targetUserId) continue;
@@ -1514,15 +1561,15 @@ function chooseMove(current, user, expectedFromSpot, extra = null) {
     const name = occupant ? displayName(occupant) : "Open";
     const expectedOccupantId = occupant?.id ?? null;
     const spotIndex = spot.index;
-    const row = div(`move-spot color-${spotIndex}`, span("num", spotIndex + 1),
-      div("move-target", el("strong", "", spot.label), span(occupant ? "meta" : "meta available", name)));
+    const row = placementRow(current, spot);
+    const controls = div("tools");
     if (!occupant || !from?.pendingOffer) {
       const move = button(occupant ? "Swap" : "Move", () => {
         byId("queueDialog").close();
         run(current, "seat_move", { targetUserId, spotIndex }, expectedOccupantId, expectedFromSpot);
       }, "move-action", occupant ? "swap" : "right");
       move.setAttribute("aria-label", occupant ? `Swap with ${name} on ${spot.label}` : `Move to ${spot.label}`);
-      row.append(move);
+      controls.append(move);
     }
     if (occupant && from) {
       const replace = button("Replace", () => {
@@ -1531,10 +1578,11 @@ function chooseMove(current, user, expectedFromSpot, extra = null) {
         confirmAction(current, `Replace ${name}`,
           `${displayName(user)} moves from ${from.label} to ${spot.label}. ${replacementOutcome(current.state, occupant)} ${from.label} ${from.pendingOffer ? "stays reserved" : "opens up"}.`,
           "seat_replace", { targetUserId, spotIndex, expectedFromSpot, expectedOccupantId }, valid);
-      }, "bare danger");
+      }, "danger");
       replace.setAttribute("aria-label", `Replace ${name} on ${spot.label}`);
-      row.append(replace);
+      controls.append(replace);
     }
+    row.append(controls);
     options.append(row);
   }
   const waitlist = button("Move to waitlist", () => {
@@ -1546,23 +1594,14 @@ function chooseMove(current, user, expectedFromSpot, extra = null) {
     () => addGuest(current, "", expectedFromSpot, null, user), "new-player", "user-plus");
   newPlayer.append(icon("right"));
   newPlayer.disabled = Boolean(from?.pendingOffer);
-  const portrait = avatar(user, current.state.world);
-  portrait.setAttribute("aria-hidden", "true");
-  const title = span("move-heading", portrait, span("move-name", span("", `Move ${displayName(user)}`),
-    from && spotPill(from.index, `${from.index + 1} · ${from.label}`)));
   const footer = div("move-footer", waitlist);
   if (!current.managerOnly && !matchesCurrentLeader(current.state, user)) {
     footer.append(button("Pass Leader", () => confirmAction(current, "Pass Leader",
       `Make ${displayName(user)} the new leader?`, "pass_leader", { targetUserId }), "", "royal"));
   }
-  const form = modal(title, newPlayer,
+  placementDialog(current, user, from, [newPlayer,
     from?.pendingOffer ? el("p", "meta", "Cancel the pending offer before replacing this player.") : null,
-    options.children.length ? div("move-destinations", el("h3", "", "Move to another spot"), options) : null,
-    queueTargets(current, user, from), extra, footer);
-  form.classList.add("move-player");
-  const heading = byId("queueDialog").querySelector("h2");
-  heading.tabIndex = -1;
-  heading.focus({ preventScroll: true });
+    options.children.length ? options : null, footer], extra);
 }
 
 const {
@@ -1834,15 +1873,16 @@ const monsterNames = {
   copper_drake: "Copper Drake", fire_boar: "Fire Boar", rotten_cap: "Rotten Mushroom",
 };
 
-function monsterIcons(slug, spot) {
+function monsterIcons(slug, spot, interactive = true) {
   const keys = platformMonsters(slug, spot);
   if (!keys.length) return null;
   const sprite = (key, size) => Object.assign(el("img"), {
     src: `/monsters/${key}.svg`, alt: "", width: size, height: size, draggable: false,
   });
-  const icons = button(null, () => {
+  const icons = interactive ? button(null, () => {
     modal(`Monsters · ${spot.label}`, ...keys.map(key => div("line", sprite(key, 40), monsterNames[key])));
-  }, "spot-monsters");
+  }, "spot-monsters") : span("spot-monsters");
+  if (!interactive) icons.setAttribute("role", "img");
   icons.append(...keys.map(key => sprite(key, 22)));
   icons.title = keys.map(key => monsterNames[key]).join(", ");
   icons.setAttribute("aria-label", `Monsters on ${spot.label}: ${icons.title}`);
@@ -2091,6 +2131,44 @@ function waiterReorderRow(current, spot, user) {
   return controls.length ? div("line", span("meta", `Queue order (${spot.label})`), div("prefs", ...controls)) : null;
 }
 
+function choosePlacement(current, spot, entry, seatFirst = false) {
+  const { user } = entry;
+  const later = entry.availableAt > serverNow();
+  const warning = later ? `${availabilityLabel(entry.availableAt)}. Confirm they’re ready before seating early.` : "";
+  const options = div("move-spots");
+  const targets = current.state.spots.filter(target => !target.pendingOffer);
+  for (const target of targets) {
+    const row = placementRow(current, target);
+    if (isOpen(target)) {
+      row.append(waiterActions(current, user, target, true));
+    } else {
+      const { occupant, index, label } = target;
+      const name = displayName(occupant);
+      const replace = button(later ? "Replace early" : "Replace", () => {
+        const cancel = button("Cancel", () => choosePlacement(current, spot, entry, true));
+        const form = modal(`Replace ${name}?`, el("p", "",
+          `${warning ? warning + " " : ""}${displayName(user)} will take ${label}. ${replacementOutcome(current.state, occupant)}`), cancel);
+        submit(form, `Replace ${name}`, () => {
+          const live = current.state.spots[index];
+          if (!current.canManage || live?.occupant?.id !== occupant.id || live.pendingOffer ||
+              !current.state.queue.some(q => q.user.id === user.id)) throw new Error(roomChanged);
+          byId("queueDialog").close();
+          return run(current, "seat_move", { targetUserId: user.id, spotIndex: index,
+            ...(later ? { allowEarly: true } : {}) }, occupant.id);
+        });
+        cancel.focus({ preventScroll: true });
+      }, "danger");
+      replace.setAttribute("aria-label", `${later ? "Replace early" : "Replace"} ${name} on ${label}`);
+      row.append(replace);
+    }
+    options.append(row);
+  }
+  const message = !targets.length ? "All spots have pending offers." :
+    warning || (targets.every(s => s.occupant) ? "All spots are taken. Choose a player to replace." : "");
+  placementDialog(current, user, null, [message && el("p", "meta", message), options],
+    waiterReorderRow(current, spot, user), seatFirst);
+}
+
 function waiter(current, spot, entry, rank) {
   const { user, preferredSpots } = entry;
   const info = div("wait-info", player(current, user));
@@ -2126,7 +2204,6 @@ function waiter(current, spot, entry, rank) {
   row.dataset.key = `wait-${spot.index}-${user.id}`;
   if (!current.canManage) return row;
   const from = current.state.spots.find(s => s.occupant?.id === user.id);
-  const targets = current.state.spots.filter(target => !target.pendingOffer);
   const queueMeta = { fromQueue: true, queueSpotIndex: spot.index };
   let choose;
   if (from) {
@@ -2134,25 +2211,7 @@ function waiter(current, spot, entry, rank) {
     choose = () => chooseMove(current, user, from.index, waiterReorderRow(current, spot, user));
   } else {
     row.title = "Drag to reorder in queue or move to a spot, or click to choose one. If the spot is occupied, the replaced player leaves the party.";
-    choose = () => {
-      const form = modal(`Place ${displayName(user)}`);
-      const later = entry.availableAt > serverNow();
-      if (later) form.append(el("p", "meta", `${availabilityLabel(entry.availableAt)}. Confirm they’re ready before seating early.`));
-      form.append(queueTargets(current, user));
-      const reorder = waiterReorderRow(current, spot, user);
-      if (reorder) form.append(reorder);
-      for (const target of targets) {
-        if (isOpen(target)) {
-          form.append(div("line", target.label, waiterActions(current, user, target, true)));
-        } else {
-          const expectedOccupantId = target.occupant.id;
-          form.append(button(`${target.label} · ${later ? "Seat early and replace" : "Replace"} ${displayName(target.occupant)} (leaves party)`, () => {
-            byId("queueDialog").close();
-            run(current, "seat_move", { targetUserId: user.id, spotIndex: target.index, ...(later ? { allowEarly: true } : {}) }, expectedOccupantId);
-          }));
-        }
-      }
-    };
+    choose = () => choosePlacement(current, spot, entry);
   }
   movableRow(current, row, user, choose, from?.index ?? null, queueMeta);
   waiterDropTarget(current, row, spot, entry);
