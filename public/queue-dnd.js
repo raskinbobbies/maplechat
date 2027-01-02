@@ -349,9 +349,13 @@ export function createDndHandlers({
     node.draggable = true;
     // Native dragstart can target the draggable row instead of the pressed button.
     let pressedControl = false;
-    node.onpointerdown = event => { pressedControl = Boolean(event.target.closest(".eta-btn, button.train-pill, button.start-pill")); };
+    const inControl = target => {
+      const control = target?.closest?.("input, button, summary");
+      return control && control !== node;
+    };
+    node.onpointerdown = event => { pressedControl = inControl(event.target); };
     node.ondragstart = event => {
-      if (pressedControl || event.target?.closest?.("input, .eta-btn, button.train-pill, button.start-pill")) {
+      if (pressedControl || inControl(event.target)) {
         event.preventDefault();
         return;
       }

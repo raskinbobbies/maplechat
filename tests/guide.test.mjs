@@ -280,7 +280,7 @@ test("queue previews show the same handoff and explain how to claim a spot or le
   assert.match(previews, /guide-minimap[\s\S]*Mochi · 14m · ~5m.*Yuki[\s\S]*\+ Open[\s\S]*✓ Claim Spot \(5m\)/);
   assert.match(previews, /guide-handoff[\s\S]*Top · Mochi · 14m.*Leaving ~5m[\s\S]*#1 Yuki.*Offer Yuki/);
   assert.match(instructions, /✓ Claim Spot.*5 minutes/);
-  assert.match(instructions, /Mini HUD.*Leaving in~/);
+  assert.match(instructions, /Mini HUD.*Set leave time/);
   assert.match(instructions, /pre-offer.*Replacing a seated player removes them from the party/);
   assert.match(instructions, /Manage → Pass Leader.*IGN.*8 recent players/);
   assert.match(instructions, /AFK.*seated player.*Request Leadership.*3-minute check/);
