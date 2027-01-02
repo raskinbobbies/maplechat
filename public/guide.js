@@ -49,14 +49,14 @@ export const ROOM_TOUR_STEPS = [
   {
     targets: [".quick", ".spot-join-btn", ".roster"],
     title: "Joining the Queue",
-    copy: "Choose Any or specific platforms, or join directly from a platform. Start time keeps your rank while Offer Next skips you until you’re ready. Duration sets your leaving timer once seated. Adjust it with + Leaving in~.",
+    copy: "Choose Any or specific platforms, or join directly from a platform. Start time keeps your rank while Offer Next skips you until you’re ready. Duration sets your leaving timer once seated. Adjust it with + Set leave time.",
     tip: "If you joined yourself, click ✓ Claim Spot within 5 minutes. Offers to manually added guests have no expiry.",
   },
   {
     targets: [".roster", ".spot-group"],
     leaderOnly: true,
     title: "Leader Controls — Drag, Offer & Reorder",
-    copy: "Drag players between spots to seat or swap them, or drop them onto a platform’s queue strip to waitlist or reorder. Click an open spot to Add Player, or use Offer and Seat on waiters.",
+    copy: "Drag players between spots to seat or swap them, or drop them onto a platform’s queue strip to waitlist or reorder. Use Add Player on an open spot or Manage to queue, move or remove a player. Offer and Seat are beside waiting players.",
     tip: "Open Manage to edit the channel, pass leadership, step down, or close the map.",
   },
   {

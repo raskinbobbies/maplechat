@@ -322,8 +322,18 @@ test("map redraw guide is linked from contributor entry points", () => {
 
 test("Site cleanliness: static-only public/ with no test files or test UI", () => {
   const files = fs.readdirSync(PUBLIC_DIR);
-  assert.deepEqual(files.sort(), ["_headers", "app.js", "buddy-reconcile.js", "dev.css", "feedback.js", "gemini.js", "guide.css", "guide.js", "index.html", "privacy.html", "queue-dnd.js", "queue-hud.js", "queue-layouts.js", "queue-optimistic.js", "queue-profiles.js", "queue-schematics.js", "queue-time.js", "queue.css", "queue.js", "styles.css", "terms.html", "world-map-layout.js", "world-map.webp"]);
-  for (const file of files) assert.ok(fs.lstatSync(path.join(PUBLIC_DIR, file)).isFile(), file);
+  assert.deepEqual(files.sort(), ["_headers", "app.js", "buddy-reconcile.js", "dev.css", "feedback.js", "gemini.js", "guide.css", "guide.js", "index.html", "monsters", "privacy.html", "queue-dnd.js", "queue-hud.js", "queue-layouts.js", "queue-monsters.js", "queue-optimistic.js", "queue-profiles.js", "queue-schematics.js", "queue-time.js", "queue.css", "queue.js", "styles.css", "terms.html", "world-map-layout.js", "world-map.webp"]);
+  for (const file of files) {
+    const target = path.join(PUBLIC_DIR, file);
+    if (file !== "monsters") assert.ok(fs.lstatSync(target).isFile(), file);
+    else {
+      assert.ok(fs.lstatSync(target).isDirectory());
+      for (const icon of fs.readdirSync(target)) {
+        assert.match(icon, /^[a-z_]+\.svg$/);
+        assert.ok(fs.lstatSync(path.join(target, icon)).isFile(), icon);
+      }
+    }
+  }
   assert.doesNotMatch(HTML, /<[^>]+\s(?:style|on[a-z]+)\s*=/i);
   assert.doesNotMatch(HTML, /test-sets|TEST_SETS|Test Sets/i);
   assert.doesNotMatch(APP_JS, /test-sets|TEST_SETS/i);

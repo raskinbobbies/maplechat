@@ -34,6 +34,10 @@ function vmScript(entry) {
         // queue.js only re-exports for host importers, which load the real module.
         return keyword === "export" ? "" : `const { ${bindings.join(", ")} } = ${dependency.id};`;
       })
+      .replace(/^export\s*\{([\w,\s]+)\};/gm, (_, clause) => {
+        names.push(...clause.split(",").map(s => s.trim()).filter(Boolean));
+        return "";
+      })
       .replace(/^export ((?:async )?function\*? |const |class )([\w$]+)/gm, (_, keyword, name) => {
         names.push(name);
         return keyword + name;
@@ -883,6 +887,36 @@ test("closed, gone and expired sessions are pruned without affecting unrelated c
   }
 });
 
+test("monster portraits follow platform positions on all presets, independently of labels", t => {
+  mockDocument(t);
+  const spot = { index: 0, label: "Renamed", x: .32, y: .89 };
+  const state = { mapSlug: "pd3", spots: [spot], queue: [], status: "active" };
+  const roster = roomRoster({ state });
+  const icons = () => descendants(roomRoster({ state }, roster), ".spot-monsters");
+  assert.equal(icons()[0]["aria-label"], "Monsters on Renamed: Duskmander, Echopus");
+  spot.x = .74;
+  assert.equal(icons()[0]["aria-label"], "Monsters on Renamed: Duskmander");
+  const files = new Set();
+  for (const slug of ["pd3", "rotting2", "sleepy3", "sleepy4", "dv2", "tomb"]) {
+    state.mapSlug = slug;
+    for (const y of [.2, .5, .68, .89]) {
+      spot.y = y;
+      const [row] = icons();
+      for (const img of descendants(row, "img")) {
+        assert.equal(img.alt, "");
+        assert.ok(row.title);
+        assert.equal(img.draggable, false);
+        assert.match(img.src, /^\/monsters\/[a-z_]+\.svg$/);
+        files.add(img.src);
+      }
+    }
+  }
+  assert.equal(files.size, 14);
+  for (const src of files) assert.match(readFileSync(new URL("../public" + src, import.meta.url), "utf8"), /^<svg /);
+  state.mapSlug = "custom";
+  assert.equal(icons().length, 0);
+});
+
 test("the roster places all matching rows under each platform and counts flexible players once", t => {
   mockDocument(t);
   const spots = [
@@ -922,11 +956,11 @@ test("the roster places all matching rows under each platform and counts flexibl
         assert.equal(Boolean(row.draggable), canManage);
         assert.ok(descendants(row, ".time").some(n => n.dataset.since === 123));
         const actions = descendants(row, "button");
-        assert.equal(actions.length, canManage ? [2, 3, 1][index] : 0);
-        if (canManage) assert.match(actions.at(-1)["aria-label"], /^Remove · Buddy/);
+        assert.equal(actions.length, canManage ? [3, 4, 2][index] : 0);
+        if (canManage) assert.match(actions.at(-1)["aria-label"], /^Remove from waitlist · Buddy/);
         if (canManage && !spots[index].pendingOffer) {
           const name = descendants(row, "strong")[0].children[0];
-          assert.deepEqual(actions.slice(0, -1).map(b => b.children[0]), index ? ["Offer", "Seat now"] : ["Offer"]);
+          assert.deepEqual(actions.slice(0, -2).map(b => b.children[0]), index ? ["Offer", "Seat now"] : ["Offer"]);
           assert.equal(actions[0]["aria-label"], `Offer ${spots[index].label} to ${name}`);
           if (index === 1) assert.equal(actions[1]["aria-label"], `Seat ${name} at Upper`);
         }
@@ -1840,7 +1874,7 @@ function pendingRoom(t, source = "web", env = {}) {
     return submit();
   };
   const remove = name => {
-    descendants(view, "button").find(b => b["aria-label"] === "Remove · " + name).onclick();
+    descendants(view, "button").find(b => b["aria-label"]?.startsWith("Remove ") && b["aria-label"].endsWith(" · " + name)).onclick();
     return submit();
   };
   return { current, api, requests, view, dialog, state, now, submit, click, cards, seats, waiters, socket, channel, remove };
@@ -2411,11 +2445,11 @@ test("ETA renders before POST, adopts server time and restores the newest socket
   assert.equal(eta().textContent, expectedPill(now + 29 * 60000, "29m"));
   eta().onclick();
   const clearing = click("Clear time");
-  assert.equal(eta().textContent, "+ Leaving in~");
+  assert.equal(eta().textContent, "+ Set leave time");
   const latest = { ...saved, revision: 4, ch: 14 };
   socket(latest);
   socket({ ...state, revision: 3 });
-  assert.equal(eta().textContent, "+ Leaving in~");
+  assert.equal(eta().textContent, "+ Set leave time");
   requests[1].reject(new Error("ETA denied"));
   await clearing;
   assert.equal(current.state, latest);
@@ -2487,7 +2521,7 @@ for (const name of ["Pine", "Leaf"]) {
   test(`confirmed removal of ${name} updates the roster and minimap immediately and rolls back on rejection`, async t => {
     const { api, current, requests, state, view, submit, seats, waiters } = pendingRoom(t);
     const remove = () => {
-      descendants(view, "button").find(b => b["aria-label"] === "Remove · " + name).onclick();
+      descendants(view, "button").find(b => b["aria-label"]?.startsWith("Remove ") && b["aria-label"].endsWith(" · " + name)).onclick();
       return submit();
     };
     const saving = remove();
@@ -2549,12 +2583,12 @@ test("a second socket edit supersedes a confirmed ETA even while the original PO
   assert.equal(eta().textContent, expectedPill(now + 45 * 60000, "45m"));
   const latest = { ...state, revision: 3 };
   socket(latest);
-  assert.equal(eta().textContent, "+ Leaving in~");
+  assert.equal(eta().textContent, "+ Set leave time");
   requests[0].resolve({ state: echo, canManage: false });
   await saving;
   assert.equal(current.state, latest);
   assert.equal(current.canManage, true);
-  assert.equal(eta().textContent, "+ Leaving in~");
+  assert.equal(eta().textContent, "+ Set leave time");
 });
 
 test("Discord seat swaps and ETAs preview immediately and discard edits for a stale occupant", async t => {
@@ -3051,15 +3085,15 @@ test("the ETA control follows the player before seated time, including when unse
     assert.equal(eta, card.querySelector(".eta-btn"));
     assert.equal(duration.dataset.since, spots[i].seatedAt);
     assert.equal(eta.dataset.leaving, spots[i].leavingAt ?? undefined);
-    assert.equal(eta.textContent, i ? "+ Leaving in~" : expectedPill(now + 660000, "11m"));
+    assert.equal(eta.textContent, i ? "+ Set leave time" : expectedPill(now + 660000, "11m"));
     eta.onclick();
     assert.equal(dialog.open, true);
-    assert.ok(descendants(dialog, ".modal-title")[0].children.includes(`Leaving in~ · ${spots[i].label}`));
+    assert.ok(descendants(dialog, ".modal-title")[0].children.includes(`Set leave time · ${spots[i].label}`));
     dialog.close();
   }
   const css = readFileSync(new URL("../public/queue.css", import.meta.url), "utf8");
-  assert.match(css, /\.seat-info, \.ml \.seat-times\s*\{[^}]*display: flex/);
-  assert.match(css, /@container \(max-width: 405px\)[\s\S]*?\.seat-times\s*\{[^}]*grid-column: 2 \/ -1/);
+  assert.match(css, /\.seat-info\s*\{[^}]*display: grid/);
+  assert.match(css, /\.seat-times \.eta\s*\{[^}]*grid-area: 1 \/ 2 \/ 3 \/ 3/);
   assert.doesNotMatch(css, /\.seat-times \.eta\s*\{[^}]*justify-self: center/);
 });
 
@@ -3082,12 +3116,12 @@ test("full roster shows the earliest unoffered opening and clears it on redraw",
   const pill = roster.querySelector(".ml-next-opening");
   assert.deepEqual(roster.querySelector(".ml-count").children, ["2/2 filled"]);
   assert.equal(roster.querySelector("h3").children[2], pill);
-  assert.equal(pill.textContent, "next opening ~5m");
+  assert.equal(pill.textContent, "Next: Mid · ~5m");
   const time = viewerTime;
   assert.equal(pill.title, `Around ${time.format(spots[1].leavingAt)} · 2 · Mid`);
   const redraw = () => api.roomRoster(current, roster).querySelector(".ml-next-opening");
   spots[1].pendingOffer = offer;
-  assert.equal(redraw().textContent, "next opening ~11m");
+  assert.equal(redraw().textContent, "Next: Top · ~11m");
   spots[0].pendingOffer = offer;
   assert.equal(redraw(), null);
   spots[0].pendingOffer = null;
@@ -3103,7 +3137,7 @@ test("next opening ticks through soon and due without a roster redraw", t => {
   spots.length = 2;
   spots[0].leavingAt = now + 90 * 60000;
   const pill = api.roomRoster(current).querySelector(".ml-next-opening");
-  assert.equal(pill.textContent, "next opening ~1h 30m");
+  assert.equal(pill.textContent, "Next: Top · ~1h 30m");
   document.querySelectorAll = selector => selector === "#queueHub [data-next-opening]" ? [pill] : [];
   for (const [minute, label, soon, due] of [
     [75, "~15m", false, false], [80, "~10m", true, false], [90, "due now", false, true],
@@ -3111,12 +3145,12 @@ test("next opening ticks through soon and due without a roster redraw", t => {
   ]) {
     clock.time = now + minute * 60000;
     api.updateTimers();
-    assert.equal(pill.textContent, `next opening ${label}`);
+    assert.equal(pill.textContent, `${due ? "" : "Next: "}Top · ${label}`);
     assert.equal(pill.classList.has("eta-soon"), soon);
     assert.equal(pill.classList.has("eta-due"), due);
   }
   clock.time++;
-  assert.equal(api.roomRoster(current).querySelector(".ml-next-opening").textContent, "next opening 5m overdue");
+  assert.equal(api.roomRoster(current).querySelector(".ml-next-opening").textContent, "Top · 5m overdue");
 });
 
 test("timer ticks update seated titles and leaving urgency without rendering a new roster", t => {
@@ -3134,8 +3168,8 @@ test("timer ticks update seated titles and leaving urgency without rendering a n
   })[selector];
   for (const [minute, seated, label, soon, due] of [
     [1, "15m", expectedPill(now + 660000, "10m"), true, false],
-    [11, "25m", "due now", false, true],
-    [17, "31m", "6m over", false, true],
+    [11, "25m", `Due ${viewerTime.format(now + 660000)}\ndue now`, false, true],
+    [17, "31m", `Due ${viewerTime.format(now + 660000)}\n6m over`, false, true],
     [0, "14m", expectedPill(now + 660000, "11m"), false, false],
   ]) {
     clock.time = now + minute * 60000;
@@ -3178,11 +3212,11 @@ test("room redraws keep keyboard focus on the same ETA button as its accessible 
   }
   clock.time = spots[1].leavingAt + 7 * 60000;
   api.updateTimers();
-  assert.equal(trigger()["aria-label"], "7m over — change or clear leave time for Mid");
+  assert.equal(trigger()["aria-label"], `Due ${viewerTime.format(spots[1].leavingAt)} · 7m over — change or clear leave time for Mid`);
   spots[1].leavingAt = null;
   api.tryRender(current);
   assert.equal(document.activeElement, trigger());
-  assert.equal(trigger()["aria-label"], "Set when leaving Mid");
+  assert.equal(trigger()["aria-label"], "Set leave time for Mid");
 });
 
 test("only seated owners and active managers get ETA buttons, never for open or offered spots", t => {
@@ -3208,9 +3242,9 @@ test("seated non-leaders can set presets, validate custom minutes and clear thei
   const find = label => descendants(dialog, "button").find(b => b.children.includes(label));
   const [add] = descendants(cards()[1], ".eta-btn");
   assert.equal(add.type, "button");
-  assert.equal(add.title, "Set when leaving");
-  assert.equal(add.textContent, "+ Leaving in~");
-  assert.equal(add["aria-label"], "Set when leaving Mid");
+  assert.equal(add.title, "Set leave time");
+  assert.equal(add.textContent, "+ Set leave time");
+  assert.equal(add["aria-label"], "Set leave time for Mid");
   for (const label of ["15m", "30m", "45m", "1h", "2h"]) {
     open();
     assert.equal(find("Clear time"), undefined);
@@ -3258,7 +3292,7 @@ test("verified managers edit any seat without moving or dragging its occupant", 
   assert.equal(current.drag, undefined);
   eta.onclick();
   card.onclick({ target: eta });
-  assert.deepEqual(descendants(dialog, "h2")[0].children, ["Leaving in~ · Top"]);
+  assert.deepEqual(descendants(dialog, "h2")[0].children, ["Set leave time · Top"]);
   assert.deepEqual(descendants(dialog, "strong")[0].children, ["Fern"]);
   const preset = () => descendants(dialog, "button").find(b => b.children.includes("30m")).onclick();
   await preset();
@@ -3415,7 +3449,7 @@ test("a Discord room code lets a Web player join, save preferences, receive a tu
   ]);
   assert.equal(current.token, null);
   assert.ok(api.roomHeader(current).querySelector(".claim-leader"));
-  assert.equal(api.roomRoster(current).querySelector(".open-info").disabled, false);
+  assert.ok(api.roomRoster(current).querySelector(".open-info"));
   const quick = bar();
   const join = quick.children.at(-1);
   assert.deepEqual(join.children, ["Pick a spot"]);
@@ -3482,7 +3516,7 @@ test("a verified Discord seat on another device allows leaving or claiming leade
   assert.deepEqual(quick.querySelector(".pill").children, ["Top"]);
   assert.deepEqual(quick.querySelector(".meta").children, ["(another device)"]);
   assert.deepEqual(descendants(quick, "button").map(b => b.children[0]), ["Leave spot"]);
-  assert.equal(api.roomRoster(current).querySelector(".open-info").disabled, true);
+  assert.equal(api.roomRoster(current).querySelector(".open-info"), null);
   assert.ok(api.roomHeader(current).querySelector(".claim-leader"));
   quick.querySelector("button").onclick();
   await submit();
@@ -3547,13 +3581,13 @@ test("verified places on another device replace Join Queue with a confirmed Leav
     await dialog.querySelector("form").onsubmit({ preventDefault() {} });
     assert.equal(calls.length, before + 1);
     assert.deepEqual(calls.at(-1), ["leave", undefined, "proof"]);
-    assert.ok(descendants(api.roomRoster(current), ".open-info").every(button => button.disabled));
+    assert.equal(descendants(api.roomRoster(current), ".open-info").length, 0);
     assert.ok(api.roomHeader(current).querySelector(".claim-leader"));
     assert.equal(current.userId, "local");
   }
   current.userId = remote.id;
   assert.ok(api.quickBar(current).querySelector(".pref"));
-  assert.equal(api.roomRoster(current).querySelector(".open-info").disabled, true); // edit via chips
+  assert.equal(api.roomRoster(current).querySelector(".open-info"), null); // edit via chips
 });
 
 test("only verified IGNs in the same world suppress joining, including after profile linking", t => {
@@ -3575,7 +3609,7 @@ test("only verified IGNs in the same world suppress joining, including after pro
     occupant.verified = verified;
     api.setProfile(character);
     assert.ok(api.quickBar(current).children.at(-1).children.includes("Join Queue (Any)"));
-    assert.equal(api.roomRoster(current).querySelector(".open-info").disabled, false);
+    assert.ok(api.roomRoster(current).querySelector(".open-info"));
   }
 });
 
@@ -5193,7 +5227,7 @@ test("leader display renders in .leader-bar on top of all platforms in roomRoste
   const barIdx = roster.children.findIndex(c => c.className === "leader-bar");
   const spotsIdx = roster.children.findIndex(c => c.className === "spots");
   assert.ok(barIdx >= 0 && spotsIdx > barIdx);
-  assert.deepEqual(roster.children[barIdx].querySelector(".leader").children, ["👑 Leader: Oak"]);
+  assert.equal(roster.children[barIdx].querySelector(".leader").children.at(-1), "Leader: Oak");
   assert.equal(api.roomHeader(current).querySelector(".leader"), null);
 });
 
@@ -5253,13 +5287,13 @@ test("incoming leadership claim chimes and sends a desktop notification to the L
   assert.equal(current.leaderClaimNotification, null);
 });
 
-test("clicking an open spot card or minimap pin opens Add Player for the Leader", async t => {
+test("clicking an open spot action or minimap pin opens Add Player for the Leader", async t => {
   const { api, view, dialog, state, socket } = pendingRoom(t);
   api.mount([]);
   const open = { ...state, revision: 2, spots: [state.spots[0], { index: 1, label: "Bot", x: 0.5, y: 0.8 }] };
   socket(open);
   const openBtn = descendants(view, ".open-info")[0];
-  assert.equal(openBtn.disabled, false);
+  assert.ok(!openBtn.disabled);
   assert.equal(openBtn["aria-label"], "Add player to Bot");
   openBtn.onclick();
   assert.equal(dialog.open, true);
@@ -5349,7 +5383,8 @@ test("one join action per platform and no duplicated controls after joining", as
   };
   socket(active);
   const joinButtons = descendants(view, ".spot-join-btn");
-  assert.equal(joinButtons.length, 1);
+  assert.equal(joinButtons.length, 2);
+  assert.equal(joinButtons[1]["aria-label"], "Join queue for Bot");
   assert.equal(descendants(view, ".open-info")[0]["aria-label"], "Join queue for Bot");
   assert.equal(joinButtons[0].children[0], "+ Join queue");
   joinButtons[0].onclick();
@@ -5613,7 +5648,7 @@ test("dragging a waiter into another spot's queue drop zone moves them to that s
   assert.deepEqual([...actions[0].preferredSpots], [1]);
 });
 
-test("Queue player sits next to Join queue instead of widening seated .spot .tools", t => {
+test("Manage keeps secondary actions out of the seat and the primary join button visible", t => {
   const { view, current, state, socket } = pendingRoom(t);
   current.userId = "p_lead";
   current.canManage = true;
@@ -5634,7 +5669,9 @@ test("Queue player sits next to Join queue instead of widening seated .spot .too
   assert.equal(descendants(card, ".queue-add").length, 0);
   assert.equal(descendants(joinRow, ".spot-join-btn").length, 1);
   assert.ok(descendants(joinRow, ".queue-add")[0].children.includes("Queue player"));
-  // Open spots also show Queue player next to Join queue so leaders can add waiters even when open
+  assert.equal(descendants(joinRow.querySelector(".menu"), ".spot-join-btn").length, 0);
+  assert.ok(joinRow.querySelector(".menu").querySelector(".queue-add"));
+  // On open spots, Add Player is primary and both queue actions stay available under Manage.
   socket({
     ...state,
     revision: 5,
@@ -5645,7 +5682,8 @@ test("Queue player sits next to Join queue instead of widening seated .spot .too
     queue: [{ user: { id: "p_w1", ign: "Shyboii" }, joinedAt: 2000, preferredSpots: [0] }],
   });
   const openJoinRow = descendants(view, ".spot-join-row")[0];
-  assert.equal(descendants(openJoinRow, ".spot-join-btn").length, 1);
+  assert.ok(openJoinRow.querySelector(".open-info"));
+  assert.ok(openJoinRow.querySelector(".menu").querySelector(".spot-join-btn"));
   assert.equal(descendants(openJoinRow, ".queue-add").length, 1);
   const queueCss = readFileSync(new URL("../public/queue.css", import.meta.url), "utf8");
   assert.doesNotMatch(queueCss, /:is\(\.spot,\.wait\) \.tools\s*\{[^}]*min-width:\s*132px/);

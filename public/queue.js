@@ -1,4 +1,5 @@
 import { cleanLayout, loadLayouts } from "./queue-layouts.js";
+import { platformMonsters } from "./queue-monsters.js";
 import { serverNow, syncClock } from "./queue-time.js";
 import { createDndHandlers, isOpen, spotQueue } from "./queue-dnd.js";
 import { createHudController, expiryApplies, nextReady, hudSpot, leavingSoon, newSeat, sameOffer } from "./queue-hud.js";
@@ -117,6 +118,7 @@ const managerSession = code => json(read(managerKey(code), "sessionStorage"));
 const tokenKey = code => `ml_queue_token_${code}`;
 const webSessionPrefix = "ml_room_session_";
 const webSessionLifetime = 24 * 60 * 60 * 1000;
+const narrowRoom = "(max-width: 719px)";
 const byId = id => document.getElementById(id);
 
 function read(key, storage = "localStorage") {
@@ -1588,7 +1590,10 @@ function timer(start, waiting = false) {
 }
 
 function updateEta(item, now) {
-  const { label, urgency } = etaStatus(Number(item.dataset.leaving), now);
+  const at = Number(item.dataset.leaving);
+  const status = etaStatus(at, now);
+  const { urgency } = status;
+  const label = urgency === "eta-due" ? `Due ${localTime.format(at)} · ${status.label}` : status.label;
   item.textContent = label.replace(" · ", "\n");
   if (item.dataset.spotLabel != null) {
     item.setAttribute("aria-label", `${label} — change or clear leave time for ${item.dataset.spotLabel}`);
@@ -1599,7 +1604,8 @@ function updateEta(item, now) {
 function updateNextOpening(item, now) {
   const { duration, urgency } = etaCountdown(Number(item.dataset.nextOpening), now);
   const estimate = urgency === "eta-due" ? (duration ? `${duration} overdue` : "due now") : `~${duration}`;
-  item.textContent = `next opening ${estimate}`;
+  const prefix = urgency === "eta-due" ? "" : "Next: ";
+  item.textContent = `${prefix}${item.dataset.spotLabel} · ${estimate}`;
   updateUrgency(item, urgency);
 }
 
@@ -1652,8 +1658,9 @@ function removeButton(current, user, scope, seated = false) {
     : `Remove ${displayName(user)} from this room?`;
   const fields = { targetUserId: user.id };
   if (scope) fields.scope = scope;
-  const b = button(icon("cross"), () => confirmAction(current, label, hint, "remove", fields), "bare danger");
-  b.setAttribute("aria-label", `${label} · ${displayName(user)}`);
+  const caption = scope === "queue" ? "Remove from waitlist" : "Remove player";
+  const b = button(caption, () => confirmAction(current, label, hint, "remove", fields), "bare danger", "cross");
+  b.setAttribute("aria-label", `${caption} · ${displayName(user)}`);
   b.title = label;
   return b;
 }
@@ -1746,7 +1753,7 @@ function chooseEta(current, spot) {
   errorNote.setAttribute("role", "status");
   const go = el("button", "orange", "Set");
   go.type = "submit";
-  const form = modal(`Leaving in~ · ${spot.label}`, player(current, spot.occupant),
+  const form = modal(`Set leave time · ${spot.label}`, player(current, spot.occupant),
     div("eta-presets", ...presets), div("eta-custom", custom, go), errorNote);
   form.onsubmit = event => {
     event.preventDefault();
@@ -1765,9 +1772,9 @@ function leavingEta(current, spot) {
   if (editable) item.dataset.key = `spot-eta-${spot.index}`;
   if (unset) {
     item.classList.add("eta-add");
-    item.textContent = "+ Leaving in~";
-    item.title = "Set when leaving";
-    item.setAttribute("aria-label", `Set when leaving ${spot.label}`);
+    item.textContent = "+ Set leave time";
+    item.title = "Set leave time";
+    item.setAttribute("aria-label", `Set leave time for ${spot.label}`);
   } else {
     if (editable) {
       item.dataset.spotLabel = spot.label;
@@ -1781,17 +1788,20 @@ function leavingEta(current, spot) {
 
 function movableRow(current, row, user, choose, expectedFromSpot = null, extra = null) {
   makeDraggable(current, row, extra ? { user, expectedFromSpot, ...extra } : { user, expectedFromSpot });
-  row.tabIndex = 0;
   row.classList.add("can-move");
   row.onclick = event => {
-    if (!row.classList.contains("dragging") && !event.target.closest("button")) choose();
+    if (!row.classList.contains("dragging") && !event.target.closest("button, details")) choose();
   };
-  row.onkeydown = event => {
-    if (event.target === row && (event.key === "Enter" || event.key === " ")) {
-      event.preventDefault();
-      choose();
-    }
+}
+
+function manageMenu(key, label, ...items) {
+  const details = menu("Manage", ...items);
+  details.dataset.key = key;
+  details.onfocusout = event => {
+    if (event.relatedTarget && !details.contains(event.relatedTarget)) details.open = false;
   };
+  details.querySelector("summary").setAttribute("aria-label", `Manage ${label}`);
+  return details;
 }
 
 function offerControls(current, spot) {
@@ -1817,9 +1827,32 @@ function offerControls(current, spot) {
   return div("tools", seat, cancel);
 }
 
+const monsterNames = {
+  echopus: "Echopus", duskmander: "Duskmander", sporewood: "Sporewood", myewood: "Myewood",
+  fairy: "Fairy", jr_necki: "Jr. Necki", curse_eye: "Curse Eye", jr_boogie: "Jr. Boogie",
+  lupin: "Lupin", dark_golem: "Dark Stone Golem", red_drake: "Red Drake",
+  copper_drake: "Copper Drake", fire_boar: "Fire Boar", rotten_cap: "Rotten Mushroom",
+};
+
+function monsterIcons(slug, spot) {
+  const keys = platformMonsters(slug, spot);
+  if (!keys.length) return null;
+  const sprite = (key, size) => Object.assign(el("img"), {
+    src: `/monsters/${key}.svg`, alt: "", width: size, height: size, draggable: false,
+  });
+  const icons = button(null, () => {
+    modal(`Monsters · ${spot.label}`, ...keys.map(key => div("line", sprite(key, 40), monsterNames[key])));
+  }, "spot-monsters");
+  icons.append(...keys.map(key => sprite(key, 22)));
+  icons.title = keys.map(key => monsterNames[key]).join(", ");
+  icons.setAttribute("aria-label", `Monsters on ${spot.label}: ${icons.title}`);
+  return icons;
+}
+
 function spotCard(current, spot) {
   const { index: spotIndex, occupant, pendingOffer } = spot;
-  const label = div("spot-label", div("kind", span("num", spotIndex + 1), spot.label));
+  const label = div("spot-label", div("kind", span("num", spotIndex + 1), spot.label),
+    monsterIcons(current.state.mapSlug, spot));
   const card = div(`spot color-${spotIndex}`, label);
   card.id = `queueSpot${spotIndex}`;
   card.dataset.key = card.id;
@@ -1830,7 +1863,6 @@ function spotCard(current, spot) {
     if (current.canManage) {
       movableRow(current, card, occupant, () => chooseMove(current, occupant, spotIndex), spotIndex);
       card.title = "Drag to move or swap, or click to move, swap or replace";
-      card.append(div("tools", removeButton(current, occupant)));
     }
   } else if (pendingOffer) {
     const { user, expiresAt } = pendingOffer;
@@ -1839,30 +1871,14 @@ function spotCard(current, spot) {
     if (current.canManage) card.append(offerControls(current, spot));
   } else {
     card.classList.add("open");
-    const canAdd = current.canManage && current.state.status === "active";
-    const join = !canAdd && !myEntry(current) && !myOffer(current) && !otherDevicePlace(current) &&
-      current.state.status === "active" && mySpot(current)?.index !== spot.index;
-    const open = button(canAdd ? "Add Player" : join ? "Open · Join queue" : "Open Spot",
-      () => canAdd ? addGuest(current, "", spotIndex) : queueForSpot(current, spot), "bare open-info");
-    open.prepend(span("dot"));
-    open.disabled = !canAdd && !join;
-    open.setAttribute("aria-label", canAdd ? `Add player to ${spot.label}` :
-      join ? `Join queue for ${spot.label}` : `${spot.label} open`);
-    if (!open.disabled) card.onclick = event => {
-      if (!event.target.closest("button")) open.click();
-    };
-    card.append(open);
-    if (canAdd && !current.managerOnly && me(current) && !mySpot(current) && !myOffer(current) &&
-        !myEntry(current) && !nextReady(current.state.queue, spot)) {
-      card.append(button("Seat myself", () => run(current, "seat_self", { spotIndex }), "small push"));
-    }
+    card.append(span("open-status", span("dot"), "Open"));
   }
   return card;
 }
 
 const spotPill = (index, label) => span(`pill color-${index}`, label);
 
-function waiterActions(current, user, spot, inDialog = false) {
+function waiterActions(current, user, spot, inDialog = false, choose = null) {
   const tools = div("tools");
   const from = current.state.spots.find(s => s.occupant?.id === user.id);
   if (!spot.pendingOffer) {
@@ -1881,7 +1897,8 @@ function waiterActions(current, user, spot, inDialog = false) {
     }
   }
   // A waiter may also gain a seat while the confirmation is open.
-  if (!inDialog) tools.append(removeButton(current, user, "queue", Boolean(from)));
+  if (!inDialog) tools.append(manageMenu(`wait-menu-${spot.index}-${user.id}`, displayName(user),
+    button("Move or reorder", choose, "bare", "swap"), removeButton(current, user, "queue", Boolean(from))));
   return tools;
 }
 
@@ -2111,12 +2128,13 @@ function waiter(current, spot, entry, rank) {
   const from = current.state.spots.find(s => s.occupant?.id === user.id);
   const targets = current.state.spots.filter(target => !target.pendingOffer);
   const queueMeta = { fromQueue: true, queueSpotIndex: spot.index };
+  let choose;
   if (from) {
     row.title = "Drag to reorder or move/swap, or click to choose a spot";
-    movableRow(current, row, user, () => chooseMove(current, user, from.index, waiterReorderRow(current, spot, user)), from.index, queueMeta);
+    choose = () => chooseMove(current, user, from.index, waiterReorderRow(current, spot, user));
   } else {
     row.title = "Drag to reorder in queue or move to a spot, or click to choose one. If the spot is occupied, the replaced player leaves the party.";
-    movableRow(current, row, user, () => {
+    choose = () => {
       const form = modal(`Place ${displayName(user)}`);
       const later = entry.availableAt > serverNow();
       if (later) form.append(el("p", "meta", `${availabilityLabel(entry.availableAt)}. Confirm they’re ready before seating early.`));
@@ -2134,10 +2152,11 @@ function waiter(current, spot, entry, rank) {
           }));
         }
       }
-    }, null, queueMeta);
+    };
   }
+  movableRow(current, row, user, choose, from?.index ?? null, queueMeta);
   waiterDropTarget(current, row, spot, entry);
-  row.append(waiterActions(current, user, spot));
+  row.append(waiterActions(current, user, spot, false, choose));
   return row;
 }
 
@@ -2220,14 +2239,32 @@ function queueForSpot(current, spot) {
 
 function joinSpotRow(current, spot) {
   if (current.state.status === "closed") return null;
-  const items = [];
-  if (current.state.status === "active" && (!isOpen(spot) || current.canManage) && !otherDevicePlace(current) &&
-      !myOffer(current) && !myEntry(current) && mySpot(current)?.index !== spot.index) {
-    const join = button("+ Join queue", () => queueForSpot(current, spot), "bare spot-join-btn");
-    join.setAttribute("aria-label", `Join queue for ${spot.label}`);
-    items.push(join);
+  const { occupant, index, label } = spot;
+  const active = current.state.status === "active";
+  const open = isOpen(spot);
+  const items = [], actions = [];
+  if (open && active && current.canManage) {
+    const add = button("Add Player", () => addGuest(current, "", index), "open-info");
+    add.setAttribute("aria-label", `Add player to ${label}`);
+    items.push(add);
+    if (!current.managerOnly && me(current) && !mySpot(current) && !myOffer(current) &&
+        !myEntry(current) && !nextReady(current.state.queue, spot)) {
+      actions.push(button("Seat myself", () => run(current, "seat_self", { spotIndex: index }), "bare"));
+    }
   }
-  if (current.canManage) items.push(queueButton(current, spot));
+  if (active && !otherDevicePlace(current) && !myOffer(current) && !myEntry(current) && mySpot(current)?.index !== index) {
+    const secondary = open && current.canManage;
+    const join = button(secondary ? "Join queue" : "+ Join queue", () => queueForSpot(current, spot),
+      secondary ? "bare spot-join-btn" : open ? "open-info spot-join-btn" : "spot-join-btn");
+    join.setAttribute("aria-label", `Join queue for ${label}`);
+    (secondary ? actions : items).push(join);
+  }
+  if (current.canManage) {
+    if (occupant) actions.push(button("Move or replace", () => chooseMove(current, occupant, index), "bare", "swap"));
+    actions.push(queueButton(current, spot));
+    if (occupant) actions.push(removeButton(current, occupant));
+    items.push(manageMenu(`manage-${index}-${occupant?.id ?? "empty"}`, label, ...actions));
+  }
   return items.length ? div("spot-join-row", ...items) : null;
 }
 
@@ -2253,6 +2290,12 @@ function requestCover(current) {
 
 function spotGroup(current, spot) {
   const group = div(`spot-group color-${spot.index}`, spotCard(current, spot));
+  dropTarget(current, group, spot);
+  if (current.canManage && current.state.status === "active") {
+    group.append(spotQueueDropZone(current, spot));
+  }
+  const joinRow = joinSpotRow(current, spot);
+  if (joinRow) group.append(joinRow);
   // Keep the handoff outside the draggable seat so it never moves the current player.
   if (spot.occupant && spot.pendingOffer) {
     const { user, expiresAt } = spot.pendingOffer;
@@ -2262,7 +2305,6 @@ function spotGroup(current, spot) {
     if (current.canManage) strip.append(offerControls(current, spot));
     group.append(strip);
   }
-  dropTarget(current, group, spot);
   const queue = platformWaiters(current.state.queue, spot);
   if (queue.length) {
     const list = el("ol", "spot-queue", ...queue.map((entry, i) => waiter(current, spot, entry, i + 1)));
@@ -2270,11 +2312,6 @@ function spotGroup(current, spot) {
     spotQueueDropTarget(current, list, spot);
     group.append(list);
   }
-  if (current.canManage && current.state.status === "active") {
-    group.append(spotQueueDropZone(current, spot));
-  }
-  const joinRow = joinSpotRow(current, spot);
-  if (joinRow) group.append(joinRow);
   return group;
 }
 
@@ -2846,18 +2883,19 @@ export function roomRoster(current, roster, history = completedStints(current.st
   if (!roster) {
     roster = el("section", "roster", el("h3"), div("leader-bar"), div("spots"));
     roster.dataset.key = "roster";
+    roster.setAttribute("aria-label", "Platform spots");
   }
   const heading = roster.querySelector("h3");
   heading.replaceChildren("Platform Spots", span("ml-count", queue.length ? `${filled} · ${queue.length} waiting` : filled));
   const leaderBar = roster.querySelector(".leader-bar");
-  if (leaderBar) leaderBar.replaceChildren(span("leader", "👑 Leader: " + (leaderName(current.state) || "Unassigned")));
+  if (leaderBar) leaderBar.replaceChildren(span("leader", icon("royal"), "Leader: " + (leaderName(current.state) || "Unassigned")));
   const opening = nextOpeningSpot(current.state);
   if (opening) {
     const { spot, leavingAt } = opening;
     const pill = span("ml-next-opening");
     pill.dataset.nextOpening = String(leavingAt);
-    pill.dataset.spotLabel = hudSpot(spot);
-    pill.title = validTime(leavingAt) ? `Around ${localTime.format(leavingAt)} · ${pill.dataset.spotLabel}` : pill.dataset.spotLabel;
+    pill.dataset.spotLabel = spot.label;
+    pill.title = validTime(leavingAt) ? `Around ${localTime.format(leavingAt)} · ${hudSpot(spot)}` : pill.dataset.spotLabel;
     updateNextOpening(pill);
     heading.append(pill);
   }
@@ -3046,7 +3084,14 @@ function renderActiveRoom(current, view, { node: history, entries }) {
     if (previous !== history) previous.replaceWith(history);
   } else {
     current.mapStale = false;
-    view.replaceChildren(roomHeader(current), quickBar(current), div("desk", mapCard(current), roster), history);
+    const quick = quickBar(current);
+    const header = roomHeader(current);
+    const map = mapCard(current);
+    if (globalThis.matchMedia?.(narrowRoom).matches) {
+      view.replaceChildren(header, div("desk", roster, map), history, quick);
+    } else {
+      view.replaceChildren(header, quick, div("desk", map, roster), history);
+    }
   }
   updateAlertButton();
   const chips = view.querySelector(".quick .prefs");
@@ -3395,6 +3440,12 @@ function minimap(current) {
     }
     const label = controls || span("zone-label", el("b", "", i + 1), span("zone-name", spot.label));
     const zone = div(`zone color-${i}`, label, spotNote(current, spot));
+    // Only shaft maps have a dedicated header above each pin. Keep the
+    // horizontal space free when the pin and label share a compact row.
+    if (!compact(i)) {
+      const icons = monsterIcons(state.mapSlug, spot);
+      if (icons) zone.append(icons);
+    }
     if (compact(i)) zone.classList.add("compact-zone");
     zones.push(zone);
     map.append(zone);
@@ -3599,6 +3650,20 @@ function init() {
   window.addEventListener("online", recoverRoom);
   window.addEventListener("pageshow", event => { if (event.persisted) recoverRoom(); });
   trackRoomPointer(byId("queueView"));
+  window.matchMedia?.(narrowRoom).addEventListener("change", ({ matches }) => {
+    const view = byId("queueView");
+    const desk = view.querySelector(".desk");
+    if (!desk) return;
+    const quick = view.querySelector(".quick");
+    const map = desk.querySelector(".map-card");
+    if (matches) {
+      desk.append(map);
+      view.append(quick);
+    } else {
+      desk.prepend(map);
+      desk.before(quick);
+    }
+  });
   pruneWebSessions();
   window.addEventListener("focus", clearTurnAlert);
   window.addEventListener("pagehide", () => {

@@ -262,6 +262,8 @@ const confirm = page => dialog(page).locator("button[type=submit]").click();
 const hud = page => page.frameLocator("#e2e-pip").locator(".queue-hud");
 const quick = page => page.locator("#queueView .quick");
 const spot = (page, index) => page.locator(`#queueSpot${index}`);
+const groupActions = (page, index) => page.locator(`.spot-group.color-${index} > .spot-join-row`);
+const manage = (page, index) => groupActions(page, index).locator("summary").click();
 async function checkDeparture(page, index, duration) {
   const eta = spot(page, index).locator("[data-leaving]");
   await eventually("local departure and remaining duration", () => eta.evaluate((node, left) => {
@@ -346,10 +348,17 @@ async function journeys(origin, api) {
     await linkCharacter(leader, "E2ELeader");
     code = await createRoom(leader, "Rotting Shaft II");
     await expectRoster([leader], ["", "", "", ""], "new room should start with 4 open spots");
+    for (const selector of [".roster .spot-monsters", ".minimap .zone .spot-monsters"]) {
+      const rows = leader.locator(selector);
+      assert.deepEqual(await rows.evaluateAll(nodes => nodes.map(n => n.getAttribute("aria-label").split(": ")[1])),
+        ["Sporewood, Myewood, Fairy", "Myewood, Duskmander", "Duskmander", "Duskmander"]);
+      await rows.locator("img").evaluateAll(images => Promise.all(images.map(img => img.decode())));
+    }
     ok(`room ${code} is Live with 4 open spots`);
     assert.equal(await button(quick(leader), "Any").getAttribute("aria-pressed"), "false");
     assert.equal(await button(quick(leader), "Pick a spot").isDisabled(), true);
-    await button(spot(leader, 0), "Seat myself").click();
+    await manage(leader, 0);
+    await button(groupActions(leader, 0), "Seat myself").click();
     await expectRoster([leader], ["E2ELeader", "", "", ""], "Leader not seated");
     await openHud(leader);
     await button(quick(leader), "Leave spot").click();
@@ -374,7 +383,12 @@ async function journeys(origin, api) {
     await q1.setViewportSize({ width: 390, height: 844 });
     await button(quick(q1), "Start time").click();
     await button(dialog(q1), "In 30m").click();
-    await button(spot(q1, 0), "Join queue for Top").click();
+    await shows(q1.locator(".desk > .roster + .map-card"), "mobile tab order should reach roster before map");
+    await spot(q1, 0).locator(".spot-monsters img").first().click();
+    await shows(dialog(q1).getByText("Sporewood", { exact: true }), "monster names missing");
+    await q1.keyboard.press("Escape");
+    await expectRoster([leader, q1], ["", "", "", ""], "inspecting a monster joined the queue");
+    await button(groupActions(q1, 0), "Join queue for Top").click();
     await shows(quick(q1).locator(".train-btn"), "inline time unavailable on mobile");
     assert.equal(await dialog(q1).isVisible(), false);
     await quick(q1).locator(".menu summary").click();
@@ -427,9 +441,9 @@ async function journeys(origin, api) {
     ok("both browsers show E2EQueuer1 seated on Top");
   });
 
-  await step("Seated Queuer1 sets Leaving in~ 15m", async ok => {
+  await step("Seated Queuer1 sets a 15m leave time", async ok => {
     const before = await chimes(leader);
-    await button(spot(q1, 0), "Set when leaving Top").click();
+    await button(spot(q1, 0), "Set leave time for Top").click();
     await button(dialog(q1), "15m").click();
     for (const page of [q1, leader]) {
       await checkDeparture(page, 0, "15m");
@@ -443,16 +457,26 @@ async function journeys(origin, api) {
       const roster = el.closest(".roster").cloneNode(false);
       roster.style.width = "555px";
       const group = el.closest(".spot-group").cloneNode(true);
-      roster.append(group);
+      const spots = document.createElement("div");
+      spots.className = "spots";
+      spots.append(group);
+      roster.append(spots);
       el.closest(".roster").after(roster);
       try {
         const pill = group.querySelector(".eta");
         pill.textContent = "Leaving 10:37 PM\n1h 06m left";
         group.querySelector(".seat-times .time").textContent = "21h 24m seated";
-        const player = group.querySelector(".seat-info .player").getBoundingClientRect();
-        const box = pill.getBoundingClientRect();
-        return box.left >= player.right && box.top < player.bottom && box.bottom > player.top &&
-          box.height >= 2 * parseFloat(getComputedStyle(pill).lineHeight) && group.scrollWidth <= group.clientWidth;
+        return [555, 610, 780].every(width => {
+          roster.style.width = width + "px";
+          const player = group.querySelector(".seat-info .player").getBoundingClientRect();
+          const box = pill.getBoundingClientRect();
+          const join = group.querySelector(".spot-join-row").getBoundingClientRect();
+          const duration = group.querySelector(".time").getBoundingClientRect();
+          return box.left >= player.right && box.top < player.bottom && box.bottom > player.top &&
+            duration.top >= player.bottom && group.scrollWidth <= group.clientWidth &&
+            box.height >= 2 * parseFloat(getComputedStyle(pill).lineHeight) &&
+            (width < 600 ? join.top >= box.bottom : join.left >= box.right && join.top < box.bottom);
+        });
       } finally { roster.remove(); }
     }), "long seated duration displaced the two-line departure pill");
     for (const width of [320, 390, 720]) {
@@ -478,7 +502,11 @@ async function journeys(origin, api) {
     await expectRoster([leader, q1, q2], seated, "HUD offer/claim failed");
     ok("Leader HUD “Offer to E2EQueuer2” and Queuer HUD “✓ Claim” seated E2EQueuer2 on Upper");
 
-    await spot(leader, 0).locator(".player strong").click();
+    const topActions = groupActions(leader, 0);
+    await topActions.locator("summary").press("Enter");
+    await leader.keyboard.press("Tab");
+    assert.equal(await topActions.locator("button:focus").innerText(), "Move or replace");
+    await leader.keyboard.press("Enter");
     const moveDialog = dialog(leader);
     assert.equal(await moveDialog.locator("h2:focus").count(), 1);
     await leader.keyboard.press("Tab");
@@ -514,7 +542,9 @@ async function journeys(origin, api) {
     q3 = await enterRoom(origin, api, "Queuer3", "E2EQueuer3", code, true);
     await joinQueue(q3, "2 Upper");
     await expectRoster([leader], ["E2EQueuer1", "E2EQueuer2|E2EQueuer3", "", ""], "Queuer3 not waiting");
-    await leader.locator(".spot-group.color-1 .wait .rank").click();
+    const waiter = leader.locator(".spot-group.color-1 .wait");
+    await waiter.locator("summary").click();
+    await button(waiter, "Move or reorder").click();
     await button(dialog(leader), "Upper · Replace E2EQueuer2 (leaves party)").click();
     await expectRoster([leader, q1, q2, q3], ["E2EQueuer1", "E2EQueuer3", "", ""], "replace failed");
     await shows(button(quick(q2), "Queue for Upper"), "replaced player should be free to rejoin their pick");
@@ -545,12 +575,14 @@ async function journeys(origin, api) {
     const lower = leader.locator(".map-card .zone").filter({ has: leader.getByLabel("Spot 3 label", { exact: true }) });
     await button(lower, "Add note for Lower").click();
     await lower.locator(".spot-note input").fill("Rec. Lv 55+");
+    await shows(lower.locator(".spot-monsters"), "note editor hid monster portraits");
     await lower.locator(".spot-note input").press("Enter");
     await shows(button(q1.locator(".map-card .zone"), "Rec. Lv 55+"), "note not visible to Queuer1");
     for (const page of [leader, q1]) await gone(page.locator(".roster .spot-note"), "note leaked into roster");
     ok("Spot note reached the queuer on the minimap only");
 
-    await button(leader, "Queue player for Top").click();
+    await manage(leader, 0);
+    await button(groupActions(leader, 0), "Queue player for Top").click();
     await dialog(leader).getByPlaceholder("Character name").fill("E2EGuest");
     await button(dialog(leader), "Look Up & Add").click();
     await button(leader, "Offer Top to E2EGuest").click();
@@ -563,7 +595,8 @@ async function journeys(origin, api) {
     await gone(q1.locator(".handoff"), "guest offer did not clear");
     ok("Guest offer had no timer and cancellation kept the current player seated");
 
-    await button(leader, "Queue player for Bot").click();
+    await manage(leader, 3);
+    await button(groupActions(leader, 3), "Queue player for Bot").click();
     await dialog(leader).getByPlaceholder("Character name").fill("E2EGuest");
     const duration = dialog(leader).getByLabel("Training duration (optional)");
     await duration.selectOption("90");
@@ -614,7 +647,7 @@ async function journeys(origin, api) {
     await expectRoster([leader, q1], ["E2EQueuer1", "E2EQueuer3", "", ""], "move back failed");
     ok("Seated replacement vacated Top, preserved the mover's ETA and synced across browsers");
 
-    await button(spot(leader, 3), "Add player to Bot").click();
+    await button(groupActions(leader, 3), "Add player to Bot").click();
     await dialog(leader).getByPlaceholder("Character name").fill("E2EGuest");
     await duration.selectOption("custom");
     await dialog(leader).getByLabel("Custom duration").fill("13h");
@@ -633,7 +666,8 @@ async function journeys(origin, api) {
     await expectRoster([leader, q1, q3], ["E2EQueuer1", "E2EQueuer3", "", "FreshPlayer"], "new IGN didn't replace E2EGuest");
     await checkDeparture(q1, 3, "1h 30m");
     ok("Move replaced the selected player with a new IGN on the same spot across three browsers");
-    await button(leader, "Remove · FreshPlayer").click();
+    await manage(leader, 3);
+    await button(groupActions(leader, 3), "Remove player · FreshPlayer").click();
     await confirm(leader);
     await expectRoster([leader, q1], ["E2EQueuer1", "E2EQueuer3", "", ""], "guest not removed");
     ok("Add Player seated a guest and Remove took them out");
