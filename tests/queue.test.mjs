@@ -1864,6 +1864,11 @@ function pendingRoom(t, source = "web", env = {}) {
   api.mount([{ name: "Pine" }, { name: "Ash" }, { name: "Elm", tag: "Guild: Trees" }]);
   const submit = () => dialog.querySelector("form").onsubmit({ preventDefault() {} });
   const click = label => descendants(dialog, "button").find(b => b.children.includes(label)).onclick();
+  const replaceWaiter = (name, spot) => {
+    click("Seat now");
+    descendants(dialog, "button").find(b => b["aria-label"] === `Replace ${name} on ${spot}`).onclick();
+    return submit();
+  };
   const cards = () => descendants(view, ".spot");
   const seats = () => cards().map(card => card.querySelector("strong")?.children[0]);
   const waiters = () => descendants(view, ".spot-group").map(group => descendants(group, ".wait").map(w => w.querySelector("strong").children[0]));
@@ -1877,7 +1882,7 @@ function pendingRoom(t, source = "web", env = {}) {
     descendants(view, "button").find(b => b["aria-label"]?.startsWith("Remove ") && b["aria-label"].endsWith(" · " + name)).onclick();
     return submit();
   };
-  return { current, api, requests, view, dialog, state, now, submit, click, cards, seats, waiters, socket, channel, remove };
+  return { current, api, requests, view, dialog, state, now, submit, click, replaceWaiter, cards, seats, waiters, socket, channel, remove };
 }
 
 test("missing and empty map history show a single note below the room grid", t => {
@@ -2459,12 +2464,12 @@ test("ETA renders before POST, adopts server time and restores the newest socket
 
 for (const replace of [false, true]) {
   test(`instant ${replace ? "waiter replacement" : "seat swap"} rolls back, then survives an echo and a late POST`, async t => {
-    const { api, current, requests, state, now, view, click, socket, seats, waiters } = pendingRoom(t);
+    const { api, current, requests, state, now, view, replaceWaiter, click, socket, seats, waiters } = pendingRoom(t);
     const move = () => {
       if (replace) {
         const row = view.querySelector(".wait");
         row.onclick({ target: row });
-        click("Bot · Replace Oak (leaves party)");
+        replaceWaiter("Oak", "Bot");
       } else {
         view.querySelector(".spot").ondragstart({ dataTransfer: { setData() {} } });
         descendants(view, ".spot-group")[1].ondrop({ preventDefault() {} });
@@ -2592,7 +2597,7 @@ test("a second socket edit supersedes a confirmed ETA even while the original PO
 });
 
 test("Discord seat swaps and ETAs preview immediately and discard edits for a stale occupant", async t => {
-  const { current, requests, view, cards, click, seats, socket, now, api } = pendingRoom(t, "discord");
+  const { current, requests, view, cards, replaceWaiter, click, seats, socket, now, api } = pendingRoom(t, "discord");
   cards()[0].ondragstart({ dataTransfer: { setData() {} } });
   descendants(view, ".spot-group")[1].ondrop({ preventDefault() {} });
   assert.deepEqual(seats(), ["Oak", "Pine"]);
@@ -2611,7 +2616,7 @@ test("Discord seat swaps and ETAs preview immediately and discard edits for a st
   assert.equal(requests[1].token, "original");
   const row = view.querySelector(".wait");
   row.onclick({ target: row });
-  click("Bot · Replace Pine (leaves party)");
+  replaceWaiter("Pine", "Bot");
   assert.deepEqual(seats(), ["Oak", "Leaf"]);
   socket({ ...swapped, revision: 3, spots: [swapped.spots[0],
     { index: 1, label: "Bot", occupant: { id: "ash", ign: "Ash" } }] });
@@ -2651,10 +2656,12 @@ test("Move separates queueing with the current seat from giving it up", async t 
   top.onclick({ target: top });
   assert.equal(dialog.querySelector(".move-heading").querySelector(".pill").children[0], "1 · Top");
   assert.equal(dialog.querySelector(".move-detail").children[0], "Give up Top");
+  click("Keep seat & queue");
   const targets = dialog.querySelector(".queue-targets");
   assert.equal(targets["aria-label"], "Keep Top and queue for");
-  assert.deepEqual(descendants(targets, "button").map(b => b.children[0]), ["Any other", "Bot"]);
-  click("Bot");
+  const controls = descendants(targets, "button");
+  assert.deepEqual(controls.map(b => b["aria-label"]), ["Queue for any other platform", "Queue for Bot"]);
+  controls[1].onclick();
   const { action, targetUserId, preferredSpots, keepSeat } = requests[0].body;
   assert.deepEqual([action, targetUserId, [...preferredSpots], keepSeat], ["move_to_queue", "pine", [1], true]);
   assert.deepEqual(seats(), ["Pine", "Oak"]);
@@ -2759,12 +2766,12 @@ test("replacement confirmation refuses a new occupant from a live update", async
 });
 
 test("a queued replacement never displaces an unexpected player when a preceding swap fails", async t => {
-  const { api, requests, view, click, seats, waiters } = pendingRoom(t);
+  const { api, requests, view, replaceWaiter, click, seats, waiters } = pendingRoom(t);
   view.querySelector(".spot").ondragstart({ dataTransfer: { setData() {} } });
   descendants(view, ".spot-group")[1].ondrop({ preventDefault() {} });
   const row = view.querySelector(".wait");
   row.onclick({ target: row });
-  click("Bot · Replace Pine (leaves party)");
+  replaceWaiter("Pine", "Bot");
   assert.deepEqual(seats(), ["Oak", "Leaf"]);
   requests[0].reject(new Error("Swap failed"));
   await settle();
@@ -2775,25 +2782,25 @@ test("a queued replacement never displaces an unexpected player when a preceding
 });
 
 test("a Place dialog opened before a swap rolls back cannot evict the restored occupant", async t => {
-  const { api, requests, view, click, seats, waiters } = pendingRoom(t);
+  const { api, requests, view, replaceWaiter, dialog, seats, waiters } = pendingRoom(t);
   view.querySelector(".spot").ondragstart({ dataTransfer: { setData() {} } });
   descendants(view, ".spot-group")[1].ondrop({ preventDefault() {} });
   const row = view.querySelector(".wait");
   row.onclick({ target: row });
   requests[0].reject(new Error("Swap failed"));
   await settle();
-  click("Bot · Replace Pine (leaves party)");
+  replaceWaiter("Pine", "Bot");
   assert.deepEqual(seats(), ["Pine", "Oak"]);
   assert.deepEqual(waiters(), [["Leaf"], []]);
   assert.equal(requests.length, 1);
-  assert.equal(api.notices.at(-1), "The room changed. Check the roster and try again.");
+  assert.match(dialog.querySelector(".error").textContent, /room changed/);
 });
 
 test("a stale Move dialog cannot turn a swap into a replacement after seating rolls back", async t => {
-  const { api, requests, view, click, cards, seats, waiters } = pendingRoom(t);
+  const { api, requests, view, replaceWaiter, click, cards, seats, waiters } = pendingRoom(t);
   const row = view.querySelector(".wait");
   row.onclick({ target: row });
-  click("Top · Replace Pine (leaves party)");
+  replaceWaiter("Pine", "Top");
   assert.deepEqual(seats(), ["Leaf", "Oak"]);
   const top = cards()[0];
   top.onclick({ target: top });
@@ -4141,10 +4148,16 @@ test("Place warns that the replaced player leaves the party and seats the waiter
   const row = roster.querySelector(".wait");
   assert.match(row.title, /replaced player leaves the party/);
   row.onclick({ target: row });
-  assert.equal(dialog.querySelector("h2").children[0], "Place Leaf");
-  const buttons = descendants(dialog, "button");
-  assert.doesNotMatch(buttons.flatMap(b => b.children).join(" "), /moves to waitlist #1/i);
-  buttons.find(b => b.children.includes("Bottom · Replace Oak (leaves party)")).onclick();
+  assert.equal(dialog.querySelector(".move-name").querySelector("span").children[0], "Place Leaf");
+  const click = label => descendants(dialog, "button").find(b => b["aria-label"] === label || b.children.includes(label)).onclick();
+  assert.equal(descendants(dialog, "button").some(b => b.children.includes("Replace")), false);
+  click("Seat now");
+  click("Replace Oak on Bottom");
+  assert.match(dialog.querySelector("p").children[0], /Oak leaves the party/);
+  click("Cancel");
+  assert.equal(calls.length, 0);
+  click("Replace Oak on Bottom");
+  await dialog.querySelector("form").onsubmit({ preventDefault() {} });
   await settle();
   assert.deepEqual(calls, [{ action: "seat_move", targetUserId: user.id, spotIndex: 1 }]);
 });
@@ -6132,7 +6145,7 @@ test("roomHeader shows ? Tour on active rooms and dispatches startmlroomtour wit
   assert.equal(closed.querySelector(".room-tour"), null);
 });
 
-test("Request cover confirms one platform on linked rooms, honors 5m cooldown, and Add Player surfaces up to 5 recent IGNs", async t => {
+test("Request cover confirms one platform on linked rooms, honors 5m cooldown, and Add Player includes recent IGNs beyond the first five", async t => {
   const { api, view, dialog, state, socket, requests } = pendingRoom(t);
   api.mount([]);
   const now = Date.now();
@@ -6147,6 +6160,7 @@ test("Request cover confirms one platform on linked rooms, honors 5m cooldown, a
       { id: "p_r5", ign: "Quantummy" },
       { id: "p_r6", ign: "Tal1" },
     ],
+    spotHistory: [stint("Oldest", 1), stint("Older", 2), stint("amichu", 3)],
     spots: [
       { index: 0, label: "Top", occupant: { id: "p_lead", ign: "RaskinRobbi" }, seatedAt: 1000, pendingOffer: null, coverRequestedAt: now - 60_000 },
       { index: 1, label: "Mid", occupant: null, seatedAt: null, pendingOffer: null },
@@ -6179,7 +6193,7 @@ test("Request cover confirms one platform on linked rooms, honors 5m cooldown, a
   requests[reqBefore].resolve({ ok: true, state: { ...base, revision: 4, discordLinked: true } });
   await sending;
 
-  // Clicking "Queue player" opens Add Player modal with up to 5 recent IGNs in datalist + clickable pills
+  // Both controls include older history, with duplicate IGNs removed and room members last.
   descendants(view, ".queue-add")[0].onclick();
   assert.equal(dialog.open, true);
   const ignField = descendants(dialog, "input")[0];
@@ -6187,10 +6201,13 @@ test("Request cover confirms one platform on linked rooms, honors 5m cooldown, a
   const datalist = descendants(dialog, "datalist")[0];
   assert.deepEqual(
     datalist.children.map(o => o.value),
-    ["Amichu", "Miupha", "EvokeCB", "Quantummy", "Tal1"]
+    ["Amichu", "Miupha", "EvokeCB", "Quantummy", "Tal1", "Older", "Oldest", "RaskinRobbi", "Shyboii"]
   );
   const pills = descendants(dialog, ".recent-ign");
-  assert.equal(pills.length, 5);
+  assert.equal(pills.length, 9);
+  assert.equal(descendants(dialog, ".recent-igns")[0].getAttribute("aria-label"), "Recent players");
+  pills[6].onclick();
+  assert.equal(ignField.value, "Oldest");
   assert.equal(pills[0].dataset.ign, "Amichu");
   pills[1].onclick();
   assert.equal(ignField.value, "Miupha");

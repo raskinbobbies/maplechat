@@ -545,7 +545,16 @@ async function journeys(origin, api) {
     const waiter = leader.locator(".spot-group.color-1 .wait");
     await waiter.locator("summary").click();
     await button(waiter, "Move or reorder").click();
-    await button(dialog(leader), "Upper · Replace E2EQueuer2 (leaves party)").click();
+    const place = dialog(leader);
+    await shows(button(place, "Queue for Upper"), "queue choices missing from Place");
+    assert.equal(await place.locator(".move-target .spot-monsters").count(), 4);
+    await button(place, "Seat now").click();
+    await shows(button(place, "Seat E2EQueuer3 at Lower"), "open seat action missing");
+    await button(place, "Replace E2EQueuer2 on Upper").click();
+    await button(place, "Cancel").click();
+    await expectRoster([leader], ["E2EQueuer1", "E2EQueuer2|E2EQueuer3", "", ""], "cancel changed a seat");
+    await button(place, "Replace E2EQueuer2 on Upper").click();
+    await confirm(leader);
     await expectRoster([leader, q1, q2, q3], ["E2EQueuer1", "E2EQueuer3", "", ""], "replace failed");
     await shows(button(quick(q2), "Queue for Upper"), "replaced player should be free to rejoin their pick");
     await notified(q3, "You've been moved into the party!", "Queuer3 got no seated notification");
@@ -895,6 +904,21 @@ async function journeys(origin, api) {
       && !document.getElementById("replyHistoryList").childElementCount);
     await second.close();
     ok("Unsupported capture hidden, key and reply removals propagated");
+    await page.click("#drawerBtn");
+    await page.click('[data-dtab="apikey"]');
+    for (const id of ["glm", "deepseek", "qwen"]) {
+      await page.selectOption("#chatProvider", id);
+      assert.equal(await page.locator("[data-personal-key]:visible").count(), 1);
+      assert.equal(await page.locator(`[data-personal-key="${id}"] details[open] li`).count(), 4);
+    }
+    await page.fill("#key-qwen", "sk-example");
+    await page.click('[data-personal-key="qwen"] button');
+    assert.equal(await page.locator("#key-qwen").evaluate(input => input.validity.valid), false);
+    await page.selectOption("#chatProvider", "priority");
+    assert.equal(await page.locator("[data-personal-key] details[open]").count(), 0);
+    assert.equal(await page.isChecked("#allowPaid"), false);
+    await page.click("#providerDone");
+    ok("Personal key guides and temporary Qwen token checks worked");
     await page.click("[data-tool=buddies]");
     await page.click("#buddyBackupBtn");
     const friends = [{ name: "Leaf", zoneId: "uk" }, { name: "Alice", zoneId: "jp" }];

@@ -168,6 +168,9 @@ const state = {
   audioCtx: null,
   myLang: safeStorageGet(STORAGE_KEYS.myLang, "EN") || "EN",
   alsoEnglish: safeStorageGet(STORAGE_KEYS.alsoEnglish, "0") === "1",
+  provider: "",
+  providerKeys: Object.create(null),
+  allowPaid: false,
   customApiKey: safeStorageGet(STORAGE_KEYS.apiKey, ""),
   compactMode: safeStorageGet(STORAGE_KEYS.compactMode, "0") === "1",
   pipShowPreview: safeStorageGet(STORAGE_KEYS.pipShowPreview, "0") === "1",
@@ -685,12 +688,12 @@ function setStatus(text, isError = false, showInfo = false) {
 function updateEmptyMessage(shell) {
   const ready = hasSource();
   if (shell.isPip) {
-    shell.emptyMsg.textContent = !state.customApiKey ? "Add a Gemini key in Settings."
+    shell.emptyMsg.textContent = !state.provider && !state.customApiKey ? "Choose a translator in Settings."
       : !ready ? "Watch a MapleStory window to start."
       : state.live ? "Auto is watching for new chat." : "Click Scan to translate chat.";
     return;
   }
-  const step = !state.customApiKey ? 0 : !ready ? 1 : 2;
+  const step = !state.provider && !state.customApiKey ? 0 : !ready ? 1 : 2;
   [shell.emptyAddKeyBtn, shell.emptyWatchBtn, shell.emptyScanBtn].forEach((button, i) => {
     button.disabled = i !== step || (i === 2 && state.inFlight);
     button.setAttribute("aria-current", i === step ? "step" : "false");
@@ -712,7 +715,7 @@ function updateControlsUI() {
   el.stopCaptureBtn.classList.toggle("hidden", !watching);
   el.retakeScreenshot.classList.toggle("hidden", !watching || !el.video.videoWidth);
 
-  const primary = !!state.customApiKey && !el.emptyState.isConnected;
+  const primary = !!(state.provider || state.customApiKey) && !el.emptyState.isConnected;
   el.captureBtn.classList.toggle("btn-primary", primary && !ready);
   el.captureBtn.classList.toggle("btn-secondary", !primary || ready);
   el.scanOnceBtn.classList.toggle("btn-primary", primary && !state.live);
@@ -796,13 +799,14 @@ function updateControlsUI() {
 
 function updateQuotaUI(usage = getDailyUsage()) {
   const dailyTotal = usage.scans + usage.replies;
-  const metricsTooltip = `Local estimate · ${usage.attempts || 0} Gemini requests attempted (includes retries and key checks). Completed today (resets midnight PT): ${usage.scans} scan${usage.scans === 1 ? "" : "s"}, ${usage.replies} repl${usage.replies === 1 ? "y" : "ies"} · This session: ${state.scanCount} scan${state.scanCount === 1 ? "" : "s"}`;
+  const metricsTooltip = `Local estimate · ${usage.attempts || 0} translation requests attempted (includes retries and key checks). Completed today (resets midnight PT): ${usage.scans} scan${usage.scans === 1 ? "" : "s"}, ${usage.replies} repl${usage.replies === 1 ? "y" : "ies"} · This session: ${state.scanCount} scan${state.scanCount === 1 ? "" : "s"}`;
   for (const s of getAllShells()) {
-    s.metricsText.textContent = `${dailyTotal} completed · ${usage.attempts || 0} attempts`;
+    s.metricsText.textContent = (state.provider ? providerNames[state.provider] + " · " : "") + `${dailyTotal} completed · ${usage.attempts || 0} attempts`;
     s.metricsText.title = metricsTooltip;
   }
 }
 
+window.addEventListener("ml:translation-attempt", () => updateQuotaUI(recordDailyUsage("attempt")));
 window.addEventListener("ml:gemini-attempt", () => updateQuotaUI(recordDailyUsage("attempt")));
 
 function initChatThemes() {
@@ -853,6 +857,7 @@ function openSettingsTab(tabName) {
     pane.classList.toggle("hidden", pane.id !== `pane-${tabName}`);
   });
   if (tabName === "crop") setCropZoom(true);
+  if (tabName === "apikey") loadChatProviders();
 }
 
 function updateKeyBadge() {
@@ -927,7 +932,7 @@ async function startCapture(evt, signal) {
     return;
   }
 
-  if (surface === "monitor" && !callerWin.confirm("You selected your entire screen. Other apps, messages and notifications over the game may be sent to Gemini during scans, including automatic scans. Share only the game window for privacy. Continue sharing the entire screen?")) {
+  if (surface === "monitor" && !callerWin.confirm("You selected your entire screen. Other apps, messages and notifications over the game may be sent to your selected provider during scans, including automatic scans. Share only the game window for privacy. Continue sharing the entire screen?")) {
     stream.getTracks().forEach(t => t.stop());
     failed("Choose the MapleStory window to continue.", true);
     return;
@@ -1031,6 +1036,10 @@ function stopCapture() {
 }
 
 function setCaptureMode(mode) {
+  if (mode === "auto" && state.provider) {
+    setStatus("Select Gemini in Settings for continuous Auto scans.", true);
+    return;
+  }
   state.captureMode = state.stream && mode === "auto" ? "auto" : "manual";
   state.live = state.captureMode === "auto";
   clearAutoTimers();
@@ -1505,7 +1514,8 @@ function initScreenshot() {
     report("Translating full screen…");
     try {
       const data = await translateChatImage({
-        apiKey: state.customApiKey,
+        provider: state.provider, apiKey: !state.provider || state.provider === "priority" ? state.customApiKey : undefined,
+        providerKeys: state.providerKeys, allowPaid: state.allowPaid,
         image: encodeScreenshot(frame),
         targetLang: state.myLang,
         alsoEnglish: state.alsoEnglish,
@@ -1515,6 +1525,10 @@ function initScreenshot() {
       });
       if (gen !== generation || !modal.open) return;
       if (!data.ok) {
+        if (data.code === "NO_API_KEY") {
+          report("Choose a provider in Settings → Translator & Key before translating.", true);
+          return;
+        }
         if (state.live && data.code === "GEMINI_QUOTA_DAILY") setCaptureMode("manual");
         const retry = data.code === "GEMINI_RATE_LIMITED_RPM" && data.retryAfterMs
           ? ` Retry in ${Math.ceil(data.retryAfterMs / 1000)}s.` : "";
@@ -1651,10 +1665,10 @@ async function scanFrame({ force = false, refresh = false, allowUpdate = false, 
   if (!force && (buddyImporter.isRecording() || state.verifyingIgn)) return;
   if (!force && !state.live) return;
   if (!force && !refresh && Date.now() - state.lastScanAt < MIN_LIVE_SCAN_GAP_MS) return;
-  if (!state.customApiKey) {
+  if (!state.provider && !state.customApiKey) {
     setCaptureMode("manual");
     openSettingsTab("apikey");
-    setStatus("Add your Gemini API key in Settings → API Key & Guide", true);
+    setStatus("Choose a translator in Settings.", true);
     return;
   }
 
@@ -1726,7 +1740,8 @@ async function scanFrame({ force = false, refresh = false, allowUpdate = false, 
       .map((m) => `${m.sender ? m.sender + ": " : ""}${m.original}${m.translation ? " => " + m.translation : ""}`);
 
     const data = await translateChatImage({
-      apiKey: state.customApiKey,
+      provider: state.provider, apiKey: !state.provider || state.provider === "priority" ? state.customApiKey : undefined,
+      providerKeys: state.providerKeys, allowPaid: state.allowPaid,
       image,
       targetLang: state.myLang,
       alsoEnglish: state.alsoEnglish,
@@ -2398,7 +2413,7 @@ function wireChatShellEvents(refs) {
   refs.emptyScanBtn?.addEventListener("click", () => scanFrame({ force: true, allowUpdate: true }));
   refs.emptyAddKeyBtn?.addEventListener("click", () => {
     openSettingsTab("apikey");
-    el.apiKeyInput.focus();
+    document.getElementById("chatProvider").focus();
   });
 
   refs.clearChatBtn.addEventListener("click", handleClearChat);
@@ -2658,7 +2673,7 @@ function resetSite() {
 document.getElementById("clearLocalDataBtn").addEventListener("click", clearLocalData);
 document.addEventListener("openmlapikey", () => {
   openSettingsTab("apikey");
-  el.apiKeyInput.focus();
+  document.getElementById("chatProvider").focus();
 });
 el.closeSettingsBtn.addEventListener("click", closeSettings);
 el.settingsDrawer.addEventListener("close", () => {
@@ -2857,7 +2872,7 @@ async function saveAndVerifyKey() {
     }
     setKeyFeedback("Verified & saved in your browser!", "ok");
     if (!state.noCapture && el.settingsDrawer.open && document.body.dataset.tab === "chat" && !hasSource()) el.continueWatch.classList.remove("hidden");
-    setStatus("Your Gemini key is active");
+    setStatus(state.provider ? "Gemini key saved" : "Your Gemini key is active");
   } catch (err) {
     if (verifyGen !== state.keyVerifyGen) return;
     setKeyFeedback(`Network error: ${err.message}`, "error");
@@ -2883,6 +2898,124 @@ el.apiKeyInput.addEventListener("input", () => {
 });
 el.apiKeyInput.addEventListener("keydown", (evt) => {
   if (evt.key === "Enter") saveAndVerifyKey();
+});
+
+const providerSelect = document.getElementById("chatProvider");
+const providerNames = {
+  priority: "Automatic", gemini: "Gemini", cloudflare: "Cloudflare Gemma", glm: "GLM Flash",
+  deepseek: "DeepSeek Flash", qwen: "Qwen Flash",
+};
+const providerRows = document.querySelectorAll("[data-personal-key]");
+const consent = document.getElementById("allowPaid");
+let cloudflareStatus = "Checking availability…";
+let loadingProviders = false;
+async function loadChatProviders() {
+  if (loadingProviders) return;
+  loadingProviders = true;
+  try {
+    const response = await fetch("/api/translate", { cache: "no-store", signal: AbortSignal.timeout(6000) });
+    const { providers } = await response.json();
+    cloudflareStatus = response.ok && providers?.includes("cloudflare") ? "" : "Unavailable on this site.";
+  } catch {
+    cloudflareStatus = "Couldn’t check availability. Reopen Settings to retry.";
+  } finally {
+    loadingProviders = false;
+    renderProvider();
+  }
+}
+
+function renderProvider() {
+  const id = state.provider;
+  const automatic = id === "priority";
+  const ownKey = [...providerRows].some(row => row.dataset.personalKey === id);
+  const cfOption = providerSelect.querySelector('[value="cloudflare"]');
+  cfOption.textContent = "Cloudflare Gemma · " + (cloudflareStatus ? "Unavailable" : "Free, shared");
+  document.getElementById("geminiSetup").classList.toggle("hidden", !!id && !automatic && !el.apiKeyInput.matches(":focus"));
+  document.getElementById("providerDone").classList.toggle("hidden", !id);
+  document.getElementById("providerKeys").classList.toggle("hidden", !automatic && !ownKey);
+  document.getElementById("paidConsent").classList.toggle("hidden", !automatic);
+  for (const row of providerRows) {
+    row.hidden = !automatic && row.dataset.personalKey !== id;
+  }
+  const info = {
+    "": "Your Gemini key goes directly to Google. Choose Automatic to allow other providers.",
+    priority: "Gemini → Cloudflare → GLM Flash → DeepSeek → Qwen. Missing keys are skipped. If a service fails, the same scan or reply and recent chat may go to the next provider. Only Cloudflare routes through MapleLounge. " +
+      (cloudflareStatus ? "Cloudflare is currently unavailable." : ""),
+    cloudflare: cloudflareStatus || "No key needed. Click Done, then Scan Chat or translate a reply. MapleLounge forwards these and recent chat to Cloudflare. Up to 8 requests per network every 10 minutes within a shared daily budget.",
+    glm: "Free vision model with your own Zhipu key. Provider rate limits apply.",
+    deepseek: "Paid model. Each translation uses your own DeepSeek balance.",
+    qwen: "Paid model. Use your own Alibaba Cloud Beijing temporary key. Provider charges apply.",
+  };
+  document.getElementById("providerHint").textContent = info[id];
+}
+
+function stopProviderWork() {
+  state.keyVerifyGen++;
+  cancelKeyWork();
+  el.saveKeyBtn.disabled = false;
+  el.saveKeyBtn.textContent = "Save & Verify";
+}
+
+for (const row of providerRows) {
+  const id = row.dataset.personalKey;
+  const input = document.createElement("input");
+  input.type = "password";
+  input.autocomplete = "off";
+  input.placeholder = id === "qwen" ? "Temporary Beijing key" : "Paste your key";
+  input.id = "key-" + id;
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "btn btn-secondary btn-sm";
+  button.textContent = "Use key";
+  button.onclick = () => {
+    const key = input.value.trim();
+    if ((!key && !state.providerKeys[id]) || (key && !/^[!-~]{1,512}$/.test(key))) {
+      input.setCustomValidity("Paste a valid provider key.");
+      input.reportValidity();
+      return;
+    }
+    if (id === "qwen" && key && !key.startsWith("st-")) {
+      input.setCustomValidity("Use a temporary Beijing token starting with st-. Keep your permanent key private.");
+      input.reportValidity();
+      return;
+    }
+    stopProviderWork();
+    if (key) state.providerKeys[id] = key;
+    else delete state.providerKeys[id];
+    input.value = "";
+    input.placeholder = key ? "Set for this tab" : "Paste your key";
+    button.textContent = key ? "Remove" : "Use key";
+    updateControlsUI();
+  };
+  input.oninput = () => {
+    input.setCustomValidity("");
+    button.textContent = !state.providerKeys[id] || input.value ? "Use key" : "Remove";
+  };
+  row.append(input, button);
+}
+providerSelect.value = state.provider;
+consent.checked = false;
+consent.onchange = () => {
+  stopProviderWork();
+  state.allowPaid = consent.checked;
+};
+document.getElementById("providerDone").addEventListener("click", closeSettings);
+providerSelect.addEventListener("change", () => {
+  stopProviderWork();
+  resetApiKeyInput();
+  setKeyFeedback("");
+  state.provider = providerSelect.value;
+  for (const row of providerRows) {
+    row.querySelector("details").open = row.dataset.personalKey === state.provider;
+  }
+  for (const input of document.querySelectorAll("#providerKeyFields input")) {
+    input.value = "";
+    input.dispatchEvent(new Event("input"));
+  }
+  state.allowPaid = consent.checked = false;
+  renderProvider();
+  updateControlsUI();
+  setStatus(state.provider ? providerNames[state.provider] + " · Manual scans and replies" : state.customApiKey ? "Gemini selected" : "Add a Gemini key in Settings.");
 });
 
 function cancelKeyWork() {
@@ -3139,9 +3272,9 @@ async function translateReply(evt) {
     setStatus("Pick a reply language or scan chat first", false, true);
     return;
   }
-  if (!state.customApiKey) {
+  if (!state.provider && !state.customApiKey) {
     openSettingsTab("apikey");
-    setStatus("Add your Gemini API key first", true);
+    setStatus("Choose a translator in Settings first", true);
     return;
   }
 
@@ -3164,7 +3297,8 @@ async function translateReply(evt) {
       .map((m) => `${m.sender ? m.sender + ": " : ""}${m.original}${m.translation ? " => " + m.translation : ""}`);
 
     const data = await translateReplyText({
-      apiKey: state.customApiKey,
+      provider: state.provider, apiKey: !state.provider || state.provider === "priority" ? state.customApiKey : undefined,
+      providerKeys: state.providerKeys, allowPaid: state.allowPaid,
       text,
       targetLang,
       recentLines,
@@ -6134,6 +6268,7 @@ function initBuddyImporter() {
   addKey.hidden = !!state.customApiKey;
   addKey.addEventListener("click", () => {
     openSettingsTab("apikey");
+    document.getElementById("geminiSetup").classList.remove("hidden");
     el.apiKeyInput.focus();
   });
   const announcement = panel.querySelector("#buddyAnnouncement");
